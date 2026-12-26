@@ -1055,6 +1055,11 @@
     if (shellDiv) shellDiv.lang = widgetLang();
     syncFontVar();
     if (launcherEl && launcherEl.dir) launcherEl.dir = launcherDir(configData);
+    // Its own text, inside it or on the card beside it.
+    var label = String((configData.fab || {}).label || "").trim();
+    if (launcherEl && launcherEl.hasAttribute("data-fx")) launcherEl.setAttribute("data-fx", label);
+    var title = label && fabLabelEl && fabLabelEl.querySelector(".label-title");
+    if (title) title.textContent = label;
     syncLauncherLabel();
     // The count on it, in the digits of the new language.
     var badge = launcherEl && launcherEl.querySelector(".badge");

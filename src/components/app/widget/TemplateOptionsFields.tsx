@@ -114,10 +114,12 @@ export interface TemplateOptionsFieldsProps {
   booking?: TopicBooking | 'each' | null;
   /** The booking link's own field, shown once under the topics while one of them books a time. */
   bookingField?: ReactNode;
+  /** A workspace's links to the translations of its topics and examples, shown once there are any. */
+  translations?: { topics: ReactNode; askExamples: ReactNode };
 }
 
 export function TemplateOptionsFields({
-  templateId, value, inherited = {}, onChange, disabled, allowReset, idPrefix, visitorLocale, booking, bookingField,
+  templateId, value, inherited = {}, onChange, disabled, allowReset, idPrefix, visitorLocale, booking, bookingField, translations,
 }: TemplateOptionsFieldsProps) {
   const { t, locale } = useTranslation();
   const tk = (key: string, params?: Record<string, string | number>) => t(key as TranslationKey, params);
@@ -385,6 +387,7 @@ export function TemplateOptionsFields({
             </Button>
           )}
           {books && bookingField}
+          {topics.length > 0 && translations?.topics}
         </div>
       )}
 
@@ -413,6 +416,7 @@ export function TemplateOptionsFields({
               }}
             />
           ))}
+          {examples.some(Boolean) && translations?.askExamples}
         </div>
       )}
 

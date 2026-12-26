@@ -81,6 +81,13 @@ describe('the order of the answers', () => {
       .toEqual(['both-in-title', 'one-in-title', 'one-in-summary', 'text-only']);
   });
 
+  it('a translated row counts by whichever holds more of the words: what it says now, or what it was written as', () => {
+    const translated = [{ slug: 'other', title: 'Versand', excerpt: 'سفارش' }, { slug: 'written', title: 'Bestellung', excerpt: '' }];
+    const written = [translated[0], { title: 'ارسال سفارش', excerpt: '' }];
+    expect(rankKbSearchRows(translated, ['ارسال', 'سفارش'], 8, (_row, i) => written[i]).map((r) => r.slug)).toEqual(['written', 'other']);
+    expect(rankKbSearchRows(translated, ['versand'], 8, (_row, i) => written[i])[0]).toBe(translated[0]);
+  });
+
   it('returns at most `limit`, reading a wider window first', () => {
     expect(rankKbSearchRows(rows, ['ارسال'], 2)).toHaveLength(2);
     expect(kbSearchWindow(8)).toBe(24);

@@ -6719,6 +6719,7 @@
       ModuleLoader.loadFor(ctx, 'kb', 'runtime-kb.js', function () {
         var mod = ModuleLoader.modules.kb;
         if (mod && mod.loadCategories) {
+          var lang = ctx.locale;
           mod.loadCategories({
             apiBase: ctx.apiBase,
             workspaceId: ctx.workspaceId,
@@ -6739,6 +6740,8 @@
                 featured: r.featured || kbStore.get().featured,
               });
               catFailed = {};
+              // (The visitor chose another language meanwhile: this list is read again in it.)
+              if (lang !== ctx.locale) { kbStore.set({ loadedAt: 0 }); askedAgain = true; }
               resolveAll();
             },
           });
@@ -7296,6 +7299,7 @@
         var mod = ModuleLoader.modules.kb;
         if (pendingSlug !== slug) return;
         if (!mod || !mod.loadArticle) { articleFailed(slug, false); return; }
+        var lang = ctx.locale;
         mod.loadArticle({
           apiBase: ctx.apiBase,
           workspaceId: ctx.workspaceId,
@@ -7305,7 +7309,7 @@
           // `meta=1` (its author) only for a renderer that draws it.
           meta: ext('kbMeta'),
           onResult: function (r) {
-            if (pendingSlug !== slug) return;
+            if (pendingSlug !== slug || lang !== ctx.locale) return;
             if (!r.ok || !r.article) { articleFailed(slug, r.ok || r.status === 404); return; }
             articleLoading = false;
             currentArticle = r.article;
@@ -7367,6 +7371,14 @@
       ensure: ensure,
       due: due,
       again: again,
+      /** The visitor's language changed: the list, the results and the article that is open are read in it. */
+      reread: function () {
+        kbStore.set({ loadedAt: 0 });
+        again();
+        var slug = articleLoading ? pendingSlug : currentArticle && currentArticle.slug;
+        if (currentQuery.trim() && view !== 'category') runSearch();
+        openArticle(slug);
+      },
       render: render,
       openArticle: openArticle,
       /**
@@ -8523,6 +8535,8 @@
         if (!raw) return null;
         var p = JSON.parse(raw);
         if (!p || typeof p !== 'object') return null;
+        // Names of a page that spoke another language are asked for again.
+        Object.keys(p.modes || {}).forEach(function (k) { if (p.modes[k].lang && p.modes[k].lang !== ctx.locale) delete p.modes[k]; });
         return p;
       } catch (_) { return null; }
     }
@@ -8568,14 +8582,19 @@
         departmentStore.set({ modes: modes0 });
         return Promise.resolve(fallback);
       }
-      var url = ctx.apiBase + '/api/widget/departments/visible?channel=' + encodeURIComponent(ch);
+      var lang = ctx.locale;
+      // (The visitor chose another language meanwhile: that answer counts, not this one.)
+      function later() { var now = departmentStore.get(); return now._inflight[ch] || now.modes[ch]; }
+      var url = ctx.apiBase + '/api/widget/departments/visible?channel=' + encodeURIComponent(ch) + '&locale=' + encodeURIComponent(lang || '');
       var p = ctx.fetchWith(url, { method: 'GET' })
         .then(function (r) {
           if (!r.ok) throw new Error('dept_http_' + r.status);
           return r.json();
         })
         .then(function (j) {
+          if (lang !== ctx.locale) return later();
           var resolution = {
+            lang: lang,
             mode: (j && j.mode) || 'general',
             visible_departments: (j && j.visible_departments) || [],
             default_department_id: (j && j.default_department_id) || null,
@@ -8600,6 +8619,7 @@
         .catch(function (err) {
           // Network/server error → what was read before stays; without it,
           // general mode for now, `failed`: asked again (the chat's gate).
+          if (lang !== ctx.locale) return later();
           var ns2 = departmentStore.get();
           var inflight2 = Object.assign({}, ns2._inflight); delete inflight2[ch];
           var had = ns2.modes && ns2.modes[ch];
@@ -12409,7 +12429,26 @@
     }
     // What of /config is in a language, and nothing else of it.
     var LANG_KEYS = ['locale', 'widgetLanguage', 'language', 'launcherText', 'welcomeMessage', 'availability', 'teamMembers',
-      'platformBrandName', 'platformName', 'poweredBy', 'templateOptions', 'homeCards', 'greetingMessage'];
+      'platformBrandName', 'platformName', 'poweredBy', 'templateOptions', 'homeCards', 'greetingMessage',
+      'replyTimeText', 'placeholderText', 'offlineMessage', 'fab'];
+    /** The workspace's words that are kept elsewhere: the engine's rules (it holds the list, so each is changed in place), the hand-over's line. */
+    function speakContent(fresh) {
+      if (config.aiAgent && fresh.aiAgent) config.aiAgent.handoffPrechatMessageLocalized = fresh.aiAgent.handoffPrechatMessageLocalized;
+      var said = {};
+      ((fresh.smart || {}).rules || []).forEach(function (rule) { said[rule.id] = rule.content_config; });
+      ((config.smart || {}).rules || []).forEach(function (rule) { if (said[rule.id]) rule.content_config = said[rule.id]; });
+      ownPlaceholder = String(config.placeholderText || '').trim();
+    }
+    /** The departments' names in the new language; those on screen stay until they are here, and what is on its way is in the old one. */
+    function renameDepartments() {
+      var s = departmentStore.get();
+      var asked = ['chat', 'audio', 'video'].filter(function (ch) {
+        return s._inflight[ch] || (s.modes[ch] && (s.modes[ch].visible_departments || []).length);
+      });
+      if (!asked.length) return;
+      departmentStore.set({ _inflight: {} });
+      asked.forEach(function (ch) { resolveDepartmentMode(ch, true); });
+    }
     /** Speaks the language of `fresh` (its /config) from now on; false, with nothing changed, when the template's markup is another in it. */
     function speak(fresh) {
       var from = ctx.locale;
@@ -12431,6 +12470,7 @@
       langSwitch.swap(next);
       langMade = shape;
       langCurrent = ctx.language.current = fresh.language.id;
+      speakContent(fresh);
       relabel(langShell, was.shell, shape.shell);
       relabel(langFrame, was.frame, shape.frame);
       if (was.picker.length) {
@@ -12445,7 +12485,10 @@
       // The composer's own text: the owner's, else the template's.
       var fieldAt = langFrame.indexOf(msgInput);
       var fieldText = ownPlaceholder ? ownText(ownPlaceholder, ctx.locale) : fieldAt < 0 ? '' : shape.frame[fieldAt].getAttribute('placeholder') || '';
-      if (msgInput && ownPlaceholder) msgInput.setAttribute('placeholder', fieldText);
+      if (msgInput && ownPlaceholder) {
+        msgInput.setAttribute('placeholder', fieldText);
+        if (msgInput.hasAttribute('aria-label')) msgInput.setAttribute('aria-label', ownPlaceholder);
+      }
       if (typingLabel) typingLabel.textContent = I18n.translate(from, ctx.locale, typingLabel.textContent) || typingLabel.textContent;
       // What waits in the composer (their own words quoted too), the connection's line, the call.
       if (pendingQuote && pendingQuote.author === I18n.t(from, 'you')) {
@@ -12472,8 +12515,8 @@
       ext('language', fieldText);
       // The questions the AI offers and the help list are asked for again.
       chatUI.x[0].loaded = false;
-      kbStore.set({ loadedAt: 0 });
-      kbUI.again();
+      kbUI.reread();
+      renameDepartments();
       if (shell && typeof shell.onLanguage === 'function') { try { shell.onLanguage(); } catch (_) { /* its own */ } }
       // The view on screen, at the place it was read to.
       var scroller = body && body.querySelector('.wy-home-scroll, .wy-list-scroll');

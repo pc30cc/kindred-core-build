@@ -11,7 +11,7 @@
  * address. A plan without the feature shows the stored cards read only, with
  * their removal.
  */
-import { useId, useRef, useState, type DragEvent } from 'react';
+import { useId, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { defaultFilter } from 'cmdk';
 import {
   AlertCircle, ArrowDown, ArrowUp, BookOpen, Check, ChevronsUpDown, GripVertical, Image as ImageIcon, LayoutList, Loader2, MessageCircle, Plus, Trash2, Upload, Video,
@@ -65,12 +65,14 @@ export interface HomeCardsEditorProps {
   kbEnabled: boolean;
   chatEnabled: boolean;
   onChange: (next: PanelHomeCard[]) => void;
+  /** The link to these texts' translations, once there is a card. */
+  translations?: ReactNode;
 }
 
 type Patch = Record<string, unknown>;
 
 export function HomeCardsEditor({
-  workspaceId, cards, saved, allowed, locales, articles, articlesFailed, kbEnabled, chatEnabled, onChange,
+  workspaceId, cards, saved, allowed, locales, articles, articlesFailed, kbEnabled, chatEnabled, onChange, translations,
 }: HomeCardsEditorProps) {
   const { t, locale } = useTranslation();
   const tk = (key: string, params?: Record<string, string | number>) => t(key as TranslationKey, params);
@@ -430,6 +432,7 @@ export function HomeCardsEditor({
             <Trash2 className="me-1 h-3.5 w-3.5" aria-hidden />{t('homeCards.removeAll')}
           </Button>
         )}
+        {cards.length > 0 && translations}
       </CardContent>
     </Card>
   );

@@ -4,6 +4,8 @@ import { widgetCatalogTr } from '../widgetCatalog';
 import { homeCardsTr, replyEstimateTr } from '../widgetHome';
 import { visitorLanguagesTr } from '../visitorLanguages';
 import { messageTranslationTr } from '../messageTranslation';
+import { contentTranslationTr } from '../contentTranslation';
+import { contentTranslationHelpTr } from '../contentTranslationHelp';
 import { adminAiModelsTr } from '../adminAiModels';
 import { adminCallsTr } from '../adminPages/calls';
 import { adminWidgetsTr } from '../adminPages/widgets';
@@ -30,6 +32,8 @@ const tr: TranslationKeys = {
   replyEstimate: replyEstimateTr,
   visitorLanguages: visitorLanguagesTr,
   messageTranslation: messageTranslationTr,
+  contentTranslation: contentTranslationTr,
+  contentTranslationHelp: contentTranslationHelpTr,
   adminAiModels: adminAiModelsTr,
   adminPages: {
     calls: adminCallsTr,
@@ -534,6 +538,7 @@ const tr: TranslationKeys = {
         ai_advanced_tools: 'YZ gelişmiş araçları',
         ai_model_choice: 'YZ modelini seçme',
         ai_message_translation: 'YZ ile mesaj çevirisi',
+        content_translation: 'Widget ve yardım merkeziniz birkaç dilde',
         knowledge_base: 'Bilgi bankası', help_center: 'Yardım merkezi',
         call_center: 'Çağrı merkezi', call_recording: 'Çağrı kaydı', call_queue: 'Çağrı kuyruğu', voice_video: 'Sesli ve görüntülü arama',
         team_calls: 'Panelde ve mobil uygulamalarda iş arkadaşlarıyla arama',
@@ -3926,6 +3931,7 @@ const tr: TranslationKeys = {
       ai_agent_topic_guard: 'Konu dışı soru denetimi',
       brand_radar_ai_visibility: 'Marka Radarı AI görünürlüğü',
       message_translation: 'Sohbet çevirisi (Gelen kutusu)',
+      content_translation: 'Kendi metinlerinizin çevirisi (YZ ile çevir)',
     },
 
     status: 'Durum',

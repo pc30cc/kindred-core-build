@@ -624,6 +624,7 @@ one is a decision, with the reason in the commit and here.
 | chat `runtime-lang.js` / `runtime-lang.css` | 2 KB / 1.2 KB | the first open of a visitor with languages to choose from |
 | one language's words (`runtime-i18n-<file>.js`) | 9 KB | a switch of language in the page (a pack language's first paint: the same words inside its `runtime-<file>.js`) |
 | call `l.js` (built) | 2.6 KB | every page view |
+| call `runtime-i18n-content.js` (the workspace's own texts on a switch) | 1 KB | page views of a workspace with published translations only |
 | call engine (built: `runtime-core.js` + one `runtime-i18n-<id>.js`; `runtime.js` whole) | 21.1 KB | first page view |
 | call core presentation | 10.5 KB | first page view |
 | call `runtime.css` | 4.9 KB | first page view |

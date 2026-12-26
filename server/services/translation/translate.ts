@@ -1,7 +1,7 @@
 /**
  * One text into one language (docs/visitor-widget/P2B.md §5.2 and §7): the
- * claim, the model's call inside a billing run of its own, and the stored
- * outcome.
+ * claim, the model's call inside a billing run of its own (complete.ts), and
+ * the stored outcome.
  *
  * The route, the failover, the prices and the allowance are the platform's
  * (services/ai, services/ai-billing); nothing here names a provider or a
@@ -14,7 +14,6 @@
  * a counted use without its text. Logs hold ids, tries and codes, never a text.
  */
 import type { ServerConfig } from '../../config.js';
-import { ROUTING_LIMITS } from '../../../shared/ai/modelRouting.js';
 import {
   MESSAGE_TRANSLATION_ENTRY_POINT,
   TRANSLATION_LIMITS,
@@ -24,13 +23,11 @@ import {
 } from '../../../shared/messageTranslation.js';
 import { certainLanguage, certainThroughout, sameLanguage } from '../../../shared/translationLanguage.js';
 import { hasWordsToTranslate, protectText, readableParts, restoreText, splitQuote, withoutQuotes, type ProtectedText } from '../../../shared/translationProtect.js';
-import { AiBillingError } from '../ai-billing/errors.js';
-import { beginAiRunGuarded, failAiRun, settleAiRun, type AiRunContext } from '../ai-billing/runContext.js';
-import { executeAICompletionWithConfig, failoverPolicyFor, resolveAIConfig, routeEntriesOf } from '../ai/index.js';
-import { routeFailoverOf, type RoutedAIConfig } from '../ai/routing.js';
-import { AiRuntimeError } from '../ai/runtimeClient.js';
+import { resolveAIConfig } from '../ai/index.js';
+import type { RoutedAIConfig } from '../ai/routing.js';
 import { memberLimitKey } from '../../lib/workspaceId.js';
-import { TRANSLATION_SYSTEM_PROMPT, readTranslationAnswer, translationPrompt } from './prompt.js';
+import { cameBackUnchanged, completeTranslation, translationLeaseSeconds } from './complete.js';
+import { TRANSLATION_SYSTEM_PROMPT, translationPrompt } from './prompt.js';
 import {
   answersRequest,
   claimTranslation,
@@ -116,7 +113,7 @@ export async function translateOne(
   const route = skip ? null : await resolveAIConfig(config, work.workspaceId).catch(() => null);
   let claim: Awaited<ReturnType<typeof claimTranslation>>;
   try {
-    claim = await claimTranslation(config, work, { retry, leaseSeconds: leaseSeconds(route) });
+    claim = await claimTranslation(config, work, { retry, leaseSeconds: translationLeaseSeconds(route) });
   } catch (err) {
     giveBack();
     throw err;
@@ -143,16 +140,6 @@ export async function translateOne(
   return row ? { kind: 'row', row, worked: true } : { kind: 'gone' };
 }
 
-/**
- * How long the claim is this worker's: past the longest the route lets a call
- * take, so that a slow answer is never taken for a lost one and asked for (and
- * paid) again.
- */
-function leaseSeconds(route: RoutedAIConfig | null): number {
-  const deadlineMs = (route && routeFailoverOf(route)?.interactive_deadline_ms) || failoverPolicyFor({ latencyClass: 'interactive' }).deadlineMs;
-  return Math.max(TRANSLATION_LIMITS.leaseSeconds, Math.ceil(Math.min(deadlineMs, ROUTING_LIMITS.interactive[1]) / 1000) + 60);
-}
-
 /** Stores the outcome; a text the database does not take is an answer that was lost, said so. */
 async function storeOutcome(config: ServerConfig, claimed: TranslationRow, result: FinishedTranslation): Promise<TranslationRow | null> {
   try {
@@ -165,15 +152,7 @@ async function storeOutcome(config: ServerConfig, claimed: TranslationRow, resul
 
 // ─── The model ────────────────────────────────────────────────────────────
 
-function failureOf(err: unknown): TranslationFailure {
-  if (err instanceof AiBillingError && (err.code === 'ai_allowance_exhausted' || err.code === 'billing_rate_not_configured')) return err.code;
-  return 'ai_unavailable';
-}
-
-/** A text by its letters and digits alone: other spaces, signs or capitals are no translation. */
-const letters = (text: string): string => text.normalize('NFKC').toLowerCase().replace(/⟦\s*(\p{Nd}+)[^⟦⟧]*⟧/gu, '$1').replace(/[^\p{L}\p{N}]+/gu, '');
-
-/** One try: its run, one completion (the platform's failover inside), and what the answer comes to. Never throws. */
+/** One try (complete.ts), and what the answer comes to. Never throws. */
 async function askModel(
   config: ServerConfig,
   claimed: TranslationRow,
@@ -185,81 +164,35 @@ async function askModel(
   anyway: boolean,
 ): Promise<{ result: FinishedTranslation; close: () => Promise<void> }> {
   const failed = (error_code: TranslationFailure): FinishedTranslation => ({ status: 'failed', error_code });
-  if (!route) return { result: failed('ai_unavailable'), close: async () => undefined };
+  const { result: read, close } = await completeTranslation(config, {
+    workspaceId: work.workspaceId,
+    conversationId: work.conversationId,
+    channel: 'widget',
+    entryPoint: MESSAGE_TRANSLATION_ENTRY_POINT,
+    runKey: translationRunKey(claimed.id, claimed.attempt),
+    payload: { operation: claimed.operation_key, attempt: claimed.attempt },
+    systemPrompt: TRANSLATION_SYSTEM_PROMPT,
+    prompt: translationPrompt({ target: work.targetLanguage, source: work.sourceLanguage, text: parts.text }),
+    maxTokens: translationMaxTokens(work.text.length),
+    route,
+  });
+  if (read.ok === false) return { result: failed(read.code), close };
 
-  const runKey = translationRunKey(claimed.id, claimed.attempt);
-  const prompt = translationPrompt({ target: work.targetLanguage, source: work.sourceLanguage, text: parts.text });
-  const maxTokens = translationMaxTokens(work.text.length);
-  let run: AiRunContext | null = null;
-  let failure: string | null = null;
-  // Settled whenever the model was used, also for an answer that was no use.
-  const close = async (): Promise<void> => {
-    if (!run) return;
-    try {
-      if (run.stepSeq > 0) await settleAiRun(config, run);
-      else await failAiRun(config, run, failure ?? 'no_billable_usage');
-    } catch (err) {
-      console.error('[translation] run not closed:', run.runId, err instanceof Error ? err.message : err);
+  // The text came back as it was. In the target language already, that is the
+  // answer; where its own words say another language, nothing was translated.
+  const proved = certainLanguage(words);
+  const namesTarget = sameLanguage(read.sourceLanguage, work.targetLanguage);
+  if (cameBackUnchanged(read.text, parts.text)) {
+    if (proved && !sameLanguage(proved, work.targetLanguage)) return { result: failed('invalid_answer'), close };
+    if (namesTarget && !work.sourceLanguage && !anyway) {
+      return { result: { status: 'skipped', skip_reason: 'same_language', source_language: read.sourceLanguage }, close };
     }
-  };
-
-  try {
-    const entries = routeEntriesOf(route).map((e) => ({ provider: e.provider, model: e.model }));
-    run = await beginAiRunGuarded(config, {
-      workspaceId: work.workspaceId,
-      conversationId: work.conversationId,
-      channel: 'widget',
-      entryPoint: MESSAGE_TRANSLATION_ENTRY_POINT,
-      operationKey: runKey,
-      payload: { operation: claimed.operation_key, attempt: claimed.attempt },
-      estimate: {
-        promptChars: prompt.length + TRANSLATION_SYSTEM_PROMPT.length,
-        maxTokens,
-        ...entries[0],
-        candidates: entries.slice(1),
-      },
-    });
-    const answer = await executeAICompletionWithConfig(config, route, {
-      workspaceId: work.workspaceId,
-      systemPrompt: TRANSLATION_SYSTEM_PROMPT,
-      prompt,
-      jsonMode: true,
-      temperature: 0,
-      maxTokens,
-      requestId: runKey,
-      latencyClass: 'interactive',
-      billing: {
-        entryPoint: MESSAGE_TRANSLATION_ENTRY_POINT,
-        operationKey: runKey,
-        conversationId: work.conversationId,
-        channel: 'widget',
-      },
-    }, run ?? undefined);
-
-    const read = answer.finishReason === 'length' ? null : readTranslationAnswer(answer.text || '');
-    if (!read) return { result: failed('invalid_answer'), close };
-    // The text came back as it was. In the target language already, that is the
-    // answer; where its own words say another language, nothing was translated.
-    const proved = certainLanguage(words);
-    const namesTarget = sameLanguage(read.sourceLanguage, work.targetLanguage);
-    if (letters(read.text) === letters(parts.text)) {
-      if (proved && !sameLanguage(proved, work.targetLanguage)) return { result: failed('invalid_answer'), close };
-      if (namesTarget && !work.sourceLanguage && !anyway) {
-        return { result: { status: 'skipped', skip_reason: 'same_language', source_language: read.sourceLanguage }, close };
-      }
-    }
-    const text = restoreText(read.text, readableParts(parts, work.targetLanguage));
-    if (text === null) return { result: failed('protected_text_changed'), close };
-    if (quote.length + text.length > TRANSLATION_LIMITS.resultChars) return { result: failed('invalid_answer'), close };
-    // (A small model may name the target where the source was asked for: a text
-    // that came back changed was in another language, whatever its name.)
-    const source = work.sourceLanguage ?? (namesTarget ? proved : read.sourceLanguage);
-    return { result: { status: 'ready', translated_text: quote + text, source_language: source }, close };
-  } catch (err) {
-    const error = failureOf(err);
-    failure = err instanceof AiBillingError || err instanceof AiRuntimeError ? err.code : error;
-    // A provider's message may quote the text: its code only.
-    console.warn('[translation] no answer:', claimed.id, claimed.attempt, failure);
-    return { result: failed(error), close };
   }
+  const text = restoreText(read.text, readableParts(parts, work.targetLanguage));
+  if (text === null) return { result: failed('protected_text_changed'), close };
+  if (quote.length + text.length > TRANSLATION_LIMITS.resultChars) return { result: failed('invalid_answer'), close };
+  // (A small model may name the target where the source was asked for: a text
+  // that came back changed was in another language, whatever its name.)
+  const source = work.sourceLanguage ?? (namesTarget ? proved : read.sourceLanguage);
+  return { result: { status: 'ready', translated_text: quote + text, source_language: source }, close };
 }

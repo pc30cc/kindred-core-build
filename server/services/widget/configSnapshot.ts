@@ -91,6 +91,9 @@ import { WEBYAR_BRAND, isWebyarKitEdition } from '../../../shared/webyarBrand.js
 import { resolveBrandAssets } from '../platformBrandAssets.js';
 import type { Edition } from '../../../shared/edition.js';
 import { isAuthoredWidgetText, resolveWelcomeMessage, widgetTextDefault } from '../../../shared/widgetTextDefaults.js';
+import { CONTENT_TRANSLATION_KEY } from '../../../shared/contentTranslation.js';
+import { contentTextsFor, NO_CONTENT_TEXTS, type ContentTexts } from '../contentTranslation/resolve.js';
+import { contentCardWords, contentHandoffPrechat, contentSmartRules, contentTemplateOptions } from './contentTexts.js';
 import { widgetWireColor } from '../../../shared/widgetColor.js';
 import { isPrechatFieldLocked, normalizePreChatPolicy } from '../../../shared/prechatPolicy.js';
 import { VISITOR_EMAIL_FEATURES_ENABLED } from '../../../shared/visitorEmail.js';
@@ -1427,6 +1430,13 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
   const visitorUi = visitorLanguageOf(req, ws, platform, edition);
   const effectiveLocale = visitorUi?.id ?? widgetLocaleFor(ws, req?.headers?.['accept-language'], platformLocales);
   const packServer = visitorUi ? visitorPackWords(effectiveLocale, 'server') : null;
+  // The workspace's own texts in that language, published and allowed by the
+  // plan (docs/visitor-widget/P2D.md §5.2). NO_CONTENT_TEXTS, which is most
+  // workspaces, changes nothing below: the body keeps its bytes. What the
+  // plan took out of `ws` has no translation either (an empty original).
+  const texts = await contentTextsFor(config, workspaceId, effectiveLocale, {
+    allowed: widgetEntitlements?.features[CONTENT_TRANSLATION_KEY],
+  });
   const packOperator = packServer ? visitorPackWords(effectiveLocale, 'core')?.operator : undefined;
   // Online operators first so the stack leads with available staff; a member
   // without a name of their own is the widget's word for an operator, in
@@ -1511,6 +1521,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     businessHoursAllowed: businessHoursAllowedOf(snap.entitlements),
     availabilityPrefs: snap.availabilityPrefs,
     now,
+    texts,
   });
   // Dates: Jalali in Tehran time for Persian in the Iranian edition (as
   // before); Gregorian in the visitor's own zone in the International one.
@@ -1521,23 +1532,25 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
   const aiAgent = aiAgentNow(snap.aiAgent, aiPlatform, availability.state);
   // A topic that names the AI, or a page, is only that while it is there
   // (visitorTopics); `topics` is absent where the template has none.
-  const templateOptions = resolvedTemplateOptions.topics
+  const optionsInLanguage = contentTemplateOptions(texts, resolvedTemplateOptions);
+  const templateOptions = optionsInLanguage.topics
     ? {
-      ...resolvedTemplateOptions,
-      topics: visitorTopics(resolvedTemplateOptions.topics, {
+      ...optionsInLanguage,
+      topics: visitorTopics(optionsInLanguage.topics, {
         aiAnswers: aiAgent.visitorFacing,
         locale: effectiveLocale,
         contact: packServer?.topicContact,
-        booking: await bookingUrlFor(config, { platform, edition, workspaceId, settings: ws, topics: resolvedTemplateOptions.topics }),
+        booking: await bookingUrlFor(config, { platform, edition, workspaceId, settings: ws, topics: optionsInLanguage.topics }),
       }),
     }
-    : resolvedTemplateOptions;
+    : optionsInLanguage;
   const homeCards = publicHomeCards({
     cards: readHomeCards(ws.home_cards, workspaceId),
     locales: [effectiveLocale, ws.locale],
     imageUrl: (key) => snap.homeImageUrls.get(key),
     chatEnabled: ws.chat_enabled ?? true,
     kbEnabled: ws.kb_enabled ?? true,
+    words: contentCardWords(texts, effectiveLocale),
   });
   // The estimated reply time (P1 §5): opt-in, and only while the owner wrote
   // no reply time of their own ('' hides the line).
@@ -1546,6 +1559,10 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     : null;
   const language = visitorUi ? visitorLanguageConfig(visitorUi, assetUrl) : null;
   const launcher = resolveLauncherStyle({ shape: ws.fab_shape, icon: ws.fab_icon, label: ws.fab_label });
+  // Only a text the owner wrote has a translation; the defaults are the widget's own words in every language.
+  const welcome = isAuthoredWidgetText(ws.welcome_message, 'welcome')
+    ? texts.find('widget_text', '', 'welcome', ws.welcome_message)
+    : null;
   const widgetConfig = {
     enabled: true,
     workspaceId,
@@ -1592,20 +1609,22 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     // else the built-in one in the widget's language: one rule with the
     // panel's placeholder (shared/widgetTextDefaults.ts). An English seed
     // left in a row counts as unset in every language.
-    welcomeMessage: packServer
+    welcomeMessage: welcome?.trim() ?? (packServer
       ? (isAuthoredWidgetText(ws.welcome_message, 'welcome') ? ws.welcome_message.trim() : packServer.welcome)
-      : resolveWelcomeMessage(ws.welcome_message, platformWidget?.default_welcome_message, effectiveLocale),
+      : resolveWelcomeMessage(ws.welcome_message, platformWidget?.default_welcome_message, effectiveLocale)),
     // Workspace-authored reply-time note for the widget header. An explicit
     // empty string means "hide it"; NULL (never configured) falls back to
     // the locale default in the presentation layer.
-    replyTimeText: typeof ws.reply_time_text === 'string' ? ws.reply_time_text.trim() : null,
+    replyTimeText: typeof ws.reply_time_text === 'string'
+      ? texts.text('widget_text', '', 'reply_time', ws.reply_time_text).trim()
+      : null,
     // Additive, only with something to say (shared/replyEstimate.ts): minutes
     // the widget then says beside whether the team is there.
     ...(replyEstimate ? { replyEstimate } : {}),
 
     greetingMessage: ws.greeting_message || '',
-    placeholderText: ws.placeholder_text || '',
-    offlineMessage: ws.offline_message || '',
+    placeholderText: texts.text('widget_text', '', 'placeholder', ws.placeholder_text) || '',
+    offlineMessage: texts === NO_CONTENT_TEXTS ? ws.offline_message || '' : availability.offline_message,
     position: ws.position || 'bottom-right',
     locale: effectiveLocale,
     widgetLanguage: effectiveWidgetLanguage,
@@ -1621,7 +1640,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
       // The agent's face is a person's silhouette (runtime-fab.css), never a
       // letter (owner, 2026-10-24): no `initial` is sent, not even the
       // workspace's.
-      label: ws.fab_label || '',
+      label: texts.text('widget_text', '', 'launcher_label', ws.fab_label) || '',
       chatLabel: ws.fab_chat_label || '',
       helpLabel: ws.fab_help_label || '',
       scale: ws.fab_scale ?? 100,
@@ -1777,14 +1796,17 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
       engineUrl: smartPayload.enabled
         ? assetUrl(smartEngineName)
         : null,
-      rules: smartPayload.rules,
+      rules: contentSmartRules(texts, smartPayload.rules, effectiveLocale),
       // AI Proactive Nudge — PublicAiProactive only, see resolveEffectiveAiNudgePolicy.
       aiProactive: aiProactiveSnapshot,
     },
     // Phase 4 — AI Agent snapshot. Used by the widget runtime to decide
     // whether to suppress the generic welcome greeting (the AI intro will
     // take its place after pre-chat).
-    aiAgent,
+    aiAgent: texts === NO_CONTENT_TEXTS ? aiAgent : {
+      ...aiAgent,
+      handoffPrechatMessageLocalized: contentHandoffPrechat(texts, aiAgent.handoffPrechatMessageLocalized, effectiveLocale),
+    },
   };
 
   return { status: 200, body: widgetConfig };
@@ -1839,6 +1861,8 @@ export async function bootstrapAvailability(
   localeHint: string,
   now: Date,
   quotaFull: boolean | null,
+  /** The workspace's published texts for this visitor (visitorContentTexts). */
+  texts?: ContentTexts,
 ): Promise<ReturnType<typeof snapshotToWirePayload>> {
   const availability = await resolveAvailability(config, {
     workspaceId,
@@ -1847,6 +1871,7 @@ export async function bootstrapAvailability(
     businessHoursAllowed: businessHoursAllowedOf(snap.entitlements),
     availabilityPrefs: snap.availabilityPrefs,
     now,
+    texts,
   });
   return snapshotToWirePayload(availability, { quota_full: quotaFull });
 }

@@ -48,6 +48,8 @@ export interface TemplateChoiceCardProps {
   /** Where "book a time" goes here, and the field of the workspace's own link; none from an older backend. */
   booking?: TopicBooking | null;
   bookingField?: ReactNode;
+  /** The links to the translations of what is written here. */
+  translations?: { topics: ReactNode; askExamples: ReactNode };
   /** "Fill with examples" (shared/widgetStarterPresets.ts), only in the platform's own workspace. */
   examples?: {
     /** The examples are in the draft and wait for Save or Undo. */
@@ -59,7 +61,7 @@ export interface TemplateChoiceCardProps {
 }
 
 export function TemplateChoiceCard({
-  view, effectiveId, draftId, draftOptions, planAllows, onChoose, onOptionsChange, optionsUnsaved, visitorLocale, booking, bookingField, examples,
+  view, effectiveId, draftId, draftOptions, planAllows, onChoose, onOptionsChange, optionsUnsaved, visitorLocale, booking, bookingField, translations, examples,
 }: TemplateChoiceCardProps) {
   const { t } = useTranslation();
   const locked = !planAllows || !view.planAllowsChoice;
@@ -200,6 +202,7 @@ export function TemplateChoiceCard({
               visitorLocale={visitorLocale}
               booking={booking}
               bookingField={bookingField}
+              translations={translations}
             />
           </div>
         )}

@@ -1392,5 +1392,41 @@ test.describe('16 the engine\'s languages (built: runtime-core.js and runtime-i1
         build.cleanup();
       }
     });
+
+    test(`${brand}: the workspace's own texts in another language come with the switch, by their file's hashed name, and only where there are some`, async ({ browser }) => {
+      const build = buildCallWidgetScratch(brand);
+      const [first, other] = brand === 'webyar' ? ['fa', 'en'] : ['en', 'fa'];
+      const files = (s: CallSession) => s.log.requests.filter((r) => r.includes('runtime-i18n-content'));
+      try {
+        await withSession(browser, { brand, mode: 'built', dist: build.dist, boot: { i18n: { available_locales: [first, other] } } }, async (s) => {
+          await clickLauncher(s);
+          await s.waitOpen(true);
+          expect(files(s)).toEqual([]);
+        });
+        const asked: string[] = [];
+        await withSession(browser, {
+          brand, mode: 'built', dist: build.dist,
+          boot: { content_languages: [other], i18n: { available_locales: [first, other] }, config: { display_name: 'Shop A', custom_texts: {} } },
+          intercept: (r) => {
+            if (r.path !== '/api/call-widget/content') return undefined;
+            asked.push(r.path);
+            return { json: { locale: other, display_name: 'Shop B', departments: { voice: [], video: [], callback: [] }, form: [], custom_texts: { [other]: { talk_to_team: 'Own words B' } } } };
+          },
+        }, async (s) => {
+          await clickLauncher(s);
+          await s.waitOpen(true);
+          await expect(s.w('.ccw-panel')).toHaveAttribute('aria-label', 'Shop A');
+          await expect.poll(() => files(s).length).toBe(1);
+          expect(files(s)[0]).toMatch(/^\/call-widget\/runtime-i18n-content\.[0-9a-f]{12}\.js$/);
+          await s.w('.scr.on select[data-action=lang]').selectOption(other);
+          await expect(s.w('.ccw-root')).toHaveAttribute('lang', other);
+          await expect(s.w('.ccw-panel')).toHaveAttribute('aria-label', 'Shop B');
+          await expect(s.w('.scr.on')).toContainText('Own words B');
+          expect(asked).toHaveLength(1);
+        });
+      } finally {
+        build.cleanup();
+      }
+    });
   }
 });

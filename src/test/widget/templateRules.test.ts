@@ -28,7 +28,7 @@ import postcss from 'postcss';
 import { CALL_WIDGET_TEMPLATES, CHAT_WIDGET_TEMPLATES, EDITION_CALL_WIDGET_TEMPLATES, EDITION_CHAT_WIDGET_TEMPLATES } from '../../../shared/widgetTemplates';
 import { transformWidgetAsset } from '../../../scripts/build/widgetBrand.mjs';
 import { callRuntimeFiles } from '../../../scripts/build/runtimeLocales.mjs';
-import { callLanguageFiles, chatLanguageFiles } from '../../../scripts/build/widgetLocales.mjs';
+import { callPackFiles, chatLanguageFiles } from '../../../scripts/build/widgetLocales.mjs';
 import { buildCallWidget } from './callWidgetBuildFixture';
 
 const ROOT = process.cwd();
@@ -107,6 +107,8 @@ export const BUDGETS = {
     pageLoadTotal: 42_200,
     /** Panel module + its stylesheet. Measured 27,612 (intl; default 27,191). */
     firstOpenTotal: 29_300,
+    /** The workspace's own texts on a switch (runtime-i18n-content.js), only where some are published in another language. */
+    content: 1_000,
   },
   fonts: {
     file: 45_000,
@@ -679,7 +681,7 @@ describe('size budgets (minified as shipped, gzip level 5)', () => {
   const callBuild = (brand: Brand) => {
     if (!callBuilds.has(brand)) {
       // The visitor languages' one hash, of every file's name and bytes.
-      const languages = callLanguageFiles(ROOT);
+      const languages = callPackFiles(ROOT);
       const whole = languages.map(([name, text]) => `${name}\n${transformWidgetAsset(name, Buffer.from(text, 'utf8'), brand)}`).join('');
       callBuilds.set(brand, {
         ...(whole ? { packs: [hex('sha256', Buffer.from(whole, 'utf8'), 12), ...languages.map(([name]) => name.slice('runtime-i18n-'.length, -3))].join(' ') } : {}),
@@ -727,6 +729,7 @@ describe('size budgets (minified as shipped, gzip level 5)', () => {
     for (const brand of CALL_BRANDS) expect(builtEngine(brand), `runtime-core.js + runtime-i18n (${brand})`).toBeLessThanOrEqual(BUDGETS.call.engine);
     expect(both(`${CALL_DIR}/runtime.js`)).toBeLessThanOrEqual(BUDGETS.call.engine);
     expect(both(`${CALL_DIR}/runtime.css`)).toBeLessThanOrEqual(BUDGETS.call.runtimeCss);
+    expect(both(`${CALL_DIR}/runtime-i18n-content.js`)).toBeLessThanOrEqual(BUDGETS.call.content);
   });
 
   for (const t of callTemplates) {

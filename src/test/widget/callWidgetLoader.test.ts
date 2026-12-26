@@ -126,7 +126,7 @@ describe('the built l.js', () => {
   it('starts the three scripts by hashed name, ordered, before the bootstrap answers; no head stylesheet', async () => {
     const p = page();
     p.run(build.loader);
-    expect(p.fetches.map((f) => f.url)).toEqual([`${API}/api/call-widget/bootstrap?workspaceId=${WS}`]);
+    expect(p.fetches.map((f) => f.url)).toEqual([`${API}/api/call-widget/bootstrap?workspaceId=${WS}&locale=`]);
     expect(p.fetches[0].init.credentials).toBe('include');
     const s = p.scripts();
     expect(s.map((el) => el.src)).toEqual([
@@ -286,7 +286,7 @@ describe('the built l.js', () => {
       await p.respond(200, bootstrap({ workspace_id: WS, visitor_credential: 'A', visitor_cookie: false }));
       expect(p.win.localStorage.getItem(KEY)).toBe('A');
       p.run(build.loader, ['public-key', 'cck_x']);
-      expect(p.fetches[1].url).toBe(`${API}/api/call-widget/bootstrap?publicKey=cck_x`);
+      expect(p.fetches[1].url).toBe(`${API}/api/call-widget/bootstrap?publicKey=cck_x&locale=`);
       expect(sent(p.fetches[1])).toBe('A');
     });
 
@@ -308,6 +308,21 @@ describe('the built l.js', () => {
       q.timers[0].fn();
       expect(sent(q.fetches[1])).toBe('A');
     });
+  });
+
+  it('asks in the language the visitor picked on an earlier page, and brings the file of the workspace\'s own texts only where some are in another language', async () => {
+    const contentFile = (p: ReturnType<typeof page>) => p.scripts().map((el) => el.src).filter((src) => src.includes('content'));
+    for (const languages of [undefined, ['de']]) {
+      const p = page();
+      p.win.localStorage.setItem('ccw_locale', 'pt-BR');
+      p.run(build.loader);
+      expect(p.fetches[0].url).toBe(`${API}/api/call-widget/bootstrap?workspaceId=${WS}&locale=pt-BR`);
+      const mount = p.runtime();
+      await p.respond(200, bootstrap(languages ? { content_languages: languages } : {}));
+      p.scripts().forEach((el) => el.onload?.(new Event('load')));
+      expect(mount).toHaveBeenCalledTimes(1);
+      expect(contentFile(p)).toEqual(languages ? [`${ASSETS}/call-widget/runtime-i18n-content.${build.manifest.packs!.split(' ')[0]}.js`] : []);
+    }
   });
 
   it('remembers "off" and then downloads nothing until the bootstrap says on', async () => {

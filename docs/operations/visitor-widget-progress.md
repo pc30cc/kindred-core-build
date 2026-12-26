@@ -25,7 +25,7 @@ owner are in Persian.
 | P2A Languages | done locally, reviewed, not deployed | "Visitor widget P2A" | "P2A: state" below; `docs/visitor-widget/P2A.md` |
 | P2B Translation | done locally, reviewed, not deployed | "Visitor widget P2B" | "P2B: state" below; `docs/visitor-widget/P2B.md` |
 | P2C Decisions on P1/P2A, quality | done locally, reviewed, not deployed | "Visitor widget P2C" | "P2C: state" below; `docs/visitor-widget/P2C.md` |
-| P2D Workspace content in several languages | not started | | |
+| P2D Workspace content in several languages | done locally, reviewed, not deployed | "Visitor widget P2D" | "P2D: state" below; `docs/visitor-widget/P2D.md` |
 | P2E Multilingual AI and visitor mail | not started | | |
 | P3 Flows, forms, consent | not started | | |
 | P4 Storefront | not started | | |
@@ -275,3 +275,43 @@ After any change of a widget's words, stylesheet or template: run
 Open for the owner: the booking page of each brand; which paid plans get the
 home cards (`scripts/plan-home-cards.mts`, a dry run by default); the languages
 to publish, still unread by native speakers; a look on a real iPhone.
+
+## P2D: state
+
+The workspace's own texts in several languages, by hand or with AI Translate,
+built and proven locally, not deployed. Contract and as built:
+`docs/visitor-widget/P2D.md` (§15: what differs). Migration
+`449d_content_translations.sql` goes on WebYar by hand before the code. The plan
+key `content_translation` is off everywhere until the Super Admin turns it on;
+AI Translate also needs the plan's AI Assistant.
+
+| Check (2026-12-26, final files, the pinned Chromium 153) | Result |
+| --- | --- |
+| The full stack in both editions: welcome and topic by hand, a card and an article with AI, review, publish, the visitor, an original that changes, the plan's key off and on | 10 passed; with the three other full-stack widget specs 65 passed |
+| Six templates, both brands: switches in the page with everything open | `e2e/widgetContentLanguages.spec.ts`, 6 passed |
+| The full language matrix | 10 passed, nothing cut off; print `c1e34d800089` |
+| pg suites of the area | 335 passed (`aiKbTailMigrationCompatibility` on an empty database, as it wants) |
+
+The review's ten findings were all real and are fixed, each with a test that
+fails without the fix. Decided with them:
+- An answer the AI was paid for never expires (it did after 30 days); only
+  failed tries go.
+- A topic or example that was edited takes its translations along as drafts to
+  check, no longer published: the new label may be another topic.
+- A field or option deleted from the call form takes its translations along;
+  new ones get random ids.
+- A save names the row it saw, not only its revision; 30 free estimates a
+  minute per person.
+
+| Check after the fixes (2026-12-26) | Result |
+| --- | --- |
+| Unit suites of the area (translation, widget, call widget, calls, help center, settings, CI rules) | 522 files, 8,656 passed |
+| pg suites (449d, edit, read, billing, widgets, help center, database tools) | 15 files, 168 passed |
+| `e2e/contentTranslationFullStack.spec.ts`, `e2e/widgetContentLanguages.spec.ts` | 10 and 6 passed |
+| The language review and the layout print | unchanged, `c1e34d800089`: the matrix above still holds |
+
+No budget raised. New: the call widget's `runtime-i18n-content.js` (cap 1 KB),
+only on pages of a workspace with published call texts.
+
+Open for the owner: which plans get the key; whether an AI draft of legal or
+price texts needs a second person before it is published (today one press).

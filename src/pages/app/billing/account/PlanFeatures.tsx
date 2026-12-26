@@ -66,6 +66,7 @@ const FEATURE_KEYS = [
   'visitor_tracking',
   'contacts',
   'widget_smart_engagement',
+  'content_translation',
   'automation',
   'analytics',
   'audit_logs',

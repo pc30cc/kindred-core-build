@@ -11,11 +11,14 @@
  * POST /message: id, version, the locale it was shown in). The text stored is
  * the server's own copy of the PUBLISHED rule (the workspace snapshot the
  * widget's /config was built from), never text from the browser; the locale
- * only picks among the rule's own translations. Only a rule whose
- * presentation is `chat_message` qualifies.
+ * only picks among the rule's own translations and the published ones
+ * (`texts`, docs/visitor-widget/P2D.md), so the thread says what the visitor
+ * read. Only a rule whose presentation is `chat_message` qualifies.
  */
 import { renderSmartTemplate, resolveSmartContent, type SmartRule } from '../../../src/lib/widget/smartEngine.js';
+import type { ContentTexts } from '../contentTranslation/resolve.js';
 import type { WorkspaceWidgetSnapshot } from './configSnapshot.js';
+import { contentSmartRules } from './contentTexts.js';
 
 export interface SmartOpening {
   ruleId: string;
@@ -32,9 +35,12 @@ export function smartRuleOpening(
   locale: string | null | undefined,
   /** The same variables the loader fills in (loader.js fire()). */
   vars: { workspaceName: string; pageTitle?: string | null; pagePath?: string | null },
+  /** The workspace's published texts in `locale` (visitorContentTexts); none: the rule's own words. */
+  texts?: ContentTexts,
 ): SmartOpening | null {
-  const rule = (snap.smart?.rules || []).find((r) => r.id === ruleId);
-  if (!rule || rule.presentation_config?.mode !== 'chat_message') return null;
+  const stored = (snap.smart?.rules || []).find((r) => r.id === ruleId);
+  if (!stored || stored.presentation_config?.mode !== 'chat_message') return null;
+  const [rule] = texts ? contentSmartRules(texts, [stored], String(locale || '')) : [stored];
   const content = resolveSmartContent(rule as unknown as SmartRule, String(locale || ''));
   if (!content) return null;
   const values = {

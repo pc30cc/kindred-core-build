@@ -541,7 +541,8 @@
   white-space: nowrap;
   transition: background-color .18s ease, box-shadow .18s ease, color .18s ease, transform .25s var(--bounce);
 }
-.chip span { overflow: hidden; text-overflow: ellipsis; }
+/* (Room below the line: a label in another script than the panel's keeps its dots.) */
+.chip span { overflow: hidden; padding-block: .35em; text-overflow: ellipsis; }
 .chip svg { flex: none; color: var(--a-tx, var(--a)); }
 .chip:hover { background: var(--a-1); box-shadow: inset 0 0 0 1px var(--a-3); color: var(--a-ink); }
 .chip:active { transform: scale(.95); }

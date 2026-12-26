@@ -151,6 +151,9 @@ export const WIDGET_CAPABILITY_KEYS = [
   'widget_behavior',
   'widget_prechat_form',
   'widget_home_cards',
+  // The workspace's own texts in other languages (services/contentTranslation).
+  // It clears no column: without it visitors read the originals.
+  'content_translation',
   // Grants the workspace switch that may hide the powered-by footer. Never
   // mapped in WIDGET_SETTING_CAPABILITY: denial forces `show_powered_by` ON.
   'widget_powered_by_toggle',

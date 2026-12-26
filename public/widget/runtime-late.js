@@ -1020,7 +1020,7 @@
     var input = api.chatQ('[data-msg-input]');
     var bar = api.chatQ('[data-input-bar]');
     if (!zone || !input || !bar || (config.features || {}).knowledgeBase === false) return;
-    var cache = {};       // draft -> its articles, for this page
+    var cache = {};       // draft -> its articles, for this page in this language
     var html = '';        // the tray on screen ('' none)
     var timer = null;
     var abort = null;     // the request on its way (to abort for a newer one)
@@ -1058,6 +1058,7 @@
       var ctl = null;
       try { ctl = new AbortController(); } catch (_) {}
       var my = ++seq;
+      var kept = cache;
       abort = ctl;
       asking = q;
       api.ModuleLoader.loadFor(ctx, 'kb', 'runtime-kb.js', function () {
@@ -1068,7 +1069,7 @@
           query: q, limit: 2, signal: ctl ? ctl.signal : null,
           onResult: function (r) {
             if (my === seq) abort = asking = null;
-            if (r.ok) cache[q] = r.results || [];
+            if (r.ok) kept[q] = r.results || [];
             // Refused (the pace) or failed: quietly nothing, for a while.
             else { pausedUntil = Date.now() + 30000; hide(); return; }
             onDraft();
@@ -1113,7 +1114,15 @@
       api.switchTab('help');
       kbUI.openArticle(slug);
     });
-    api.on('language', function () { if (html) { hide(); onDraft(); } });
+    // The articles of the language before are not this one's: neither what is kept nor what is on its way.
+    api.on('language', function () {
+      if (abort) { try { abort.abort(); } catch (_) {} }
+      abort = asking = null;
+      seq++;
+      cache = {};
+      hide();
+      onDraft();
+    });
     api.on('kbOpen', function () { fromChat = opening; opening = false; });
     // runtime-ext.js stepped back already (the article closed): the chat, not the list.
     api.on('kbBack', function () {
@@ -1294,12 +1303,14 @@
 
   // ═══ The workspace's topics on home, put in by a renderer's extras, where the
   // workspace asked for them (`homeTopics`, P2C.md §4.4) ═══
-  function homeTopics(api, topics) {
-    if (!Array.isArray(topics) || !topics.length) return function () {};
+  function homeTopics(api) {
+    // (As /config last said them: a change of language brings them anew.)
+    var topics = function () { return (api.ctx.config.templateOptions || {}).topics || []; };
+    if (!topics().length) return function () {};
     var offered = false;   // this paint of home offers the chat
     function place() {
       var home = api.shellStore.get().activeTab === 'home' && api.panel.querySelector('.wy-home-scroll');
-      if (home && !home.closest('.wy-skeleton')) api.extras.placeHomeTopics(home, offered ? topics : []);
+      if (home && !home.closest('.wy-skeleton')) api.extras.placeHomeTopics(home, offered ? topics() : []);
     }
     api.wrap('homeHtml', function (orig, vm) { offered = !!vm.chatEnabled; return orig(vm); });
     api.on('view', place);
@@ -1315,7 +1326,7 @@
     if (api.feat('awayThread')) away(api);
     var opts = (api.ctx.config || {}).templateOptions || {};
     if (api.feat('queuePosition') || (opts.queuePlace && api.extras.placeQueue)) kicks.push(queue(api));
-    if (opts.homeTopics && api.extras.placeHomeTopics) kicks.push(homeTopics(api, opts.topics));
+    if (opts.homeTopics && api.extras.placeHomeTopics) kicks.push(homeTopics(api));
     if (api.feat('instantAnswers')) suggest(api);
     if (api.feat('dlProgress')) downloads(api);
     if (api.feat('emojiSearch')) emojiFind(api);

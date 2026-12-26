@@ -10,6 +10,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 
+// Its own test: src/test/contentTranslation/translateLink.test.tsx.
+vi.mock('@/features/contentTranslation/TranslateLink', () => ({ TranslateLink: () => null }));
 vi.mock('@/i18n', () => ({ useTranslation: () => ({ t: (k: string, v?: { name?: string }) => (v?.name ? `${k} ${v.name}` : k), locale: 'en', dir: 'ltr' }) }));
 vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u-owner' } }) }));
 vi.mock('@/hooks/useWorkspace', () => ({

@@ -63,6 +63,7 @@ import { useLauncherKit } from '@/components/app/widget/launcherKit';
 import { settingsErrorMessage } from '@/lib/settingsErrors';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { SmartRulesTab } from '@/components/app/widget/smart/SmartRulesTab';
+import { TranslateLink } from '@/features/contentTranslation/TranslateLink';
 import { SkeletonForm, Skeleton } from '@/components/common/Skeletons';
 import type { WidgetSettings } from '@/types/models';
 import { chatTemplateOptionKeys, topicAction, type ChatTemplateOptions } from '../../../shared/chatTemplateCatalog';
@@ -699,6 +700,7 @@ function WidgetPageContent() {
             <div className="min-w-0">
               <h1 className="truncate text-lg font-bold leading-tight sm:text-xl">{t('widgetPage.title')}</h1>
               <p className="mt-0.5 truncate text-xs text-muted-foreground">{t('widgetPage.subtitle')}</p>
+              <TranslateLink className="mt-1.5 text-xs" />
             </div>
             <div className="flex shrink-0 items-center gap-3">
             <WidgetSaveStatus status={saveStatus} errorMessage={saveError} />
@@ -768,6 +770,7 @@ function WidgetPageContent() {
                   onOptionsChange={changeTemplateOptions}
                   optionsUnsaved={!optionsSavable}
                   visitorLocale={effectiveLocale}
+                  translations={{ topics: <TranslateLink kind="topic" />, askExamples: <TranslateLink kind="ask_example" /> }}
                   booking={booking && { url: bookingUrl, departments: booking.departments }}
                   bookingField={booking?.ready && (
                     <BookingLinkSetting value={live?.booking_url} brandUrl={booking.brandUrl} onChange={changeBookingUrl} />
@@ -788,6 +791,7 @@ function WidgetPageContent() {
                   kbEnabled={live?.kb_enabled !== false && capAllowed('knowledge_base')}
                   chatEnabled={live?.chat_enabled !== false}
                   onChange={changeHomeCards}
+                  translations={<TranslateLink kind="home_card" />}
                 />
               )}
               <Card className="card-elevated">
@@ -867,6 +871,7 @@ function WidgetPageContent() {
                     ) : (
                       <p className="text-[11px] text-primary">{t('plan.locked.upgradeHint')}</p>
                     )}
+                    {capAllowed('widget_reply_time_text') && live?.reply_time_text && <TranslateLink kind="widget_text" field="reply_time" />}
                     {estimateReady && (
                       <ReplyEstimateSetting
                         enabled={live?.reply_time_estimate_enabled === true}
@@ -907,6 +912,7 @@ function WidgetPageContent() {
                       && draft.welcome_message.trim() !== '' && !widgetTextValue(draft.welcome_message, 'welcome') && (
                       <p data-welcome-seed-note className="text-[11px] text-muted-foreground">{t('widgetPage.appearance.welcomeSeedHint')}</p>
                     )}
+                    {capAllowed('widget_welcome_message') && widgetTextValue(live?.welcome_message, 'welcome') && <TranslateLink kind="widget_text" field="welcome" />}
                     {welcomeInfo?.ai_greeting && (
                       <p data-welcome-ai-note className="flex items-start gap-1.5 rounded-md border border-border/70 bg-muted/40 px-2.5 py-2 text-[11px] text-muted-foreground">
                         <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -1062,6 +1068,7 @@ function WidgetPageContent() {
                     ) : (
                       <p className="text-[11px] text-primary">{t('plan.locked.upgradeHint')}</p>
                     )}
+                    {capAllowed('widget_launcher_label') && live?.fab_label && <TranslateLink kind="widget_text" field="launcher_label" />}
                   </div>
 
                   {/* 7 — Launcher style, size + icon */}
@@ -1208,6 +1215,7 @@ function WidgetPageContent() {
                     {!capAllowed('widget_composer_placeholder') && (
                       <p className="text-[11px] text-primary">{t('plan.locked.upgradeHint')}</p>
                     )}
+                    {capAllowed('widget_composer_placeholder') && live?.placeholder_text && <TranslateLink kind="widget_text" field="placeholder" />}
                   </div>
 
                 </CardContent>
@@ -1469,6 +1477,7 @@ function WidgetPageContent() {
                     settings={live}
                     onChange={(patch, opts) => setFields(patch, opts)}
                     saving={saveStatus === 'saving'}
+                    translations={<TranslateLink kind="widget_text" field="offline" />}
                   />
                 ),
               )}

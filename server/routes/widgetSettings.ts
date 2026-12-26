@@ -39,6 +39,7 @@ import { deletedHomeImageAt, deleteUnusedHomeImages, withHomeCardImages, withHom
 import { storageUploadAllowed } from '../services/billing/planStops.js';
 import { invalidatePlatformPublicConfig } from '../services/platformPublicConfig.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
+import { followEditedLabels } from '../services/contentTranslation/edit.js';
 import { isPlatformWorkspace } from '../services/platformHosts.js';
 import { readReplyEstimate, replyEstimateSummary } from '../services/widget/replyEstimate.js';
 import { changedFieldProblems } from '../../shared/platformFields.js';
@@ -668,6 +669,7 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
       }
     }
 
+    const labelsSaved = 'widget_template_options' in patch ? await followEditedLabels(config, workspaceId) : null;
     const { data, error } = await sb
       .from('widget_settings')
       .update({ ...patch, updated_at: new Date().toISOString() })
@@ -698,6 +700,8 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
       }
       return res.status(500).json({ error: error.message });
     }
+    // An edited topic keeps its translations (docs/visitor-widget/P2D.md §8).
+    await labelsSaved?.();
     // Embed allow-list / subdomain policy is read on every widget request from
     // a short-lived cache — drop it now so the change is live immediately
     // instead of after the TTL. The widget config snapshot too, on every node.

@@ -3,6 +3,8 @@ import { widgetCatalogEn } from '../widgetCatalog';
 import { homeCardsEn, replyEstimateEn } from '../widgetHome';
 import { visitorLanguagesEn } from '../visitorLanguages';
 import { messageTranslationEn } from '../messageTranslation';
+import { contentTranslationEn } from '../contentTranslation';
+import { contentTranslationHelpEn } from '../contentTranslationHelp';
 import { adminAiModelsEn } from '../adminAiModels';
 import { adminCallsEn } from '../adminPages/calls';
 import { adminWidgetsEn } from '../adminPages/widgets';
@@ -28,6 +30,8 @@ const en = {
   replyEstimate: replyEstimateEn,
   visitorLanguages: visitorLanguagesEn,
   messageTranslation: messageTranslationEn,
+  contentTranslation: contentTranslationEn,
+  contentTranslationHelp: contentTranslationHelpEn,
   adminAiModels: adminAiModelsEn,
   adminPages: {
     calls: adminCallsEn,
@@ -532,6 +536,7 @@ const en = {
         ai_advanced_tools: 'AI advanced tools',
         ai_model_choice: 'Choose the AI model',
         ai_message_translation: 'AI message translation',
+        content_translation: 'Your widget and help center in several languages',
         knowledge_base: 'Knowledge base', help_center: 'Help center',
         call_center: 'Call center', call_recording: 'Call recording', call_queue: 'Call queue', voice_video: 'Voice & video calls',
         team_calls: 'Calls with colleagues in the panel and the phone apps',
@@ -3940,6 +3945,7 @@ const en = {
       ai_agent_topic_guard: 'Off-topic guard',
       brand_radar_ai_visibility: 'Brand Radar AI visibility',
       message_translation: 'Translating a conversation (Inbox)',
+      content_translation: 'Translating your own texts (AI Translate)',
     },
 
     status: 'Status',

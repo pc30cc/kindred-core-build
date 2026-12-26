@@ -24,7 +24,9 @@
  *  2. The client never decides availability. Bootstrap and message endpoints
  *     re-resolve here.
  *  3. Localized offline message comes from offline_message_localized first,
- *     then offline_message, then empty string. No translation pipeline.
+ *     then a published translation of it (`texts`, for the visitor's widget
+ *     only: docs/visitor-widget/P2D.md §5.2), then offline_message, then
+ *     empty string. The labels the same.
  *  4. The plan decides first: without `widget_business_hours` (the panel's
  *     Availability tab: hours and offline behaviour) the stored hours and
  *     offline mode are not applied (availabilityRowForPlan), so a downgrade
@@ -34,6 +36,8 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { visitorLanguage } from '../../../shared/visitorLanguages.js';
+import type { ContentTexts } from '../contentTranslation/resolve.js';
+import { originalWords } from './contentTexts.js';
 import { visitorPackWords } from './visitorLanguages.js';
 import { anyCustomerAvailableOperator, loadWorkspaceAvailabilityPrefs, type WorkspaceAvailabilityPrefs } from './customerAvailability.js';
 // The time-zone helpers are shared with the call widget's callback slots
@@ -311,6 +315,11 @@ export interface ResolveAvailabilityInput {
    * Omitted: looked up here, only when the row uses something it gates.
    */
   businessHoursAllowed?: boolean | null;
+  /**
+   * The workspace's published texts in `locale`, for an answer a visitor's
+   * widget shows. They count as the owner's own words. Omitted: the settings'.
+   */
+  texts?: ContentTexts;
 }
 
 /**
@@ -392,7 +401,15 @@ async function snapshotFor(
 
   // The owner's labels in the visitor's language, else the built-in ones
   // in it (never the owner's English for a Persian visitor).
-  const localeLabels = labelsSrc && typeof labelsSrc === 'object' ? (labelsSrc[locale] || {}) : {};
+  const localeLabels: { online?: string; offline?: string } = {
+    ...(labelsSrc && typeof labelsSrc === 'object' ? labelsSrc[locale] : {}),
+  };
+  for (const kind of ['online', 'offline'] as const) {
+    if (localeLabels[kind]) continue;
+    const original = originalWords(Object.fromEntries(Object.entries(labelsSrc ?? {}).map(([id, l]) => [id, l?.[kind]])));
+    const translated = input.texts?.find('widget_text', '', `label_${kind}`, original);
+    if (translated) localeLabels[kind] = translated;
+  }
   const packWords = visitorPackWords(locale, 'server');
   const def = DEFAULT_LABELS[locale]
     || (packWords ? { online: packWords.availOnline, offline: packWords.availOffline } : DEFAULT_LABELS.en);
@@ -407,7 +424,8 @@ async function snapshotFor(
     ...(Object.keys(ownLabels).length ? { own: ownLabels } : {}),
   };
 
-  const offlineMessage = pickLocalized(localizedMsgSrc, locale, legacyOfflineMsg);
+  const offlineMessage = pickLocalized(localizedMsgSrc, locale,
+    input.texts?.find('widget_text', '', 'offline', originalWords(localizedMsgSrc, legacyOfflineMsg)) ?? legacyOfflineMsg);
 
   const bh = settings?.business_hours ?? null;
   const enabled = !!bh?.enabled;

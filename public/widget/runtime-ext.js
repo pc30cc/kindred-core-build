@@ -477,7 +477,7 @@
     // the focus and caret are put back.
     var KB_SEARCH_MIN = 2;
     var KB_SEARCH_TIMEOUT = 8000;
-    var searchCache = {};
+    var searchCache = {}; // by language and query
     var searchDebounce = null;
     var searchInFlight = false;
     var searchComposing = false;
@@ -565,7 +565,9 @@
       searchDebounce = null;
       var q = kb.query.trim();
       if (q.length < KB_SEARCH_MIN) return;
-      if (Object.prototype.hasOwnProperty.call(searchCache, q)) { showResults(searchCache[q], true); return; }
+      var lang = ctx.locale;
+      var key = lang + ' ' + q;
+      if (Object.prototype.hasOwnProperty.call(searchCache, key)) { showResults(searchCache[key], true); return; }
       if (searchInFlight) return;
       searchInFlight = true;
       if (kb.view !== 'searching' && !kb.article) { kb.view = 'searching'; paintSearchState(); }
@@ -584,10 +586,10 @@
         settled = true;
         clearTimeout(guard);
         searchInFlight = false;
-        if (ok) searchCache[q] = results;
+        if (ok) searchCache[key] = results;
         var latest = kb.query.trim();
-        if (latest === q) { showResults(results, ok); return; }
-        // The visitor kept typing: run the query they have now.
+        if (latest === q && lang === ctx.locale) { showResults(results, ok); return; }
+        // The visitor kept typing, or reads another language: run the query they have now.
         if (latest.length >= KB_SEARCH_MIN && !searchDebounce) searchNow();
       }
       ModuleLoader.loadFor(ctx, 'kb', 'runtime-kb.js', function () {
@@ -598,7 +600,7 @@
           apiBase: ctx.apiBase,
           workspaceId: ctx.workspaceId,
           sessionToken: ctx.sessionToken,
-          locale: ctx.locale,
+          locale: lang,
           query: q,
           limit: 8,
           // Word by word, ranked (the help center keeps its phrase search).
@@ -1123,6 +1125,8 @@
           });
           (s.categories || []).forEach(function (c, i) {
             var row = vm.categories[i];
+            // (Its words follow the visitor's language.)
+            if (currentCategory && c.id === currentCategory.id) { currentCategory.name = c.name; currentCategory.description = c.description || ''; }
             row.id = c.id;
             row.icon = c.icon || null;
             row.count = countByCat[c.id] = c.article_count != null ? +c.article_count || 0 : countByCat[c.id] || 0;

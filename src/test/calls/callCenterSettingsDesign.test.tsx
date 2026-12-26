@@ -41,6 +41,8 @@ const h = vi.hoisted(() => ({
   presence: { presence: [] } as unknown,
 }));
 
+// Its own test: src/test/contentTranslation/translateLink.test.tsx.
+vi.mock('@/features/contentTranslation/TranslateLink', () => ({ TranslateLink: () => null }));
 vi.mock('@/hooks/useWorkspace', () => ({
   useActiveWorkspace: () => ({ workspace: { id: 'ws-1', name: 'Nilufar' }, notFound: false }),
 }));

@@ -150,6 +150,23 @@ describe('the button and the shell', () => {
     expect(launcher().getAttribute('aria-label')).toMatch(/^Sohbeti/);
   });
 
+  it.each([
+    ['inside the button', { icon: 'orb', shape: 'pill' }, () => launcher().getAttribute('data-fx')],
+    ['on the card beside it', { icon: 'chat', shape: 'circle' }, () => document.querySelector('gs-widget')!.shadowRoot!.querySelector('.gs-fab-label .label-title')?.textContent],
+  ])('a switch in the page: the owner\'s own text %s follows; without one there is none', async (_where, fab, shown) => {
+    const config: Dict = { ...CONFIG, locale: 'en', fabStyleUrl: 'https://app.test/widget/runtime-fab.css', ...ASSETS, fab: { ...fab, label: 'Ask us' }, language: german({ options: OPTIONS }) };
+    await boot(config);
+    expect(shown()).toBe('Ask us');
+    launcher().click();
+    for (let i = 0; i < 40 && !mounted; i++) await flush();
+    const { config: live, shell: api } = mounted! as { config: Dict; shell: { onLanguage(): void } };
+    const card = document.querySelector('gs-widget')!.shadowRoot!.querySelector('.gs-fab-label');
+    live.fab = { ...fab, label: 'Fragen Sie uns' };
+    api.onLanguage();
+    if (card) expect(card.querySelector('.label-title')!.textContent).toBe('Fragen Sie uns');
+    else expect(shown()).toBe('Fragen Sie uns');
+  });
+
   it('the count on the local kit\'s button is in the digits of the language spoken now, and nobody is told of a new one', async () => {
     const persian = { id: 'fa', dir: 'rtl', intl: 'fa-IR', options: OPTIONS };
     await boot({ ...CONFIG, edition: 'iran', ...ASSETS, language: persian });

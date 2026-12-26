@@ -79,6 +79,7 @@ export async function measureBudgets(budgets = readBudgets()) {
     add('call.engine', CALL, ['runtime-core.js', largest]);
     add('call.engine', CALL, ['runtime.js']);
     add('call.runtimeCss', CALL, ['runtime.css']);
+    add('call.content', CALL, ['runtime-i18n-content.js']);
     for (const id of shared.EDITION_CALL_WIDGET_TEMPLATES[edition].offered) {
       const t = shared.CALL_WIDGET_TEMPLATES[id];
       add('call.presentation', CALL, [t.script]);

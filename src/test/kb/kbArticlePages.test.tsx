@@ -75,7 +75,8 @@ describe('the editor', () => {
     fetchMock.mockImplementation(async () => reply({ article: saved('First text') }));
     const first = render(<ArticleEditorPage />, { wrapper });
     expect((await screen.findByTestId('rte')).textContent).toBe('<p>First text</p>');
-    expect(new Set(asked().filter((url) => !url.includes('/permissions')))).toEqual(new Set(['/api/knowledge-base/articles/a-900?workspaceId=ws-1']));
+    // Beside it: what the person may do, and which languages the widget has.
+    expect(new Set(asked().filter((url) => !url.includes('/permissions') && url !== '/api/content-translations/ws-1'))).toEqual(new Set(['/api/knowledge-base/articles/a-900?workspaceId=ws-1']));
     first.unmount();
     await waitFor(() => expect(client.getQueryCache().findAll({ queryKey: ['kb-articles'] })).toEqual([]));
 

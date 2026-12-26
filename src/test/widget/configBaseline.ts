@@ -40,7 +40,7 @@ export const COLUMNS_AT_DEFAULT: Record<string, unknown> = {
  * Every plan capability added since the base commit, and a row that uses
  * them: refused, the answer is the recorded one too (a downgrade).
  */
-export const NEW_CAPABILITIES: readonly string[] = ['widget_home_cards'];
+export const NEW_CAPABILITIES: readonly string[] = ['widget_home_cards', 'content_translation'];
 export const ROW_IN_USE: Record<string, unknown> = {
   home_cards: [{ id: 'c1', type: 'contact', title: { en: 'Talk to us', fa: 'با ما گفتگو کنید' } }],
 };

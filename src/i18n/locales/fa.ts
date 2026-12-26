@@ -4,6 +4,8 @@ import { widgetCatalogFa } from '../widgetCatalog';
 import { homeCardsFa, replyEstimateFa } from '../widgetHome';
 import { visitorLanguagesFa } from '../visitorLanguages';
 import { messageTranslationFa } from '../messageTranslation';
+import { contentTranslationFa } from '../contentTranslation';
+import { contentTranslationHelpFa } from '../contentTranslationHelp';
 import { adminAiModelsFa } from '../adminAiModels';
 import { adminCallsFa } from '../adminPages/calls';
 import { adminWidgetsFa } from '../adminPages/widgets';
@@ -30,6 +32,8 @@ const fa: TranslationKeys = {
   replyEstimate: replyEstimateFa,
   visitorLanguages: visitorLanguagesFa,
   messageTranslation: messageTranslationFa,
+  contentTranslation: contentTranslationFa,
+  contentTranslationHelp: contentTranslationHelpFa,
   adminAiModels: adminAiModelsFa,
   adminPages: {
     calls: adminCallsFa,
@@ -534,6 +538,7 @@ const fa: TranslationKeys = {
         ai_advanced_tools: 'ابزارهای پیشرفتهٔ هوش مصنوعی',
         ai_model_choice: 'انتخاب مدل هوش مصنوعی',
         ai_message_translation: 'ترجمهٔ گفتگو با هوش مصنوعی',
+        content_translation: 'متن‌های ویجت و مرکز راهنما به چند زبان',
         knowledge_base: 'پایگاه دانش', help_center: 'مرکز راهنما',
         call_center: 'مرکز تماس', call_recording: 'ضبط تماس', call_queue: 'صف تماس', voice_video: 'تماس صوتی و تصویری',
         team_calls: 'تماس با همکاران در پنل و اپ‌های موبایل',
@@ -3922,6 +3927,7 @@ const fa: TranslationKeys = {
       ai_agent_topic_guard: 'تشخیص پرسش‌های خارج از موضوع',
       brand_radar_ai_visibility: 'دیده‌پذیری هوش مصنوعی در رادار برند',
       message_translation: 'ترجمهٔ گفتگو (صندوق ورودی)',
+      content_translation: 'ترجمهٔ متن‌های خودتان (ترجمه با هوش مصنوعی)',
     },
 
     status: 'وضعیت',

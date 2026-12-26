@@ -101,6 +101,7 @@ export function createFakeDb(tables: Record<string, Row[]>, options: FakeDbOptio
       neq(col: string, val: unknown) { filters.push((r) => r[col] !== val); return proxy; },
       in(col: string, vals: unknown[]) { filters.push((r) => vals.includes(r[col])); return proxy; },
       is(col: string, val: unknown) { filters.push((r) => (val === null ? r[col] == null : r[col] === val)); return proxy; },
+      not(col: string, op: string, val: unknown) { if (op === 'is' && val === null) filters.push((r) => r[col] != null); return proxy; },
       gt(col: string, val: number) { filters.push((r) => Number(r[col]) > val); return proxy; },
       or(list: string) { filters.push(anyOf(list)); return proxy; },
       order(col: string, opts?: { ascending?: boolean }) { orderBy.push({ col, asc: opts?.ascending !== false }); return proxy; },

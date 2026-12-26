@@ -15,7 +15,7 @@
  * stay a draft (`draftOnly`) until fixed: the server keeps the last valid
  * schedule.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { browserTimeZone } from '@/lib/timeZones';
 import { useTranslation } from '@/i18n';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
@@ -181,6 +181,7 @@ export function AvailabilitySection({
   settings,
   onChange,
   saving,
+  translations,
 }: {
   workspaceId: string | undefined;
   /** The settings with the page's draft over them. */
@@ -188,6 +189,8 @@ export function AvailabilitySection({
   /** Draft `patch` and save it `delay` ms later; `draftOnly` keeps it unsaved. */
   onChange: (patch: Partial<WidgetSettings>, opts?: { delay?: number; draftOnly?: boolean }) => void;
   saving: boolean;
+  /** The link to these texts in the widget's other languages. */
+  translations?: ReactNode;
 }) {
   const { t, dir, locale } = useTranslation();
   const { edition } = useEdition();
@@ -478,6 +481,7 @@ export function AvailabilitySection({
               />
             </div>
           )}
+          {translations && <div className="pt-3 empty:hidden">{translations}</div>}
         </CardContent>
       </Card>
 

@@ -199,6 +199,13 @@ describe('ranking', () => {
     expect(suggest.rankKbSuggestRows(rows, ['ارسال'], 3, null).map((r) => r.slug)).toEqual(['a', 'c']);
     expect(suggest.rankKbSuggestRows([{ title: 'x ارسال', excerpt: 'سفارش', locale: 'en' }, { title: 'ارسال', excerpt: '', locale: 'fa' }], ['ارسال', 'سفارش'], 2, 'fa')[0].locale).toBe('en');
   });
+  it('a translated row is found by its words and by those it was written with', () => {
+    const translated = [{ slug: 'de', title: 'Versand', excerpt: null, locale: 'de' }];
+    const written = () => ({ title: 'ارسال سفارش', excerpt: null });
+    expect(suggest.rankKbSuggestRows(translated, ['ارسال'], 3, null)).toEqual([]);
+    expect(suggest.rankKbSuggestRows(translated, ['ارسال'], 3, null, written)).toEqual(translated);
+    expect(suggest.rankKbSuggestRows(translated, ['versand'], 3, null, written)).toEqual(translated);
+  });
   it('limit', () => {
     expect(suggest.rankKbSuggestRows(rows, ['ارسال', 'سفارش'], 1, 'fa')).toHaveLength(1);
   });
@@ -358,8 +365,10 @@ describe('GET /api/widget/kb-suggest', () => {
         expect(res.body.results.map((r: Row) => r.snippet)).toEqual(expected.map((r) => suggest.kbSnippet(r.excerpt, words)));
       }
     }
-    // Twelve answers from one remembered entry.
-    expect(suggest.__kbSuggestCacheSizesForTests().rows).toBe(1);
+    // Twelve answers from two remembered entries: Persian, which this widget
+    // offers, has its own (its published translations, none here), the
+    // languages it does not offer share the originals'.
+    expect(suggest.__kbSuggestCacheSizesForTests().rows).toBe(2);
   });
 });
 

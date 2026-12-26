@@ -11,6 +11,10 @@
  *    These reuse the existing widget CORS + rate-limit stack at the mount
  *    point in server/index.ts. Workspace scoping is enforced inside the
  *    `kb_search_articles` RPC and via WHERE clauses for the others.
+ *    `locale` never picks the rows. It names the language the visitor reads:
+ *    the published translations of the workspace (plan key
+ *    `content_translation`, services/knowledge-base/contentOverlay.ts) are laid
+ *    over the answer; without one in that language it is the originals.
  *
  * 2. Public SSR endpoints (mounted at root, no /api prefix):
  *    - GET  /help                     → redirects to /help/:defaultLocale
@@ -43,6 +47,9 @@ import { brandTokensFor } from '../../shared/brand.js';
 import { cutText } from '../../shared/cutText.js';
 import { visitorDisplayName } from '../../shared/systemMessages.js';
 import { sanitizeKbArticleHtml } from '../services/knowledge-base/articleHtml.js';
+import {
+  kbContentLanguage, translatedArticles, translatedCategories, translatedMatches, withoutColumns,
+} from '../services/knowledge-base/contentOverlay.js';
 import { kbFoldedSearch } from '../services/knowledge-base/foldedSearch.js';
 import { resolveKbLock, type KbLock } from '../services/knowledge-base/locks.js';
 import { publicArticles } from '../services/knowledge-base/publicArticles.js';
@@ -200,21 +207,20 @@ function featuredSlugs(value: unknown): string[] | null {
  * Null when the read fails.
  */
 async function featuredArticles(
-  config: ServerConfig, workspaceId: string, slugs: string[], kbLock: KbLock,
+  config: ServerConfig, workspaceId: string, slugs: string[], kbLock: KbLock, language: string | null,
 ): Promise<Array<{ slug: string; title: string; excerpt: string }> | null> {
   if (!slugs.length) return [];
-  const { data, error } = await publicArticles(config, workspaceId, 'slug, title, excerpt, updated_at', kbLock)
+  const { data, error } = await publicArticles(config, workspaceId, `slug, title, excerpt, updated_at${language ? ', id, locale' : ''}`, kbLock)
     .in('slug', slugs)
     .order('updated_at', { ascending: false });
   if (error || !data) {
     console.error('[kb] featured articles failed:', error?.message);
     return null;
   }
-  const rows = data as KbArticleRow[];
-  return slugs.flatMap((slug) => {
-    const row = rows.find((r) => r.slug === slug);
-    return row ? [{ slug, title: row.title ?? '', excerpt: row.excerpt ?? '' }] : [];
-  });
+  const rows = data as unknown as KbArticleRow[];
+  const newest = slugs.flatMap((slug) => rows.find((r) => r.slug === slug) ?? []);
+  return (await translatedArticles(config, workspaceId, language, newest))
+    .map((row) => ({ slug: row.slug!, title: row.title ?? '', excerpt: row.excerpt ?? '' }));
 }
 
 /** The articles of a help center listed with its categories (the rest: GET /articles, page by page). */
@@ -274,13 +280,15 @@ widgetKbRouter.get('/categories', async (req: Request, res: Response) => {
   const asked = featuredSlugs(parsed.data.featured);
 
   const supabase = getServiceClient(config);
-  const kbLock = await resolveKbLock(config, workspace_id);
+  const [kbLock, language] = await Promise.all([
+    resolveKbLock(config, workspace_id), kbContentLanguage(config, workspace_id, parsed.data.locale),
+  ]);
   // Articles are NOT split by language: every published article of the
   // workspace is returned regardless of its locale.
   const [{ data: cats, error: catsError }, { data: articles, error: articlesError }, categoryIds, featured] = await Promise.all([
     supabase
       .from('knowledge_base_categories')
-      .select('id, name, slug, description, icon, sort_order')
+      .select(`id, name, slug, description, icon, sort_order${language ? ', locale' : ''}`)
       .eq('workspace_id', workspace_id)
       .order('sort_order', { ascending: true }),
     listOrder(publicArticles(config, workspace_id, KB_LIST_COLUMNS, kbLock)).limit(KB_FIRST_PAGE),
@@ -288,24 +296,30 @@ widgetKbRouter.get('/categories', async (req: Request, res: Response) => {
     // not only the first page's, which left a category past it at 0 (t1
     // hid it) or empty (t2).
     publishedCategoryIds(config, workspace_id, kbLock),
-    asked ? featuredArticles(config, workspace_id, asked, kbLock) : null,
+    asked ? featuredArticles(config, workspace_id, asked, kbLock, language) : null,
   ]);
 
   if (catsError || articlesError) return kbUnavailable(res, 'categories', catsError || articlesError).json({ error: 'unavailable' });
 
-  const list = (articles || []) as KbArticleRow[];
+  const writtenCategories = (cats || []) as KbCategoryRow[];
+  const [list, categories] = await Promise.all([
+    translatedArticles(config, workspace_id, language, (articles || []) as KbArticleRow[]),
+    language
+      ? translatedCategories(config, workspace_id, language, writtenCategories).then((rows) => withoutColumns(rows, ['locale']))
+      : writtenCategories,
+  ]);
   // Only when asked for, and read: without it the widget keeps the cards it had.
   const cards = featured ? { featured } : {};
   // An unreadable count leaves the categories as they were: the widget then
   // counts the articles it has.
   if (!categoryIds) {
-    return res.json({ locale, categories: cats || [], articles: list, article_total: list.length, ...cards });
+    return res.json({ locale, categories, articles: list, article_total: list.length, ...cards });
   }
   const perCategory = new Map<string, number>();
   for (const id of categoryIds) if (id) perCategory.set(id, (perCategory.get(id) ?? 0) + 1);
   return res.json({
     locale,
-    categories: ((cats || []) as KbCategoryRow[]).map((c) => ({ ...c, article_count: perCategory.get(String(c.id)) ?? 0 })),
+    categories: categories.map((c) => ({ ...c, article_count: perCategory.get(String(c.id)) ?? 0 })),
     articles: list,
     // All of them: more than `articles` → the widget reads the next pages.
     article_total: Math.max(categoryIds.length, list.length),
@@ -333,7 +347,9 @@ widgetKbRouter.get('/articles', async (req: Request, res: Response) => {
   const parsed = articlesPageSchema.safeParse(req.query);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_params' });
   const { workspace_id, category_id, offset, limit } = parsed.data;
-  const kbLock = await resolveKbLock(config, workspace_id);
+  const [kbLock, language] = await Promise.all([
+    resolveKbLock(config, workspace_id), kbContentLanguage(config, workspace_id, parsed.data.locale),
+  ]);
   let query = publicArticles(config, workspace_id, KB_LIST_COLUMNS, kbLock);
   if (category_id) query = query.eq('category_id', category_id);
   // One row past the page says whether another one follows.
@@ -349,7 +365,10 @@ widgetKbRouter.get('/articles', async (req: Request, res: Response) => {
     return res.status(503).json({ error: 'unavailable' });
   }
   const rows = (data || []) as KbArticleRow[];
-  return res.json({ articles: rows.slice(0, limit), next_offset: rows.length > limit ? offset + limit : null });
+  return res.json({
+    articles: await translatedArticles(config, workspace_id, language, rows.slice(0, limit)),
+    next_offset: rows.length > limit ? offset + limit : null,
+  });
 });
 
 
@@ -379,12 +398,16 @@ widgetKbRouter.get('/category-articles', async (req: Request, res: Response) => 
   if (catsError) return kbUnavailable(res, 'category', catsError).json({ error: 'unavailable' });
   const catIds = ((cats || []) as KbCategoryRow[]).map((c) => c.id);
   if (!catIds.length) return res.json({ articles: [] });
-  const kbLock = await resolveKbLock(config, workspaceId);
-  const { data: arts, error: artsError } = await publicArticles(config, workspaceId, 'title, slug, excerpt', kbLock)
+  const [kbLock, language] = await Promise.all([
+    resolveKbLock(config, workspaceId), kbContentLanguage(config, workspaceId, parsed.data.locale),
+  ]);
+  const { data: arts, error: artsError } = await publicArticles(config, workspaceId, `title, slug, excerpt${language ? ', id, locale' : ''}`, kbLock)
     .in('category_id', catIds)
     .order('sort_order', { ascending: true });
   if (artsError) return kbUnavailable(res, 'category articles', artsError).json({ error: 'unavailable' });
-  return res.json({ articles: arts || [] });
+  if (!language) return res.json({ articles: arts || [] });
+  const list = await translatedArticles(config, workspaceId, language, (arts || []) as unknown as KbArticleRow[]);
+  return res.json({ articles: withoutColumns(list, ['id', 'locale']) });
 
 });
 
@@ -445,10 +468,14 @@ widgetKbRouter.get('/article', async (req: Request, res: Response) => {
     ({ data: rows, error } = await read(ARTICLE_COLUMNS));
   }
   if (error) return kbUnavailable(res, 'article', error).json({ error: 'unavailable' });
-  const article = (rows && rows[0]) || null;
+  const written = ((rows && rows[0]) || null) as KbArticleRow | null;
 
 
-  if (!article) return res.status(404).json({ error: 'not_found' });
+  if (!written) return res.status(404).json({ error: 'not_found' });
+  // In the visitor's language where its translation is published: `locale` is
+  // then that language, and the text is cleaned here as on its save.
+  const language = await kbContentLanguage(config, workspace_id, parsed.data.locale);
+  const [article] = await translatedArticles(config, workspace_id, language, [written], { content: true });
 
   if (withMeta) {
     const { author_user_id: authorUserId, ...rest } = article as KbArticleRow & { author_user_id?: unknown };
@@ -490,22 +517,32 @@ widgetKbRouter.get('/search', async (req: Request, res: Response) => {
   const like = byWord ? '' : kbSearchPhrase(q);
   if (byWord ? !words.length : !like) return res.json({ locale, q, results: [] });
 
-  const kbLock = await resolveKbLock(config, workspace_id);
+  const [kbLock, language] = await Promise.all([
+    resolveKbLock(config, workspace_id), kbContentLanguage(config, workspace_id, parsed.data.locale),
+  ]);
   // Search spans every language of the workspace, folded on both sides
   // («پيگيري» finds «پیگیری», «میخواهم» «می‌خواهم»: foldedSearch.ts, V-30).
   // A database before migration 280a runs the plain ILIKE, each word also
-  // as typed.
+  // as typed. The published translations in the visitor's language are
+  // searched as well: an article is found by either, and listed once.
   const columns = 'id, title, slug, excerpt, locale';
   const readLimit = byWord ? kbSearchWindow(limit) : limit;
-  const search = async () => {
-    const folded = await kbFoldedSearch(config, workspace_id, columns, kbLock, byWord ? words : [kbSearchText(q)], { content: true }, readLimit);
+  const terms = byWord ? words : [kbSearchText(q)];
+  const searchOriginals = async () => {
+    const folded = await kbFoldedSearch(config, workspace_id, columns, kbLock, terms, { content: true }, readLimit);
     if (folded) return folded;
     const articles = publicArticles(config, workspace_id, columns, kbLock);
     return byWord
       ? await articles.or(kbSearchOrFilter([...new Set([...words, ...kbSearchWords(q, false)])])).order('updated_at', { ascending: false }).limit(readLimit)
       : await articles.or(`title.ilike.${like},excerpt.ilike.${like},content.ilike.${like}`).limit(limit);
   };
-  const found = await withKbSearchSlot(workspace_id, search);
+  const found = await withKbSearchSlot(workspace_id, async () => {
+    const originals = await searchOriginals();
+    const translated = language && !originals.error
+      ? await translatedMatches<KbArticleRow>(config, workspace_id, language, terms, { columns, lock: kbLock, content: true }, readLimit)
+      : [];
+    return { ...originals, translated };
+  });
   if (!found) {
     // Too many at once: not an empty answer, the visitor may ask again.
     res.setHeader('Retry-After', String(KB_SEARCH_RETRY_SECONDS));
@@ -515,13 +552,19 @@ widgetKbRouter.get('/search', async (req: Request, res: Response) => {
 
   if (error) return kbUnavailable(res, 'search', error).json({ error: 'unavailable' });
 
-  if (!byWord) return res.json({ locale, q, results: rows || [] });
+  // Each article once: first the ones found by their translation, which is
+  // what this visitor reads, then the ones only the original's words found.
+  const foundInLanguage = new Set(found.translated.map((row) => row.id));
+  const written = [...found.translated, ...((rows || []) as KbArticleRow[]).filter((row) => !foundInLanguage.has(row.id))];
+  const read = await translatedArticles(config, workspace_id, language, written);
+  if (!byWord) return res.json({ locale, q, results: read.slice(0, limit) });
   // Word by word, each result also carries the words it matched (the widget
   // marks them, escaped) and a snippet of its summary around the first one.
   return res.json({
     locale,
     q,
-    results: rankKbSearchRows(rows || [], words, limit).map((row) => ({
+    // (Ranked by the words of its translation or its original, whichever holds more.)
+    results: rankKbSearchRows(read, words, limit, (_row, i) => written[i]).map((row) => ({
       ...row,
       snippet: kbSnippet(row.excerpt, words, KB_SEARCH_SNIPPET),
       matches: kbMatchedWords(row, words),

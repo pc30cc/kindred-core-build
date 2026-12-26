@@ -40,6 +40,8 @@ import {
 } from 'lucide-react';
 import { CheckCircle2, XCircle, ShieldCheck, Info } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { randomUuid } from '@/lib/uuid';
+import { TranslateLink } from '@/features/contentTranslation/TranslateLink';
 import { Link, useParams } from 'react-router-dom';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { intlLocaleFor } from '@/lib/region';
@@ -413,6 +415,7 @@ export default function CallCenterSettingsPage() {
         <Row label={t('callCenter.settingsPage.displayName')}>
           <Input value={s.display_name || ''} onChange={(e) => setS({ ...s, display_name: e.target.value })} placeholder="Support" className="w-60" />
         </Row>
+        <TranslateLink kind="call_name" field="display_name" />
         <div className="flex items-center gap-3">
           {s.avatar_url
             ? <img src={s.avatar_url} alt="" className="h-12 w-12 rounded-full object-cover border" />
@@ -453,6 +456,7 @@ export default function CallCenterSettingsPage() {
           onPreviewState={(state) => setPreviewOnline(state === 'online')}
           onChange={(next) => setS({ ...s, widget_custom_texts: next })}
         />
+        <TranslateLink kind="call_text" />
         </Section>
         <div className="lg:sticky lg:top-4">
           <LivePreviewSection
@@ -715,6 +719,7 @@ export default function CallCenterSettingsPage() {
           onChange={(value) => setS({ ...s, pre_call_form_schema: value })}
           t={t}
         />
+        <TranslateLink kind="call_form" />
       </Section>
       </TabsContent>
 
@@ -860,6 +865,13 @@ type PreCallField = {
   options?: Array<{ value: string; label: string }>;
 };
 
+/**
+ * An id no field or option of the form had before: what visitors read and
+ * answer under one (its translations, a stored answer) is never another
+ * question's.
+ */
+const freshId = (kind: 'field' | 'option') => `${kind}_${randomUuid().replace(/-/g, '').slice(0, 8)}`;
+
 function PreCallFormBuilder({
   value,
   onChange,
@@ -874,9 +886,7 @@ function PreCallFormBuilder({
   };
   const addField = () => {
     if (value.length >= 12) return;
-    let suffix = value.length + 1;
-    while (value.some((field) => field.id === `field_${suffix}`)) suffix += 1;
-    onChange([...value, { id: `field_${suffix}`, type: 'text', label: t('callCenter.settingsPage.newField'), required: false }]);
+    onChange([...value, { id: freshId('field'), type: 'text', label: t('callCenter.settingsPage.newField'), required: false }]);
   };
 
   return (
@@ -907,7 +917,7 @@ function PreCallFormBuilder({
                 value={field.type}
                 onValueChange={(type: PreCallField['type']) => updateField(index, {
                   type,
-                  options: type === 'select' ? (field.options?.length ? field.options : [{ value: 'option_1', label: 'Option 1' }]) : undefined,
+                  options: type === 'select' ? (field.options?.length ? field.options : [{ value: freshId('option'), label: 'Option 1' }]) : undefined,
                 })}
               >
                 <SelectTrigger><SelectValue /></SelectTrigger>
@@ -968,7 +978,7 @@ function PreCallFormBuilder({
                 variant="outline"
                 disabled={(field.options || []).length >= 30}
                 onClick={() => updateField(index, {
-                  options: [...(field.options || []), { value: `option_${(field.options?.length || 0) + 1}`, label: `Option ${(field.options?.length || 0) + 1}` }],
+                  options: [...(field.options || []), { value: freshId('option'), label: `Option ${(field.options?.length || 0) + 1}` }],
                 })}
               >
                 <Plus className="h-3.5 w-3.5 me-1" />{t('callCenter.settingsPage.addOption')}

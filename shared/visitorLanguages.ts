@@ -289,11 +289,27 @@ export interface WidgetVisitorLanguage {
   options: string[];
 }
 
+/** The one language the widget is fixed to, or null while it follows each visitor. */
+const fixedLanguage = (fixed: unknown): string | null => (typeof fixed === 'string' && fixed && fixed !== 'auto' ? fixed : null);
+
+/**
+ * The languages a workspace's widget can speak now. A fixed language is held
+ * to the platform's list only, never to the workspace's own subset, which its
+ * settings may still hold from before. The one rule for the widget itself, for
+ * the texts it is given and for the languages those are translated into.
+ */
+export function widgetOfferedLanguages(
+  policy: VisitorLanguagePolicy,
+  workspace: { widget_language?: unknown; widget_languages?: unknown } | null | undefined,
+  shipped?: (id: string) => boolean,
+): string[] {
+  return offeredVisitorLanguages(policy, fixedLanguage(workspace?.widget_language) ? null : workspace?.widget_languages, shipped);
+}
+
 /**
  * The language and the selector of one visitor of the chat widget, or null
  * while the Super Admin has set no visitor languages up (the caller then
- * decides as before P2) or the build made none of them. A fixed language is
- * held to the platform's list only, never to the workspace's own subset.
+ * decides as before P2) or the build made none of them.
  */
 export function widgetVisitorLanguage(input: {
   policy: VisitorLanguagePolicy;
@@ -304,8 +320,7 @@ export function widgetVisitorLanguage(input: {
 }): WidgetVisitorLanguage | null {
   if (!visitorLanguagesOn(input.policy)) return null;
   const fixed = input.workspace.widget_language;
-  const automatic = typeof fixed !== 'string' || !fixed || fixed === 'auto';
-  const allowed = offeredVisitorLanguages(input.policy, automatic ? input.workspace.widget_languages : null, input.shipped);
+  const allowed = widgetOfferedLanguages(input.policy, input.workspace, input.shipped);
   if (!allowed.length) return null;
   const id = resolveVisitorUiLanguage({
     choice: input.choice, fixed, header: input.header, workspaceLocale: input.workspace.locale,

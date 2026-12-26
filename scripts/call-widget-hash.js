@@ -20,7 +20,7 @@ import { resolveBuildBrand } from './build/brand.mjs';
 import { isWidgetSource, transformWidgetAsset } from './build/widgetBrand.mjs';
 import { precompressFiles } from './build/precompress.mjs';
 import { callRuntimeFiles } from './build/runtimeLocales.mjs';
-import { callLanguageFiles } from './build/widgetLocales.mjs';
+import { callPackFiles } from './build/widgetLocales.mjs';
 
 // CALL_WIDGET_BUILD_ROOT: another tree with the same layout (public/, dist/),
 // for the script's own test (src/test/widget/callWidgetBuild.test.ts).
@@ -77,11 +77,11 @@ for (const name of ['runtime.js', ...generated.keys(), 'runtime.css', ...present
   writeFileSync(join(output, name), bytes); // the fixed name, same bytes
   hashedPaths.push(join(output, files[name]));
 }
-// The visitor languages' strings (shared/visitorPacks), one file each. l.js is
-// downloaded on every page view, so it names them all by one hash, made of the
-// whole set, instead of seventeen ("<hash> ar de pt-br": the hash, then
+// The visitor languages' strings (shared/visitorPacks), one file each, and
+// runtime-i18n-content.js. l.js is downloaded on every page view, so it names
+// them all by one hash, made of the whole set, instead of eighteen ("<hash> ar de pt-br": the hash, then
 // each file's own part of the name); their fixed names are its fallback.
-const packFiles = callLanguageFiles().map(([name, text]) => [name, Buffer.from(transformWidgetAsset(name, Buffer.from(text, 'utf8'), brand), 'utf8')]);
+const packFiles = callPackFiles().map(([name, text]) => [name, Buffer.from(transformWidgetAsset(name, Buffer.from(text, 'utf8'), brand), 'utf8')]);
 let packs;
 if (packFiles.length) {
   const whole = createHash('sha256');

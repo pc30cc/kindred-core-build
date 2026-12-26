@@ -177,6 +177,8 @@ export function chatLanguageFiles(root = ROOT) {
   return files;
 }
 
+const CALL_CONTENT_FILE = 'runtime-i18n-content.js';
+
 /**
  * The call widget's language files for the pack languages, as
  * `[name, source]`: the strings as runtime-i18n-<id>.js of the built-in ones
@@ -188,4 +190,9 @@ export function callLanguageFiles(root = ROOT) {
     `runtime-i18n-${file}.js`,
     `(window.__ccw_i18n = window.__ccw_i18n || {})[${JSON.stringify(id)}] = ${JSON.stringify({ _dir: dir, _intl: intl, ...pack.call })};\n`,
   ]);
+}
+
+/** The call widget's files that share one hash: those, then the one that brings the workspace's own texts when the visitor switches. */
+export function callPackFiles(root = ROOT) {
+  return [...callLanguageFiles(root), [CALL_CONTENT_FILE, readFileSync(join(root, 'public/call-widget', CALL_CONTENT_FILE), 'utf8')]];
 }

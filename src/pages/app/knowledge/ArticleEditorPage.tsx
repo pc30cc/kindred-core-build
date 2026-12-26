@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useOneAtATime } from '@/hooks/useOneAtATime';
@@ -20,7 +20,10 @@ import {
   ArrowLeft, ArrowRight, FileText,
   BarChart3, CheckCircle2, AlertCircle, Loader2, Lock,
 } from 'lucide-react';
-import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
+import { askFirst, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
+import { useContentTranslationsOverview } from '@/hooks/useContentTranslations';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import ArticleTranslationTab from '@/features/contentTranslation/ArticleTranslationTab';
 
 /** Article content is HTML (see RichTextEditor's header comment) — SEO
  * checks read tag/text signals accordingly, not markdown syntax. */
@@ -157,9 +160,24 @@ export default function ArticleEditorPage() {
   const start = isNew ? emptyForm : loaded?.form;
   const written = (Object.keys(emptyForm) as Array<keyof FormData>).filter((k) => !isNew || (k !== 'locale' && k !== 'status'));
   const valueOf = (f: FormData, k: keyof FormData) => (k === 'content' && f.content === EMPTY_EDITOR ? '' : f[k]);
-  const saved = useUnsavedChanges(!readOnly && !!start && (
+  const changed = !readOnly && !!start && (
     (authorChoice !== null && authorChoice !== (storedAuthor ?? AUTHOR_NONE))
-    || written.some((k) => valueOf(form, k) !== valueOf(start, k))));
+    || written.some((k) => valueOf(form, k) !== valueOf(start, k)));
+  const saved = useUnsavedChanges(changed);
+
+  // The article in the widget's other languages: its own tab, where the widget offers any.
+  const [params, setParams] = useSearchParams();
+  const { data: overview } = useContentTranslationsOverview(may.manage ? workspace?.id : undefined, { staleTime: 60_000 });
+  const own = isNew ? form.locale : existing?.locale;
+  const languages = overview?.ready && !locked ? overview.languages.filter((language) => language !== own) : [];
+  const tab = languages.length && params.get('tab') === 'translations' ? 'translations' : 'article';
+  const asked = params.get('language') ?? '';
+  const show = (next: { tab?: string; language?: string }) => setParams((now) => {
+    const to = new URLSearchParams(now);
+    if (next.tab === 'article') { to.delete('tab'); to.delete('language'); }
+    else { to.set('tab', 'translations'); if (next.language) to.set('language', next.language); }
+    return to;
+  }, { replace: true });
 
   const goBack = () => navigate(wsPath('/knowledge-base'));
 
@@ -256,6 +274,131 @@ export default function ArticleEditorPage() {
     );
   }
 
+  const articleForm = (
+    <div className="p-4 sm:p-6 space-y-4">
+      {locked && (
+        <div data-kb-locked-notice role="status" className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2.5 text-xs text-foreground">
+          <Lock className="h-3.5 w-3.5 mt-0.5 shrink-0 text-warning" />
+          <span>{lockedText('editorNotice')}</span>
+        </div>
+      )}
+      {/* Shown read-only (locked, or not theirs to write): every field is disabled. */}
+      <fieldset disabled={readOnly} className="space-y-4 min-w-0">
+      <div>
+        <label className="text-xs font-medium text-muted-foreground mb-1.5 block">
+          {t('knowledgeBase.editor.titleLabel')} <span className="text-destructive">*</span>
+        </label>
+        <Input value={form.title} onChange={(e) => setForm((p) => ({ ...p, title: e.target.value }))} placeholder={t('knowledgeBase.editor.titlePlaceholder')} className="text-base" />
+      </div>
+
+      <div>
+        <label className="text-xs font-medium text-muted-foreground mb-1.5 block">{t('knowledgeBase.editor.contentLabel')}</label>
+        {/* The editor has no read-only mode: a read-only article's body can't be focused. */}
+        <div className={readOnly ? 'pointer-events-none opacity-80' : undefined} aria-disabled={readOnly || undefined}>
+          <RichTextEditor
+            value={form.content}
+            onChange={(html) => { if (!readOnly) setForm((p) => ({ ...p, content: html })); }}
+            placeholder={t('knowledgeBase.editor.contentPlaceholder')}
+            dir={dir}
+          />
+        </div>
+        <div className="mt-1 px-1 flex items-center justify-between text-[10px] text-muted-foreground">
+          <span>{t('knowledgeBase.editor.wordCount', { count: String(wordCount) })}</span>
+        </div>
+      </div>
+
+      <div className={`grid grid-cols-1 gap-3 ${canSwitchLanguage ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+        <div>
+          <label className="text-xs font-medium text-muted-foreground mb-1.5 block">{t('knowledgeBase.editor.slugLabel')}</label>
+          <Input value={form.slug} onChange={(e) => setForm((p) => ({ ...p, slug: e.target.value }))} dir="ltr" placeholder="my-article-slug" />
+          <p className="text-[10px] text-muted-foreground mt-1">{t('knowledgeBase.editor.slugHint')}</p>
+        </div>
+        <div>
+          <label className="text-xs font-medium text-muted-foreground mb-1.5 block">{t('common.status')}</label>
+          <Select value={form.status} onValueChange={(v) => setForm((p) => ({ ...p, status: v }))}>
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="draft">{t('knowledgeBase.draft')}</SelectItem>
+              <SelectItem value="published" disabled={!may.publish}>{t('knowledgeBase.published')}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        {canSwitchLanguage && (
+          <div>
+            <label className="text-xs font-medium text-muted-foreground mb-1.5 block">{t('knowledgeBase.editor.localeLabel')}</label>
+            <Select value={form.locale} onValueChange={(v) => setForm((p) => ({ ...p, locale: v }))}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {activeLocales.map((loc) => (
+                  <SelectItem key={loc} value={loc}>{LOCALE_LABELS[loc] || loc}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+      </div>
+
+      <div>
+        <label htmlFor="kb-article-author" className="text-xs font-medium text-muted-foreground mb-1.5 block">{t('knowledgeBase.editor.authorLabel')}</label>
+        <Select value={authorValue} onValueChange={(v) => setAuthorChoice(v)}>
+          <SelectTrigger id="kb-article-author" data-kb-author className="sm:max-w-xs"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value={AUTHOR_NONE}>{t('knowledgeBase.editor.authorNone')}</SelectItem>
+            {(members ?? []).map((m) => (
+              <SelectItem key={m.user_id} value={m.user_id}>{m.full_name || m.email || m.user_id}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p className="text-[10px] text-muted-foreground mt-1">{t('knowledgeBase.editor.authorHint')}</p>
+      </div>
+
+      <div>
+        <label className="text-xs font-medium text-muted-foreground mb-1.5 block">{t('knowledgeBase.editor.excerptLabel')}</label>
+        <Input value={form.excerpt} onChange={(e) => setForm((p) => ({ ...p, excerpt: e.target.value }))} placeholder={t('knowledgeBase.editor.excerptPlaceholder')} />
+      </div>
+
+      <div className="border border-border rounded-xl overflow-hidden">
+        <div className="px-4 py-3 bg-secondary/30 border-b border-border flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <BarChart3 className="w-4 h-4 text-primary" />
+            <span className="text-xs font-semibold text-foreground">{t('knowledgeBase.editor.seoScore')}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className={`w-2 h-2 rounded-full ${seoScore.pct >= 80 ? 'bg-success' : seoScore.pct >= 50 ? 'bg-warning' : 'bg-destructive'}`} />
+            <span className={`text-xs font-bold ${seoScore.pct >= 80 ? 'text-success' : seoScore.pct >= 50 ? 'text-warning' : 'text-destructive'}`}>
+              {seoScore.pct}%
+            </span>
+          </div>
+        </div>
+        <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {seoScore.tips.map((tip) => (
+            <div key={tip.id} className="flex items-center gap-2 text-xs">
+              {tip.passed ? <CheckCircle2 className="w-3.5 h-3.5 text-success shrink-0" /> : <AlertCircle className="w-3.5 h-3.5 text-muted-foreground shrink-0" />}
+              <span className={tip.passed ? 'text-foreground' : 'text-muted-foreground'}>{seoTipLabels[tip.id]}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      </fieldset>
+
+      <div className="flex items-center justify-end gap-3 pt-2 border-t border-border">
+        <Button variant="outline" onClick={goBack}>{may.manage ? t('common.cancel') : t('knowledgeBase.editor.back')}</Button>
+        {may.manage && <Button
+          onClick={() => runSave(handleSave)}
+          disabled={locked || createArticle.isPending || updateArticle.isPending || !form.title}
+          title={locked ? lockedText('tooltip') : undefined}
+        >
+          {createArticle.isPending || updateArticle.isPending
+            ? t('common.loading')
+            : form.status === 'published'
+              ? t('knowledgeBase.editor.publishAction')
+              : id ? t('common.save') : t('common.create')}
+        </Button>}
+      </div>
+    </div>
+  );
+
   return (
     <div className="space-y-6 animate-fade-in" dir={dir}>
       <div className="flex items-center gap-3">
@@ -272,128 +415,31 @@ export default function ArticleEditorPage() {
           </h1>
         </div>
 
-        <div className="p-4 sm:p-6 space-y-4">
-          {locked && (
-            <div data-kb-locked-notice role="status" className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2.5 text-xs text-foreground">
-              <Lock className="h-3.5 w-3.5 mt-0.5 shrink-0 text-warning" />
-              <span>{lockedText('editorNotice')}</span>
-            </div>
-          )}
-          {/* Shown read-only (locked, or not theirs to write): every field is disabled. */}
-          <fieldset disabled={readOnly} className="space-y-4 min-w-0">
-          <div>
-            <label className="text-xs font-medium text-muted-foreground mb-1.5 block">
-              {t('knowledgeBase.editor.titleLabel')} <span className="text-destructive">*</span>
-            </label>
-            <Input value={form.title} onChange={(e) => setForm((p) => ({ ...p, title: e.target.value }))} placeholder={t('knowledgeBase.editor.titlePlaceholder')} className="text-base" />
-          </div>
-
-          <div>
-            <label className="text-xs font-medium text-muted-foreground mb-1.5 block">{t('knowledgeBase.editor.contentLabel')}</label>
-            {/* The editor has no read-only mode: a read-only article's body can't be focused. */}
-            <div className={readOnly ? 'pointer-events-none opacity-80' : undefined} aria-disabled={readOnly || undefined}>
-              <RichTextEditor
-                value={form.content}
-                onChange={(html) => { if (!readOnly) setForm((p) => ({ ...p, content: html })); }}
-                placeholder={t('knowledgeBase.editor.contentPlaceholder')}
-                dir={dir}
-              />
-            </div>
-            <div className="mt-1 px-1 flex items-center justify-between text-[10px] text-muted-foreground">
-              <span>{t('knowledgeBase.editor.wordCount', { count: String(wordCount) })}</span>
-            </div>
-          </div>
-
-          <div className={`grid grid-cols-1 gap-3 ${canSwitchLanguage ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
-            <div>
-              <label className="text-xs font-medium text-muted-foreground mb-1.5 block">{t('knowledgeBase.editor.slugLabel')}</label>
-              <Input value={form.slug} onChange={(e) => setForm((p) => ({ ...p, slug: e.target.value }))} dir="ltr" placeholder="my-article-slug" />
-              <p className="text-[10px] text-muted-foreground mt-1">{t('knowledgeBase.editor.slugHint')}</p>
-            </div>
-            <div>
-              <label className="text-xs font-medium text-muted-foreground mb-1.5 block">{t('common.status')}</label>
-              <Select value={form.status} onValueChange={(v) => setForm((p) => ({ ...p, status: v }))}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="draft">{t('knowledgeBase.draft')}</SelectItem>
-                  <SelectItem value="published" disabled={!may.publish}>{t('knowledgeBase.published')}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            {canSwitchLanguage && (
-              <div>
-                <label className="text-xs font-medium text-muted-foreground mb-1.5 block">{t('knowledgeBase.editor.localeLabel')}</label>
-                <Select value={form.locale} onValueChange={(v) => setForm((p) => ({ ...p, locale: v }))}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {activeLocales.map((loc) => (
-                      <SelectItem key={loc} value={loc}>{LOCALE_LABELS[loc] || loc}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-          </div>
-
-          <div>
-            <label htmlFor="kb-article-author" className="text-xs font-medium text-muted-foreground mb-1.5 block">{t('knowledgeBase.editor.authorLabel')}</label>
-            <Select value={authorValue} onValueChange={(v) => setAuthorChoice(v)}>
-              <SelectTrigger id="kb-article-author" data-kb-author className="sm:max-w-xs"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value={AUTHOR_NONE}>{t('knowledgeBase.editor.authorNone')}</SelectItem>
-                {(members ?? []).map((m) => (
-                  <SelectItem key={m.user_id} value={m.user_id}>{m.full_name || m.email || m.user_id}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p className="text-[10px] text-muted-foreground mt-1">{t('knowledgeBase.editor.authorHint')}</p>
-          </div>
-
-          <div>
-            <label className="text-xs font-medium text-muted-foreground mb-1.5 block">{t('knowledgeBase.editor.excerptLabel')}</label>
-            <Input value={form.excerpt} onChange={(e) => setForm((p) => ({ ...p, excerpt: e.target.value }))} placeholder={t('knowledgeBase.editor.excerptPlaceholder')} />
-          </div>
-
-          <div className="border border-border rounded-xl overflow-hidden">
-            <div className="px-4 py-3 bg-secondary/30 border-b border-border flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <BarChart3 className="w-4 h-4 text-primary" />
-                <span className="text-xs font-semibold text-foreground">{t('knowledgeBase.editor.seoScore')}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className={`w-2 h-2 rounded-full ${seoScore.pct >= 80 ? 'bg-success' : seoScore.pct >= 50 ? 'bg-warning' : 'bg-destructive'}`} />
-                <span className={`text-xs font-bold ${seoScore.pct >= 80 ? 'text-success' : seoScore.pct >= 50 ? 'text-warning' : 'text-destructive'}`}>
-                  {seoScore.pct}%
-                </span>
-              </div>
-            </div>
-            <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {seoScore.tips.map((tip) => (
-                <div key={tip.id} className="flex items-center gap-2 text-xs">
-                  {tip.passed ? <CheckCircle2 className="w-3.5 h-3.5 text-success shrink-0" /> : <AlertCircle className="w-3.5 h-3.5 text-muted-foreground shrink-0" />}
-                  <span className={tip.passed ? 'text-foreground' : 'text-muted-foreground'}>{seoTipLabels[tip.id]}</span>
+        {!languages.length ? articleForm : (
+          // Only what the tab itself holds is lost by leaving it; the article's own form stays.
+          <Tabs value={tab} onValueChange={(next) => (changed ? show({ tab: next }) : askFirst(() => show({ tab: next })))} activationMode="manual">
+            <TabsList className="mx-4 mt-4 h-auto sm:mx-6">
+              <TabsTrigger value="article" className="min-h-10">{t('contentTranslationHelp.article')}</TabsTrigger>
+              <TabsTrigger value="translations" className="min-h-10">{t('contentTranslationHelp.tab')}</TabsTrigger>
+            </TabsList>
+            <TabsContent value="article" className="mt-0">{articleForm}</TabsContent>
+            <TabsContent value="translations" className="mt-0 p-4 sm:p-6">
+              {!workspace || !existing || isNew || changed ? (
+                <div className="space-y-3" data-save-first>
+                  <p className="text-sm text-muted-foreground">{t(isNew ? 'contentTranslationHelp.saveFirst' : 'contentTranslationHelp.saveChangesFirst')}</p>
+                  <Button variant="outline" className="h-11" onClick={() => show({ tab: 'article' })}>{t('contentTranslationHelp.backToArticle')}</Button>
                 </div>
-              ))}
-            </div>
-          </div>
-
-          </fieldset>
-
-          <div className="flex items-center justify-end gap-3 pt-2 border-t border-border">
-            <Button variant="outline" onClick={goBack}>{may.manage ? t('common.cancel') : t('knowledgeBase.editor.back')}</Button>
-            {may.manage && <Button
-              onClick={() => runSave(handleSave)}
-              disabled={locked || createArticle.isPending || updateArticle.isPending || !form.title}
-              title={locked ? lockedText('tooltip') : undefined}
-            >
-              {createArticle.isPending || updateArticle.isPending
-                ? t('common.loading')
-                : form.status === 'published'
-                  ? t('knowledgeBase.editor.publishAction')
-                  : id ? t('common.save') : t('common.create')}
-            </Button>}
-          </div>
-        </div>
+              ) : (
+                <ArticleTranslationTab
+                  workspaceId={workspace.id} articleId={existing.id} published={existing.status === 'published'}
+                  languages={languages} language={languages.includes(asked) ? asked : languages[0]} onLanguage={(language) => show({ language })}
+                  allowed={overview!.allowed} ai={overview!.ai}
+                  canPublish={overview!.kinds.find((kind) => kind.id === 'kb_article')?.can_publish ?? may.publish}
+                />
+              )}
+            </TabsContent>
+          </Tabs>
+        )}
       </div>
     </div>
   );

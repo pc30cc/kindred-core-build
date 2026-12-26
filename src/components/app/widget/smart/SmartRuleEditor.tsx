@@ -5,7 +5,7 @@
  * iframe). Every change is pushed to the parent so the real widget Live
  * Preview updates as the operator types.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -44,10 +44,12 @@ export interface SmartRuleEditorProps {
   onChange: (next: SmartRuleDraft) => void;
   onCancel: () => void;
   onSave: (status: 'draft' | 'active') => void;
+  /** The link to this rule's translations, once it is saved. */
+  translations?: ReactNode;
 }
 
 export function SmartRuleEditor({
-  value, locales, localeLabels, kbArticles, saving, onChange, onCancel, onSave,
+  value, locales, localeLabels, kbArticles, saving, onChange, onCancel, onSave, translations,
 }: SmartRuleEditorProps) {
   const { t, dir, locale } = useTranslation();
   const rtl = dir === 'rtl';
@@ -349,6 +351,7 @@ export function SmartRuleEditor({
                 ))}
               </div>
               <p className="text-[11px] text-muted-foreground">{t('widgetPage.smart.message.variablesHint')}</p>
+              {translations}
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">

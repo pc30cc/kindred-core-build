@@ -279,6 +279,8 @@ export interface PublicHomeCardsInput {
   imageUrl: (key: string) => string | null | undefined;
   chatEnabled: boolean;
   kbEnabled: boolean;
+  /** Words for a card's text that come before its own in `locales` (a published translation); null: none. */
+  words?: (cardId: string, field: 'title' | 'text' | 'alt', own: HomeCardText) => string | null;
 }
 
 /**
@@ -287,28 +289,29 @@ export interface PublicHomeCardsInput {
  * picture whose file cannot be addressed).
  */
 export function publicHomeCards(input: PublicHomeCardsInput): PublicHomeCard[] {
-  const words = (text: HomeCardText | undefined) => homeCardWords(text, input.locales);
   const picture = (c: { image_key?: string; image_url?: string }) => (c.image_key ? input.imageUrl(c.image_key) : c.image_url) || '';
   return input.cards.flatMap((card): PublicHomeCard[] => {
+    const words = (text: HomeCardText | undefined, field: 'title' | 'text' | 'alt') =>
+      (text && input.words?.(card.id, field, text)) || homeCardWords(text, input.locales);
     switch (card.type) {
       case 'article': {
-        const title = words(card.title);
+        const title = words(card.title, 'title');
         return input.kbEnabled ? [{ id: card.id, type: 'article', slug: card.slug, ...(title ? { title } : {}) }] : [];
       }
       case 'image': {
         const src = picture(card);
-        const title = words(card.title);
-        return src ? [{ id: card.id, type: 'image', src, alt: words(card.alt), ...(title ? { title } : {}), ...(card.href ? { href: card.href } : {}) }] : [];
+        const title = words(card.title, 'title');
+        return src ? [{ id: card.id, type: 'image', src, alt: words(card.alt, 'alt'), ...(title ? { title } : {}), ...(card.href ? { href: card.href } : {}) }] : [];
       }
       case 'video': {
         const poster = picture(card);
         return [{
-          id: card.id, type: 'video', kind: isVideoFileUrl(card.video_url) ? 'file' : 'link', src: card.video_url, title: words(card.title), ...(poster ? { poster } : {}),
+          id: card.id, type: 'video', kind: isVideoFileUrl(card.video_url) ? 'file' : 'link', src: card.video_url, title: words(card.title, 'title'), ...(poster ? { poster } : {}),
         }];
       }
       case 'contact': {
-        const text = words(card.text);
-        return input.chatEnabled ? [{ id: card.id, type: 'contact', title: words(card.title), ...(text ? { text } : {}) }] : [];
+        const text = words(card.text, 'text');
+        return input.chatEnabled ? [{ id: card.id, type: 'contact', title: words(card.title, 'title'), ...(text ? { text } : {}) }] : [];
       }
     }
   });

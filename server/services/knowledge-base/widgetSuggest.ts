@@ -19,16 +19,23 @@
  * escaped), a snippet of the summary around the first match, and the reading
  * time the article view shows (kbReadingMinutes: runtime-ext.js's formula).
  *
- * Two bounded in-process memos keep the endpoint cheap: the articles a
+ * In the visitor's language where the workspace published a translation of
+ * the article (contentOverlay.ts): found by its words or by the original's,
+ * shown as the visitor will read it.
+ *
+ * Three bounded in-process memos keep the endpoint cheap: the articles a
  * (workspace, words) pair can answer with, for 60 s, kept small (hitsOf: no
- * summaries), and each article's reading time per id@updated_at. Neither is
- * invalidated: an edit shows within a minute.
+ * summaries), each article's reading time per id@updated_at, and a
+ * translation's for 60 s. None is invalidated: an edit, and a translation
+ * published or taken back, shows within a minute.
  */
 import type { ServerConfig } from '../../config.js';
 import { lowerCaseText } from '../../lib/lowerCase.js';
 import { MemoCache } from '../../lib/memoCache.js';
 import { getServiceClient } from '../../supabase.js';
 import { stripAngles } from '../../../shared/markupScan.js';
+import { readPublishedTexts } from '../contentTranslation/store.js';
+import { kbContentLanguage, translatedArticles, translatedMatches } from './contentOverlay.js';
 import { kbFoldedSearch } from './foldedSearch.js';
 import { withKbSearchSlot } from './searchSlots.js';
 import { resolveKbLock } from './locks.js';
@@ -337,8 +344,10 @@ export function rankKbSuggestRows<T extends { title?: string | null; excerpt?: s
   words: string[],
   limit: number,
   locale: string | null,
+  /** What a translated row was written as: the text that holds more of the words counts. */
+  original: (row: T) => { title?: string | null; excerpt?: string | null } = (row) => row,
 ): T[] {
-  return rankByScore(rows, (row) => wordScore(row, words), limit, locale);
+  return rankByScore(rows, (row) => Math.max(wordScore(row, words), wordScore(original(row), words)), limit, locale);
 }
 
 // ─── memos ────────────────────────────────────────────────────────────
@@ -361,6 +370,8 @@ interface KbSuggestHit {
   locale: string | null;
   updated_at: string | null;
   score: number;
+  /** Its texts are a translation. */
+  translated: boolean;
   snippet: string | null;
   /** Each matched word and the forms to mark for it (kbMatchForms). */
   matches: Array<[string, string[]]>;
@@ -377,11 +388,15 @@ const RANK_LOCALES = [null, 'fa', 'en', 'tr'] as const;
  * gives exactly the answer ranking every row would (rankKbSuggestRows), and
  * an entry is at most a dozen small records instead of KB_SUGGEST_WINDOW
  * rows with summaries of up to 2,000 characters.
+ *
+ * `written` are the same rows as they were written, where `rows` are in the
+ * visitor's language: the text that holds more of the words counts.
  */
-function hitsOf(rows: KbSuggestRow[], words: string[]): KbSuggestHit[] {
+function hitsOf(rows: KbSuggestRow[], words: string[], written: KbSuggestRow[]): KbSuggestHit[] {
+  const original = new Map(rows.map((row, i) => [row, written[i]]));
   const shown = new Set<KbSuggestRow>();
   for (const locale of RANK_LOCALES) {
-    for (const row of rankKbSuggestRows(rows, words, KB_SUGGEST_MAX_LIMIT, locale)) shown.add(row);
+    for (const row of rankKbSuggestRows(rows, words, KB_SUGGEST_MAX_LIMIT, locale, (r) => original.get(r)!)) shown.add(row);
   }
   return rows.filter((row) => shown.has(row)).map((row) => ({
     id: row.id,
@@ -389,13 +404,14 @@ function hitsOf(rows: KbSuggestRow[], words: string[]): KbSuggestHit[] {
     title: String(row.title ?? ''),
     locale: row.locale ?? null,
     updated_at: row.updated_at ?? null,
-    score: wordScore(row, words),
+    score: Math.max(wordScore(row, words), wordScore(original.get(row)!, words)),
+    translated: original.get(row) !== row,
     snippet: kbSnippet(row.excerpt, words),
     matches: [...kbMatchForms(row, words).entries()],
   }));
 }
 
-/** The answerable articles per (workspace, sorted words) (hitsOf). Errors are never stored. */
+/** The answerable articles per (workspace, language of the translations, sorted words) (hitsOf). Errors are never stored. */
 const rowsCache = new MemoCache<KbSuggestHit[]>({
   name: 'kb-suggest',
   ttlMs: () => ROWS_TTL_MS,
@@ -415,23 +431,42 @@ function rememberMinutes(key: string, minutes: number): void {
   while (minutesCache.size > MINUTES_MAX) minutesCache.delete(minutesCache.keys().next().value as string);
 }
 
-async function readRows(config: ServerConfig, workspaceId: string, words: string[], typed: string[]): Promise<KbSuggestHit[]> {
+/** A translation's reading minutes per `${id}|${language}`; null where the article's text is not translated. */
+const translatedMinutes = new MemoCache<number | null>({ name: 'kb-suggest-minutes', ttlMs: () => ROWS_TTL_MS, max: () => ROWS_MAX, serveStale: () => false });
+
+async function readRows(config: ServerConfig, workspaceId: string, language: string | null, words: string[], typed: string[]): Promise<KbSuggestHit[]> {
   const lock = await resolveKbLock(config, workspaceId);
   const columns = 'id, title, slug, excerpt, locale, updated_at';
   // Folded on both sides (migration 280a); without it, the plain ILIKE, each
   // word also as the visitor typed it.
   // One of the few searches that run at one time (searchSlots.ts).
-  const found = await withKbSearchSlot(workspaceId, async () =>
-    await kbFoldedSearch(config, workspaceId, columns, lock, words, { content: false, widgetOnly: true }, KB_SUGGEST_WINDOW)
-    ?? await publicArticles(config, workspaceId, columns, lock)
-      .eq('visible_in_widget', true)
-      .or(kbSuggestOrFilter([...new Set([...words, ...typed])]))
-      .order('updated_at', { ascending: false })
-      .limit(KB_SUGGEST_WINDOW));
+  const found = await withKbSearchSlot(workspaceId, async () => {
+    const originals = await kbFoldedSearch(config, workspaceId, columns, lock, words, { content: false, widgetOnly: true }, KB_SUGGEST_WINDOW)
+      ?? await publicArticles(config, workspaceId, columns, lock)
+        .eq('visible_in_widget', true)
+        .or(kbSuggestOrFilter([...new Set([...words, ...typed])]))
+        .order('updated_at', { ascending: false })
+        .limit(KB_SUGGEST_WINDOW);
+    const translated = language && !originals.error
+      ? await translatedMatches<KbSuggestRow>(config, workspaceId, language, words, { columns, lock, content: false, widgetOnly: true }, KB_SUGGEST_WINDOW)
+      : [];
+    return { data: originals.data, error: originals.error, translated };
+  });
   if (!found) throw new Error('kb-suggest: too many searches at once');
   const { data, error } = found;
   if (error) throw new Error(`kb-suggest read failed: ${error.message}`);
-  return hitsOf(((data ?? []) as unknown as KbSuggestRow[]).filter((r) => r && r.id && r.slug), words);
+  const inLanguage = new Set(found.translated.map((r) => r.id));
+  const written = [...found.translated, ...((data ?? []) as unknown as KbSuggestRow[]).filter((r) => r && !inLanguage.has(r.id))]
+    .filter((r) => r.id && r.slug);
+  return hitsOf(await translatedArticles(config, workspaceId, language, written), words, written);
+}
+
+/** How long an article's translation takes to read, by the article view's formula; null when its text has none. */
+function translatedMinutesOf(config: ServerConfig, workspaceId: string, language: string, id: string): Promise<number | null> {
+  return translatedMinutes.get(`${id}|${language}`, async () => {
+    const [row] = await readPublishedTexts(config, { workspaceId, language, kinds: ['kb_article'], itemIds: [id], fields: ['content'] }).catch(() => []);
+    return row ? kbReadingMinutes(row.published_text) : null;
+  });
 }
 
 async function readingMinutesOf(config: ServerConfig, workspaceId: string, rows: Array<{ id: string; updated_at: string | null }>): Promise<Map<string, number>> {
@@ -471,18 +506,21 @@ export async function suggestKbArticles(
   typed: string[] = words,
 ): Promise<KbSuggestion[]> {
   if (!words.length) return [];
-  const key = `${workspaceId}|${[...words].sort().join(' ')}`;
-  const hits = await rowsCache.get(key, () => readRows(config, workspaceId, words, typed));
+  const language = await kbContentLanguage(config, workspaceId, locale);
+  const key = `${workspaceId}|${language ?? ''}|${[...words].sort().join(' ')}`;
+  const hits = await rowsCache.get(key, () => readRows(config, workspaceId, language, words, typed));
   const ranked = rankByScore(hits, (hit) => hit.score, Math.min(KB_SUGGEST_MAX_LIMIT, Math.max(1, limit)), kbSuggestLocale(locale));
   if (!ranked.length) return [];
-  const minutes = await readingMinutesOf(config, workspaceId, ranked);
+  const own = new Map(await Promise.all(ranked.filter((hit) => language && hit.translated)
+    .map(async (hit) => [hit.id, await translatedMinutesOf(config, workspaceId, language!, hit.id)] as const)));
+  const minutes = await readingMinutesOf(config, workspaceId, ranked.filter((hit) => own.get(hit.id) == null));
   return ranked.map((hit) => ({
     slug: hit.slug,
     title: hit.title,
     snippet: hit.snippet,
     // In this draft's order (the memo is shared by every order of its words).
     matches: [...new Set(words.flatMap((w) => hit.matches.find(([word]) => word === w)?.[1] ?? []))],
-    readingMinutes: minutes.get(hit.id) ?? null,
+    readingMinutes: own.get(hit.id) ?? minutes.get(hit.id) ?? null,
   }));
 }
 
@@ -490,6 +528,7 @@ export async function suggestKbArticles(
 export function __resetKbSuggestCachesForTests(): void {
   rowsCache.clear();
   minutesCache.clear();
+  translatedMinutes.clear();
 }
 
 /** Test-only — the memos' sizes. */

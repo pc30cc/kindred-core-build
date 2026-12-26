@@ -19,6 +19,8 @@ export const SMART_PUBLIC_RULE_LIMIT = 20;
 const MAX_BODY = 400;
 const MAX_TITLE = 80;
 const MAX_CTA = 40;
+/** The originals' limits, by the wire's names. */
+export const SMART_TEXT_MAX = { title: MAX_TITLE, body: MAX_BODY, cta_label: MAX_CTA } as const;
 const RISKY_ELEMENTS = ['script', 'style', 'iframe', 'object', 'embed', 'link', 'meta'];
 
 export function sanitizeSmartText(input: unknown, max = MAX_BODY): string {

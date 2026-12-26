@@ -8511,6 +8511,65 @@ export type Database = {
           },
         ]
       }
+      content_translation_units: {
+        Row: {
+          attempt: number
+          created_at: string
+          created_by: string | null
+          error_code: string | null
+          id: string
+          lease_expires_at: string | null
+          lease_token: string | null
+          request_id: string
+          status: string
+          target_language: string
+          translated_text: string | null
+          unit_hash: string
+          updated_at: string
+          workspace_id: string
+        }
+        Insert: {
+          attempt?: number
+          created_at?: string
+          created_by?: string | null
+          error_code?: string | null
+          id?: string
+          lease_expires_at?: string | null
+          lease_token?: string | null
+          request_id: string
+          status?: string
+          target_language: string
+          translated_text?: string | null
+          unit_hash: string
+          updated_at?: string
+          workspace_id: string
+        }
+        Update: {
+          attempt?: number
+          created_at?: string
+          created_by?: string | null
+          error_code?: string | null
+          id?: string
+          lease_expires_at?: string | null
+          lease_token?: string | null
+          request_id?: string
+          status?: string
+          target_language?: string
+          translated_text?: string | null
+          unit_hash?: string
+          updated_at?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "content_translation_units_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       conversation_attachments: {
         Row: {
           conversation_id: string | null
@@ -17762,6 +17821,89 @@ export type Database = {
           },
         ]
       }
+      workspace_content_translations: {
+        Row: {
+          actor_id: string | null
+          created_at: string
+          created_by: string | null
+          draft_origin: string | null
+          draft_source_hash: string | null
+          draft_state: string | null
+          draft_text: string | null
+          field: string
+          id: string
+          item_id: string
+          kind: string
+          language: string
+          published_at: string | null
+          published_origin: string | null
+          published_source_hash: string | null
+          published_text: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
+          revision: number
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          actor_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          draft_origin?: string | null
+          draft_source_hash?: string | null
+          draft_state?: string | null
+          draft_text?: string | null
+          field: string
+          id?: string
+          item_id?: string
+          kind: string
+          language: string
+          published_at?: string | null
+          published_origin?: string | null
+          published_source_hash?: string | null
+          published_text?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          revision?: number
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          actor_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          draft_origin?: string | null
+          draft_source_hash?: string | null
+          draft_state?: string | null
+          draft_text?: string | null
+          field?: string
+          id?: string
+          item_id?: string
+          kind?: string
+          language?: string
+          published_at?: string | null
+          published_origin?: string | null
+          published_source_hash?: string | null
+          published_text?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          revision?: number
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_content_translations_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       workspace_deletion_jobs: {
         Row: {
           attempt_count: number
@@ -20797,6 +20939,87 @@ export type Database = {
       }
       complete_kb_change_events: {
         Args: { _claim_token: string; _ids: string[]; _worker_id: string }
+        Returns: number
+      }
+      content_translation_article_hashes: {
+        Args: { _article_ids: string[]; _workspace_id: string }
+        Returns: {
+          article_id: string
+          content_hash: string
+        }[]
+      }
+      content_translation_claim: {
+        Args: {
+          _actor: string
+          _again?: boolean
+          _lease_seconds?: number
+          _max_attempts?: number
+          _request_id: string
+          _target: string
+          _unit_hash: string
+          _workspace_id: string
+        }
+        Returns: Json
+      }
+      content_translation_finish: {
+        Args: {
+          _error_code: string
+          _id: string
+          _lease_token: string
+          _text: string
+        }
+        Returns: Json
+      }
+      content_translation_kb_search: {
+        Args: {
+          _language: string
+          _terms: string[]
+          _widget_only?: boolean
+          _with_content?: boolean
+          _workspace_id: string
+        }
+        Returns: {
+          article_id: string
+        }[]
+      }
+      content_translation_move: {
+        Args: {
+          _kind: string
+          _moves: Json
+          _workspace_id: string
+        }
+        Returns: number
+      }
+      content_translation_publish: {
+        Args: {
+          _actor: string
+          _items: Json
+          _workspace_id: string
+        }
+        Returns: number
+      }
+      content_translation_review: {
+        Args: {
+          _actor: string
+          _items: Json
+          _workspace_id: string
+        }
+        Returns: number
+      }
+      content_translation_save: {
+        Args: {
+          _actor: string
+          _expected_revision: number
+          _row: Json
+        }
+        Returns: Json
+      }
+      content_translation_unpublish: {
+        Args: {
+          _actor: string
+          _items: Json
+          _workspace_id: string
+        }
         Returns: number
       }
       conversation_apply_post_send_action: {

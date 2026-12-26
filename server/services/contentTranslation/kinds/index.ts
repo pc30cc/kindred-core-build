@@ -1,0 +1,7 @@
+/** Every kind of text (one import each registers it). */
+import './chatWidget.js';
+import './smartRules.js';
+import './aiAssistant.js';
+import './departments.js';
+import './callWidget.js';
+import './helpCenter.js';

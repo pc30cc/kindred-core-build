@@ -198,6 +198,11 @@ export const CAPABILITY_REGISTRY: CapabilityDefinition[] = [
   { key: 'widget_behavior',           type: 'feature', label: 'Widget Behaviour Settings',     group: 'widget', description: 'Workspace may configure widget behaviour (Widget → Behaviour).', defaultValue: true, planConfigurable: true, workspaceOverridable: true, userVisible: true, sortOrder: 190 },
   { key: 'widget_prechat_form',       type: 'feature', label: 'Widget Pre-chat Form',          group: 'widget', description: 'Collect visitor details before the chat starts (Widget → Pre-chat form).', defaultValue: true, planConfigurable: true, workspaceOverridable: true, userVisible: true, sortOrder: 200 },
   { key: 'widget_home_cards',         type: 'feature', label: 'Widget Home Cards',             group: 'widget', description: 'Workspace may add cards to the widget home screen: help articles, pictures with a link, videos and a contact card (Widget → Appearance). Saved cards are kept, and hidden from visitors, when the plan no longer allows them.', defaultValue: false, planConfigurable: true, workspaceOverridable: true, userVisible: true, sortOrder: 210 },
+  // The workspace's own texts in several languages (docs/visitor-widget/P2D.md).
+  // Off by default, so off on every plan until the Super Admin turns it on in
+  // one (no migration names it). By hand it needs nothing else; AI Translate
+  // needs the AI Assistant module and spends the ordinary AI credit. Plan-only.
+  { key: 'content_translation',       type: 'feature', label: 'Content in Several Languages',  group: 'widget', description: 'Workspace may write its own widget texts and help center articles in every language the widget offers, by hand or, with the AI Assistant module, as AI drafts it reviews and publishes (the AI uses the workspace\'s AI credit). Saved translations are kept, and visitors read the originals, when the plan no longer allows it.', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 220 },
 
   // ─── Inbox surface tabs (operator Inbox tab strip) ───
   // When a plan denies one of these the tab is removed from the operator Inbox.

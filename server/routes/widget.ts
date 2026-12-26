@@ -177,6 +177,7 @@ import { visitorTextLocale, workspaceChatTemplate } from '../services/widget/con
 import { isPackLanguage, visitorLanguage } from '../../shared/visitorLanguages.js';
 import { widgetPlanDenied, WIDGET_PLAN_CHAT } from '../services/widget/planGate.js';
 import { smartRuleOpening } from '../services/widget/smartOpening.js';
+import { visitorContentTexts } from '../services/widget/visitorContentTexts.js';
 import { trackedLabel, trackedPage, trackedReferrer, trackedVisitorId, trackingAllowed, trackingPrivacyOf } from '../services/widget/trackingPrivacy.js';
 import { readPrechatRow, recordPrivacyConsent } from '../services/widget/prechatEffective.js';
 import { cutText } from '../../shared/cutText.js';
@@ -423,8 +424,10 @@ async function handleBootstrap(req: Request, res: Response) {
       const localeHint = (req.body && (req.body.locale as string)) ||
         (req.headers['accept-language'] as string | undefined)?.split(',')[0] ||
         'en';
+      const language = bootstrapLocaleHint(req, String(localeHint), snap.settings, platform, edition);
       availabilityPayload = await bootstrapAvailability(
-        config, resolvedWorkspaceId, snap, bootstrapLocaleHint(req, String(localeHint), snap.settings, platform, edition), now, quotaFull,
+        config, resolvedWorkspaceId, snap, language, now, quotaFull,
+        await visitorContentTexts(config, resolvedWorkspaceId, language, snap.entitlements),
       );
     } catch (err) {
       console.warn('[widget-bootstrap] availability resolve failed:', err?.message);
@@ -673,7 +676,10 @@ widgetRouter.get('/availability', widgetRateLimit('poll'), async (req: Request, 
       getQuotaFull(config, workspaceId),
     ]);
     const locale = typeof req.query.locale === 'string' && req.query.locale ? req.query.locale.slice(0, 10) : 'en';
-    const availability = await bootstrapAvailability(config, workspaceId, snap, locale, new Date(), quotaFull);
+    const availability = await bootstrapAvailability(
+      config, workspaceId, snap, locale, new Date(), quotaFull,
+      await visitorContentTexts(config, workspaceId, locale, snap.entitlements),
+    );
     // Additive: whether the AI answers with the team as it is now, only for a
     // workspace where that depends on it ("when operators are offline").
     const aiAgent = await aiAgentWhileTeamIs(config, snap, () => availability.state);
@@ -2799,7 +2805,7 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
           workspaceName: brand,
           pageTitle: pageContext?.currentPageTitle,
           pagePath: pageContext?.currentPagePath,
-        });
+        }, await visitorContentTexts(config, workspaceId, data.smart_rule.locale, snap.entitlements));
         if (opening) {
           const { data: row } = await supabase
             .from('conversation_messages').insert({

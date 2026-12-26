@@ -22,6 +22,8 @@ import {
   baseSettings, enText, resetStore, store, type Patch,
 } from './helpers/personaPage';
 
+// Its own test: src/test/contentTranslation/translateLink.test.tsx.
+vi.mock('@/features/contentTranslation/TranslateLink', () => ({ TranslateLink: () => null }));
 vi.mock('@/i18n', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/i18n')>();
   const { enText: t } = await import('./helpers/personaPage');

@@ -40,7 +40,7 @@
   // visitor's production console.
   function dwarn() {
     if (window.__gs_debug !== true && stored('gs:debug') !== '1') return;
-    try { console.warn.apply(console, arguments); } catch (_) {}
+    console.warn.apply(console, arguments);
   }
 
   function attribute(name) { return s.getAttribute(name) || s.getAttribute('data-' + name); }
@@ -61,7 +61,7 @@
     ? 'workspaceId=' + encodeURIComponent(workspaceId)
     : 'publicKey=' + encodeURIComponent(publicKey);
 
-  var head = document.head || document.documentElement;
+  var head = document.head;
   var CALL_PATH = /^\/call-widget\/([a-z0-9.-]+)$/i;
   // Unhashed fallback: the bootstrap's version of the files (raw source), or a
   // per-load token once a hashed file failed to load (a stale loader meeting
@@ -70,8 +70,7 @@
   var stale = false;
 
   function hashedName(path) {
-    var m = CALL_PATH.exec(path || '');
-    return (m && BUILD && !stale && BUILD.files[m[1]]) || null;
+    return BUILD && !stale && BUILD.files[path.slice(13)]; // after '/call-widget/'
   }
   /**
    * Requests a script by this build's hashed name, then once by its fixed
@@ -131,7 +130,7 @@
     return (bootstrap && bootstrap.assets) || {};
   }
   function pathOr(value, fallback) {
-    return (typeof value === 'string' && CALL_PATH.test(value)) ? value : fallback;
+    return CALL_PATH.test(value) ? value : fallback;
   }
   // The engine: this build's runtime-core.js (no strings) with one
   // language's runtime-i18n-<id>.js; runtime.js (all of them) without a
@@ -139,10 +138,10 @@
   // visitor's pick (the engine's `ccw_locale`), else the bootstrap's default
   // when it has answered; tryMount adds the one the engine asks for.
   var CORE = '/call-widget/runtime-core.js';
-  /** A language's file of this build, `pt-BR` being runtime-i18n-pt-br.js (null: none). */
+  /** A language's file of this build, `pt-BR` being runtime-i18n-pt-br.js (falsy: none). */
   function localePath(locale) {
     var file = 'runtime-i18n-' + String(locale).toLowerCase() + '.js';
-    return BUILD && BUILD.files[file] ? '/call-widget/' + file : null;
+    return BUILD && BUILD.files[file] && '/call-widget/' + file;
   }
   function guessedLocale() {
     var i = (bootstrap && bootstrap.i18n) || {};
@@ -216,7 +215,7 @@
   function tryMount() {
     if (mounted || !bootstrap || pending > 0) return;
     var w = window.CallCenterWidget;
-    if (!w || typeof w.mount !== 'function') return;
+    if (!w || !w.mount) return;
     // The core's language for this bootstrap, before it mounts (once: a
     // file that ran without it mounts anyway, as the full engine would). One
     // asked for already and still missing: the engine names another.
@@ -239,6 +238,10 @@
       loadPanel: ensurePanel,
       loadLocale: ensureLocale,
     });
+    // The workspace has texts of its own in more than one language: the file
+    // that brings them when the visitor switches (named with the
+    // languages' own files: one hash for them all).
+    if (bootstrap.content_languages) injectPath('/call-widget/runtime-i18n-content.js', function () {});
   }
 
   // A built loader starts the UI files without waiting for the bootstrap
@@ -296,13 +299,12 @@
     return (bootstrapRetried = true);
   }
   function requestBootstrap() {
-    fetch(apiBase + '/api/call-widget/bootstrap?' + qs, {
+    fetch(apiBase + '/api/call-widget/bootstrap?' + qs + '&locale=' + (stored('ccw_locale') || ''), {
       credentials: 'include',
       headers: bootstrapHeaders,
     })
       .then(function (r) {
-        var answer = { ok: r.ok, status: r.status };
-        try { answer.retryAfter = r.headers.get('Retry-After'); } catch (_) {}
+        var answer = { ok: r.ok, status: r.status, retryAfter: r.headers.get('Retry-After') };
         return r.json().then(
           function (j) { answer.body = j; return answer; },
           function () { answer.ok = false; return answer; }
@@ -342,7 +344,7 @@
         tryMount();
       })
       .catch(function (err) {
-        dwarn('[call-widget] bootstrap error', err);
+        dwarn('[call-widget] bootstrap failed', err);
       });
   }
   requestBootstrap();

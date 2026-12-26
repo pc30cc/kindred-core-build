@@ -34,6 +34,7 @@ export interface TranslationPgWorld {
   forget(): Promise<void>;
   get(path: string): request.Test;
   post(path: string, body: Row): request.Test;
+  send(method: 'put' | 'patch' | 'delete', path: string, body: Row): request.Test;
   close(): Promise<void>;
 }
 
@@ -111,6 +112,7 @@ export async function createTranslationPgWorld(dsn: string, name: string): Promi
     },
     get: (path) => request(app).get(path).set(auth),
     post: (path, body) => request(app).post(path).set(auth).send(body),
+    send: (method, path, body) => request(app)[method](path).set(auth).send(body),
     async close() {
       await ai.close();
       await base.drop();

@@ -93,6 +93,7 @@ const EN_LABELS: Record<string, string> = {
   widget_behavior: 'Widget Behaviour Settings',
   widget_prechat_form: 'Widget Pre-chat Form',
   widget_home_cards: 'Widget Home Cards',
+  content_translation: 'Content in Several Languages',
   inbox_ai_queue: 'Inbox AI Queue Tab',
   inbox_needs_human: 'Inbox "Needs Human" Tab',
   inbox_team_chat: 'Inbox Colleagues Chat',
@@ -348,6 +349,10 @@ const FA: Record<string, CapabilityText> = {
   widget_home_cards: {
     label: 'کارت‌های صفحه‌ی اول ویجت',
     description: 'افزودن کارت به صفحه‌ی اول ویجت: مقاله‌ی راهنما، تصویر لینک‌دار، ویدیو و کارت تماس (ویجت ← ظاهر). اگر پلن آن را نداشته باشد، کارت‌های ذخیره‌شده می‌مانند ولی به بازدیدکننده نشان داده نمی‌شوند.',
+  },
+  content_translation: {
+    label: 'محتوای چندزبانه',
+    description: 'فضای کاری می‌تواند متن‌های خودش در ویجت و مقاله‌های مرکز راهنما را به هر زبانی که ویجت دارد بنویسد: دستی، یا با ماژول «دستیار هوش مصنوعی» به‌صورت پیش‌نویسی که خودش بازبینی و منتشر می‌کند (هوش مصنوعی از اعتبار فضای کاری کم می‌کند). اگر پلن دیگر آن را نداشته باشد، ترجمه‌ها می‌مانند ولی بازدیدکننده متن اصلی را می‌بیند.',
   },
   inbox_ai_queue: {
     label: 'تب صف هوش مصنوعی در صندوق ورودی',
@@ -817,6 +822,10 @@ const TR: Record<string, CapabilityText> = {
   widget_home_cards: {
     label: 'Widget ana ekran kartları',
     description: 'Widget ana ekranına kart ekler: yardım makaleleri, bağlantılı görseller, videolar ve iletişim kartı (Widget → Görünüm). Plan izin vermezse kayıtlı kartlar saklanır ama ziyaretçilere gösterilmez.',
+  },
+  content_translation: {
+    label: 'Çok dilli içerik',
+    description: 'Çalışma alanı, widget metinlerini ve yardım merkezi makalelerini widget’ın sunduğu her dilde yazabilir: elle ya da Yapay Zekâ Asistanı modülüyle, kendisinin inceleyip yayımladığı taslaklar olarak (yapay zekâ, çalışma alanının yapay zekâ kredisini kullanır). Plan artık izin vermezse çeviriler saklanır, ziyaretçiler asıl metinleri görür.',
   },
   inbox_ai_queue: {
     label: 'Gelen Kutusu Yapay Zekâ Kuyruğu Sekmesi',

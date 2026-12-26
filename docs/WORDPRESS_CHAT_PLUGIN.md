@@ -44,6 +44,23 @@ Customers download it from Settings → Setup & Integrations → WordPress.
 
 Banners and icons are drawn by `node scripts/build-live-chat-plugin-art.mjs`.
 
+## Try it
+
+A throwaway WordPress in the browser (WordPress Playground), with the plugin
+installed and connected to the brand's own workspace, so a message sent there
+reaches the real inbox. Sign-in is automatic (`admin` / `password`); nothing
+is kept. The steps are `plugins/webyar-live-chat/demo.json` and
+`plugins/editions/respok/live-chat-demo.json`:
+
+- https://playground.wordpress.net/?blueprint-url=https://raw.githubusercontent.com/pc30cc/kindred-core-build/main/plugins/webyar-live-chat/demo.json
+- https://playground.wordpress.net/?blueprint-url=https://raw.githubusercontent.com/pc30cc/kindred-core-build/main/plugins/editions/respok/live-chat-demo.json
+
+## The settings page's font
+
+Persian and Arabic text is Vazirmatn (SIL OFL 1.1), Google Fonts' own Arabic
+file, shipped in `assets/fonts/`: nothing loads from Google. IRANSans, the
+widget's font, is not free, so it cannot go in a WordPress.org plugin.
+
 ## WordPress.org
 
 Each brand is submitted on its own, from that brand's WordPress.org account

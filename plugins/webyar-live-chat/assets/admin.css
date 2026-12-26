@@ -1,5 +1,11 @@
 /* The settings page. Everything is under .wylc; colors come from brand.css. */
-.wylc { --wp-admin-theme-color: var(--wylc-main); --wylc-line: #e2e4e7; --wylc-text: #1d2327; --wylc-muted: #50575e; max-width: 1080px; color: var(--wylc-text); }
+
+/* Vazirmatn, as Google Fonts serves it, kept in the plugin so that nothing loads from another site (fonts/OFL.txt).
+   Only its Persian and Arabic letters and digits: Latin text keeps WordPress's own font. */
+@font-face { font-family: "Vazirmatn WYLC"; font-weight: 100 900; font-display: swap; src: url("fonts/vazirmatn-arabic.woff2") format("woff2"); unicode-range: U+0600-06FF, U+0750-077F, U+200C-200F, U+FB50-FDFF, U+FE70-FEFC; }
+.wylc { --wp-admin-theme-color: var(--wylc-main); --wylc-line: #e2e4e7; --wylc-text: #1d2327; --wylc-muted: #50575e; max-width: 1080px; color: var(--wylc-text); font-family: "Vazirmatn WYLC", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen-Sans, Ubuntu, Cantarell, "Helvetica Neue", sans-serif; }
+.wylc h2, .wylc h3, .wylc p, .wylc label, .wylc legend, .wylc button, .wylc a, .wylc input[type="search"] { font-family: inherit; }
+.wylc code { font-family: Menlo, Consolas, "Vazirmatn WYLC", monospace; }
 .wylc *, .wylc *::before, .wylc *::after { box-sizing: border-box; }
 .wylc .wp-header-end { margin: 0; border: 0; }
 .wylc h2, .wylc h3, .wylc p { margin: 0; }
@@ -13,7 +19,7 @@
 .wylc-hero__text { display: flex; flex-direction: column; align-self: center; gap: 14px; min-width: 0; }
 .wylc .wylc-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; font-size: 15px; font-weight: 600; }
 .wylc-brand img { border-radius: 12px; box-shadow: 0 0 0 1px rgb(255 255 255 / 25%); }
-.wylc-hero .wylc-title { color: inherit; font-size: 27px; font-weight: 700; line-height: 1.35; text-wrap: balance; }
+.wylc-hero .wylc-title { color: inherit; font-size: 28px; font-weight: 800; line-height: 1.35; text-wrap: balance; }
 .wylc-hero .wylc-lead { max-width: 46ch; color: var(--wylc-hero-muted); font-size: 15px; line-height: 1.7; }
 .wylc-connect { margin-top: 10px; }
 .wylc-connect label { display: block; margin-bottom: 8px; font-weight: 600; }
@@ -70,8 +76,9 @@
 @keyframes wylc-pulse { 50% { opacity: .3; } }
 
 /* Below the hero */
-.wylc-card { padding: 24px; border: 1px solid var(--wylc-line); border-radius: 16px; background: #fff; }
-.wylc-card h3 { margin-bottom: 8px; color: var(--wylc-text); font-size: 16px; line-height: 1.4; }
+.wylc-card { padding: 24px; border: 1px solid var(--wylc-line); border-radius: 18px; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 4%), 0 10px 24px -18px rgb(0 0 0 / 22%); }
+.wylc-card h3 { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; color: var(--wylc-text); font-size: 16px; font-weight: 700; line-height: 1.5; }
+.wylc-card h3 .dashicons { display: grid; flex: none; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--wylc-soft); color: var(--wylc-main); font-size: 19px; }
 .wylc-card p { color: var(--wylc-muted); font-size: 13.5px; line-height: 1.7; }
 .wylc-card code { padding: 3px 7px; border-radius: 6px; background: #f3f4f5; color: var(--wylc-text); font-size: 12.5px; overflow-wrap: anywhere; }
 .wylc-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 20px 0 0; padding: 0; list-style: none; counter-reset: step; }
@@ -80,19 +87,29 @@
 .wylc[dir="rtl"] .wylc-steps li::before, .rtl .wylc-steps li::before { content: counter(step, persian); }
 .wylc .wylc-note { margin-top: 20px; padding: 14px 18px; border-radius: 12px; background: #fff6db; color: #4a3a05; font-size: 13.5px; line-height: 1.7; }
 .wylc-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); align-items: start; gap: 20px; margin-top: 20px; }
-.wylc-side { display: grid; gap: 20px; }
-.wylc-side .wylc-link { margin-top: 6px; }
+.wylc-side { display: grid; gap: 20px; min-width: 0; }
 .wylc-side .wylc-actions { gap: 18px; }
+.wylc-side .wylc-link { margin-top: 6px; }
 .wylc .wylc-copy { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0 12px; }
 .wylc-copy .wylc-link { flex: none; margin: 0; }
 
 /* The page choices */
-.wylc-scopes { display: grid; gap: 4px; }
-.wylc-scopes label, .wylc-pages label { display: flex; align-items: center; gap: 8px; min-height: 36px; font-size: 14px; }
+.wylc-scopes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.wylc-scopes label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; align-items: start; gap: 14px 8px; padding: 14px; border: 1px solid #c9ccd1; border-radius: 14px; font-size: 14px; font-weight: 600; line-height: 1.6; cursor: pointer; transition: border-color .15s, background-color .15s; }
+.wylc-scopes label:hover { border-color: var(--wylc-main); }
+.wylc-scopes label:has(:checked) { border-color: var(--wylc-main); background: var(--wylc-soft); box-shadow: inset 0 0 0 1px var(--wylc-main); }
+.wylc .wylc-scopes input { margin-top: 3px; }
+/* Three small pages; the ones with the chat carry its button. */
+.wylc-mini { display: grid; grid-column: 1 / -1; grid-row: 1; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+.wylc-mini i { position: relative; height: 46px; border: 1px solid #d5d8dc; border-radius: 6px; background: linear-gradient(#d5d8dc 0 0) 50% 9px / 62% 4px no-repeat, linear-gradient(#e6e8ea 0 0) 50% 18px / 62% 3px no-repeat, #fff; }
+.wylc-mini i::after { content: ""; position: absolute; inset-inline-end: 4px; bottom: 4px; width: 11px; height: 11px; border-radius: 50%; background: var(--wylc-launcher); }
+.wylc-mini[data-scope="only"] i:not(:nth-child(2)), .wylc-mini[data-scope="except"] i:nth-child(2) { opacity: .55; border-style: dashed; }
+.wylc-mini[data-scope="only"] i:not(:nth-child(2))::after, .wylc-mini[data-scope="except"] i:nth-child(2)::after { content: none; }
+.wylc-pages label { display: flex; align-items: center; gap: 8px; min-height: 36px; font-size: 14px; }
 .wylc input[type="radio"], .wylc input[type="checkbox"] { flex: none; margin: 0; }
 .wylc input[type="radio"]:checked { border-color: var(--wylc-main); background: var(--wylc-main); }
 .wylc input[type="radio"]:checked::before { background-color: #fff; }
-.wylc-choice { display: grid; gap: 18px; margin-top: 10px; padding: 18px; border-radius: 12px; background: #f8f9f9; }
+.wylc-choice { display: grid; gap: 18px; margin-top: 14px; padding: 18px; border-radius: 14px; background: #f8f9f9; }
 .wylc form:has(input[value="all"]:checked) .wylc-choice { display: none; }
 .wylc-choice legend, .wylc-label { display: block; margin-bottom: 8px; padding: 0; font-size: 13.5px; font-weight: 600; }
 .wylc-choice .wylc-label { margin-bottom: -10px; }
@@ -107,8 +124,9 @@
 .wylc .wylc-search { width: 100%; min-height: 38px; margin: 0 0 8px; border-radius: 9px; }
 .wylc-pages { max-height: 220px; padding: 6px 12px; overflow: auto; border: 1px solid var(--wylc-line); border-radius: 9px; background: #fff; }
 .wylc-pages label[hidden] { display: none; }
-.wylc-switches { display: grid; gap: 18px; margin: 22px 0 24px; padding-top: 22px; border-top: 1px solid var(--wylc-line); }
-.wylc-switch { position: relative; display: flex; align-items: flex-start; gap: 12px; cursor: pointer; }
+.wylc-switches { display: grid; margin: 20px 0; border-block: 1px solid var(--wylc-line); }
+.wylc-switch { position: relative; display: flex; align-items: flex-start; gap: 14px; padding: 16px 0; cursor: pointer; }
+.wylc-switch + .wylc-switch { border-top: 1px solid var(--wylc-line); }
 .wylc .wylc-switch input { position: absolute; width: 42px; height: 24px; opacity: 0; cursor: pointer; }
 .wylc-switch i { flex: none; width: 42px; height: 24px; padding: 3px; border-radius: 99px; background: #8c8f94; transition: background-color .15s; }
 .wylc-switch i::before { content: ""; display: block; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: margin .15s; }
@@ -128,6 +146,10 @@
 	.wylc-connect__row { flex-direction: column; }
 	.wylc .wylc-connect input[type="text"] { flex: none; }
 	.wylc-picture { display: none; }
+	.wylc-scopes { grid-template-columns: minmax(0, 1fr); }
+	.wylc-scopes label { grid-template-columns: auto minmax(0, 1fr) 96px; align-content: center; align-items: center; }
+	.wylc-mini { grid-column: 3; }
+	.wylc-mini i { height: 34px; }
 	.wylc-card { padding: 18px; }
 }
 @media (prefers-reduced-motion: reduce) {

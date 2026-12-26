@@ -305,25 +305,25 @@ final class Page {
 		}
 		?>
 		<div class="wylc-grid">
-			<section class="wylc-card wylc-card--main" aria-labelledby="wylc-where">
-				<h3 id="wylc-where"><?php esc_html_e( 'Where the chat appears', 'webyar-live-chat' ); ?></h3>
+			<section class="wylc-card" aria-labelledby="wylc-where">
+				<?php self::heading( 'visibility', __( 'Where the chat appears', 'webyar-live-chat' ), 'wylc-where' ); ?>
 				<?php $this->display_form( $settings ); ?>
 			</section>
 			<div class="wylc-side">
 				<section class="wylc-card">
-					<h3><?php esc_html_e( 'Look and behavior', 'webyar-live-chat' ); ?></h3>
+					<?php self::heading( 'art', __( 'Look and behavior', 'webyar-live-chat' ) ); ?>
 					<p><?php esc_html_e( 'Color, position, texts, working hours and the AI agent are set in your WebYar panel, and change on your site by themselves.', 'webyar-live-chat' ); ?></p>
 					<?php self::outside_link( self::panel_url( '/app/widget' ), __( 'Customize the chat', 'webyar-live-chat' ) ); ?>
 				</section>
 				<section class="wylc-card">
-					<h3><?php esc_html_e( 'Open the chat from anywhere', 'webyar-live-chat' ); ?></h3>
+					<?php self::heading( 'admin-links', __( 'Open the chat from anywhere', 'webyar-live-chat' ) ); ?>
 					<p><?php esc_html_e( 'Link a menu item, an image or a button to this address:', 'webyar-live-chat' ); ?></p>
 					<?php $this->copy_line( Frontend::HASH ); ?>
 					<p><?php esc_html_e( 'Or add the “WebYar chat button” block, or this shortcode:', 'webyar-live-chat' ); ?></p>
 					<?php $this->copy_line( sprintf( '[%s label="%s"]', OpenButton::SHORTCODE, __( 'Chat with us', 'webyar-live-chat' ) ) ); ?>
 				</section>
 				<section class="wylc-card">
-					<h3><?php esc_html_e( 'Connected workspace', 'webyar-live-chat' ); ?></h3>
+					<?php self::heading( 'admin-plugins', __( 'Connected workspace', 'webyar-live-chat' ) ); ?>
 					<p><code dir="ltr"><?php echo esc_html( $settings['workspace_id'] ); ?></code></p>
 					<div class="wylc-actions">
 						<?php if ( 'paused' !== self::known_status( $settings ) ) : ?>
@@ -337,6 +337,16 @@ final class Page {
 			</div>
 		</div>
 		<?php
+	}
+
+	/** A card's title, with one of WordPress's own icons. */
+	private static function heading( string $icon, string $text, string $id = '' ): void {
+		printf(
+			'<h3%s><span class="dashicons dashicons-%s" aria-hidden="true"></span>%s</h3>',
+			'' !== $id ? ' id="' . esc_attr( $id ) . '"' : '',
+			esc_attr( $icon ),
+			esc_html( $text )
+		);
 	}
 
 	private function copy_line( string $text ): void {
@@ -367,7 +377,7 @@ final class Page {
 			<fieldset class="wylc-scopes">
 				<legend class="screen-reader-text"><?php esc_html_e( 'Where the chat appears', 'webyar-live-chat' ); ?></legend>
 				<?php foreach ( $scopes as $value => $label ) : ?>
-					<label><input type="radio" name="<?php echo esc_attr( self::name( 'scope' ) ); ?>" value="<?php echo esc_attr( $value ); ?>" <?php checked( $settings['scope'], $value ); ?>><span><?php echo esc_html( $label ); ?></span></label>
+					<label><input type="radio" name="<?php echo esc_attr( self::name( 'scope' ) ); ?>" value="<?php echo esc_attr( $value ); ?>" <?php checked( $settings['scope'], $value ); ?>><span><?php echo esc_html( $label ); ?></span><i class="wylc-mini" data-scope="<?php echo esc_attr( $value ); ?>" aria-hidden="true"><i></i><i></i><i></i></i></label>
 				<?php endforeach; ?>
 			</fieldset>
 

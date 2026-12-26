@@ -1,0 +1,41 @@
+{
+  "$schema": "https://playground.wordpress.net/blueprint-schema.json",
+  "landingPage": "/wp-admin/admin.php?page=webyar-live-chat",
+  "preferredVersions": {
+    "php": "8.3",
+    "wp": "latest"
+  },
+  "features": {
+    "networking": true
+  },
+  "login": {
+    "username": "admin",
+    "password": "password"
+  },
+  "steps": [
+    {
+      "step": "setSiteLanguage",
+      "language": "fa_IR"
+    },
+    {
+      "step": "setSiteOptions",
+      "options": {
+        "blogname": "فروشگاه نمونه"
+      }
+    },
+    {
+      "step": "installPlugin",
+      "pluginData": {
+        "resource": "url",
+        "url": "https://raw.githubusercontent.com/pc30cc/kindred-core-build/main/public/downloads/webyar-live-chat.zip"
+      },
+      "options": {
+        "activate": true
+      }
+    },
+    {
+      "step": "runPHP",
+      "code": "<?php require '/wordpress/wp-load.php'; update_option('webyar_live_chat', array('workspace_id'=>'6ee40d07-32a3-4594-8a5f-d439f81afa5b','enabled'=>true)); delete_transient('webyar_live_chat_welcome');"
+    }
+  ]
+}

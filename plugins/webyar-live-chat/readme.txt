@@ -48,6 +48,10 @@ Privacy policy: https://webyar.ai/privacy
 3. Paste it in the plugin's settings and press Connect.
 4. Open your site. The chat is in the corner.
 
+== Credits ==
+
+The settings page uses the Vazirmatn font for Persian and Arabic text (Copyright 2015 The Vazirmatn Project Authors, SIL Open Font License 1.1, https://github.com/rastikerdar/vazirmatn). It is part of the plugin; nothing is loaded from another site.
+
 == Frequently Asked Questions ==
 
 = Do I need an account? =

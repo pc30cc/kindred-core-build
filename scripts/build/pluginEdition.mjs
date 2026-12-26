@@ -187,7 +187,7 @@ export function transformTreeToRespok(dir, { files: ownFiles = {} } = {}) {
       const icon = RESPOK_ICONS[basename(file)];
       if (!icon) throw new Error(`respok edition: no RESPOK image for ${rel} (add it to RESPOK_ICONS)`);
       cpSync(icon, file);
-    } else if (ext !== '.mo') {
+    } else if (ext !== '.mo' && ext !== '.woff2') { // a font carries no brand
       throw new Error(`respok edition: do not know how to rewrite ${rel}`);
     }
   }

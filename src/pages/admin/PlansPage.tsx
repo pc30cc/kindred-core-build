@@ -103,6 +103,7 @@ import {
   capabilityUnitLabel,
   capabilityTypeLabel,
 } from '@/lib/capability-i18n';
+import { VISITOR_WIDGET_PLAN_GROUP } from '../../../shared/visitorWidgetPlanKeys';
 import {
   PLAN_PRICE_CURRENCIES,
   formatPlanPrice,
@@ -529,7 +530,10 @@ function PlanFormDialog({
     };
   }, [capabilities, aiEditsIrr]);
 
-  const featuresByGroup = useMemo(() => groupCapabilities(byType.feature), [byType.feature]);
+  // The visitor-widget work's switches have a section of their own.
+  const widgetWork = useMemo(() => byType.feature.filter((cap) => cap.group === VISITOR_WIDGET_PLAN_GROUP), [byType.feature]);
+  const otherFeatures = useMemo(() => byType.feature.filter((cap) => cap.group !== VISITOR_WIDGET_PLAN_GROUP), [byType.feature]);
+  const featuresByGroup = useMemo(() => groupCapabilities(otherFeatures), [otherFeatures]);
   const limitsByGroup = useMemo(() => groupCapabilities(byType.limit), [byType.limit]);
 
   async function handleSubmit() {
@@ -678,7 +682,8 @@ function PlanFormDialog({
     { id: 'general', label: t('admin.plans.form.sections.general') },
     { id: 'modules', label: t('admin.plans.form.sections.modules', { count: byType.module.length }) },
     { id: 'channels', label: t('admin.plans.form.sections.channels', { count: byType.channel.length }) },
-    { id: 'features', label: t('admin.plans.form.sections.features', { count: byType.feature.length }) },
+    { id: 'features', label: t('admin.plans.form.sections.features', { count: otherFeatures.length }) },
+    ...(widgetWork.length ? [{ id: VISITOR_WIDGET_PLAN_GROUP, label: capabilityGroupLabel(VISITOR_WIDGET_PLAN_GROUP, locale) }] : []),
     { id: 'limits', label: t('admin.plans.form.sections.limits', { count: byType.limit.length }) },
     { id: 'pricing', label: t('admin.plans.form.sections.pricing') },
     { id: 'locales', label: t('admin.plans.form.sections.translations') },
@@ -715,7 +720,7 @@ function PlanFormDialog({
               </div>
               {capText(cap, locale) && <p className="text-[11px] text-muted-foreground mt-0.5">{capText(cap, locale)}</p>}
             </div>
-            <Switch checked={enabled} onCheckedChange={(v) => setBool(cap.key, v)} />
+            <Switch checked={enabled} onCheckedChange={(v) => setBool(cap.key, v)} aria-label={capName(cap, locale)} />
           </div>
         );
       })}
@@ -732,7 +737,7 @@ function PlanFormDialog({
               key={s.id}
               type="button"
               onClick={() => setActiveSection(s.id)}
-              className={`text-start text-xs px-3 py-2 rounded-md whitespace-nowrap transition-colors ${
+              className={`text-start text-xs px-3 py-2 rounded-md whitespace-nowrap md:whitespace-normal transition-colors ${
                 activeSection === s.id
                   ? 'bg-primary text-primary-foreground font-medium shadow-sm'
                   : 'text-muted-foreground hover:bg-muted hover:text-foreground'
@@ -888,6 +893,16 @@ function PlanFormDialog({
                   {renderBoolList(caps)}
                 </div>
               ))}
+            </div>
+          )}
+
+          {activeSection === VISITOR_WIDGET_PLAN_GROUP && (
+            <div className="space-y-3" data-plan-section={VISITOR_WIDGET_PLAN_GROUP}>
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold text-foreground">{capabilityGroupLabel(VISITOR_WIDGET_PLAN_GROUP, locale)}</h3>
+                <p className="text-xs text-muted-foreground">{t('admin.plans.form.widgetWorkHint')}</p>
+              </div>
+              {renderBoolList(widgetWork)}
             </div>
           )}
 

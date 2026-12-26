@@ -11,6 +11,7 @@ import request from 'supertest';
 import { db, fakeClient, type Row } from '../callWidget/fakeDb';
 import { VISITOR_LANGUAGE_IDS } from '../../../shared/visitorLanguages';
 import { PANEL_LOCALES } from '../../../shared/panelLanguages';
+import { VISITOR_WIDGET_PLAN } from './visitorWidgetPlan';
 
 process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'test-service-role-key';
 
@@ -49,7 +50,8 @@ vi.mock('../../../server/middleware/adminBypass.js', async (orig) => ({ ...(awai
 vi.mock('../../../server/services/phoneVerification/index.js', () => ({ assertPhoneVerificationSatisfied: async () => {} }));
 vi.mock('../../../server/services/widget/entitlements.js', async (orig) => ({
   ...(await orig<object>()),
-  resolveWidgetEntitlements: async () => ({ features: {}, maxDomains: 10 }),
+  resolveWidgetEntitlements: async () => ({ features: VISITOR_WIDGET_PLAN, maxDomains: 10 }),
+  resolveWidgetCapability: async (_c: unknown, _ws: string, key: string) => VISITOR_WIDGET_PLAN[key] === true,
 }));
 
 const { adminVisitorLanguagesRouter } = await import('../../../server/routes/adminVisitorLanguages.js');

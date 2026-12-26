@@ -64,7 +64,7 @@ const key = (n: number) => widgetAssetKey({ workspaceId: WS_ID, category: 'home'
 const picture = (id: string, image_key: string) => ({ id, type: 'image', image_key, alt: { en: 'A shelf' } });
 
 beforeEach(() => {
-  Object.assign(state, { row: { workspace_id: WS_ID, home_cards: [] }, features: { widget_home_cards: true }, deleted: [], log: [], hold: null, onUpdate: null, updateError: null, degraded: false });
+  Object.assign(state, { row: { workspace_id: WS_ID, home_cards: [] }, features: { widget_home_cards: true, widget_reply_estimate: true }, deleted: [], log: [], hold: null, onUpdate: null, updateError: null, degraded: false });
 });
 
 describe('PATCH home_cards', () => {
@@ -157,11 +157,17 @@ describe('PATCH home_cards', () => {
 });
 
 describe('PATCH reply_time_estimate_enabled', () => {
-  it('goes with the plan’s own reply-time note: off is always taken', async () => {
+  it('has a plan switch of its own: off is always taken', async () => {
     expect((await save({ reply_time_estimate_enabled: true })).status).toBe(200);
-    state.features = { widget_reply_time_text: false };
+    // The owner's own reply-time text is another switch.
+    state.features = { widget_reply_time_text: false, widget_reply_estimate: true };
+    expect((await save({ reply_time_estimate_enabled: true })).status).toBe(200);
+    state.features = { widget_reply_estimate: false };
+    // On already: sent back as it is, nothing is turned on.
+    expect((await save({ reply_time_estimate_enabled: true })).status).toBe(200);
+    state.row.reply_time_estimate_enabled = false;
     const res = await save({ reply_time_estimate_enabled: true });
-    expect([res.status, res.body.denied]).toEqual([403, ['widget_reply_time_text']]);
+    expect([res.status, res.body.denied]).toEqual([403, ['widget_reply_estimate']]);
     expect((await save({ reply_time_estimate_enabled: false })).status).toBe(200);
     expect(state.row.reply_time_estimate_enabled).toBe(false);
   });

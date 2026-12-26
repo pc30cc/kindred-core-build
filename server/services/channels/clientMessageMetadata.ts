@@ -11,6 +11,9 @@
  *     a readable response.
  *   - `attachment_id` / `client_message_id` — set by the route itself from
  *     validated request fields.
+ *   - `kind: form_request | form_answers` — a form asked for and answered in
+ *     the chat (docs/visitor-widget/P3A.md): the visitor's right to answer one
+ *     is that a message asks for it, so only the server writes these.
  *   - `channel_*` — inbound / delivery-skip / menu markers that change how the
  *     message is routed and delivered.
  *
@@ -18,6 +21,8 @@
  * composer uploads the file, sends `attachment_id`, and Core mints the signed
  * URL and enqueues the media job itself (services/channels/mediaOutbound.ts).
  */
+
+import { FORM_ANSWERS_KIND, FORM_REQUEST_KIND } from '../../../shared/widgetForms.js';
 
 const RESERVED_KEYS = new Set(['attachments', 'attachment_id', 'client_message_id']);
 const RESERVED_PREFIXES = ['channel_'];
@@ -35,6 +40,7 @@ export function sanitizeClientMessageMetadata(
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return out;
   for (const [key, value] of Object.entries(metadata)) {
     if (isReservedMessageMetadataKey(key)) continue;
+    if (key === 'kind' && (value === FORM_REQUEST_KIND || value === FORM_ANSWERS_KIND)) continue;
     out[key] = value;
   }
   return out;

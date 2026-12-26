@@ -367,6 +367,7 @@ translationRouter.patch('/translation/:id', async (req, res) => {
   try {
     const auth = await inboxMember(req, res, config, workspaceId);
     if (!auth) return;
+    if (!(await featureOn(res, config, workspaceId))) return;
     if (!uuid.safeParse(req.params.id).success) return refuse(res, 404, 'translation_not_found');
     if (!text.trim()) return refuse(res, 400, 'translation_empty');
     if (text.length > TRANSLATION_LIMITS.resultChars) return refuse(res, 413, 'translation_text_too_long', { limit: TRANSLATION_LIMITS.resultChars });

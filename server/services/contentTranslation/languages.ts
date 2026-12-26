@@ -1,19 +1,32 @@
 /**
  * The languages the workspace's own texts can be in (docs/visitor-widget/
- * P2D.md §4): the ones its widget offers visitors NOW. A language the Super
- * Admin has in preview is not one, whoever asks.
+ * P2D.md §4): the ones its widget offers visitors NOW, which on a plan without
+ * visitor languages are the region's. A language the Super Admin has in
+ * preview is not one, whoever asks.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { visitorLanguage, visitorLanguagesOn, widgetOfferedLanguages, type VisitorLanguagePolicy } from '../../../shared/visitorLanguages.js';
+import { NO_VISITOR_LANGUAGE_POLICY, visitorLanguage, visitorLanguagesOn, widgetOfferedLanguages, type VisitorLanguagePolicy } from '../../../shared/visitorLanguages.js';
 import { getPlatformAllowedLocales, getPlatformEdition, getPlatformEditionOrNull } from '../platformRegion.js';
 import { getWidgetPlatformSnapshot, getWorkspaceWidgetSnapshot, visitorLanguagePolicyOf } from '../widget/configSnapshot.js';
+import { resolveWidgetCapability } from '../widget/entitlements.js';
+import { WIDGET_VISITOR_LANGUAGES_KEY } from '../../../shared/visitorWidgetPlanKeys.js';
 import { isVisitorLanguageShipped, isWidgetLanguagesColumnMissing, readEditionVisitorLanguages } from '../widget/visitorLanguages.js';
 
 type LanguageSettings = Parameters<typeof widgetOfferedLanguages>[1];
 
 function offered(policy: VisitorLanguagePolicy, workspace: LanguageSettings, region: readonly string[]): string[] {
   return visitorLanguagesOn(policy) ? widgetOfferedLanguages(policy, workspace, isVisitorLanguageShipped) : [...region];
+}
+
+/**
+ * The language a workspace writes its texts in. `locale` is 'en' until somebody
+ * sets it: where the edition has one language of its own (Iran), they are in
+ * that one.
+ */
+export function ownLanguageOf(locale: unknown, region: readonly string[]): string | null {
+  const own = visitorLanguage(locale as string | null | undefined)?.id ?? null;
+  return region.length === 1 && own !== region[0] ? region[0] : own;
 }
 
 /**
@@ -24,19 +37,17 @@ function offered(policy: VisitorLanguagePolicy, workspace: LanguageSettings, reg
 export async function contentLanguages(config: ServerConfig, workspaceId: string): Promise<{ languages: string[]; sourceLanguage: string | null }> {
   const settingsOf = (columns: string) =>
     getServiceClient(config).from('widget_settings').select(columns).eq('workspace_id', workspaceId).maybeSingle();
-  const [settings, { policy }, region] = await Promise.all([
+  const [settings, { policy }, region, planned] = await Promise.all([
     settingsOf('locale, widget_language, widget_languages'),
     getPlatformEdition(config).then((edition) => readEditionVisitorLanguages(config, edition)),
     getPlatformAllowedLocales(config),
+    resolveWidgetCapability(config, workspaceId, WIDGET_VISITOR_LANGUAGES_KEY, () => { throw new Error('the plan cannot be read'); }),
   ]);
   let { data, error } = settings;
   if (error && isWidgetLanguagesColumnMissing(error)) ({ data, error } = await settingsOf('locale, widget_language'));
   if (error) throw new Error(`reading the widget's languages: ${error.message}`);
   const row = data as ({ locale?: unknown } & NonNullable<LanguageSettings>) | null;
-  // `locale` is 'en' until somebody sets it: where the edition has one language of its own (Iran), the texts are in that one.
-  const locale = visitorLanguage(row?.locale)?.id ?? null;
-  const sourceLanguage = region.length === 1 && locale !== region[0] ? region[0] : locale;
-  return { languages: offered(policy, row, region), sourceLanguage };
+  return { languages: offered(planned ? policy : NO_VISITOR_LANGUAGE_POLICY, row, region), sourceLanguage: ownLanguageOf(row?.locale, region) };
 }
 
 /**
@@ -52,7 +63,7 @@ export async function visitorContentLanguage(config: ServerConfig, workspaceId: 
     const [snap, platform, edition, region] = await Promise.all([
       getWorkspaceWidgetSnapshot(config, workspaceId), getWidgetPlatformSnapshot(config), getPlatformEditionOrNull(config), getPlatformAllowedLocales(config),
     ]);
-    return offered(visitorLanguagePolicyOf(platform, edition), snap.settings as LanguageSettings, region).includes(id) ? id : null;
+    return offered(visitorLanguagePolicyOf(platform, edition, snap.entitlements), snap.settings as LanguageSettings, region).includes(id) ? id : null;
   } catch {
     return null;
   }

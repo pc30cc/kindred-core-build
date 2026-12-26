@@ -1643,6 +1643,10 @@
         window.sessionStorage.removeItem(bindingKey(WORKSPACE_ID));
         document.cookie = "gs_active=; path=/; max-age=0; SameSite=Lax";
         window.localStorage.removeItem(vcKey(WORKSPACE_ID));
+        // Nor what the person before them had typed into a form of the workspace's.
+        Object.keys(window.sessionStorage).forEach(function (key) {
+          if (key.indexOf("gs:form:" + WORKSPACE_ID + ":") === 0) window.sessionStorage.removeItem(key);
+        });
       } catch (_) {}
     } else {
       try { window.__gs_token.vc = window.localStorage.getItem(vcKey(WORKSPACE_ID)) || ""; } catch (_) {}
@@ -2722,7 +2726,7 @@
       shellContentEl: function () { return shellContentEl; },
       visitorIsNew: function () { return visitorIsNew; },
       online: function () { return availabilityOnline; },
-      warn: warn, log: log, tracks: tracks, vh: vh, recoverPost: recoverPost, lt: lt, widgetLang: widgetLang,
+      warn: warn, log: log, tracks: tracks, consent: function () { return consent; }, vh: vh, recoverPost: recoverPost, lt: lt, widgetLang: widgetLang,
       detectBrowser: detectBrowser, detectOS: detectOS, injectPresentationFonts: injectPresentationFonts,
       onOpenIntent: onOpenIntent, isPhoneViewport: isPhoneViewport, preloadRuntimeForSmart: preloadRuntimeForSmart,
       triggerOpen: triggerOpen, onHistoryChange: onHistoryChange,
@@ -3315,6 +3319,7 @@
               current_page: currentPage(),
               page_title: currentTitle(),
               presence_lease: lease,
+              consent: consent,
             }),
           })
 

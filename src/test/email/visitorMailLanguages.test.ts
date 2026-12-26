@@ -28,6 +28,7 @@ const db = vi.hoisted(() => ({
   region: ['en', 'fa', 'tr'] as string[],
   tables: {} as Record<string, Array<Record<string, unknown>>>,
   reads: [] as string[],
+  plan: true,
   broken: '' as string,
 }));
 const client = vi.hoisted(() => () => ({
@@ -58,6 +59,11 @@ vi.mock('../../../server/services/platformRegion.js', async (orig) => ({
   getPlatformAllowedLocales: async () => db.region,
 }));
 
+vi.mock('../../../server/services/widget/entitlements.js', async (orig) => ({
+  ...(await orig<object>()),
+  resolveWidgetCapability: async (_c: unknown, _ws: string, key: string) => db.plan && key === 'visitor_mail_languages',
+}));
+
 const { sendEmail } = await import('../../../server/services/email/index.js');
 const { previewPlatformTemplate, refusedTemplateContent } = await import('../../../server/services/email/templateAdmin.js');
 const { visitorMailFooter, visitorMailLanguage, visitorMailWords } = await import('../../../server/services/visitorMailLanguage.js');
@@ -69,7 +75,7 @@ const SLUG = 'visitor_reply_notice';
 const IDS = VISITOR_LANGUAGES.map((l) => l.id);
 const PACKS = VISITOR_LANGUAGES.filter((l) => isPackLanguage(l.id));
 const wordsOf = (id: string) => VISITOR_MAIL_WORDS[id as VisitorMailWordLocale] ?? visitorPackWords(id, 'mail') as unknown as VisitorMailWords;
-const choose = (...candidates: unknown[]) => visitorMailLanguage(CONFIG, { slug: SLUG, candidates });
+const choose = (...candidates: unknown[]) => visitorMailLanguage(CONFIG, { workspaceId: 'ws-1', slug: SLUG, candidates });
 const policy = (enabled: string[], on = true) => {
   db.tables.widget_edition_settings = ['iran', 'international'].map((edition) => ({ edition, visitor_languages: { enabled, fallback: null }, visitor_mail_languages: on }));
 };
@@ -150,9 +156,15 @@ describe('which language', () => {
     expect(await choose('de')).toBeNull();
   });
 
+  it('a plan without it: the mail is as before, in every language', async () => {
+    db.plan = false;
+    try { for (const id of IDS) expect(await choose(id), id).toBeNull(); } finally { db.plan = true; }
+    expect(await choose('de')).toBe('de');
+  });
+
   it('no mail but a visitor\'s is ever asked about', async () => {
     db.tables.email_templates.push({ edition: 'international', slug: 'operator_new_message', locale: 'de', workspace_id: null, is_active: true });
-    expect(await visitorMailLanguage(CONFIG, { slug: 'operator_new_message', candidates: ['de'] })).toBeNull();
+    expect(await visitorMailLanguage(CONFIG, { workspaceId: 'ws-1', slug: 'operator_new_message', candidates: ['de'] })).toBeNull();
     expect(db.reads).toEqual([]);
   });
 });

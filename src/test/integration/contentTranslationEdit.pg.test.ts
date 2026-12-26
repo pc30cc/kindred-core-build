@@ -284,7 +284,7 @@ suite('content translations, edited (real PostgreSQL)', () => {
     process.env.SELF_HOST_BILLING_MODE = 'plans';
     world.config.selfHostBillingUnlimited = false;
     try {
-      const [plan] = await world.q(`INSERT INTO public.billing_plans (name, slug, prices, limits, is_active, entitlements) VALUES ('P', 'content-edit', '{}', '{}', true, '{"ai_assistant": true}') RETURNING id`);
+      const [plan] = await world.q(`INSERT INTO public.billing_plans (name, slug, prices, limits, is_active, entitlements) VALUES ('P', 'content-edit', '{}', '{}', true, '{"ai_assistant": true, "widget_visitor_languages": true}') RETURNING id`);
       await world.q(`INSERT INTO public.workspace_subscriptions (workspace_id, plan_id, status, current_period_start, current_period_end)
         VALUES ($1, $2, 'active', now() - interval '1 day', now() + interval '29 days')
         ON CONFLICT (workspace_id) DO UPDATE SET plan_id = excluded.plan_id, status = 'active'`, [world.ws, plan.id]);

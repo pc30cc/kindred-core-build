@@ -101,7 +101,7 @@ for (const side of [
     const owner = rt.workspaceAdmin.userId;
     await q(`INSERT INTO public.user_phone_verifications (user_id, phone_e164, phone_verified_at) VALUES ($1, '+989120000000', now()) ON CONFLICT (user_id) DO UPDATE SET phone_verified_at = now()`, [owner]);
     await q(`INSERT INTO public.billing_plans (id, name, slug, entitlements, limits) VALUES ($1, 'Translation', $2, $3, '{"storage_mb": 100}')`,
-      [plan, SLUG, { chat: true, chat_widget: true, visitor_tracking: true, widget_appearance: true, ai_assistant: true, ai_message_translation: true }]);
+      [plan, SLUG, { chat: true, chat_widget: true, visitor_tracking: true, widget_appearance: true, ai_assistant: true, ai_message_translation: true, widget_visitor_languages: true }]);
     await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Shop', $2, $3)`, [ws, SLUG, owner]);
     await q(`INSERT INTO public.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'owner') ON CONFLICT DO NOTHING`, [ws, owner]);
     await q('INSERT INTO public.widget_settings (workspace_id) VALUES ($1) ON CONFLICT DO NOTHING', [ws]);
@@ -158,7 +158,9 @@ for (const side of [
   });
 
   test.afterAll(async () => {
+    await operator?.context.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => undefined);
     await operator?.context.close().catch(() => undefined);
+    await german?.context.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => undefined);
     await german?.context.close().catch(() => undefined);
     if (server && server.exitCode === null) {
       server.kill('SIGTERM');
@@ -315,7 +317,8 @@ for (const side of [
       await who.showChat();
       const row = who.sees(reply.text);
       await expect(row, template).toHaveCount(1, { timeout: 20_000 });
-      await row.scrollIntoViewIfNeeded();
+      // The thread may still be drawn anew right after it opened: scrolled once it stands.
+      await expect(() => row.scrollIntoViewIfNeeded({ timeout: 2_000 })).toPass({ timeout: 10_000 });
       const drawn = await row.evaluate((el) => {
         const bubble = el.closest('.bubble') ?? el;
         const [box, panel] = [bubble.getBoundingClientRect(), (el.getRootNode() as ShadowRoot).querySelector('.panel')!.getBoundingClientRect()];

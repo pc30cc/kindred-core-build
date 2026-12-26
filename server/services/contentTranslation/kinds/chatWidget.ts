@@ -11,7 +11,7 @@ import { isAuthoredWidgetText } from '../../../../shared/widgetTextDefaults.js';
 import { visitorLanguage } from '../../../../shared/visitorLanguages.js';
 import { getPlatformEditionOrNull } from '../../platformRegion.js';
 import { getWidgetPlatformSnapshot, resolveEffectiveChatTemplate, type WidgetSettingsRow } from '../../widget/configSnapshot.js';
-import { applyWidgetEntitlementsToSettings, resolveWidgetEntitlements } from '../../widget/entitlements.js';
+import { applyWidgetEntitlementsToSettings, resolveWidgetEntitlements, type WidgetEntitlements } from '../../widget/entitlements.js';
 import { labelItemId } from '../hash.js';
 import { originalOf, type MapOriginal } from '../originals.js';
 import { registerContentKind, type ContentText } from '../registry.js';
@@ -21,12 +21,15 @@ const APPEARANCE = 'widget?tab=appearance';
 
 /** The settings as stored, without what the plan does not give; null = no widget yet. */
 async function widgetSettings(config: ServerConfig, workspaceId: string): Promise<WidgetSettingsRow | null> {
+  return (await settingsAndPlan(config, workspaceId)).row;
+}
+async function settingsAndPlan(config: ServerConfig, workspaceId: string): Promise<{ row: WidgetSettingsRow | null; entitlements: WidgetEntitlements }> {
   const [{ data, error }, entitlements] = await Promise.all([
     getServiceClient(config).from('widget_settings').select('*').eq('workspace_id', workspaceId).maybeSingle(),
     resolveWidgetEntitlements(config, workspaceId),
   ]);
   if (error) throw new Error(`reading the widget's settings: ${error.message}`);
-  return data ? applyWidgetEntitlementsToSettings(data, entitlements) : null;
+  return { row: data ? applyWidgetEntitlementsToSettings(data, entitlements) : null, entitlements };
 }
 
 /** The workspace's own language, which its texts are in. */
@@ -82,8 +85,8 @@ registerContentKind({
 
 /** The template's options visitors get now: the workspace's own topics and examples, else the platform's. */
 export async function chatTemplateOptions(config: ServerConfig, workspaceId: string): Promise<ChatTemplateOptions> {
-  const [row, platform, edition] = await Promise.all([widgetSettings(config, workspaceId), getWidgetPlatformSnapshot(config), getPlatformEditionOrNull(config)]);
-  return row ? resolveEffectiveChatTemplate(platform, edition, row).options : {};
+  const [{ row, entitlements }, platform, edition] = await Promise.all([settingsAndPlan(config, workspaceId), getWidgetPlatformSnapshot(config), getPlatformEditionOrNull(config)]);
+  return row ? resolveEffectiveChatTemplate(platform, edition, row, entitlements).options : {};
 }
 
 /** One of each: two topics with one label are one text. */

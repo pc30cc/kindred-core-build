@@ -54,3 +54,19 @@ P2E (8), then P3 to P8.
 11. **Then P3 to P8.** Separate local commits. No push, merge, deploy,
     production database change, live price or publication without the owner's
     approval. Reports in Persian.
+
+## Owner's message of 2026-12-26 (wins over the brief and over the decisions above)
+
+12. **No consent question.** "That consent is not needed at all." The widget
+    never asks a visitor for permission by itself: no banner, no settings card,
+    no region rule, no consent record or text table. Brief P3 item 5 is dropped
+    except for what existed before (`__gs('consent')`, Global Privacy Control,
+    `tracking_requires_consent`, the pre-chat privacy line) and what a browser
+    or a call itself requires (the browser's own screen picker, today's call
+    recording notice). Do not bring it back in a later phase.
+13. **Everything is switched per plan.** Every capability built in this work,
+    past and coming, has its own on/off switch in the Super Admin's plan
+    editor. Off by default, on no plan. Off means off for real: the server
+    refuses it, the visitor does not see it, the panel shows it as not in the
+    plan, saved settings are kept. No capability is switched only by code, by
+    another feature's key or by a hidden flag.

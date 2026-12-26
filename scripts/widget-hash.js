@@ -99,8 +99,10 @@ if (!existsSync(SRC_DIR)) {
 // with some; `runtime-queue.js`: the place in the queue for a template
 // without Core features, only while its option is on;
 // `runtime-lang.js` / `.css`: the language selector, only while a visitor
-// has languages to choose from.
-const CORE_HASHED_FILES = ['runtime.js', 'smart-engine.js', 'runtime.css', 'runtime-chat.js', 'runtime-kb.js', 'runtime-ext.js', 'runtime-late.js', 'runtime-emoji.js', 'runtime-fab.css', 'runtime-home.js', 'runtime-home.css', 'runtime-queue.js', 'runtime-lang.js', 'runtime-lang.css', 'runtime-call.js', 'runtime-rt-centrifugo.js', 'runtime-rt-supabase.js', 'runtime-rt-resolver.js'];
+// has languages to choose from;
+// `runtime-form.js` / `.css`: the workspace's own forms, only where one is
+// asked.
+const CORE_HASHED_FILES = ['runtime.js', 'smart-engine.js', 'runtime.css', 'runtime-chat.js', 'runtime-kb.js', 'runtime-ext.js', 'runtime-late.js', 'runtime-emoji.js', 'runtime-fab.css', 'runtime-home.js', 'runtime-home.css', 'runtime-queue.js', 'runtime-lang.js', 'runtime-lang.css', 'runtime-form.js', 'runtime-form.css', 'runtime-call.js', 'runtime-rt-centrifugo.js', 'runtime-rt-supabase.js', 'runtime-rt-resolver.js'];
 
 // Presentation layer (template system) — DISCOVERED, never hard-coded.
 // Any `presentation-<id>.js` / `presentation-<id>.css` dropped into

@@ -39,6 +39,8 @@ function help(renderer: (typeof RENDERERS)[number], answers: ApiAnswer[], opts: 
   const h = boot({
     renderer,
     ...opts,
+    // A plan with the help search of `default` (t1 and t2 always have theirs).
+    config: { helpSearch: true, ...opts.config },
     api: (u) => (u.includes('/kb/categories') ? answers[Math.min(n++, answers.length - 1)] : opts.more?.(u)),
   });
   return { h, asked: () => n };

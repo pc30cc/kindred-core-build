@@ -385,7 +385,7 @@ async function processNotice(config: ServerConfig, row: NoticeRow, now: number):
   // Not the workspace's own: that is not what this visitor reads, and its
   // column's default (English) would take the place of the region's in Iran.
   const theirs = await visitorMailLanguage(config, {
-    slug: 'visitor_reply_notice', candidates: [unseen.spoken, fixed, session?.language],
+    workspaceId, slug: 'visitor_reply_notice', candidates: [unseen.spoken, fixed, session?.language],
   });
 
   const base = await unsubscribeBaseUrl(config);

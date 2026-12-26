@@ -6,7 +6,7 @@ P2A (`shared/visitorLanguages.ts`).
 
 | | |
 |---|---|
-| Plan key | `ai_message_translation` (group ai, off by default, plan-only), inside the module `ai_assistant` |
+| Plan key | `ai_message_translation` (section "New widget and chat features", off by default, plan-only), inside the module `ai_assistant` |
 | Where it is turned on | 1. Super Admin → Plans (`/admin/plans`) → the plan → "AI Message Translation" («ترجمهٔ گفتگو با هوش مصنوعی»), with the module "AI Assistant" on. 2. Inbox → a website conversation → "Translate" («ترجمه») in its header → "Turn on" |
 | Who | Whoever answers in the Inbox (`canUseInbox`), in website conversations |
 | Per conversation | Off until an operator turns it on after reading that it uses AI credit |

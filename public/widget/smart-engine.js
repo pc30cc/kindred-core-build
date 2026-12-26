@@ -577,6 +577,9 @@ window.__gs_smart_start = function (host, config) {
   var injectPresentationFonts = host.injectPresentationFonts, onOpenIntent = host.onOpenIntent;
   var isPhoneViewport = host.isPhoneViewport, preloadRuntimeForSmart = host.preloadRuntimeForSmart;
   var triggerOpen = host.triggerOpen, onHistoryChange = host.onHistoryChange;
+  // What the page said of the visitor's consent, for the server to check on
+  // every request; a loader older than this file does not say.
+  function consent() { return host.consent ? host.consent() : undefined; }
   // The page took the launcher away (`['hide']`): no bubble stands beside it,
   // and nothing opens by itself. A loader older than this file does not say.
   function launcherHidden() { return !!(host.hidden && host.hidden()); }
@@ -917,6 +920,7 @@ window.__gs_smart_start = function (host, config) {
         event_type: type,
         page_path: (window.location.pathname || "/").slice(0, 500),
         idempotency_key: (currentSessionId() + ":" + nudgeId + ":" + type).slice(0, 160),
+        consent: consent(),
       }, host.sessionToken()).catch(function () {});
     } catch (_) {}
   }
@@ -1004,6 +1008,7 @@ window.__gs_smart_start = function (host, config) {
         signals: ctx.signals,
         interaction: ctx.interaction,
         online: ctx.availability.online,
+        consent: consent(),
       }),
     })
       .then(function (r) { return r.json(); })
@@ -1193,6 +1198,7 @@ window.__gs_smart_start = function (host, config) {
           event_type: type,
           page_path: (window.location.pathname || "/").slice(0, 500),
           idempotency_key: buildIdempotencyKey(currentSessionId(), rule.id, ruleVersion(rule), type, occurrence),
+          consent: consent(),
         }),
       }).catch(function () {});
     } catch (_) {}

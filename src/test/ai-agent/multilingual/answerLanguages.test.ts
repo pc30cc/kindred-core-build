@@ -8,7 +8,7 @@ import { VISITOR_LANGUAGE_IDS } from '../../../../shared/visitorLanguages';
 
 const reads = vi.hoisted(() => ({ plan: vi.fn(), snapshot: vi.fn() }));
 vi.mock('../../../../server/middleware/featureGating', () => ({ checkEntitlementFromDB: reads.plan }));
-vi.mock('../../../../server/services/widget/configSnapshot', () => ({ getWidgetPlatformSnapshot: reads.snapshot, visitorLanguagePolicyOf: (platform: { enabled: string[] }) => platform }));
+vi.mock('../../../../server/services/widget/configSnapshot', () => ({ getWidgetPlatformSnapshot: reads.snapshot, editionVisitorLanguagePolicy: (platform: { enabled: string[] }) => platform }));
 vi.mock('../../../../server/services/platformRegion', () => ({ getPlatformEditionOrNull: async () => 'international' }));
 
 const TODAY = ['fa', 'en', 'tr'];

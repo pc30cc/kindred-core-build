@@ -149,6 +149,7 @@ export function useOutgoingTranslation({
         view = (await translationApi.correct(workspaceId, view.id, entry.text)).translation;
       } catch (error) {
         const code = errorCode(error);
+        if (code === 'feature_not_available') reloadSettings();
         if (code === ALREADY_SENT && of === 'draft') composerDraftIsNew(key);
         patchOutgoingTranslation(key, {
           taking: false, error: code,
@@ -173,6 +174,7 @@ export function useOutgoingTranslation({
       sent: () => entry.settle?.(true),
       putBack: (error) => {
         const code = error instanceof Error ? error.message : '';
+        if (code === 'feature_not_available') reloadSettings();
         const now = outgoingTranslation(key);
         if (code === ALREADY_SENT && of === 'draft' && session === composerDraftsEpoch()) composerDraftIsNew(key);
         if (session !== composerDraftsEpoch() || GONE.includes(code) || (now && now.state !== 'none') || !unchanged()) {

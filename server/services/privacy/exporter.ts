@@ -16,6 +16,8 @@
  *   calls.json             — their calls: times, what they typed, their rating
  *   call_recordings.json   — which of those calls were recorded (no media)
  *   callback_requests.json — the callbacks they asked for
+ *   form_submissions.json  — what they answered in the widget's forms, the
+ *                            sentences they agreed to included
  *   contact_verifications.json
  *   identity_merges.json
  *   email_logs.json
@@ -65,6 +67,7 @@ import {
   readSubjectCallbacks,
   readSubjectCalls,
   readSubjectConversations,
+  readSubjectFormSubmissions,
   readSubjectSessions,
   relationMissing,
   slices,
@@ -139,6 +142,9 @@ const CALL_COLUMNS = [
 const CALLBACK_COLUMNS = [
   'id', 'channel', 'status', 'contact_id', 'conversation_id', 'visitor_session_id', 'contact_phone', 'contact_email', 'notes',
   'requested_at', 'scheduled_for', 'completed_at', 'cancelled_at', 'created_at',
+];
+const SUBMISSION_COLUMNS = [
+  'id', 'placement', 'form_name', 'answers', 'language', 'revision', 'visitor_id', 'contact_id', 'conversation_id', 'message_id', 'created_at', 'updated_at',
 ];
 const ATTACHMENT_COLUMNS = ['id', 'conversation_id', 'message_id', 'file_name', 'mime_type', 'size_bytes', 'status', 'created_at'];
 /** What an event says about the person or what they did; everything else in a payload is the team's. */
@@ -395,6 +401,11 @@ export async function buildExportZip(
       .map((c) => ({ ...pick(c, CALLBACK_COLUMNS), ...pick(metadataOf(c), ['name', 'subject', 'message', 'page_url']) }));
     writeJson('callback_requests.json', callbacks);
     summary.callback_requests = callbacks.length;
+
+    // What they answered in the widget's forms.
+    const submissions = (await readSubjectFormSubmissions(sb, wsId, subject, links, SUBMISSION_COLUMNS.join(','))).sort(byTime);
+    writeJson('form_submissions.json', submissions);
+    summary.form_submissions = submissions.length;
 
     // contact verifications
     const verificationColumns = 'id,workspace_id,identifier,channel,visitor_id,created_at,used_at,attempts';

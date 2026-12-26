@@ -1,0 +1,86 @@
+# The plan switches of the visitor-widget work
+
+Owner, 2026-12-26 (decision 13): everything built here is switched on and off per plan by the Super Admin. This is
+the list, and the rule for every later phase (§4).
+
+- **Where:** Super Admin → Plans → the plan → «امکانات جدید ویجت و گفتگو» ("New widget and chat features"). One section, one
+  switch and one line of explanation each.
+- **State:** all twelve are off, on no plan, and no migration names one. No price, limit, plan or existing key changed.
+- **The list in code:** `shared/visitorWidgetPlanKeys.ts`. Its guard, with an on/off test of the server per key:
+  `src/test/plans/visitorWidgetPlanKeys.test.ts`. The real panel and widget: `e2e/planSwitchesFullStack.spec.ts`.
+
+## 1. The switches
+
+| Key | What it gives | Phase | Key before | Off means | Needs too |
+|---|---|---|---|---|---|
+| `widget_home_cards` | cards on the home screen | P1 | own | no cards, pictures included | |
+| `widget_quick_topics` | topic buttons in `default` and `intl`; t1's topics on its home; what a topic does besides starting a chat (a page, the AI, a department); "Fill with examples" | P1, P2C | `widget_appearance` | `default`/`intl` have none; t1 and t2 keep the plain topics they always had; an acting topic of theirs leads to the team | |
+| `widget_booking_page` | "Book a time" opens the booking page | P2C | `widget_appearance` | that topic leads to the team | `widget_quick_topics` |
+| `widget_help_search` | a search field over a long help list in `default` and `intl` | P1 | none | the plain list; t1 and t2 keep the search they had | |
+| `widget_reply_estimate` | "usually replies in about N minutes", measured | P1 | `widget_reply_time_text` | nothing measured, nothing said | |
+| `widget_queue_place` | the visitor's place in the queue in `default`, `intl`, `t2`, `t2-intl` | P1 | `widget_appearance` | not said; t1 says it as it always did | |
+| `advanced_forms` | the workspace's own forms: before a chat, in a left message, in the chat | P3A | own | not asked, not sent; forms and answers stay readable | |
+| `widget_visitor_languages` | the Super Admin's visitor languages in the chat and call widgets, the visitor's selector, the workspace's choice of them | P2A | `widget_appearance` / none for the call widget | the region's languages, as before | languages Published by the Super Admin |
+| `content_translation` | the workspace's own texts and help center in several languages, by hand or with AI | P2D | own | the originals | `widget_visitor_languages` for languages beyond the region's; AI Assistant for AI Translate |
+| `ai_message_translation` | both sides of a chat translated for the operator and the visitor | P2B | own | off; what was translated stays readable | AI Assistant |
+| `ai_multilingual_answers` | the AI answers in the visitor languages | P2E | own | the region's languages | AI Assistant; languages Published |
+| `visitor_mail_languages` | the reply e-mail in the visitor's language | P2E | none (one switch for the whole edition) | the region's language | the Super Admin's edition switch; languages Published |
+
+"Needs too" is said in the switch's own line in the plan editor.
+
+AI answers and the reply e-mail do **not** need `widget_visitor_languages`: a workspace may show its widget in one
+language and still answer in German. Content in several languages works without it for the region's languages.
+
+## 2. What has no switch, and why
+
+| Built | Why none |
+|---|---|
+| Help's states (failed, empty, retry), "no answer" apart from "failed" (P1) | a correction |
+| No reply speed nobody measured; online, the return time or neutral words instead (P2C, decision 1) | corrected wording, for everyone |
+| The presence check once a minute, the "not known" state (P2C) | the widget said "online" wrongly |
+| Turkish lines, layouts that cut words, screen reader and keyboard repairs, text direction (P2A, P2C) | accessibility and repairs |
+| The Super Admin's language list, preview, automatic checks, templates' defaults, the brand's own booking link | tools of the platform, not of a workspace |
+| The AI's fixed lines and its fact check in the visitor's language (P2E) | parts of `ai_multilingual_answers`: never run without it |
+| An operator's reading language (P2B) | a preference that only `ai_message_translation` uses |
+| `consent_required` text of the call widget, the pre-chat privacy line, `__gs('consent')` | existed before; the consent question itself was dropped (decision 12) |
+| File, date and phone fields, the agreement field, form answers in the Inbox and in an export (P3A) | parts of `advanced_forms`; a stored answer is always readable |
+
+## 3. How an "off" is held
+
+- **Visitor:** `resolveWidgetEntitlements` reads the plan; the config, the bootstrap, the call widget, the mail and the AI turn
+  leave the capability out. With every key off `/config` is byte for byte the one of `1608381a`, whatever the workspace
+  and the Super Admin have set up, in all six templates (`src/test/widget/configBaseline.test.ts`).
+- **An unreadable plan:** a process that had read the config keeps its last good one; with none, all twelve keys read as off, stored
+  home cards, booking link and languages included. The columns from before this work keep their look, as before. A save, a form being
+  sent or answered and a translation answer 503, not "upgrade".
+- **Saving:** 403 `plan_upgrade_required` with the key in `denied`, only when the save turns the thing **on** or adds to it. Sending the
+  stored value again, a list with items taken off, turning it off and removing it are always accepted, so no other setting of the page is
+  ever stuck. Topics are compared with what the page shows, the Super Admin's defaults under the workspace's own.
+- **In use:** a reply translated before the plan lost `ai_message_translation` can no longer be corrected or sent (403
+  `feature_not_available`); one that went out is still answered for, and the operator's own words are an ordinary message.
+- **Kept:** nothing stored is deleted (texts in a language the plan no longer has wait, as those of a language back in preview do). Turned on again, it is back as it was.
+- **Panel:** the Widget page names what the plan does not have and another plan **on sale** has, in one card with one link to the plans
+  (`LockedWidgetFeatures`); with no such plan it says nothing, nor of what the worn template does by itself
+  (`templateHasWithoutKey`: the help search of t1 and t2, the queue place of t1). A stored setting stays visible, read-only, and can be
+  turned off; of several home cards, one alone too. A plan that could not be read is never called one without the feature: nothing is
+  locked, and the server answers the save.
+- **At once:** saving a plan drops the entitlement, widget and AI caches; a visitor's open page follows at its next load.
+
+## 4. The rule for every later phase
+
+1. One boolean key per thing the owner would sell or withhold alone: not one per control, and no switch for a repair,
+   accessibility, corrected wording or something an existing feature needs to work.
+2. The key goes into `VISITOR_WIDGET_PLAN_KEYS`, into the registry (group `visitor_widget`, `defaultValue: false`), and into
+   `src/lib/capability-i18n.ts` and `billing.plans.feat` in en, fa and tr, with one plain line that also names what else it needs.
+   No migration names it and no plan gets it.
+3. It is the feature's only key. Never put a new part under another feature's key, a code constant or a hidden flag.
+4. The server decides: the visitor's answer leaves it out, its routes refuse it, and the save refuses only turning it on.
+5. Add its line to `ENFORCED` in the guard test (it does not compile without one), its columns to `COLUMNS_AT_DEFAULT` and an example to
+   `ROW_IN_USE`, its row to §1 or, without a key, its reason to §2.
+6. Never change a price, a plan, a limit or an existing key to make room for it.
+
+## 5. Turning them on
+
+After the deploy nothing is on. The Super Admin opens a plan, turns on what it should have, saves; workspaces of that plan
+have it at their next page load. The way back is the same switch. `scripts/plan-home-cards.mts` still turns home cards alone
+on for every paid plan (a dry run unless `--apply`).

@@ -727,7 +727,11 @@
     }
     function bindPrechatSkip(root) {
       if (!feat('prechatOperator')) return;
+      // The renderer knows its own fields only: with one of the workspace's required there is no "No thanks".
+      var own = ctx.config.forms && ctx.config.forms.prechat;
+      var must = !!own && own.fields.some(function (f) { return f.required; });
       each(root, '[data-prechat-skip]', function (el) {
+        if (must) { el.parentNode.removeChild(el); return; }
         if (el.__gsSkip) return;
         el.__gsSkip = true;
         el.addEventListener('click', function (ev) {
@@ -963,6 +967,16 @@
       tabPressed = null;
       var tab = key != null && tabsFor(key)[0];
       if (tab) { try { tab.focus({ preventScroll: true }); } catch (_) {} }
+    });
+    // On a touch screen the line tapped shows its actions (`.is-on`): not every
+    // browser leaves a tapped element hovered. A link or button in the bubble
+    // does its own work.
+    panel.addEventListener('click', function (ev) {
+      var target = ev.target;
+      if (!target.closest || !window.matchMedia || !window.matchMedia('(hover: none)').matches || target.closest('.msg-actions')) return;
+      each(panel, '.msg-line.is-on', function (el) { el.classList.remove('is-on'); });
+      var line = !target.closest('a, button, input, textarea, audio, video') && target.closest('.msg-line');
+      if (line) line.classList.add('is-on');
     });
     // A thread whose history starts loading has no assigned operator until
     // that history says so.

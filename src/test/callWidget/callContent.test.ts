@@ -11,7 +11,9 @@ import { db, fakeClient, log, resetLog, type Row } from './fakeDb';
 import { startTestServer } from './callWidgetHttp';
 
 process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'test-service-role-key';
-const state = vi.hoisted(() => ({ allowed: true, broken: false }));
+// `packs`: the plan's visitor languages (`widget_visitor_languages`), beside its translated content.
+const state = vi.hoisted(() => ({ allowed: true, packs: true, broken: false }));
+const ENTITLED: Record<string, () => boolean> = { content_translation: () => state.allowed, widget_visitor_languages: () => state.packs };
 const client = {
   from: (table: string) => {
     if (state.broken && table === 'workspace_content_translations') {
@@ -20,8 +22,11 @@ const client = {
     }
     return fakeClient.from(table);
   },
-  rpc: async (fn: string, args?: { _feature?: string }) => (fn === 'check_workspace_entitlement' && args?._feature === 'content_translation' && !state.allowed
-    ? { data: { allowed: false, plan: 'pro', reason: 'feature_not_in_plan' }, error: null } : fakeClient.rpc(fn)),
+  rpc: async (fn: string, args?: { _feature?: string }) => {
+    const entitled = fn === 'check_workspace_entitlement' ? ENTITLED[args?._feature ?? ''] : undefined;
+    if (!entitled) return fakeClient.rpc(fn);
+    return { data: entitled() ? { allowed: true, plan: 'pro' } : { allowed: false, plan: 'pro', reason: 'feature_not_in_plan' }, error: null };
+  },
 };
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => client }));
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => client }));
@@ -97,6 +102,7 @@ const content = (query: string, from = server) => from.get<Content & { locale: s
 
 beforeEach(() => {
   state.allowed = true;
+  state.packs = true;
   state.broken = false;
   db.platform_call_center_settings = [{
     singleton: true, call_center_enabled: true, voice_calls_enabled: true, video_calls_enabled: true, callback_requests_enabled: true,
@@ -114,6 +120,7 @@ beforeEach(() => {
     widget_custom_texts: { tr: { talk_now: 'türkçe talk' }, en: { talk_now: 'original talk', consent_required: CONSENT, leave_message: 'original leave' } },
     widget_default_locale: null, widget_enabled_locales: null,
   }];
+  db.workspaces = [{ id: WS, name: 'original workspace' }];
   db.widget_settings = [{ workspace_id: WS, locale: 'en', enabled: true }];
   db.widget_edition_settings = [{ edition: 'international', chat_templates: {}, visitor_languages: { enabled: ['en', 'de', 'ar', 'tr'], preview: ['fr'], fallback: 'en' } }];
   db.workspace_departments = [{ id: SALES, workspace_id: WS, name: 'original sales', enabled: true, cc_voice_enabled: true, cc_video_enabled: true, cc_callback_enabled: true, sort_order: 1 }];
@@ -177,6 +184,16 @@ describe('GET /bootstrap', () => {
       fresh();
       for (const locale of [undefined, '', 'de', 'fr']) expect(steady((await boot(locale)).text), `${name}, ${locale}`).toBe(before);
     }
+  });
+
+  it('on a plan without visitor languages: the originals, and German is not offered', async () => {
+    db.workspace_content_translations = GERMAN();
+    state.packs = false;
+    fresh();
+    const { body, text } = await boot('de');
+    expect(body.config.display_name).toBe('original shop');
+    expect(text).not.toMatch(/deutsch|content_languages|"de"/);
+    expect((await content(`workspaceId=${WS}&locale=de`)).status).toBe(400);
   });
 
   it('reads the translations with the cached part, never per page view', async () => {

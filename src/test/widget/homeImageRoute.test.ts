@@ -63,6 +63,7 @@ vi.mock('../../../server/services/billing/planStops.js', async (orig) => ({
 vi.mock('../../../server/services/widget/entitlements.js', async (orig) => ({
   ...(await orig<object>()),
   resolveWidgetEntitlements: async () => ({ features: state.features, maxDomains: 10, ...(state.degraded ? { degraded: true } : {}) }),
+  resolveWidgetCapability: async (_c: unknown, _ws: string, key: string) => state.features[key] === true,
 }));
 vi.mock('../../../server/services/widget/replyEstimate.js', async (orig) => ({
   ...(await orig<object>()),
@@ -97,7 +98,7 @@ const keyOf = (ws = WS_ID) => widgetAssetKey({ workspaceId: ws, category: 'home'
 
 beforeEach(() => {
   Object.assign(state, {
-    row: { workspace_id: WS_ID, home_cards: [] }, readError: null, writes: 0, features: { widget_home_cards: true }, degraded: false,
+    row: { workspace_id: WS_ID, home_cards: [] }, readError: null, writes: 0, features: { widget_home_cards: true, widget_reply_estimate: true, widget_quick_topics: true }, degraded: false,
     allowed: true, phone: true, room: true, uploadOk: true, uploads: [], deleted: [], rows: null, platform: null, snapshot: true,
   });
 });
@@ -133,7 +134,7 @@ describe('POST home-image', () => {
     expect([denied.status, denied.body]).toEqual([403, { error: 'plan_upgrade_required', denied: ['widget_home_cards'] }]);
     state.degraded = true;
     expect(await ask()).toEqual([503, 'entitlements_unavailable']);
-    Object.assign(state, { degraded: false, features: {}, room: false });
+    Object.assign(state, { degraded: false, features: { widget_home_cards: true }, room: false });
     expect(await ask()).toEqual([402, 'storage_limit_reached']);
     Object.assign(state, { room: true, allowed: false });
     expect(await ask()).toEqual([403, 'forbidden']);
@@ -209,6 +210,11 @@ describe('GET reply-estimate', () => {
     state.snapshot = false;
     expect(await ask()).toMatchObject({ minutes: null, reason: 'unavailable' });
   });
+  it('a plan without it is told no figure', async () => {
+    state.features = {};
+    const res = await request(app).get(`${url}/reply-estimate`);
+    expect([res.status, res.body]).toEqual([403, { error: 'plan_upgrade_required', denied: ['widget_reply_estimate'] }]);
+  });
   it('a manager’s only', async () => {
     state.allowed = false;
     expect((await request(app).get(`${url}/reply-estimate`)).status).toBe(403);
@@ -221,6 +227,10 @@ describe('GET templates: starterExamples', () => {
     expect(await ask()).toBe(false);
     state.platform = WS_ID;
     expect(await ask()).toBe(true);
+    // The examples are topics: a plan without them has nowhere to put them.
+    state.features = { widget_home_cards: true };
+    expect(await ask()).toBe(false);
+    state.features = { widget_quick_topics: true };
     state.platform = 'error';
     expect(await ask()).toBe(false);
   });

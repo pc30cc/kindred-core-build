@@ -135,7 +135,7 @@ suite('content translations, read (real PostgreSQL)', () => {
         VALUES ($1, $2, 'active', now() - interval '1 day', now() + interval '29 days')
         ON CONFLICT (workspace_id) DO UPDATE SET plan_id = excluded.plan_id, status = 'active'`, [world.ws, plan.id]);
       const on = async (entitlements: Row) => {
-        await world.q(`UPDATE public.billing_plans SET entitlements = $2 WHERE id = $1`, [plan.id, JSON.stringify(entitlements)]);
+        await world.q(`UPDATE public.billing_plans SET entitlements = $2 WHERE id = $1`, [plan.id, JSON.stringify({ widget_visitor_languages: true, ...entitlements })]);
         await world.forget();
       };
       await on({ ai_assistant: true });
@@ -146,6 +146,11 @@ suite('content translations, read (real PostgreSQL)', () => {
       expect(await overview()).toMatchObject({ allowed: true, ai: false });
       await on({ content_translation: true, ai_assistant: true });
       expect(await overview()).toMatchObject({ allowed: true, ai: true });
+      // Without visitor languages: the region's only; the German text waits.
+      await on({ content_translation: true, widget_visitor_languages: false });
+      expect(await overview()).toMatchObject({ allowed: true, languages: expect.not.arrayContaining(['de']) });
+      await on({ content_translation: true });
+      expect((await texts('de')).text('department', sales, 'name', 'Sales')).toBe('Vertrieb');
     } finally {
       process.env.SELF_HOST_BILLING_MODE = 'unlimited';
       world.config.selfHostBillingUnlimited = true;

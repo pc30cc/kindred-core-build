@@ -45,7 +45,7 @@ const SCRIPTS: Record<string, RegExp> = {
   Kore: /\p{Script=Hangul}/u,
 };
 /** Latin abbreviations every language writes as they are. */
-const LATIN_EVERYWHERE = /\b(?:AI|URL|SMS|HTTPS)(?![A-Za-z])/g;
+const LATIN_EVERYWHERE = /\b(?:AI|URL|SMS|HTTPS|MB)(?![A-Za-z])/g;
 
 /**
  * Letters that look right and belong to another language of the same script.

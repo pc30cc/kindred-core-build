@@ -23,7 +23,7 @@ const PlanFeatures = (await import('@/pages/app/billing/account/PlanFeatures')).
 describe('ai_multilingual_answers', () => {
   it('is a plan-only AI feature, off unless a plan turns it on, and no part of the widget\'s config', () => {
     expect(getCapability(KEY)).toMatchObject({
-      type: 'feature', group: 'ai', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true,
+      type: 'feature', group: 'visitor_widget', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true,
     });
     const effective = (entitlements: Record<string, boolean>) =>
       resolveEffectiveEntitlements({ entitlements, planLimits: {}, limitOverrides: null } as never, [], []).features[KEY];

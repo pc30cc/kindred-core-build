@@ -70,7 +70,7 @@ test.describe('first impression (real stack)', () => {
   let platform: Row = {};
   const plan = randomUUID();
   const ws: Record<'full' | 'empty', string> = { full: randomUUID(), empty: randomUUID() };
-  const FEATURES = { chat: true, knowledge_base: true, chat_widget: true, visitor_tracking: true, widget_appearance: true, widget_home_cards: true, widget_reply_time_text: true, widget_business_hours: true };
+  const FEATURES = { chat: true, knowledge_base: true, chat_widget: true, visitor_tracking: true, widget_appearance: true, widget_home_cards: true, widget_reply_time_text: true, widget_business_hours: true, widget_quick_topics: true, widget_booking_page: true, widget_help_search: true, widget_reply_estimate: true, widget_queue_place: true };
 
   async function call(token: string, method: string, url: string, body?: unknown): Promise<Row> {
     const res = await fetch(`http://127.0.0.1:${PORT}${url}`, {
@@ -486,7 +486,7 @@ test.describe('first impression (real stack)', () => {
       });
 
       test('a plan that lost it all: the default template, no cards, no topics, a conversation as ever', async ({ browser }) => {
-        await planFeatures({ ...FEATURES, widget_appearance: false, widget_home_cards: false, widget_reply_time_text: false });
+        await planFeatures({ ...FEATURES, widget_appearance: false, widget_home_cards: false, widget_quick_topics: false, widget_reply_estimate: false });
         const v = await visit(browser, brand, ws.full);
         expect(v.config.templateId).toBe(offered[0]);
         for (const key of ['homeCards', 'homeStyleUrl', 'replyEstimate']) expect(v.config).not.toHaveProperty(key);

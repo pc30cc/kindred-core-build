@@ -280,12 +280,14 @@ describe('what visitors do not see is said', () => {
     expect(note()).toBeUndefined();
   });
 
-  it('a plan without the cards: read only, with their removal', () => {
-    const m = mount([contact('c', 'Ask')], { allowed: false });
+  it('a plan without the cards: read only, with the removal of one or of all', () => {
+    const m = mount([contact('c', 'Ask'), contact('d', 'Call')], { allowed: false });
     expect(screen.getByText(C.notes.locked)).toBeTruthy();
-    expect((screen.getByLabelText(C.fields.title) as HTMLInputElement).disabled).toBe(true);
+    const titles = screen.getAllByLabelText(C.fields.title) as HTMLInputElement[];
+    expect(titles.map((el) => el.disabled)).toEqual([true, true]);
     expect(document.querySelector('[data-add-card]')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Remove card 1' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove card 1' }));
+    expect((m.last() as Array<{ id: string }>).map((c) => c.id)).toEqual(['d']);
     fireEvent.click(screen.getByRole('button', { name: C.removeAll }));
     expect(m.last()).toEqual([]);
   });

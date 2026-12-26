@@ -63,8 +63,6 @@ const EN_LABELS: Record<string, string> = {
   ai_kb_builder: 'AI KB Builder',
   ai_advanced_tools: 'AI Advanced Tools',
   ai_model_choice: 'Choose the AI model',
-  ai_message_translation: 'AI Message Translation',
-  ai_multilingual_answers: 'AI Answers in Every Visitor Language',
   priority_support: 'Priority Support',
   sso: 'SSO / SAML',
   audit_logs: 'Audit Logs',
@@ -94,7 +92,17 @@ const EN_LABELS: Record<string, string> = {
   widget_behavior: 'Widget Behaviour Settings',
   widget_prechat_form: 'Widget Pre-chat Form',
   widget_home_cards: 'Widget Home Cards',
+  widget_quick_topics: 'Quick Topics in the Widget',
+  widget_booking_page: '"Book a Time" Button',
+  widget_help_search: 'Search in the Widget\'s Help',
+  widget_reply_estimate: 'Estimated Reply Time',
+  widget_queue_place: 'Place in the Queue',
+  advanced_forms: 'Widget Forms',
+  widget_visitor_languages: 'Widget in Several Languages',
   content_translation: 'Content in Several Languages',
+  ai_message_translation: 'AI Message Translation',
+  ai_multilingual_answers: 'AI Answers in Every Visitor Language',
+  visitor_mail_languages: 'Reply E-mail in the Visitor\'s Language',
   inbox_ai_queue: 'Inbox AI Queue Tab',
   inbox_needs_human: 'Inbox "Needs Human" Tab',
   inbox_team_chat: 'Inbox Colleagues Chat',
@@ -243,14 +251,6 @@ const FA: Record<string, CapabilityText> = {
     label: 'انتخاب مدل هوش مصنوعی',
     description: 'مالک و مدیران فضای کاری مدلی را که پاسخ می‌دهد از میان مدل‌هایی که پلتفرم برای فضاهای کاری فعال کرده انتخاب می‌کنند؛ اگر آن مدل پاسخ ندهد، پلتفرم خودکار به مدل بعدی می‌رود. در چارچوب ماژول «دستیار هوش مصنوعی».',
   },
-  ai_multilingual_answers: {
-    label: 'پاسخ هوش مصنوعی به زبان بازدیدکننده',
-    description: 'دستیار هوش مصنوعی پرسش بازدیدکننده را به هر زبانی که پلتفرم برای بازدیدکنندگان منتشر کرده می‌فهمد و به همان زبان جواب می‌دهد، حتی وقتی مقاله به زبان دیگری است؛ پس از آنکه فضای کاری آن را روشن کند. پیام به چنین زبانی یک درخواست کوتاه بیشتر به هوش مصنوعی دارد. از اعتبار هوش مصنوعی فضای کاری کم می‌شود. وابسته به ماژول «دستیار هوش مصنوعی» است.',
-  },
-  ai_message_translation: {
-    label: 'ترجمهٔ گفتگو با هوش مصنوعی',
-    description: 'اپراتور پیام بازدیدکننده را به زبان خودش می‌خواند و به زبان خودش جواب می‌دهد: گفتگوهای وب‌سایت، پس از آنکه اپراتور ترجمه را در همان گفتگو روشن کند، دوطرفه ترجمه می‌شوند. از اعتبار هوش مصنوعی فضای کاری کم می‌کند. در چارچوب ماژول «دستیار هوش مصنوعی».',
-  },
   priority_support: { label: 'پشتیبانی با اولویت' },
   sso: { label: 'ورود یکپارچه (SSO / SAML)', description: 'رزرو شده: ورود یکپارچه هنوز وجود ندارد، پس این گزینه چیزی اضافه نمی‌کند. به این دلیل نگه داشته شده که ممکن است در پلن‌های موجود تنظیم شده باشد.' },
   audit_logs: { label: 'گزارش‌های ممیزی' },
@@ -353,11 +353,51 @@ const FA: Record<string, CapabilityText> = {
   },
   widget_home_cards: {
     label: 'کارت‌های صفحه‌ی اول ویجت',
-    description: 'افزودن کارت به صفحه‌ی اول ویجت: مقاله‌ی راهنما، تصویر لینک‌دار، ویدیو و کارت تماس (ویجت ← ظاهر). اگر پلن آن را نداشته باشد، کارت‌های ذخیره‌شده می‌مانند ولی به بازدیدکننده نشان داده نمی‌شوند.',
+    description: 'روی صفحه‌ی اول ویجت کارت می‌آید: مقاله‌ی راهنما، تصویر لینک‌دار، ویدیو و کارت تماس. فضای کاری کارت‌ها را در «ویجت ← ظاهر» می‌سازد.',
+  },
+  widget_quick_topics: {
+    label: 'دکمه‌های موضوع در ویجت',
+    description: 'بازدیدکننده با این دکمه‌ها موضوع خود را انتخاب می‌کند. هر دکمه گفتگو را شروع می‌کند، از هوش مصنوعی می‌پرسد یا یک صفحه را باز می‌کند. متن دکمه‌ها را خود فضای کاری در «ویجت ← ظاهر» می‌نویسد.',
+  },
+  widget_booking_page: {
+    label: 'دکمه‌ی رزرو وقت',
+    description: 'یکی از دکمه‌های موضوع، صفحه‌ی رزرو وقت کسب‌وکار را باز می‌کند. فقط همراه با «دکمه‌های موضوع در ویجت» کار می‌کند و فضای کاری باید لینک رزرو خودش را وارد کند.',
+  },
+  widget_help_search: {
+    label: 'جست‌وجو در راهنمای ویجت',
+    description: 'وقتی بیش از شش مقاله باشد، بالای فهرست راهنما کادر جست‌وجو می‌آید. این گزینه برای قالب «آشنا» است؛ قالب‌های دیگر همیشه کادر جست‌وجوی خودشان را دارند.',
+  },
+  widget_reply_estimate: {
+    label: 'زمان تقریبی پاسخ',
+    description: 'ویجت می‌گوید تیم معمولاً ظرف چند دقیقه جواب می‌دهد. این زمان از روی گفتگوهای اخیر همان فضای کاری حساب می‌شود. هر فضای کاری باید آن را در «ویجت ← ظاهر» هم روشن کند.',
+  },
+  widget_queue_place: {
+    label: 'نوبت در صف',
+    description: 'بازدیدکننده‌ی منتظر، نوبت خود در صف و زمان تقریبی انتظار را می‌بیند. هر فضای کاری باید آن را در «ویجت ← ظاهر» هم روشن کند. قالب «فیروزه» (در نسخه‌ی بین‌المللی «کلاسیک») نوبت را همیشه نشان می‌دهد، حتی اگر این گزینه خاموش باشد.',
+  },
+  advanced_forms: {
+    label: 'فرم‌های ویجت',
+    description: 'فضای کاری به فرم پیش از گفتگو و فرم گذاشتن پیام فیلدهای دلخواه خودش را اضافه می‌کند و اپراتور می‌تواند داخل گفتگو فرم بفرستد. فرم‌ها در «ویجت ← فرم پیش از گفتگو» ساخته می‌شوند.',
+  },
+  widget_visitor_languages: {
+    label: 'ویجت چندزبانه',
+    description: 'بازدیدکننده ویجت چت و ویجت تماس را به زبان‌هایی می‌بیند که در «تنظیمات ویجت ← زبان‌های بازدیدکننده» منتشر کرده‌اید و می‌تواند زبان را عوض کند.',
   },
   content_translation: {
     label: 'محتوای چندزبانه',
-    description: 'فضای کاری می‌تواند متن‌های خودش در ویجت و مقاله‌های مرکز راهنما را به هر زبانی که ویجت دارد بنویسد: دستی، یا با ماژول «دستیار هوش مصنوعی» به‌صورت پیش‌نویسی که خودش بازبینی و منتشر می‌کند (هوش مصنوعی از اعتبار فضای کاری کم می‌کند). اگر پلن دیگر آن را نداشته باشد، ترجمه‌ها می‌مانند ولی بازدیدکننده متن اصلی را می‌بیند.',
+    description: 'متن‌های خود فضای کاری و مقاله‌های راهنما به چند زبان. زبان‌های خود پلتفرم در نسخه‌ی ایران فقط فارسی و در نسخه‌ی بین‌المللی انگلیسی، فارسی و ترکی است؛ برای هر زبان دیگری «ویجت چندزبانه» هم باید روشن باشد. ترجمه با هوش مصنوعی به ماژول «دستیار هوش مصنوعی» نیاز دارد.',
+  },
+  ai_message_translation: {
+    label: 'ترجمهٔ گفتگو با هوش مصنوعی',
+    description: 'اپراتور و بازدیدکننده هر کدام گفتگو را به زبان خودشان می‌خوانند. اپراتور آن را در هر گفتگو روشن می‌کند. به ماژول «دستیار هوش مصنوعی» نیاز دارد و از اعتبار آن کم می‌کند.',
+  },
+  ai_multilingual_answers: {
+    label: 'پاسخ هوش مصنوعی به زبان بازدیدکننده',
+    description: 'دستیار هوش مصنوعی به هر زبانی که برای بازدیدکنندگان منتشر کرده‌اید جواب می‌دهد. هر فضای کاری باید آن را در تنظیمات هوش مصنوعی خودش، بخش «شخصیت و رفتار»، هم روشن کند. به ماژول «دستیار هوش مصنوعی» نیاز دارد و از اعتبار آن کم می‌کند.',
+  },
+  visitor_mail_languages: {
+    label: 'ایمیل پاسخ به زبان بازدیدکننده',
+    description: 'ایمیل «به پیام شما پاسخ داده شد» به زبان خود بازدیدکننده فرستاده می‌شود. فقط وقتی کار می‌کند که همین گزینه در «تنظیمات ویجت ← زبان‌های بازدیدکننده» هم روشن باشد.',
   },
   inbox_ai_queue: {
     label: 'تب صف هوش مصنوعی در صندوق ورودی',
@@ -720,14 +760,6 @@ const TR: Record<string, CapabilityText> = {
     label: 'Yapay Zekâ Modelini Seçme',
     description: 'Çalışma alanının sahibi ve yöneticileri, platformun çalışma alanlarına sunduğu modeller arasından yanıt veren yapay zekâ modelini seçer; model yanıt vermezse platform otomatik olarak bir sonrakine geçer. Yapay Zekâ Asistanı modülüyle sınırlıdır.',
   },
-  ai_multilingual_answers: {
-    label: 'Her Ziyaretçi Dilinde YZ Yanıtı',
-    description: 'Yapay zekâ asistanı, platformun ziyaretçiler için yayımladığı dillerdeki soruları anlar ve makale başka bir dilde olsa bile aynı dilde yanıtlar; bunun için çalışma alanının özelliği açması gerekir. Böyle bir dildeki mesaj, yapay zekâya kısa bir istek daha gönderir. Çalışma alanının yapay zekâ kredisini kullanır. Yapay Zekâ Asistanı modülüyle sınırlıdır.',
-  },
-  ai_message_translation: {
-    label: 'Yapay Zekâ ile Mesaj Çevirisi',
-    description: 'Operatör, ziyaretçinin mesajını kendi dilinde okur ve kendi dilinde yanıtlar: web sitesi sohbetleri, operatör o sohbette çeviriyi açtığında iki yönde çevrilir. Çalışma alanının yapay zekâ kredisini kullanır. Yapay Zekâ Asistanı modülüyle sınırlıdır.',
-  },
   priority_support: { label: 'Öncelikli Destek' },
   sso: { label: 'Tek Oturum Açma (SSO / SAML)', description: 'Ayrılmış: henüz tek oturum açma yok, bu yüzden bu ayar hiçbir şey sağlamaz. Mevcut planlarda tanımlı olabileceği için korunuyor.' },
   audit_logs: { label: 'Denetim Kayıtları' },
@@ -830,11 +862,51 @@ const TR: Record<string, CapabilityText> = {
   },
   widget_home_cards: {
     label: 'Widget ana ekran kartları',
-    description: 'Widget ana ekranına kart ekler: yardım makaleleri, bağlantılı görseller, videolar ve iletişim kartı (Widget → Görünüm). Plan izin vermezse kayıtlı kartlar saklanır ama ziyaretçilere gösterilmez.',
+    description: 'Widget ana ekranında kartlar: yardım makaleleri, bağlantılı görseller, videolar ve iletişim kartı. Çalışma alanı kartları Widget → Görünüm altında hazırlar.',
+  },
+  widget_quick_topics: {
+    label: 'Widget’ta konu düğmeleri',
+    description: 'Ziyaretçi bu düğmelerle ne hakkında konuşmak istediğini seçer. Her düğme sohbet başlatır, yapay zekâya sorar ya da bir sayfa açar. Düğmelerin metnini çalışma alanı Widget → Görünüm altında kendisi yazar.',
+  },
+  widget_booking_page: {
+    label: 'Randevu düğmesi',
+    description: 'Konu düğmelerinden biri işletmenin randevu sayfasını açar. Yalnızca “Widget’ta konu düğmeleri” ile birlikte ve çalışma alanı randevu bağlantısını girdiğinde çalışır.',
+  },
+  widget_help_search: {
+    label: 'Widget yardımında arama',
+    description: 'Altıdan fazla makale olduğunda yardım listesinin üstünde arama alanı çıkar. “Tanıdık” şablonu içindir; diğer şablonların her zaman kendi arama alanı vardır.',
+  },
+  widget_reply_estimate: {
+    label: 'Tahmini yanıt süresi',
+    description: 'Widget, ekibin genelde yaklaşık kaç dakikada yanıt verdiğini söyler. Süre, çalışma alanının son sohbetlerinden ölçülür. Her çalışma alanının bunu Widget → Görünüm altında ayrıca açması gerekir.',
+  },
+  widget_queue_place: {
+    label: 'Kuyruktaki sıra',
+    description: 'Bekleyen ziyaretçi kuyruktaki sırasını ve yaklaşık bekleme süresini görür. Her çalışma alanının bunu Widget → Görünüm altında ayrıca açması gerekir. “Turkuaz” şablonu (uluslararası sürümde “Klasik”) sırayı bu ayar kapalıyken de her zaman gösterir.',
+  },
+  advanced_forms: {
+    label: 'Widget formları',
+    description: 'Çalışma alanı, sohbet öncesi ve mesaj bırakma formlarına kendi alanlarını ekler; operatör de sohbete form gönderebilir. Formlar Widget → Sohbet öncesi altında hazırlanır.',
+  },
+  widget_visitor_languages: {
+    label: 'Çok dilli widget',
+    description: 'Ziyaretçi, sohbet ve çağrı widget’larını “Widget ayarları → Ziyaretçi dilleri” altında yayımladığınız dillerde görür ve dili değiştirebilir.',
   },
   content_translation: {
     label: 'Çok dilli içerik',
-    description: 'Çalışma alanı, widget metinlerini ve yardım merkezi makalelerini widget’ın sunduğu her dilde yazabilir: elle ya da Yapay Zekâ Asistanı modülüyle, kendisinin inceleyip yayımladığı taslaklar olarak (yapay zekâ, çalışma alanının yapay zekâ kredisini kullanır). Plan artık izin vermezse çeviriler saklanır, ziyaretçiler asıl metinleri görür.',
+    description: 'Çalışma alanının kendi metinleri ve yardım makaleleri birkaç dilde. Platformun kendi dilleri İran sürümünde yalnızca Farsça, uluslararası sürümde İngilizce, Farsça ve Türkçedir; başka her dil için “Çok dilli widget” de açık olmalıdır. Yapay zekâ ile çeviri, Yapay Zekâ Asistanı modülünü gerektirir.',
+  },
+  ai_message_translation: {
+    label: 'Yapay Zekâ ile Mesaj Çevirisi',
+    description: 'Operatör ve ziyaretçi sohbeti kendi dilinde okur. Operatör bunu her sohbette kendisi açar. Yapay Zekâ Asistanı modülünü gerektirir ve onun kredisini kullanır.',
+  },
+  ai_multilingual_answers: {
+    label: 'Her Ziyaretçi Dilinde YZ Yanıtı',
+    description: 'Yapay zekâ asistanı, ziyaretçiler için yayımladığınız her dilde yanıt verir. Her çalışma alanının bunu kendi yapay zekâ ayarlarında, “Kişilik ve davranış” altında ayrıca açması gerekir. Yapay Zekâ Asistanı modülünü gerektirir ve onun kredisini kullanır.',
+  },
+  visitor_mail_languages: {
+    label: 'Ziyaretçinin dilinde yanıt e-postası',
+    description: '“Mesajınıza yanıt var” e-postası ziyaretçinin kendi dilinde gönderilir. Yalnızca “Widget ayarları → Ziyaretçi dilleri” altındaki aynı ayar da açıkken çalışır.',
   },
   inbox_ai_queue: {
     label: 'Gelen Kutusu Yapay Zekâ Kuyruğu Sekmesi',
@@ -1134,16 +1206,19 @@ const GROUPS: Record<CapabilityLocale, Record<string, string>> = {
     modules: 'Modules', channels: 'Channels', widget: 'Chat widget', ai: 'Artificial intelligence', seo: 'SEO',
     contacts: 'Contacts', calls: 'Calls', usage: 'Usage', commerce: 'Commerce', branding: 'Branding',
     inbox: 'Inbox', mobile: 'Mobile app', security: 'Security', team: 'Team', support: 'Support',
+    visitor_widget: 'New widget and chat features',
   },
   fa: {
     modules: 'ماژول‌ها', channels: 'کانال‌ها', widget: 'ویجت چت', ai: 'هوش مصنوعی', seo: 'سئو',
     contacts: 'مخاطبین', calls: 'تماس‌ها', usage: 'مصرف', commerce: 'فروشگاه', branding: 'برندینگ',
     inbox: 'صندوق ورودی', mobile: 'اپ موبایل', security: 'امنیت', team: 'تیم', support: 'پشتیبانی',
+    visitor_widget: 'امکانات جدید ویجت و گفتگو',
   },
   tr: {
     modules: 'Modüller', channels: 'Kanallar', widget: 'Sohbet widget’ı', ai: 'Yapay zekâ', seo: 'SEO',
     contacts: 'Kişiler', calls: 'Çağrılar', usage: 'Kullanım', commerce: 'Mağaza', branding: 'Marka',
     inbox: 'Gelen kutusu', mobile: 'Mobil uygulama', security: 'Güvenlik', team: 'Ekip', support: 'Destek',
+    visitor_widget: 'Yeni widget ve sohbet özellikleri',
   },
 };
 

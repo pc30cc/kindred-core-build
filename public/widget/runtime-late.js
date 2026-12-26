@@ -496,6 +496,11 @@
     var painted = false;    // this paint drew the steps
     var box = null;
     var boxSig = null;
+    // The workspace's own fields (config.forms.prechat): one more step after
+    // the questions, the form itself in the thread with its own button.
+    var forms = api.chatUI.forms;
+    var held = null;        // its focus and place, across a paint of the thread
+    function asksForm() { return !st.editing && !!(ctx.config.forms || {}).prechat; }
     function on() {
       return mode !== 'card' && (ctx.config.templateOptions || {}).prechatMode === 'steps';
     }
@@ -506,6 +511,8 @@
         i: 0, log: [], answers: {}, drafts: { name: v.name, email: v.email, phone: v.phone },
         busy: false, error: false, editing: editing, focus: editing || state === 'PRECHAT_FOR_HUMAN',
       };
+      // Only the workspace's own fields: its step is the first.
+      st.form = !st.keys.length && asksForm();
       api.paintChatHeader();
     }
     function stop() {
@@ -550,11 +557,48 @@
       for (var i = 0; i < st.keys.length; i++) {
         if (!Object.prototype.hasOwnProperty.call(st.answers, st.keys[i])) { st.i = i; st.focus = true; api.renderBody(); return; }
       }
-      submit();
+      if (asksForm()) {
+        st.form = st.focus = true;
+        api.renderBody();
+      } else submit();
+    }
+    /** The form's step: sent once it is complete, or without it when it did not come. */
+    function sendForm() {
+      if (!st || st.busy) return;
+      forms.ready(st.slot, function (complete) { if (complete && st && !st.busy) submit(); });
+    }
+    function placeForm() {
+      var rows = root.querySelectorAll('[data-chat-messages] .msg-row');
+      var last = rows[rows.length - 1];
+      // (No row: a first chat with nothing else to ask.)
+      var list = last ? last.parentNode : root.querySelector('[data-chat-messages] .messages');
+      if (!list) return;
+      st.slot = forms.place('prechat', list, last && last.nextSibling, {
+        actions: { submit: 'send' },
+        known: function () { return st ? st.answers : {}; },
+        enter: sendForm,
+        drawn: function (slot) {
+          if (!st || !st.form) return;
+          if (!slot.ui) { if (!st.busy) submit(); return; }
+          // Its privacy line, before its button.
+          if (!slot.host.querySelector('[data-prechat-privacy]')) identity.privacyInto(slot.ui.node, slot.ui.node.lastChild);
+          slot.host.setAttribute('data-gs-form-step', '');
+          if (st.focus) { st.focus = false; slot.ui.focus(); }
+        },
+      });
+      if (!st.slot || st.slot.over || st.slot.failed) {
+        // Switched off, or not come: the details alone.
+        if (!st.busy) submit();
+      } else if (st.slot.ui) st.slot.ui.set({ busy: st.busy });
+      else if (!st.waits) {
+        st.waits = true;
+        forms.late(st.slot, function () { if (st && st.form && !st.busy) submit(); });
+      }
     }
     function submit() {
       var a = st.answers;
-      if (!a.name && !a.email && !a.phone) {
+      var asks = st.slot && forms.answers(st.slot, [a.name, a.email, a.phone]);
+      if (!a.name && !a.email && !a.phone && !asks) {
         // Nothing given (every step was optional): the chat opens without;
         // the saved details being edited stay as they were.
         if (st.editing) api.showPrechatSummary(identity);
@@ -568,10 +612,11 @@
       st.error = false;
       api.renderBody();
       var editing = st.editing;
-      identity.submitPrechat({ name: a.name || '', email: a.email || '', phone: a.phone || '' }, function (ok, resp) {
+      identity.submitPrechat({ name: a.name || '', email: a.email || '', phone: a.phone || '', form: asks }, function (ok, resp) {
         if (!st) return;
         st.busy = false;
         if (ok) {
+          forms.sent(st.slot);
           var cb = done;
           stop();
           if (editing) {
@@ -584,12 +629,17 @@
         // A field the server refused goes back to its step; anything else
         // is said under the step, to try again.
         resp = resp || {};
+        if (st.slot && forms.refused(st.slot, resp)) return;
         var f = resp.field || st.keys.filter(function (k) { return resp.details && resp.details[k]; })[0];
         var at = f ? st.keys.indexOf(f) : -1;
         // The consent box (Core says it under the box): nothing else to say.
-        if (at < 0) st.error = f !== 'privacy';
+        if (at < 0) {
+          st.error = f !== 'privacy';
+          if (st.form && st.error && st.slot && st.slot.ui) st.slot.ui.set({ notice: ctx.config.forms.words.failed });
+        }
         else {
           st.i = at;
+          st.form = false;
           delete st.answers[f];
           st.log.push({ key: f, value: String(st.drafts[f] || '').trim(), ok: false, why: /_required$/.test(resp.error || '') ? 'required' : 'invalid' });
           st.focus = true;
@@ -608,6 +658,7 @@
       var editing = !PRECHAT[state];
       if (!st) start(editing);
       painted = true;
+      if (st.form) held = forms.hold(api.chatQ('[data-chat-messages]'));
       var handoff = state === 'HANDOFF_PRECHAT';
       return P.prechatStepsHtml({
         key: st.keys[st.i], log: st.log, firstName: firstName(),
@@ -634,7 +685,7 @@
     function boxVm() {
       var key = st.keys[st.i];
       return {
-        key: key, n: st.i + 1, total: st.keys.length, optional: !identity.isRequired(key),
+        key: key, n: st.i + 1, total: st.keys.length + (asksForm() ? 1 : 0), optional: !identity.isRequired(key),
         value: st.drafts[key] || '', prefix: key === 'phone' ? PREFIX : '', busy: st.busy, error: st.error,
       };
     }
@@ -643,7 +694,14 @@
     // message or a typing row repaint the thread, never the step).
     api.on('body', function () {
       if (api.shellStore.get().activeTab !== 'chat') return;
-      var vm = painted && st ? boxVm() : null;
+      var formStep = painted && st && st.form;
+      if (formStep) {
+        placeForm();
+        if (held) held();
+        held = null;
+        if (!st) return;
+      }
+      var vm = painted && st && !st.form ? boxVm() : null;
       // Editing the saved details: the steps take the composer's place too.
       if (vm && st.editing) inputBar.style.display = 'none';
       var sig = vm ? [vm.key, vm.n, vm.total, vm.busy, vm.error].join('|') : null;
@@ -689,7 +747,11 @@
     // A new conversation (or another one) starts its pre-chat afresh.
     function reset() { mode = null; if (st) stop(); }
     // In another language the step on screen is drawn again, its answer kept.
-    api.on('language', function () { boxSig = box ? '' : boxSig; });
+    api.on('language', function () {
+      boxSig = box ? '' : boxSig;
+      var line = st && st.slot && st.slot.host.querySelector('[data-prechat-privacy]');
+      if (line) line.parentNode.removeChild(line);
+    });
     var startNew = api.chatUI.startNewConversation;
     api.chatUI.startNewConversation = function () {
       var out = startNew.apply(this, arguments);

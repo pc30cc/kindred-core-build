@@ -94,11 +94,11 @@ describe('nothing set up', () => {
     for (const [languages, online] of [[{}, "We're online"], [{ enabled: ['en', 'de'] }, 'de online']] as const) {
       await setUp('international', languages, { availability_labels: own });
       const [snap, platform] = await Promise.all([snapshots.getWorkspaceWidgetSnapshot(config, WS), snapshots.getWidgetPlatformSnapshot(config)]);
-      const hint = snapshots.bootstrapLocaleHint(request('de-DE'), 'de-DE', snap.settings, platform, 'international');
+      const hint = snapshots.bootstrapLocaleHint(request('de-DE'), 'de-DE', snap, platform, 'international');
       const said = await snapshots.bootstrapAvailability(config, WS, snap, hint, new Date(), null);
       expect(said.labels.online).toBe(online);
       expect(said.labels).not.toHaveProperty('own');
-      expect(snapshots.bootstrapLocaleHint(request('en'), 'en-GB', snap.settings, platform, 'international')).toBe(languages && 'enabled' in languages ? 'en' : 'en-GB');
+      expect(snapshots.bootstrapLocaleHint(request('en'), 'en-GB', snap, platform, 'international')).toBe(languages && 'enabled' in languages ? 'en' : 'en-GB');
     }
   });
 });

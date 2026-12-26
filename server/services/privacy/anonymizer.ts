@@ -24,6 +24,7 @@
  *   - The visitor's tracking data goes too (anonymizeVisitorTracking): page
  *     history, analytics events, AI nudges, presence, read markers, store
  *     links; Smart Engagement events stay for the counts, without them.
+ *   - What they answered in the widget's forms goes whole.
  */
 
 import * as crypto from 'crypto';
@@ -43,6 +44,7 @@ import {
   readSubjectCallbacks,
   readSubjectCalls,
   readSubjectConversations,
+  readSubjectFormSubmissions,
   readSubjectSessions,
   relationMissing,
   slices,
@@ -105,6 +107,8 @@ export interface AnonymizeSummary {
   shared_visitor_ids_kept: number;
   /** The rest keyed by the visitor or contact: live presence, read markers, store links, AI intro log, the tokens that recognize them. */
   visitor_links_deleted: number;
+  /** What they answered in the widget's forms (widget_form_submissions). */
+  form_submissions_deleted: number;
   /** Operator notification emails (queued or sent) about their conversations. */
   notification_emails_deleted: number;
   /** 1 for a person's own account (subject_type `user`). */
@@ -567,6 +571,7 @@ export async function runAnonymize(
     ai_nudges_deleted: 0,
     shared_visitor_ids_kept: 0,
     visitor_links_deleted: 0,
+    form_submissions_deleted: 0,
     notification_emails_deleted: 0,
     accounts_deleted: 0,
   };
@@ -693,6 +698,14 @@ export async function runAnonymize(
 
   // ─── 4c. Their calls and callback requests ─────────────────────
   await anonymizeCalls(sb, wsId, calls, callbacks, summary);
+
+  // ─── 4c-2. Their answers to forms ──────────────────────────────
+  // While the conversation, the contact and the visitor id still lead to them.
+  for (const ids of slices((await readSubjectFormSubmissions(sb, wsId, subject, links, 'id,contact_id')).map((row) => String(row.id)))) {
+    const { data: removed, error } = await sb.from('widget_form_submissions').delete().eq('workspace_id', wsId).in('id', ids).select('id');
+    check('deleting widget_form_submissions', error);
+    summary.form_submissions_deleted += removed?.length || 0;
+  }
 
   // ─── 4d. The operator notification emails about them ───────────
   // A transcript, a digest's list of subjects, the contact's name: queued or

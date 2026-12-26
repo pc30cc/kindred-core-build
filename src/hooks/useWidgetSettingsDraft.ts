@@ -61,6 +61,7 @@ export function widgetSaveErrorMessage(err: unknown, t: Translate): string {
   if (!e || e.code === 'network') return t(e ? 'widgetPage.save.errorNetwork' : 'widgetPage.save.errorGeneric');
   if (e.status === 401) return t('widgetPage.save.errorSession');
   if (e.code === 'plan_upgrade_required') return t('widgetPage.save.errorPlan');
+  if (e.code === 'entitlements_unavailable') return t('widgetPage.save.errorPlanUnread');
   const languageText = visitorLanguageErrorText(t, e.code, e.language);
   if (languageText) return languageText;
   if (e.code === 'home_cards_migration_required') return t('homeCards.errors.home_cards_migration_required');

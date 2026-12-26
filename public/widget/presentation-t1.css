@@ -600,12 +600,12 @@ button.cd:hover {
 .msg-row.visitor .msg-actions { inset-inline-end: auto; inset-inline-start: -64px; }
 [dir='rtl'] .msg-row.operator .msg-actions { inset-inline-end: auto; inset-inline-start: -64px; }
 [dir='rtl'] .msg-row.visitor .msg-actions { inset-inline-start: auto; inset-inline-end: -64px; }
-.msg-line:hover .msg-actions, .msg-actions:focus-within { opacity: 1; }
+.msg-line:hover .msg-actions, .is-on > .msg-actions, .msg-actions:focus-within { opacity: 1; }
 /* Touch: reply and copy stay reachable (Core's quote-reply); they show for
-   the bubble tapped (a tap hovers it) and let taps through until then. */
+   the bubble tapped (Core's `.is-on`) and let taps through until then. */
 @media (hover: none) {
   .msg-actions { pointer-events: none; }
-  .msg-line:hover .msg-actions, .msg-actions:focus-within { pointer-events: auto; }
+  .msg-line:hover .msg-actions, .is-on > .msg-actions, .msg-actions:focus-within { pointer-events: auto; }
   /* Not for a tap on a link or button in the bubble: shown then, they made
      iOS Safari drop that tap's click (the link opened on the second tap). */
   .msg-line:has(> .msg :is(a, button):hover) .msg-actions:not(:focus-within) { opacity: 0; pointer-events: none; }

@@ -81,7 +81,7 @@ describe('config.replyEstimate', () => {
     ['off', { reply_time_estimate_enabled: false }, undefined],
     ['the owner’s own text', { reply_time_text: 'Within the day' }, undefined],
     ['the line hidden by the owner', { reply_time_text: '' }, undefined],
-    ['a plan without the reply-time note', {}, 'widget_reply_time_text'],
+    ['a plan without the measured reply time', {}, 'widget_reply_estimate'],
   ])('%s: no key and nothing asked', async (_name, over, denied) => {
     await setup(over, { denied });
     await body();

@@ -760,10 +760,10 @@ a.wy-powered:hover { color: var(--ink-2); }
 .msg-actions { position: absolute; bottom: 0; display: inline-flex; gap: 1px; padding: 0 4px 2px; opacity: 0; transition: opacity .15s; }
 .visitor .msg-actions { right: 100%; }
 .operator .msg-actions { left: 100%; }
-/* Only for the line the pointer is on (a tap on a touch screen hovers it)
+/* Only for the line the pointer is on (on a touch screen the one tapped, Core's `.is-on`)
    or the one a key moved into. A mouse finds them where they are drawn
    (they hover their line); on a touch screen, hidden, they take no taps. */
-.msg-line:hover > .msg-actions, .msg-actions:focus-within { opacity: 1; pointer-events: auto; }
+.msg-line:hover > .msg-actions, .is-on > .msg-actions, .msg-actions:focus-within { opacity: 1; pointer-events: auto; }
 @media (hover: none) { .msg { cursor: pointer; } .msg-actions { pointer-events: none; } }
 /* A tap on a link or button in the bubble hovers the line too. Shown then,
    the actions made iOS Safari take that tap for a hover only and drop its

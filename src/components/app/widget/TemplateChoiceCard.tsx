@@ -23,6 +23,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { templateDescription, templateDisplayName, templateFeatureLine } from '@/lib/widgetTemplateNames';
+import type { TemplateOptionsPlan } from '../../../../shared/visitorWidgetPlanKeys';
 import type { WorkspaceWidgetCatalog } from '@/hooks/useWidgetCatalog';
 import { TemplateSketch } from './TemplateSketch';
 import { TemplateOptionsFields, type TopicBooking } from './TemplateOptionsFields';
@@ -38,6 +39,8 @@ export interface TemplateChoiceCardProps {
   draftOptions: unknown;
   /** The plan allows customising the appearance (widget_appearance). */
   planAllows: boolean;
+  /** What the plan gives of the options with a key of their own. */
+  plan: TemplateOptionsPlan;
   /** A pick, stored as picked (the default's id too: it then stays when the default moves). */
   onChoose: (id: string) => void;
   onOptionsChange: (next: ChatTemplateOptions) => void;
@@ -61,7 +64,7 @@ export interface TemplateChoiceCardProps {
 }
 
 export function TemplateChoiceCard({
-  view, effectiveId, draftId, draftOptions, planAllows, onChoose, onOptionsChange, optionsUnsaved, visitorLocale, booking, bookingField, translations, examples,
+  view, effectiveId, draftId, draftOptions, planAllows, plan, onChoose, onOptionsChange, optionsUnsaved, visitorLocale, booking, bookingField, translations, examples,
 }: TemplateChoiceCardProps) {
   const { t } = useTranslation();
   const locked = !planAllows || !view.planAllowsChoice;
@@ -195,6 +198,7 @@ export function TemplateChoiceCard({
             <TemplateOptionsFields
               templateId={effective.id}
               value={ownOptions}
+              plan={plan}
               inherited={effective.options}
               onChange={onOptionsChange}
               allowReset

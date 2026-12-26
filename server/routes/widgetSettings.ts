@@ -24,10 +24,20 @@ import { assertPhoneVerificationSatisfied } from '../services/phoneVerification/
 import { PhoneVerificationError } from '../services/phoneVerification/types.js';
 import { invalidateWorkspaceOriginCache } from '../services/widget/public.js';
 import {
+  resolveWidgetCapability,
   resolveWidgetEntitlements,
   guardWidgetSettingsPatch,
+  planGives,
+  templateOptionsPlan,
   widgetBusinessHoursAllowed,
 } from '../services/widget/entitlements.js';
+import {
+  templateOptionsDenied,
+  templateOptionsForPlan,
+  VISITOR_MAIL_LANGUAGES_KEY,
+  WIDGET_REPLY_ESTIMATE_KEY,
+  WIDGET_VISITOR_LANGUAGES_KEY,
+} from '../../shared/visitorWidgetPlanKeys.js';
 import { resolveAvailability } from '../services/widget/availability.js';
 import { listCustomerAvailableOperators, loadWorkspaceAvailabilityPrefs } from '../services/widget/customerAvailability.js';
 import { DAY_KEYS, MAX_INTERVALS_PER_DAY, isValidTimeZone, parseHHMM } from '../../shared/callbackSlots.js';
@@ -68,6 +78,7 @@ import {
   isVisitorLanguageShipped,
   isWidgetLanguagesColumnMissing,
   platformVisitorLanguages,
+  readVisitorMailSwitch,
   unofferedVisitorLanguage,
   visitorLanguageRows,
   visitorPackWords,
@@ -76,6 +87,7 @@ import {
 import { BOOKING_MIGRATION_REQUIRED, isBookingColumnMissing, withKnownTopicDepartments } from '../services/widget/booking.js';
 import { resolveWidgetVisibleDepartments } from '../services/calls/departments.js';
 import { respondEditionUnavailable } from '../services/editionSettings.js';
+import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import { isPackLanguage, resolveVisitorLanguage, visitorLanguage } from '../../shared/visitorLanguages.js';
 import { parseBookingUrl } from '../../shared/widgetBooking.js';
 import { isChosenTemplateUnavailable, isTemplateColumnMissing, TEMPLATE_CATALOG_MIGRATION_REQUIRED } from '../services/widget/templateCatalog.js';
@@ -140,7 +152,8 @@ widgetSettingsRouter.get('/:workspaceId', async (req, res) => {
   const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true });
   if (!auth) return;
   const sb = getServiceClient(config);
-  const [{ data, error }, retention, languages] = await Promise.all([
+  let planRead = true;
+  const [{ data, error }, retention, platformLanguages, languagesPlanned, mailPlanned] = await Promise.all([
     sb
       .from('widget_settings')
       .select('*')
@@ -157,13 +170,22 @@ widgetSettingsRouter.get('/:workspaceId', async (req, res) => {
     // The languages the Super Admin lets widgets speak (migration 449); null
     // when they cannot be read, and the page then changes no language.
     platformVisitorLanguages(config).catch(() => null),
+    resolveWidgetCapability(config, req.params.workspaceId, WIDGET_VISITOR_LANGUAGES_KEY, () => { planRead = false; }),
+    resolveWidgetCapability(config, req.params.workspaceId, VISITOR_MAIL_LANGUAGES_KEY, () => { planRead = false; }),
   ]);
+  // A plan without them: the widget speaks as before there were any, and the
+  // page says which plan switch is missing (`locked`; never of a plan that could not be read).
+  const languages = platformLanguages && !languagesPlanned ? { on: false, offered: [], fallback: null } : platformLanguages;
+  const locked = planRead && platformLanguages?.on === true && !languagesPlanned;
+  // The reply e-mail in them has a switch of the Super Admin's too: without it no plan gives anything.
+  const mailLocked = planRead && platformLanguages?.on === true && !mailPlanned
+    && await getPlatformEditionOrNull(config).then(async (edition) => !!edition && (await readVisitorMailSwitch(config, edition)).enabled).catch(() => false);
   if (error) return res.status(500).json({ error: error.message });
   const policy = retention.error ? null : (retention.data as { hot_retention_days?: number | null; enabled?: boolean } | null);
   return res.json({
     settings: await withDerivedFabImageUrl(config, req.params.workspaceId, data),
     visitor_retention: policy ? { default_days: policy.hot_retention_days ?? null, enabled: policy.enabled === true } : null,
-    visitor_languages: languages ? { on: languages.on, offered: visitorLanguageRows(languages.offered), fallback: languages.fallback } : null,
+    visitor_languages: languages ? { on: languages.on, offered: visitorLanguageRows(languages.offered), fallback: languages.fallback, ...(locked ? { locked } : {}), ...(mailLocked ? { mail_locked: true } : {}) } : null,
   });
 });
 
@@ -208,6 +230,7 @@ widgetSettingsRouter.get('/:workspaceId/templates', async (req, res) => {
     ? (asked as ChatTemplateLocale)
     : (edition ?? 'iran') === 'iran' ? 'fa' : 'en';
   const planAllowsChoice = entitlements.features.widget_appearance !== false;
+  const optionsPlan = templateOptionsPlan(entitlements);
   const enabled = enabledChatTemplateIds(catalog);
   const selectedId = typeof row.widget_template_id === 'string' ? row.widget_template_id : null;
   const selectedOptions = readTemplateOptions(row.widget_template_options);
@@ -226,10 +249,14 @@ widgetSettingsRouter.get('/:workspaceId/templates', async (req, res) => {
     selectedOptions,
     selectedUnavailable: isChosenTemplateUnavailable(catalog, selectedId),
     effectiveId,
-    effectiveOptions: resolveChatTemplateOptions(catalog, effectiveId, planAllowsChoice ? selectedOptions : {}),
+    effectiveOptions: templateOptionsForPlan(
+      effectiveId, resolveChatTemplateOptions(catalog, effectiveId, planAllowsChoice ? selectedOptions : {}), optionsPlan,
+    ),
+    // Which of the options with a plan switch of their own the plan gives.
+    plan: optionsPlan,
     planAllowsChoice,
     canChoose: ready && columnReady && enabled.length >= 2 && planAllowsChoice,
-    starterExamples: ownWorkspace,
+    starterExamples: ownWorkspace && optionsPlan.quickTopics,
     booking: {
       ready: platform.bookingReady !== false && ('booking_url' in row || !rowResult.data),
       brandUrl: (ownWorkspace && edition && platform.bookingUrls?.[edition]) || null,
@@ -292,6 +319,9 @@ widgetSettingsRouter.get('/:workspaceId/reply-estimate', async (req, res) => {
   const workspaceId = req.params.workspaceId;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
+  if (!await resolveWidgetCapability(config, workspaceId, WIDGET_REPLY_ESTIMATE_KEY)) {
+    return res.status(403).json({ error: 'plan_upgrade_required', denied: [WIDGET_REPLY_ESTIMATE_KEY] });
+  }
   // The hours as the widget reads them (the plan applied). Without them the
   // figures would be of other hours than the visitors', so none are given.
   const read = await getWorkspaceWidgetSnapshot(config, workspaceId)
@@ -567,22 +597,22 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
   // embed-domain cap.
   const entitlements = await resolveWidgetEntitlements(config, workspaceId);
   const sb = getServiceClient(config);
-  // Only a list above the cap is compared with the stored one (it may shrink).
-  let storedDomains: unknown = null;
-  if (entitlements.maxDomains >= 0 && (parsed.data.allowed_domains?.length ?? 0) > entitlements.maxDomains) {
-    const stored = await sb.from('widget_settings').select('allowed_domains').eq('workspace_id', workspaceId).maybeSingle();
-    if (stored.error) return res.status(500).json({ error: stored.error.message });
-    storedDomains = stored.data?.allowed_domains;
-  }
-  const guard = guardWidgetSettingsPatch(parsed.data as Record<string, unknown>, entitlements, storedDomains);
-  if (!guard.ok) {
+  const refuseForPlan = (denied: string[]) => (entitlements.degraded
     // A plan that could not be read refuses nothing for good: try again.
-    if (entitlements.degraded) return res.status(503).json({ error: 'entitlements_unavailable' });
-    return res.status(403).json({
-      error: 'plan_upgrade_required',
-      denied: guard.denied,
-      maxWidgetDomains: entitlements.maxDomains,
-    });
+    ? res.status(503).json({ error: 'entitlements_unavailable' })
+    : res.status(403).json({ error: 'plan_upgrade_required', denied, maxWidgetDomains: entitlements.maxDomains }));
+  /** The row as it is, for a switch that only refuses what this save turns on; null when unreadable. */
+  const storedRow = async (): Promise<Record<string, unknown> | null> => {
+    const { data, error } = await sb.from('widget_settings').select('*').eq('workspace_id', workspaceId).maybeSingle();
+    return error ? null : (data ?? {}) as Record<string, unknown>;
+  };
+  let guard = guardWidgetSettingsPatch(parsed.data as Record<string, unknown>, entitlements);
+  if (!guard.ok) {
+    // What is stored already may be sent back, or made less of.
+    const stored = await storedRow();
+    if (!stored) return res.status(500).json({ error: 'settings_unreadable' });
+    guard = guardWidgetSettingsPatch(parsed.data as Record<string, unknown>, entitlements, stored);
+    if (!guard.ok) return refuseForPlan(guard.denied);
   }
 
   // The powered-by footer may only be switched OFF by the workspace when the
@@ -620,6 +650,17 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
     }
     // A topic's department that is gone, or another workspace's, is dropped.
     patch.widget_template_options = await withKnownTopicDepartments(sb, workspaceId, options.value);
+    // An option with a plan switch of its own is refused only when this save turns it on.
+    const plan = templateOptionsPlan(entitlements);
+    if (Object.values(plan).includes(false)) {
+      const [stored, { catalog }] = await Promise.all([storedRow(), getChatTemplateCatalog(config)]);
+      if (!stored) return res.status(500).json({ error: 'settings_unreadable' });
+      const templateId = resolveWorkspaceChatTemplate(catalog, patch.widget_template_id ?? stored.widget_template_id, entitlements.features.widget_appearance !== false);
+      // Compared with what the page shows: the Super Admin's defaults under the
+      // workspace's own. The page sends a list back whole, inherited topics included.
+      const denied = templateOptionsDenied(templateId, options.value, resolveChatTemplateOptions(catalog, templateId, stored.widget_template_options), plan);
+      if (denied.length) return refuseForPlan(denied);
+    }
   }
 
   // A visitor language only while the platform offers it; what the row holds
@@ -628,6 +669,12 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
     ...(typeof patch.widget_language === 'string' && patch.widget_language !== 'auto' ? [patch.widget_language] : []),
     ...((patch.widget_languages as string[] | null | undefined) ?? []),
   ];
+  if (askedLanguages.some(isPackLanguage) && !planGives(entitlements, WIDGET_VISITOR_LANGUAGES_KEY)) {
+    const stored = await storedRow();
+    if (!stored) return res.status(500).json({ error: 'settings_unreadable' });
+    const kept = [stored.widget_language, ...((stored.widget_languages as unknown[] | null | undefined) ?? [])];
+    if (askedLanguages.some((id) => isPackLanguage(id) && !kept.includes(id))) return refuseForPlan([WIDGET_VISITOR_LANGUAGES_KEY]);
+  }
   if (askedLanguages.length) {
     try {
       const languages = await platformVisitorLanguages(config);

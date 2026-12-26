@@ -23,6 +23,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { VISITOR_WIDGET_PLAN } from './visitorWidgetPlan';
 
 type Row = Record<string, unknown>;
 const WS = '55555555-5555-4555-8555-555555555555';
@@ -107,7 +108,11 @@ vi.mock('../../../server/services/storage/urlResolver.js', () => ({
 }));
 vi.mock('../../../server/services/widget/entitlements.js', async (orig) => {
   const real = await orig<typeof import('../../../server/services/widget/entitlements.js')>();
-  return { ...real, resolveWidgetEntitlements: async () => ({ features: { ...state.features }, maxDomains: 10 }) };
+  return {
+    ...real,
+    resolveWidgetEntitlements: async () => ({ features: { ...state.features }, maxDomains: 10 }),
+    resolveWidgetCapability: async (_c: unknown, _ws: string, key: string) => state.features[key] === true,
+  };
 });
 vi.mock('../../../server/services/widget/configSnapshot.js', async () => {
   const { resolveChatTemplateCatalog } = await import('../../../shared/chatTemplateCatalog.js');
@@ -170,7 +175,7 @@ beforeEach(() => {
   state.edition = 'iran';
   state.stored = CATALOG;
   state.ready = true;
-  state.features = {};
+  state.features = { ...VISITOR_WIDGET_PLAN };
   state.updates = [];
   state.published = [];
   state.columnMissing = false;
@@ -202,6 +207,7 @@ describe('GET /:workspaceId/templates', () => {
       effectiveId: 't1',
       effectiveOptions: { navStyle: 'vc', navMode: 'none', topics: [], prechatMode: 'card', csat: true, transcriptEmail: false },
       planAllowsChoice: true,
+      plan: { quickTopics: true, booking: true, queuePlace: true },
       canChoose: true,
       // Not the platform's own workspace: no ready-made examples.
       starterExamples: false,
@@ -395,11 +401,11 @@ describe('"book a time"', () => {
     expect(state.updates).toHaveLength(saves);
   });
 
-  it('PATCH booking_url: refused by a plan without the appearance editor, which may still clear it; 409 before 449c', async () => {
-    state.features = { widget_appearance: false };
-    expect(await patch({ booking_url: 'https://cal.example/acme' })).toMatchObject({ status: 403, json: { error: 'plan_upgrade_required', denied: ['widget_appearance'] } });
+  it('PATCH booking_url: refused by a plan without it, which may still clear it; 409 before 449c', async () => {
+    state.features = { ...VISITOR_WIDGET_PLAN, widget_booking_page: false };
+    expect(await patch({ booking_url: 'https://cal.example/acme' })).toMatchObject({ status: 403, json: { error: 'plan_upgrade_required', denied: ['widget_booking_page'] } });
     expect((await patch({ booking_url: null })).status).toBe(200);
-    state.features = {};
+    state.features = { ...VISITOR_WIDGET_PLAN };
     state.bookingMissing = true;
     expect(await patch({ booking_url: 'https://cal.example/acme' })).toEqual({ status: 409, json: { error: 'booking_migration_required' } });
     expect((await patch({ primary_color: '#123456' })).status).toBe(200);

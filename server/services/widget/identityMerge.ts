@@ -12,6 +12,7 @@ import { countryNameFromCode, flagEmojiFromCountryCode, precisionRank } from '..
 import { insertContactWithVisitorCode, backfillVisitorCode } from './visitorCode.js';
 import { findLiveVisitorConversation, resolveVisitorConversationScope } from './visitorConversations.js';
 import { findVisitorContact } from './visitorContact.js';
+import { moveVisitorSubmissions } from './forms/store.js';
 import {
   claimChanges,
   claimsOnly,
@@ -422,7 +423,8 @@ export async function attachVisitorToContact(
  * (the contact a PROVEN identity resolved to): their own sessions, and the
  * conversations started from those sessions that still point at the
  * placeholder (`move`: not when that contact is another customer's), each
- * with its last activity (updated_at) as it was. Scoped to this visitor's
+ * with its last activity (updated_at) as it was, and what they answered in
+ * the workspace's forms. Scoped to this visitor's
  * sessions so no other visitor's data moves.
  */
 async function repointVisitorToContact(
@@ -448,7 +450,9 @@ async function repointVisitorToContact(
     .eq('visitor_id', visitorId)
     .eq('contact_id', fromContactId);
   if (sessErr) throw new Error(`session_repoint_failed: ${sessErr.message}`);
-  if (sessionIds.length === 0 || !move.conversations) return;
+  if (!move.conversations) return;
+  await moveVisitorSubmissions(supabase, workspaceId, visitorId, fromContactId, toContactId);
+  if (sessionIds.length === 0) return;
   const { error: convErr } = await supabase
     .from('conversations')
     .update({ contact_id: toContactId })

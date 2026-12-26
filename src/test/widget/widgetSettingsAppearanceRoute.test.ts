@@ -20,6 +20,7 @@ import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
+import { VISITOR_WIDGET_PLAN } from './visitorWidgetPlan';
 
 const WS_ID = '66666666-6666-4666-8666-666666666666';
 type Row = Record<string, unknown>;
@@ -78,6 +79,7 @@ vi.mock('../../../server/services/storage/index.js', () => ({
 vi.mock('../../../server/services/widget/entitlements.js', async (orig) => ({
   ...(await orig<object>()),
   resolveWidgetEntitlements: async () => ({ features: state.features, maxDomains: 10 }),
+  resolveWidgetCapability: async (_c: unknown, _ws: string, key: string) => state.features[key] === true,
 }));
 vi.mock('../../../server/services/widget/configSnapshot.js', async (orig) => ({
   ...(await orig<object>()),
@@ -116,7 +118,7 @@ function call(method: 'GET' | 'PATCH' | 'POST', path: string, body?: unknown): P
 
 beforeEach(() => {
   state.settingsRow = { id: 'row-1', workspace_id: WS_ID, primary_color: '#112233', widget_language: 'auto', logo_url: 'https://cdn.example/l.png' };
-  state.features = {};
+  state.features = { ...VISITOR_WIDGET_PLAN };
   state.platformWelcome = null;
   state.aiGreets = false;
   state.aiAnswers = false;

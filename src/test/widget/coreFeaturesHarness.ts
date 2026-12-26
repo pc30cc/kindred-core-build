@@ -137,10 +137,11 @@ export interface BootOptions {
    * releaseEmoji()) or 'fail' (onerror for both names).
    */
   emoji?: 'load' | 'hold' | 'fail';
-  /** runtime-home.js, runtime-queue.js and runtime-lang.js: the shipped file after a tick (default), or 'fail'. */
+  /** runtime-home.js, -queue.js, -lang.js and -form.js: the shipped file after a tick (default), or 'fail'. */
   home?: 'load' | 'fail';
   queue?: 'load' | 'fail';
   lang?: 'load' | 'fail';
+  form?: 'load' | 'fail';
   /** The visitor languages' own files (runtime-i18n-<file>.js): the script `pack(id-file)` gives after a tick, or 'fail'. */
   pack?: ((file: string) => string) | 'fail';
   config?: Record<string, unknown>;
@@ -422,11 +423,11 @@ export function boot(opts: BootOptions = {}): Harness {
         else setTimeout(answer, 0);
         return node;
       }
-      // The home cards, the queue's place and the language selector: the shipped files (or an error,
+      // The home cards, the queue's place, the language selector and the forms: the shipped files (or an error,
       // the canonical retry included).
-      const lazy = /\/runtime-(home|queue|lang)\b[^/]*\.js/.exec(script.src);
+      const lazy = /\/runtime-(home|queue|lang|form)\b[^/]*\.js/.exec(script.src);
       if (lazy) {
-        const name = lazy[1] as 'home' | 'queue' | 'lang';
+        const name = lazy[1] as 'home' | 'queue' | 'lang' | 'form';
         setTimeout(() => {
           if (opts[name] === 'fail') { if (typeof script.onerror === 'function') script.onerror(new Event('error')); return; }
           new Function(read(`public/widget/runtime-${name}.js`)).call(window);

@@ -28,6 +28,7 @@ import {
   type ChatTemplateOptions,
 } from '../../shared/chatTemplateCatalog';
 import type { ChatWidgetTemplateId } from '../../shared/widgetTemplates';
+import { templateOptionsForPlan, type TemplateOptionsPlan } from '../../shared/visitorWidgetPlanKeys';
 
 /** A failed catalog request, with the server's `code` when it gave one. */
 export class WidgetCatalogError extends Error {
@@ -196,9 +197,11 @@ export function effectiveWorkspaceTemplate(
   draftId: unknown,
   draftOptions: unknown,
   planAllows: boolean,
+  /** What the plan gives of the options with a key of their own. */
+  plan: TemplateOptionsPlan,
 ): { id: ChatWidgetTemplateId; options: ChatTemplateOptions } {
   const catalog = view ? workspaceTemplateCatalog(view) : resolveChatTemplateCatalog(edition, null);
   const allowed = planAllows && (view ? view.planAllowsChoice : true);
   const id = resolveWorkspaceChatTemplate(catalog, view ? draftId : null, allowed);
-  return { id, options: resolveChatTemplateOptions(catalog, id, allowed ? draftOptions : {}) };
+  return { id, options: templateOptionsForPlan(id, resolveChatTemplateOptions(catalog, id, allowed ? draftOptions : {}), plan) };
 }

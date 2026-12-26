@@ -37,10 +37,12 @@ import { PhoneVerificationGate } from '@/features/phone-verification/PhoneVerifi
 import { EmbedCodeReady } from '@/components/app/widget/EmbedCodeReady';
 import { WidgetLoadFailed } from '@/components/app/widget/WidgetLoadFailed';
 import { PrechatSection } from '@/components/app/widget/PrechatSection';
+import { WidgetFormsSection } from '@/features/widgetForms/WidgetFormsSection';
 import { WidgetLivePreview, FAB_ICONS, type PreviewView } from '@/components/app/widget/WidgetLivePreview';
 import { TemplateChoiceCard } from '@/components/app/widget/TemplateChoiceCard';
 import { LauncherStylePicker } from '@/components/app/widget/LauncherStylePicker';
 import { HomeCardsEditor } from '@/components/app/widget/HomeCardsEditor';
+import { LockedWidgetFeatures } from '@/components/app/widget/LockedWidgetFeatures';
 import { homeCardsProblem } from '@/components/app/widget/homeCardsDraft';
 import { BookingLinkSetting } from '@/components/app/widget/BookingLinkSetting';
 import { ReplyEstimateSetting } from '@/components/app/widget/ReplyEstimateSetting';
@@ -55,7 +57,19 @@ import { useWidgetPrechatSettings } from '@/hooks/useWidgetIdentity';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { useWorkspaceVisitorLanguages } from '@/hooks/useVisitorLanguages';
 import { WidgetLanguageSetting } from '@/components/app/widget/WidgetLanguageSetting';
-import { widgetVisitorLanguage } from '../../../shared/visitorLanguages';
+import { isPackLanguage, widgetVisitorLanguage } from '../../../shared/visitorLanguages';
+import {
+  VISITOR_MAIL_LANGUAGES_KEY,
+  WIDGET_BOOKING_KEY,
+  WIDGET_HELP_SEARCH_KEY,
+  WIDGET_QUEUE_PLACE_KEY,
+  WIDGET_QUICK_TOPICS_KEY,
+  WIDGET_REPLY_ESTIMATE_KEY,
+  WIDGET_VISITOR_LANGUAGES_KEY,
+  templateHasWithoutKey,
+  type TemplateOptionsPlan,
+  type VisitorWidgetPlanKey,
+} from '../../../shared/visitorWidgetPlanKeys';
 import { useEdition } from '@/hooks/useEdition';
 import { widgetTextDefault, widgetTextValue } from '../../../shared/widgetTextDefaults';
 import { WIDGET_COLOR_PATTERN, widgetBrandColor, widgetOwnColor } from '../../../shared/widgetColor';
@@ -264,10 +278,13 @@ function WidgetPageContent() {
    * workspace has ever picked a locale.
    */
   const regionLocales = allowedLocales.length ? allowedLocales : ['en'];
+  const visitorLanguages = useWorkspaceVisitorLanguages(workspace?.id);
+  // A pack's language without the plan's visitor languages waits: automatic.
+  const widgetLanguageAuto = !live?.widget_language || live.widget_language === 'auto'
+    || (isPackLanguage(live.widget_language) && !visitorLanguages?.on);
   // The language the widget speaks: one chosen (widget_language), else
   // `locale` ('auto', or no value — the column's default — follows the
   // visitor's browser among the platform's languages, then `locale`).
-  const widgetLanguageAuto = !live?.widget_language || live.widget_language === 'auto';
   const chosenLanguage = !widgetLanguageAuto && regionLocales.includes(String(live?.widget_language)) ? String(live?.widget_language) : null;
   const effectiveLocale = chosenLanguage
     ?? (live?.locale && regionLocales.includes(live.locale) ? live.locale : regionLocales[0]);
@@ -280,11 +297,17 @@ function WidgetPageContent() {
     const f = bag.features?.[key] ?? bag.modules?.[key];
     return f ? f.value !== false : true;
   };
+  /**
+   * A switch of the visitor-widget work (shared/visitorWidgetPlanKeys.ts): off
+   * unless the plan says so. A plan that could not be read says nothing: the
+   * server decides then (503, "try again"), as for the keys above.
+   */
+  const planGives = (key: VisitorWidgetPlanKey): boolean =>
+    !effectiveEnts || (effectiveEnts as EntitlementBag).features?.[key]?.value === true;
   // Once the Super Admin has set visitor languages up they are the widget's
   // choices instead, and the preview speaks the one a visitor would read
   // (widgetVisitorLanguage, the server's own rule). `effectiveLocale` stays
   // the language of the AI, the e-mails and the articles.
-  const visitorLanguages = useWorkspaceVisitorLanguages(workspace?.id);
   const visitorUi = visitorLanguages?.on
     ? widgetVisitorLanguage({
       policy: { enabled: visitorLanguages.offered.map((l) => l.id), fallback: visitorLanguages.fallback },
@@ -324,6 +347,13 @@ function WidgetPageContent() {
    * catalog does not offer.
    */
   const appearanceAllowed = capAllowed('widget_appearance');
+  const quickTopicsPlanned = planGives(WIDGET_QUICK_TOPICS_KEY);
+  const bookingPlanned = planGives(WIDGET_BOOKING_KEY);
+  const queuePlacePlanned = planGives(WIDGET_QUEUE_PLACE_KEY);
+  const optionsPlan = useMemo<TemplateOptionsPlan>(
+    () => ({ quickTopics: quickTopicsPlanned, booking: bookingPlanned, queuePlace: queuePlacePlanned }),
+    [quickTopicsPlanned, bookingPlanned, queuePlacePlanned],
+  );
   const previewTemplate = useMemo(
     () => effectiveWorkspaceTemplate(
       templateView,
@@ -331,8 +361,9 @@ function WidgetPageContent() {
       live?.widget_template_id,
       drawableTemplateOptions(live?.widget_template_options),
       appearanceAllowed,
+      optionsPlan,
     ),
-    [templateView, edition, live?.widget_template_id, live?.widget_template_options, appearanceAllowed],
+    [templateView, edition, live?.widget_template_id, live?.widget_template_options, appearanceAllowed, optionsPlan],
   );
 
   /**
@@ -351,7 +382,7 @@ function WidgetPageContent() {
    * migration 449c; an address not finished yet stays in the draft.
    */
   const booking = templateView?.booking ?? null;
-  const bookingUrl = appearanceAllowed && booking
+  const bookingUrl = bookingPlanned && booking
     ? bookingDestination({ workspaceUrl: live?.booking_url, brandUrl: booking.brandUrl, platformWorkspace: booking.brandUrl !== null })
     : null;
   const changeBookingUrl = (next: string | null) =>
@@ -365,7 +396,7 @@ function WidgetPageContent() {
    * was read and lacks them keeps the editor only for what is stored.
    */
   const homeCards = useMemo<PanelHomeCard[]>(() => (Array.isArray(live?.home_cards) ? live.home_cards : []), [live?.home_cards]);
-  const homeCardsAllowed = (effectiveEnts as EntitlementBag | undefined)?.features?.[WIDGET_HOME_CARDS_KEY]?.value === true;
+  const homeCardsAllowed = planGives(WIDGET_HOME_CARDS_KEY);
   const homeCardsShown = Array.isArray(widget?.home_cards) && (homeCardsAllowed || homeCards.length > 0);
   const homeCardsWait = homeCardsAllowed && 'home_cards' in draft && !!homeCardsProblem(homeCards, workspace?.id ?? '');
   const changeHomeCards = (next: PanelHomeCard[]) =>
@@ -374,8 +405,22 @@ function WidgetPageContent() {
 
   // The measured reply time (migration 448), said while the owner wrote none.
   const estimateReady = typeof widget?.reply_time_estimate_enabled === 'boolean';
-  const estimateAllowed = capAllowed('widget_reply_time_text');
+  const estimateAllowed = planGives(WIDGET_REPLY_ESTIMATE_KEY);
   const { data: replyEstimate, isError: replyEstimateFailed } = useWidgetReplyEstimate(workspace?.id, estimateReady && estimateAllowed);
+
+  // What this page would have on another plan (LockedWidgetFeatures): only
+  // what the platform is ready for and this template does not do by itself.
+  // The forms have a card of their own.
+  const lockedFeatures = ([
+    ['widget_home_cards', Array.isArray(widget?.home_cards)],
+    [WIDGET_QUICK_TOPICS_KEY, !!templateView?.ready],
+    [WIDGET_BOOKING_KEY, booking?.ready === true],
+    [WIDGET_HELP_SEARCH_KEY, true],
+    [WIDGET_REPLY_ESTIMATE_KEY, estimateReady],
+    [WIDGET_QUEUE_PLACE_KEY, !!templateView?.ready],
+    [WIDGET_VISITOR_LANGUAGES_KEY, visitorLanguages?.locked === true],
+    [VISITOR_MAIL_LANGUAGES_KEY, visitorLanguages?.mail_locked === true],
+  ] as const).filter(([key, ready]) => ready && !planGives(key) && !templateHasWithoutKey(previewTemplate.id, key)).map(([key]) => key);
 
   /**
    * A template pick: saved at once; the preview follows the draft. Through
@@ -432,6 +477,7 @@ function WidgetPageContent() {
       if (!capAllowed('widget_launcher_icon')) base.fab_image_url = null;
       if (!capAllowed('widget_workspace_logo')) base.show_logo = false;
       if (!homeCardsAllowed) base.home_cards = [];
+      base.help_search = planGives(WIDGET_HELP_SEARCH_KEY);
       // Where "book a time" goes, decided once (above).
       base.booking_url = bookingUrl;
       // Every preview (this page's and the smart studio's) renders the
@@ -766,6 +812,7 @@ function WidgetPageContent() {
                   draftId={live?.widget_template_id}
                   draftOptions={live?.widget_template_options}
                   planAllows={appearanceAllowed}
+                  plan={optionsPlan}
                   onChoose={chooseTemplate}
                   onOptionsChange={changeTemplateOptions}
                   optionsUnsaved={!optionsSavable}
@@ -794,6 +841,7 @@ function WidgetPageContent() {
                   translations={<TranslateLink kind="home_card" />}
                 />
               )}
+              <LockedWidgetFeatures keys={lockedFeatures} />
               <Card className="card-elevated">
                 <CardHeader className="pb-3">
                   <CardTitle className="flex items-center gap-2 text-base">
@@ -872,11 +920,11 @@ function WidgetPageContent() {
                       <p className="text-[11px] text-primary">{t('plan.locked.upgradeHint')}</p>
                     )}
                     {capAllowed('widget_reply_time_text') && live?.reply_time_text && <TranslateLink kind="widget_text" field="reply_time" />}
-                    {estimateReady && (
+                    {estimateReady && (estimateAllowed || live?.reply_time_estimate_enabled === true) && (
                       <ReplyEstimateSetting
                         enabled={live?.reply_time_estimate_enabled === true}
                         allowed={estimateAllowed}
-                        ownText={live?.reply_time_text}
+                        ownText={capAllowed('widget_reply_time_text') ? live?.reply_time_text : null}
                         estimate={replyEstimate}
                         failed={replyEstimateFailed}
                         onChange={(on) => setField('reply_time_estimate_enabled', on, 0)}
@@ -1484,8 +1532,10 @@ function WidgetPageContent() {
             </TabsContent>
 
             {/* ─── Pre-chat ─── */}
-            <TabsContent value="prechat">
+            <TabsContent value="prechat" className="space-y-4">
               {planTab('prechat', <PrechatSection workspaceId={workspace?.id} />)}
+              {/* Not in the tab's plan: its own (advanced_forms) decides, and the leave-a-message form is everybody's. */}
+              <WidgetFormsSection key={workspace?.id} workspaceId={workspace?.id} language={shownLanguage} />
             </TabsContent>
 
             {/* ─── Domains ─── */}

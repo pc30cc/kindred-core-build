@@ -884,7 +884,7 @@ describe('t2: the thread and the composer after the owner\'s screenshots (2026-1
 
   it('shows a message\'s actions only on the line hovered, tapped or reached by a key; hidden, a touch screen\'s taps pass them', () => {
     expect(rule(T2_CSS, '.msg-actions')).toContain('opacity: 0; transition: opacity .15s;');
-    expect(T2_CSS).toContain('.msg-line:hover > .msg-actions, .msg-actions:focus-within { opacity: 1; pointer-events: auto; }');
+    expect(T2_CSS).toContain('.msg-line:hover > .msg-actions, .is-on > .msg-actions, .msg-actions:focus-within { opacity: 1; pointer-events: auto; }');
     // A mouse finds them where they are drawn (they hover their line); only
     // a touch screen's taps go through them while they are hidden.
     expect(rule(T2_CSS, '.msg-actions')).not.toContain('pointer-events');

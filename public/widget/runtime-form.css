@@ -1,0 +1,74 @@
+/*
+ * The workspace's own forms (runtime-form.js), in every template: the colours
+ * and corners are the template's own properties, whichever set it has.
+ * Requested only where a form is asked (config.forms.styleUrl).
+ */
+.gs-form {
+  position: relative;
+  --gf-ink: var(--ink, var(--wy-text, #1f2937));
+  --gf-soft: var(--ink-3, var(--wy-muted, #5b6472));
+  --gf-line: var(--line-2, var(--wy-border, #d5dae1));
+  --gf-a: var(--a, var(--wy-accent, #2563eb));
+  --gf-on: var(--on-a, var(--wy-on-accent, var(--gs-on-primary, #fff)));
+  --gf-bad: var(--bad, #d13438);
+  --gf-r: var(--wy-radius-md, 12px);
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  text-align: start;
+  color: var(--gf-ink);
+}
+.gs-form[aria-busy] { opacity: .65; }
+.gs-form p { margin: 0; }
+.gs-form p:empty { display: none; }
+.gs-form [hidden] { display: none !important; }
+/* Empty, they stay in the tree: a screen reader hears what is put in them. */
+.gs-form > [role]:empty { display: block; position: absolute; height: 0; }
+.gs-form .gf-title { font-weight: 700; }
+.gs-form .gf-intro { white-space: pre-line; }
+.gs-form .gf-f { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.gs-form .gf-l { padding: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.gs-form legend.gf-l { margin-bottom: 6px; }
+.gs-form .gf-p .gf-l { font-size: 13.5px; font-weight: 400; }
+.gs-form .gf-o, .gs-form .gf-h { font-size: 12px; font-weight: 400; color: var(--gf-soft); overflow-wrap: anywhere; }
+.gs-form .gf-e { font-size: 12px; font-weight: 600; color: var(--gf-bad); }
+.gs-form .gf-n { padding: 8px 12px; border: 1px solid var(--gf-line); border-radius: var(--gf-r); font-size: 12.5px; }
+.gs-form .gf-n:empty { padding: 0; border: 0; }
+.gs-form .gf-c {
+  width: 100%; min-width: 0; min-height: 44px; margin: 0; padding: 8px 12px; border: 1px solid var(--gf-line); border-radius: var(--gf-r);
+  background: #fff; font: inherit; color: inherit;
+}
+.gs-form textarea.gf-c { min-height: 88px; resize: vertical; }
+.gs-form .gf-c::placeholder { color: var(--gf-soft); opacity: 1; }
+[dir='rtl'] .gf-c[dir='ltr'] { text-align: right; }
+.gs-form [aria-invalid] { border-color: var(--gf-bad); }
+.gs-form :is(input, select, textarea, button, a):focus-visible { outline: 2px solid var(--gf-a); outline-offset: 2px; }
+.gs-form .gf-p { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; overflow-wrap: anywhere; }
+.gs-form .gf-p > * { min-width: 0; }
+.gs-form .gf-p input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--gf-a); }
+.gs-form .gf-a { justify-self: start; padding: 4px 0; font-size: 12.5px; color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.gs-form .gf-d { display: flex; gap: 8px; }
+.gs-form .gf-d > * { display: grid; gap: 2px; min-width: 0; }
+.gs-form .gf-d .gf-c { font-size: 14px; color: var(--gf-ink); }
+.gs-form .gf-pday { flex: 0 1 64px; }
+.gs-form .gf-pmonth { flex: 1 1 96px; }
+.gs-form .gf-pyear { flex: 0 1 84px; }
+.gs-form .gf-x { display: none; }
+.gs-form :is(.gf-b, .gf-go, .gf-t) { min-height: 44px; padding: 8px 16px; border-radius: var(--gf-r); font: inherit; font-weight: 600; cursor: pointer; }
+.gs-form .gf-b { justify-self: start; border: 1px dashed var(--gf-soft); background: #fff; color: inherit; }
+.gs-form .gf-t { padding: 8px 4px; font-size: 13px; color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.gs-form .gf-fl { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
+.gs-form .gf-fs { min-width: 0; font-size: 12.5px; color: var(--gf-soft); overflow-wrap: anywhere; }
+.gs-form [data-state='fail'] .gf-fs { color: var(--gf-bad); }
+.gs-form .gf-act { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.gs-form .gf-go { flex: 1 1 auto; background: var(--gf-a); color: var(--gf-on); }
+.gs-form button:disabled { cursor: default; }
+/* In a thread (Core's classes): the form in its request's place, and the line under the answers. */
+[data-gs-form='chat'] { margin: 8px 0; padding: 14px; border: 1px solid var(--line-2, var(--wy-border, #d5dae1)); border-radius: 16px; background: #fff; }
+[data-gs-form='chat']:has(> .gs-form-line) { padding: 0 4px; border: 0; background: none; text-align: center; }
+.gs-form-asked { display: none !important; }
+.gs-form-line { margin: 0; font-size: 12px; color: var(--ink-3, var(--wy-muted, #5b6472)); }
+.gs-form-line:focus { outline: 0; }
+.gs-form-line button { min-height: 32px; padding: 0 6px; font: inherit; color: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }

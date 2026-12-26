@@ -23,7 +23,7 @@ const PlanFeatures = (await import('@/pages/app/billing/account/PlanFeatures')).
 describe('content_translation', () => {
   it('is a plan-only widget feature, off unless a plan turns it on', () => {
     expect(getCapability(KEY)).toMatchObject({
-      type: 'feature', group: 'widget', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true,
+      type: 'feature', group: 'visitor_widget', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true,
     });
     const effective = (entitlements: Record<string, boolean>) =>
       resolveEffectiveEntitlements({ entitlements, planLimits: {}, limitOverrides: null } as never, [], []).features[KEY];

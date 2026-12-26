@@ -80,7 +80,9 @@ import { resolveWidgetAssetBase, getLoaderAssetBase } from '../services/widget/p
 import { widgetTemplateAssetKeys, resolveWidgetTemplateId } from '../services/widget/presentationAssets.js';
 import { buildPoweredByConfig, isPoweredByAllowedForPlan } from '../services/widget/poweredBy.js';
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
-import { getWidgetPlatformSnapshot, visitorLanguagePolicyOf, workspaceChatTemplate } from '../services/widget/configSnapshot.js';
+import { editionVisitorLanguagePolicy, getWidgetPlatformSnapshot, workspaceChatTemplate } from '../services/widget/configSnapshot.js';
+import { resolveWidgetCapability } from '../services/widget/entitlements.js';
+import { WIDGET_VISITOR_LANGUAGES_KEY } from '../../shared/visitorWidgetPlanKeys.js';
 import { isVisitorLanguageShipped } from '../services/widget/visitorLanguages.js';
 import { isPackLanguage, visitorLanguage } from '../../shared/visitorLanguages.js';
 import type { Edition } from '../../shared/edition.js';
@@ -809,7 +811,7 @@ async function computePublicBootstrap(
   const slots = channels.callback
     ? await loadCallbackSlots(config, ws, design, edition, Date.now())
     : null;
-  const i18n = callWidgetLanguages(platform, ws, await offeredCallPacks(config, platform, edition));
+  const i18n = callWidgetLanguages(platform, ws, await offeredCallPacks(config, ws.workspace_id, platform, edition));
   const content = await callContentLanguages(config, ws.workspace_id, {
     available: i18n.available_locales, defaultLocale: ws.widget_default_locale ?? null, departments: departmentChoiceAllowed,
   });
@@ -899,11 +901,13 @@ async function computePublicBootstrap(
  * The visitor language packs the call widget may speak: named by the Super
  * Admin's visitor languages and built. Read (from the chat widget's cached
  * platform snapshot) only when the platform's own call languages name one.
+ * None for a plan without visitor languages, whatever the workspace stored.
  */
-async function offeredCallPacks(config: ServerConfig, platform: PlatformCallCenterSettings, edition: Edition | null): Promise<string[]> {
+async function offeredCallPacks(config: ServerConfig, workspaceId: string, platform: PlatformCallCenterSettings, edition: Edition | null): Promise<string[]> {
   if (!(platform.widget_available_locales || []).some(isPackLanguage)) return [];
   try {
-    return visitorLanguagePolicyOf(await getWidgetPlatformSnapshot(config), edition).enabled
+    if (!await resolveWidgetCapability(config, workspaceId, WIDGET_VISITOR_LANGUAGES_KEY)) return [];
+    return editionVisitorLanguagePolicy(await getWidgetPlatformSnapshot(config), edition).enabled
       .filter((id) => isPackLanguage(id) && isVisitorLanguageShipped(id));
   } catch {
     return [];

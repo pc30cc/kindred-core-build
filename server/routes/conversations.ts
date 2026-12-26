@@ -81,6 +81,7 @@ import { readVisitorLastRead } from '../services/visitorReadReceipts.js';
 import { channelOutboundStop, channelStoppedBody, dispatchOutboundIfChannelConversation } from '../services/channels/outbound.js';
 import { dispatchOutboundFileIfChannelConversation, FILE_NOT_SENT } from '../services/channels/mediaOutbound.js';
 import { sanitizeClientMessageMetadata } from '../services/channels/clientMessageMetadata.js';
+import { formRequestFor } from '../services/widget/forms/request.js';
 import { isIntegrationOff } from '../services/channels/integrations.js';
 import { cancelWorkspaceChatReplies } from '../services/channels/jobs.js';
 
@@ -131,6 +132,8 @@ import { readListSummaries } from '../services/conversationListSummaries.js';
 import { missingFileFields, operatorSystemText, withOperatorSystemBody, withoutPlaceholderNames } from '../services/operatorSystemText.js';
 import { readMessagesTranslations } from '../services/translation/read.js';
 import { bindReplay, bindToMessage, releaseReservation, reserveForSend, writeWasRefused } from '../services/translation/send.js';
+import { translationFeature } from '../services/translation/settings.js';
+import { AI_MESSAGE_TRANSLATION_KEY } from '../../shared/messageTranslation.js';
 import { translationView } from '../services/translation/store.js';
 import { coalesce } from '../lib/inflight.js';
 import { beforeRow, parseThreadBefore } from '../lib/threadCursor.js';
@@ -179,9 +182,14 @@ const sendMessageSchema = z.object({
    * the field a send is an ordinary one.
    */
   translation: z.object({ id: z.string().uuid() }).optional(),
+  /** A form for the visitor to fill in (docs/visitor-widget/P3A.md §4.6), instead of a text and a file. */
+  form_id: z.string().uuid().optional(),
 }).refine(
-  d => (d.body && d.body.trim().length > 0) || !!d.attachment_id,
+  d => (d.body && d.body.trim().length > 0) || !!d.attachment_id || !!d.form_id,
   { message: 'body or attachment_id required' }
+).refine(
+  d => !d.form_id || !(d.body.trim() || d.attachment_id || d.translation),
+  { message: 'a form is sent alone', path: ['form_id'] }
 ).refine(
   d => !d.translation || !!d.client_message_id,
   { message: 'client_message_id required with translation', path: ['client_message_id'] }
@@ -469,7 +477,7 @@ conversationsRouter.post('/send-message', async (req, res) => {
     if (stopped) return res.status(403).json(channelStoppedBody(stopped));
 
     // Insert message. body may be empty when only an attachment is sent.
-    const messageBody = parsed.data.body || '';
+    let messageBody = parsed.data.body || '';
     const clientMessageId = parsed.data.client_message_id ?? null;
     // Server-owned control keys (`attachments`, `channel_*`, …) are dropped
     // from client metadata: the outbound DB trigger turns `attachments` into
@@ -531,6 +539,15 @@ conversationsRouter.post('/send-message', async (req, res) => {
 
     if (!inserted && !fileReady) return res.status(409).json(ATTACHMENT_UNAVAILABLE);
 
+    // A form: its words are the server's. Only the website's chat can draw one.
+    if (parsed.data.form_id && !inserted) {
+      if (!isWidgetChannel((conv as { channel?: string | null }).channel)) return res.status(400).json({ error: 'form_channel' });
+      const form = await formRequestFor(config, sb, conv.workspace_id, parsed.data.form_id);
+      if ('refused' in form) return res.status(form.refused.status).json(form.refused.body);
+      messageBody = form.message.body;
+      Object.assign(baseMetadata, form.message.metadata);
+    }
+
     // A reply may only quote a message of the same conversation.
     let replyTo: string | null = null;
     if (parsed.data.reply_to_message_id) {
@@ -559,6 +576,11 @@ conversationsRouter.post('/send-message', async (req, res) => {
       if (!isWidgetChannel((conv as { channel?: string | null }).channel)) {
         return res.status(409).json({ error: 'translation_channel_unsupported', code: 'translation_channel_unsupported' });
       }
+      // Without the plan nothing translated goes out any more. (A reply that
+      // was sent before is a replay: it does not come here.)
+      const feature = await translationFeature(config, conv.workspace_id);
+      if (feature === 'unreadable') return res.status(503).json({ error: 'translation_unavailable', code: 'translation_unavailable', retryable: true });
+      if (feature === 'off') return res.status(403).json({ error: 'feature_not_available', code: 'feature_not_available', feature: AI_MESSAGE_TRANSLATION_KEY, upgrade_required: true });
       const reserved = await reserveForSend(config, {
         ...translated,
         workspaceId: conv.workspace_id,

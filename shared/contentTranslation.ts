@@ -126,6 +126,8 @@ export const CONTENT_KINDS = [
   { id: 'kb_article', group: 'help', permission: 'knowledge_base', served: 'request', wholeItem: true },
   /** item = the category's id; name, description. */
   { id: 'kb_category', group: 'help', permission: 'knowledge_base', served: 'request', wholeItem: true },
+  /** item = the form's id: title, intro; item = formFieldItemId(form, field): label or agreement, help, placeholder, `o.` + the option's id. A sentence agreed to never outlives its original. */
+  { id: 'widget_form', group: 'forms', permission: 'manage', served: 'snapshot', planKey: 'advanced_forms', strictFields: ['agreement'] },
 ] as const satisfies readonly ContentKindInfo[];
 
 export type ContentKindId = (typeof CONTENT_KINDS)[number]['id'];

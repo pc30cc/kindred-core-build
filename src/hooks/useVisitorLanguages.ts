@@ -117,6 +117,10 @@ export interface WorkspaceVisitorLanguages {
   on: boolean;
   offered: { id: string; name: string; dir: TextDirection }[];
   fallback: string | null;
+  /** The Super Admin has set them up, and the workspace's plan does not have them. */
+  locked?: boolean;
+  /** The reply e-mail speaks them on other plans, not on this one. */
+  mail_locked?: boolean;
 }
 
 export const visitorLanguagesQueryKey = (workspaceId: string | undefined) => ['widget-visitor-languages', workspaceId] as const;

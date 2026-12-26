@@ -253,7 +253,7 @@
           '" dir="' + (e.key === 'name' ? 'auto' : 'ltr') + '">' + esc(e.value) + '</div></div>' +
           (meta ? '<div class="msg-footline"><div class="msg-meta">' + meta + '</div></div>' : '') + '</div></div>';
       });
-      return asked[vm.key] ? html : html + question(vm, vm.key);
+      return !vm.key || asked[vm.key] ? html : html + question(vm, vm.key);
     }
     function prechatStepBoxHtml(vm) {
       var k = vm.key;

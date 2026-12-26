@@ -41,7 +41,7 @@ export const plan = async (w: Held, original: Original) => ({
 });
 export const published = async (w: Held, original: Original) => ({
   ...(await original()), getWidgetPlatformSnapshot: async () => ({}),
-  visitorLanguagePolicyOf: () => ({ enabled: w.published.length ? [...w.published] : [...VISITOR_LANGUAGE_IDS], fallback: null }),
+  editionVisitorLanguagePolicy: () => ({ enabled: w.published.length ? [...w.published] : [...VISITOR_LANGUAGE_IDS], fallback: null }),
 });
 
 export const reads = (r: ModelRequest) => r.requestId?.endsWith(':understand') === true;

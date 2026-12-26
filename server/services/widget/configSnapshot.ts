@@ -83,6 +83,8 @@ import {
   type ChatTemplateCatalog,
   type ChatTemplateOptions,
 } from '../../../shared/chatTemplateCatalog.js';
+import { NO_SNAPSHOT_FORMS, planHasForms, publicFormsConfig, type SnapshotForms } from './forms/publicForms.js';
+import { readWidgetForms } from './forms/store.js';
 import { publicHomeCards, readHomeCards } from '../../../shared/widgetHomeCards.js';
 import { INTL_BRAND } from '../../../shared/internationalMode.js';
 import { resolveLauncherStyle } from '../../../shared/launcherStyles.js';
@@ -101,8 +103,11 @@ import { isPoweredByAllowedForPlan, buildPoweredByConfig } from './poweredBy.js'
 import {
   resolveWidgetEntitlements,
   applyWidgetEntitlementsToSettings,
+  planGives,
+  templateOptionsPlan,
   type WidgetEntitlements,
 } from './entitlements.js';
+import { templateOptionsForPlan, WIDGET_HELP_SEARCH_KEY, WIDGET_VISITOR_LANGUAGES_KEY } from '../../../shared/visitorWidgetPlanKeys.js';
 import { loadPublishedSmartRules, isSmartRuleUnexpired, type PublicSmartRule } from './smartEngagement.js';
 import { resolveEffectiveAiNudgePolicy } from './aiNudge/policy.js';
 import { businessHoursAllowedOf, resolveAvailability, resolveConversationQuotaFull, snapshotToWirePayload, type AvailabilitySnapshot } from './availability.js';
@@ -430,6 +435,8 @@ export interface WorkspaceWidgetSnapshot {
   fabImageUrl: string | null;
   /** The uploaded pictures of the home cards, by storage key (empty without any). */
   homeImageUrls: ReadonlyMap<string, string>;
+  /** The workspace's own forms that are on, with the plan (migration 450). */
+  forms: SnapshotForms;
   /** null = could not be read (resolves as every channel off). */
   callChannels: EffectiveCallChannels | null;
 }
@@ -563,8 +570,19 @@ function emptySnapshot(builtAt: number, degraded: boolean): WorkspaceWidgetSnaps
     logoUrl: null,
     fabImageUrl: null,
     homeImageUrls: new Map(),
+    forms: NO_SNAPSHOT_FORMS,
     callChannels: null,
   };
+}
+
+/** The forms that are on; the departments a visitor may choose from only when one of them asks. */
+async function loadSnapshotForms(config: ServerConfig, sb: ServiceClient, workspaceId: string): Promise<SnapshotForms> {
+  const forms = await readWidgetForms(sb, workspaceId, { enabled: true });
+  const asks = forms.some((f) => f.document.fields.some((field) => field.type === 'department' && field.state !== 'hidden'));
+  if (!asks) return { forms, departments: [] };
+  const { resolveWidgetVisibleDepartments } = await import('../calls/departments.js');
+  const visible = await resolveWidgetVisibleDepartments(config, workspaceId, 'chat');
+  return { forms, departments: visible.map((d) => ({ id: d.id, label: d.name })) };
 }
 
 async function buildAiAgentInfo(
@@ -742,7 +760,7 @@ async function buildSnapshot(config: ServerConfig, workspaceId: string, ctx: Mem
   const chatMemberIdsRead: Promise<string[] | undefined> = needsPrefs && memberIds.length
     ? chatReceivingMemberIds(config, workspaceId, memberRows)
     : Promise.resolve(undefined);
-  const [prefsResult, chatMemberIds, teamResult, smart, aiProactive, aiAgent, logoUrl, fabImageUrl, homeImageUrls] = await Promise.all([
+  const [prefsResult, chatMemberIds, teamResult, smart, aiProactive, aiAgent, logoUrl, fabImageUrl, homeImageUrls, forms] = await Promise.all([
     needsPrefs && memberIds.length
       ? readGlobalAvailabilityPrefs(sb, memberIds)
       : Promise.resolve({ data: [] as AvailabilityPrefsRow[], error: null }),
@@ -811,6 +829,15 @@ async function buildSnapshot(config: ServerConfig, workspaceId: string, ctx: Mem
       : Promise.resolve(null),
     // The home cards' uploaded pictures, derived the same way.
     homeCardImageUrls(resolver, workspaceId, forConfig ? readHomeCards(settings.home_cards, workspaceId) : []),
+    // The workspace's own forms: read only for a plan that has them. A failed
+    // read leaves the widget its own forms, for the degraded lifetime.
+    forConfig && planHasForms(entitlements)
+      ? loadSnapshotForms(config, sb, workspaceId).catch((err: unknown) => {
+        console.error('[widget/config] forms read failed', err instanceof Error ? err.message : err);
+        degraded = true;
+        return NO_SNAPSHOT_FORMS;
+      })
+      : Promise.resolve(NO_SNAPSHOT_FORMS),
   ]);
   note(prefsResult.error);
   if (teamResult.error || smart.error) degraded = true;
@@ -840,6 +867,7 @@ async function buildSnapshot(config: ServerConfig, workspaceId: string, ctx: Mem
     logoUrl,
     fabImageUrl,
     homeImageUrls,
+    forms,
     callChannels,
   };
 }
@@ -1004,6 +1032,8 @@ export function resolveEffectiveChatTemplate(
   platform: WidgetPlatformSnapshot,
   edition: Edition | null,
   settings: WidgetSettingsRow | null,
+  /** The plan's answer for the options that have a key of their own, whoever set them; null (unread): none of them. */
+  entitlements: WidgetEntitlements | null,
 ): EffectiveChatTemplate {
   const catalog = chatTemplateCatalogOf(platform, edition);
   const chosen = settings as { widget_template_id?: string | null; widget_template_options?: unknown } | null;
@@ -1011,7 +1041,7 @@ export function resolveEffectiveChatTemplate(
   return {
     id,
     descriptor: chatWidgetTemplate(id),
-    options: resolveChatTemplateOptions(catalog, id, chosen?.widget_template_options),
+    options: templateOptionsForPlan(id, resolveChatTemplateOptions(catalog, id, chosen?.widget_template_options), templateOptionsPlan(entitlements)),
   };
 }
 
@@ -1053,8 +1083,16 @@ export function widgetLocaleFor(
 }
 
 /** The Super Admin's visitor languages of an edition, from a platform snapshot; none for an edition that cannot be read. */
-export function visitorLanguagePolicyOf(platform: WidgetPlatformSnapshot, edition: Edition | null): VisitorLanguagePolicy {
+export function editionVisitorLanguagePolicy(platform: WidgetPlatformSnapshot, edition: Edition | null): VisitorLanguagePolicy {
   return (edition && platform.visitorLanguages?.[edition]) || NO_VISITOR_LANGUAGE_POLICY;
+}
+
+/** The same for one workspace: none while its plan does not have them, or cannot be read. */
+export function visitorLanguagePolicyOf(
+  platform: WidgetPlatformSnapshot, edition: Edition | null, entitlements: WidgetEntitlements | null,
+): VisitorLanguagePolicy {
+  if (!planGives(entitlements, WIDGET_VISITOR_LANGUAGES_KEY)) return NO_VISITOR_LANGUAGE_POLICY;
+  return editionVisitorLanguagePolicy(platform, edition);
 }
 
 /**
@@ -1068,10 +1106,11 @@ export function visitorLanguageOf(
   settings: { widget_language?: unknown; widget_languages?: unknown; locale?: unknown },
   platform: WidgetPlatformSnapshot,
   edition: Edition | null,
+  entitlements: WidgetEntitlements | null,
 ): WidgetVisitorLanguage | null {
   const asked = (req?.body as { ui_language?: unknown } | undefined)?.ui_language ?? req?.query?.ui_language;
   return widgetVisitorLanguage({
-    policy: visitorLanguagePolicyOf(platform, edition),
+    policy: visitorLanguagePolicyOf(platform, edition, entitlements),
     workspace: settings,
     choice: typeof asked === 'string' ? asked.slice(0, 35) : undefined,
     header: req?.headers?.['accept-language'],
@@ -1086,9 +1125,9 @@ export function visitorLanguageOf(
  * or as what the owner wrote for English visitors.
  */
 export function bootstrapLocaleHint(
-  req: Request, hint: string, settings: WidgetSettingsRow | null, platform: WidgetPlatformSnapshot, edition: Edition | null,
+  req: Request, hint: string, { settings, entitlements }: Pick<WorkspaceWidgetSnapshot, 'settings' | 'entitlements'>, platform: WidgetPlatformSnapshot, edition: Edition | null,
 ): string {
-  const language = settings ? visitorLanguageOf(req, settings as never, platform, edition) : null;
+  const language = settings ? visitorLanguageOf(req, settings as never, platform, edition, entitlements) : null;
   return language?.id ?? (isPackLanguage(resolveVisitorLanguage(hint)) ? 'und' : hint);
 }
 
@@ -1138,7 +1177,7 @@ export async function workspaceChatTemplate(config: ServerConfig, workspaceId: s
     const id = EDITION_CHAT_WIDGET_TEMPLATES[edition ?? 'iran'].default;
     return { id, descriptor: chatWidgetTemplate(id), options: {} };
   }
-  return resolveEffectiveChatTemplate(platform, edition, snap.settings);
+  return resolveEffectiveChatTemplate(platform, edition, snap.settings, snap.entitlements);
 }
 
 const quotaCache = new MemoCache<boolean | null>({
@@ -1393,7 +1432,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     id: templateId,
     descriptor: templateDescriptor,
     options: resolvedTemplateOptions,
-  } = resolveEffectiveChatTemplate(platform, edition, ws);
+  } = resolveEffectiveChatTemplate(platform, edition, ws, widgetEntitlements);
   // The track-order row (t2 home): asked only for a template with Core
   // features, so `default` / `intl` neither read commerce_connections nor
   // carry the key.
@@ -1427,7 +1466,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
   // say its language (visitorWidgetLocale).
   // Once the Super Admin has set visitor languages up, they decide instead
   // (visitorLanguageOf), and a pack language's words come from its pack.
-  const visitorUi = visitorLanguageOf(req, ws, platform, edition);
+  const visitorUi = visitorLanguageOf(req, ws, platform, edition, widgetEntitlements);
   const effectiveLocale = visitorUi?.id ?? widgetLocaleFor(ws, req?.headers?.['accept-language'], platformLocales);
   const packServer = visitorUi ? visitorPackWords(effectiveLocale, 'server') : null;
   // The workspace's own texts in that language, published and allowed by the
@@ -1447,6 +1486,14 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     avatar: profile.avatar,
     online,
   })));
+  const forms = publicFormsConfig({
+    snapshot: snap.forms,
+    entitlements: widgetEntitlements,
+    attachments: ws.attachments_enabled === true,
+    texts,
+    language: effectiveLocale,
+    styleUrl: widgetAssetUrl(assetBase, getWidgetAssetName('runtime-form.css'), loaderVersion),
+  });
   const effectiveWidgetLanguage = visitorUi
     ? (ws.widget_language && ws.widget_language !== 'auto' ? effectiveLocale : 'auto')
     : platformLocales.length === 1
@@ -1736,6 +1783,12 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     // language and their stylesheet, which Core asks for with `modules.home`
     // when the home screen is first drawn in an open panel.
     ...(homeCards.length ? { homeCards, homeStyleUrl: assetUrl(getWidgetAssetName('runtime-home.css')) } : {}),
+    // Additive, only for a workspace with a form of its own that is on and a
+    // plan that has them (docs/visitor-widget/P3A.md §4), with `modules.form`.
+    ...(forms ? { forms } : {}),
+    // Additive, only for a plan with it: the help list's search field in the
+    // templates that had none (t1 and t2 always draw theirs).
+    ...(!templateDescriptor?.coreFeatures && planGives(widgetEntitlements, WIDGET_HELP_SEARCH_KEY) ? { helpSearch: true } : {}),
     // Additive, only while visitor email is switched on (shared/visitorEmail.ts;
     // off since 2026-10-21): the away thread's "where should the reply go"
     // email step (runtime-late.js) is drawn only then. Absent otherwise.
@@ -1784,6 +1837,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
       ...(templateOptions.queuePlace && !templateDescriptor?.coreFeatures ? { queue: assetUrl(getWidgetAssetName('runtime-queue.js')) } : {}),
       // The language selector, only while the visitor has something to choose.
       ...(language?.options ? { lang: assetUrl(getWidgetAssetName('runtime-lang.js')) } : {}),
+      ...(forms ? { form: assetUrl(getWidgetAssetName('runtime-form.js')) } : {}),
       rt_resolver: assetUrl(getWidgetAssetName('runtime-rt-resolver.js')),
       rt_centrifugo: assetUrl(getWidgetAssetName('runtime-rt-centrifugo.js')),
       rt_supabase: assetUrl(getWidgetAssetName('runtime-rt-supabase.js')),

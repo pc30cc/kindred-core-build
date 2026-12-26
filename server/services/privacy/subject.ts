@@ -159,3 +159,14 @@ export async function readSubjectCallbacks(sb: ServiceClient, wsId: string, subj
   );
   return found.filter((c) => isOwn(subject, c.contact_id) && isOwn(subject, metadataOf(c).contact_id));
 }
+
+/** What the subject answered in the widget's forms: with their contact, under their visitor id, or in one of their conversations. `columns` includes id and contact_id. */
+export async function readSubjectFormSubmissions(sb: ServiceClient, wsId: string, subject: ResolvedSubject, links: SubjectLinks, columns: string): Promise<Row[]> {
+  const read = (values: string[], where: (q: Query, ids: string[]) => Query) =>
+    readAllBy(sb, 'widget_form_submissions', columns, values, (q, ids) => where(q.eq('workspace_id', wsId), ids));
+  return merge(
+    await read(subject.contact_ids, (q, ids) => q.in('contact_id', ids)),
+    await read(links.visitorIds, (q, ids) => q.filter('visitor_id', 'in', filterValueList(ids))),
+    await read(links.conversationIds, (q, ids) => q.in('conversation_id', ids)),
+  ).filter((s) => isOwn(subject, s.contact_id));
+}

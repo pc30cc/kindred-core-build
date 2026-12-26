@@ -345,6 +345,20 @@ describe('a reply before it is sent', () => {
     expect((await correct('nonsense', 'x')).status).toBe(404);
   });
 
+  it('a plan without the translation, or one that cannot be read, takes no correction', async () => {
+    const { id } = (await preview('Merhaba, hoş geldiniz')).body.translation;
+    const stored = () => state.db.tables.message_translations.find((r) => r.id === id)!.corrected_text;
+    state.plan = { allowed: false };
+    const off = await correct(id, 'Hallo!');
+    expect([off.status, off.body.code]).toEqual([403, 'feature_not_available']);
+    state.plan = { allowed: false, plan: 'error' };
+    const unread = await correct(id, 'Hallo!');
+    expect([unread.status, unread.body.code]).toEqual([503, 'translation_unavailable']);
+    expect(stored() ?? null).toBeNull();
+    state.plan = { allowed: true };
+    expect((await correct(id, 'Hallo!')).status).toBe(200);
+  });
+
   it('a visitor\'s message or a reply that was sent cannot be corrected', async () => {
     const inbound = views((await translate([says('Hallo, wo bleibt mein Paket?')])).body)[0].id;
     expect((await correct(inbound, 'x')).status).toBe(404);

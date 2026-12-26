@@ -27,7 +27,8 @@ owner are in Persian.
 | P2C Decisions on P1/P2A, quality | done locally, reviewed, not deployed | "Visitor widget P2C" | "P2C: state" below; `docs/visitor-widget/P2C.md` |
 | P2D Workspace content in several languages | done locally, reviewed, not deployed | "Visitor widget P2D" | "P2D: state" below; `docs/visitor-widget/P2D.md` |
 | P2E Multilingual AI and visitor mail | built, integrated and reviewed locally (16 findings, all fixed), not deployed | "Visitor widget P2E" | "P2E: state" below; `docs/visitor-widget/P2E.md` |
-| P3 Flows, forms, consent | not started | | |
+| P3A Forms | done locally, reviewed twice (18 and 12 findings, all fixed), not deployed; the consent question taken out again (owner, 2026-12-26) | "Visitor widget P3A" | "P3A: state" below; `docs/visitor-widget/P3A.md` |
+| P3B Flows | not started; builds on P3A | | |
 | P4 Storefront | not started | | |
 | P5 Tickets | not started | | |
 | P6 Menu, window, PDF, close | not started | | |
@@ -44,7 +45,7 @@ P2C
 - Apply the four QA patches, and with language-lists.patch the `.filter(isPanelLocale)` change in BrandingPage.tsx in the same commit. Fix the four small display defects of the call center language settings and set assignment_mode='manual' in the queue-place spec. Look at the wrapped Russian/Ukrainian badge at 320 px.
 - Layout matrix: 320 and 768 px on every PR; full matrix on path changes, weekly, by hand.
 P2D
-- Outdated published text keeps being served with a mark for the owner; consent and flows fall back to the original.
+- Outdated published text keeps being served with a mark for the owner; a sentence to agree to and flows fall back to the original.
 - One plan key `content_translation` for widget and help center, off by default. Server-rendered help pages/sitemap: later. A home card keeps one link. "Mark all as reviewed" exists, with one confirmation.
 - askModel becomes one shared function, never a copy.
 P2E
@@ -86,7 +87,10 @@ failed only because that cluster was `SQL_ASCII` with collation `C`; on a
    (`src/test/widget/templateRules.test.ts`) and is requested on intent only.
    `presentation-t1.js`, `presentation-t2.js`, `runtime-ext.js` and the call
    widget's `runtime.js` are full: put nothing in them.
-3. A plan key the widget checks is listed in `WIDGET_CAPABILITY_KEYS`
+3. Every capability has its own plan switch (owner's decision 13; the rule and the
+   list: `docs/visitor-widget/PLAN_SWITCHES.md`; guard
+   `src/test/plans/visitorWidgetPlanKeys.test.ts`). A plan key the widget checks
+   is listed in `WIDGET_CAPABILITY_KEYS`
    (`server/services/widget/entitlements.ts`), or its gate never denies. A
    billable, mutating or privacy action is checked again on the server, fresh,
    and fails closed.
@@ -127,6 +131,12 @@ Migration numbers: P1 448, P2 449 (languages) and 449b (translation), P2C 449c, 
 | D17 | A bare `zh` after a Traditional Chinese tag is not read as Simplified | Chrome adds it by itself |
 | D18 | A read of the team that failed is "nobody knows" for the widget's words and green dots, never "online"; sending, routing and the AI still go on as with the team there | the database client answers an error, it does not throw |
 | D19 | An address field in the panel never cuts what is pasted; a too long one is refused with the limit named | a cut address is another valid address, and it was saved |
+| D20 | A flow run starts without a conversation; the first step that needs a person, the AI, a form or typed text opens it through `ensure_active_conversation`, with one readable summary row (P3B) | browsing costs no chat quota |
+| D21 | The flow editor is a list, usable by keyboard, without a canvas; a card's picture comes from the workspace's own storage only (P3B) | accessible by construction; no third-party request |
+| D22 | **Withdrawn by the owner, 2026-12-26** (`OWNER_DECISIONS.md`, 12): the widget's own consent question, its modes and its region list. Nothing of it is in the tree | the owner wants no consent question |
+| D23 | The retention row of 450 (form answers, 24 months) is seeded disabled, as 281's; neither the panel nor the documents promise automatic deletion. The part on consent records is withdrawn with D22 | migration 171's fence |
+| D24 | Plan keys `visitor_flows` and `advanced_forms`, off everywhere. The part that gave every plan the consent question is withdrawn with D22 | the brief; the owner's decision 13 |
+| D25 | Form and flow texts are translated through P2D's registry; a sentence somebody agrees to falls back to its original when the translation is outdated. The part on consent texts is withdrawn with D22 | nobody agrees to words that are no longer the original's |
 
 ## What existed at the base (audit summary)
 
@@ -353,3 +363,89 @@ test workspace first (every model answer here was a stand-in); when the mail
 switch goes on and who reads the 17 machine-written mails before that; whether
 the fact check should later cover answers in English, Persian and Turkish while
 the feature is off (today it does not).
+
+## P3A: state
+
+Own fields before a chat, in the leave-a-message form and in a form sent from
+the Inbox; built and proven locally, not deployed. Contract and as built:
+`docs/visitor-widget/P3A.md` (§9: what differs, limits, what P3B takes).
+Migration `450_widget_forms.sql` goes on WebYar by hand before the code.
+Everything is off: no plan has `advanced_forms`.
+
+The consent question built beside it was taken out whole the same day, on the
+owner's word (`OWNER_DECISIONS.md`, 12): module, route, settings, words, tables
+and tests. A form keeps its "agreement" field; the sentence, its language and
+its link stay in the submission. Of the changes to the existing consent setting
+only this is kept: Smart Engagement's figures, the AI nudges and the live
+presence send the page's answer and the server holds them to it (P3A.md §4.8).
+
+| Check (2026-12-26, after the question was taken out) | Result |
+| --- | --- |
+| Typechecks, eslint on every touched and new file | clean |
+| Unit suites (widget, panel, privacy, edition, i18n, architecture, security, perf, contentTranslation, plans, database, ci, inbox, contacts) | 658 files, 9,543 passed (three of them, on the language review, after the matrix below was measured again) |
+| pg suites: 450, the forms' routes, 331, privacy export and erasure, visitor privacy | 6 files, 86 passed |
+| pg suites of the widget, visitors, routing and content | 287 passed |
+| `e2e/formsFullStack.spec.ts`, both editions, six templates | 8 passed; 2.7 min |
+| Full language matrix, chat and call, twenty languages | 10 passed, no word cut off; `shared/visitorLanguageReview.json` updated |
+
+Checked again the same day, after the second review (12 findings on the plan
+switches and the forms, all real, all fixed with a test that fails without the
+fix; PLAN_SWITCHES.md §3, P3A.md §4.3 to §4.6):
+
+| Check | Result |
+| --- | --- |
+| Typechecks, eslint on every touched file | clean (2 warnings that were there) |
+| Unit suites: plans, translation, panel, widget, inbox, admin, i18n, contentTranslation, architecture, conversations, ci, privacy | 616 files, 8,552 passed |
+| pg suites: forms, sending and storing translations, content translation, widget | 25 files, 242 passed |
+| The six full-stack specs, both editions, one worker | 62 passed, none skipped. Two runs before it failed on races of the specs themselves (a bubble redrawn while it was scrolled to; a panel request still under way when its browser closed); both are handled in the specs now |
+| Full language matrix (one word less, `prefTitle`) | 10 passed, no word cut off; the review file updated |
+
+Complete runs before the commit (2026-12-26, a still tree):
+
+| Check | Result |
+| --- | --- |
+| Typecheck; the complete unit suite | clean; 30,573 passed, 0 failed, no unhandled error; 2,312 not run (they need a database) |
+| 77 pg files on a real PostgreSQL 16 | 939 passed |
+| All `e2e/*FullStack*` specs, both editions | 62 passed |
+| Hermetic widget and call specs | 244 passed, 44 not run; the seven chat ones again after the last fix (a guard for a browser without `matchMedia`, P3A-9): 125 passed, 29 not run |
+| Full language matrix | 10 passed, no word cut off |
+
+Review of the first build: 18 findings (two of them the same), all real, all
+fixed with a test each. What concerns forms: an id of a submission or of a
+change stands for one answer: other words under it are refused, never "sent". A
+form that asks something else at the same revision is shown again. Nothing is
+taken while the chat, the widget or the plan's chat is off. Another customer of
+the store does not inherit a form's draft. The workspace's fields alone are a
+pre-chat form. Only a form in a chat can be changed later. More wordings of
+passwords, cards and ID numbers are refused.
+
+Sizes (gzip, WebYar / budget): loader 19,885 / 24,000; ext 7,489 / 8,000; late
+10,581 / 12,000; form 4,804 / 7,000 and its sheet 1,161 / 2,000; first open of
+`default` 31,330, `t1` 36,567, `t2` 37,646 / 40,000. No budget was raised; `t2`'s
+renderer keeps 81 B.
+
+| # | Decision | Why |
+| --- | --- | --- |
+| P3A-1 | A title, an introduction or a help text that names a password, a card or an ID number is warned about, not refused | "Never write your card number here" is good advice |
+| P3A-2 | Withdrawn with D22 (a no given to the widget's own question) | the question is gone |
+| P3A-3 | A visitor corrects a lost answer with a submission of its own; both are kept | neither is thrown away, and none is called sent that is not |
+| P3A-4 | The field type is `agreement`, not `consent` | it is one field of a form, with no record of its own |
+| P3A-5 | An agreement is stored only when the widget names the exact sentence it showed; otherwise the form is shown again (409) | publishing a translation does not raise the revision, so a sentence nobody read could be stored |
+| P3A-6 | A tick is dropped with its sentence, a switch of language included | a yes is to the words that were read |
+| P3A-7 | A plan that cannot be read is a 503 for forms and translations, and opens none of the twelve switches | it is an outage: neither "not found" nor "upgrade", and nothing sold by plan is given away |
+| P3A-8 | What is stored may be sent back or shortened without the plan's switch; what is new or changed is refused | a page saves whole lists, and an owner must be able to take one card off |
+| P3A-9 | On a touch screen Core marks the line tapped (`.is-on`, runtime-ext.js) and t1/t2 show its reply and copy by that, not by hover alone | the browsers of our tests (Chromium 153 and 159, touch emulated) leave nothing hovered after a tap, so the actions never showed; the test failed on the base commit `1608381a` too |
+
+For the owner: apply 450, choose the plans that get `advanced_forms`, have the
+17 machine-made language packs' new words read, decide the retention row
+(seeded disabled: nothing is deleted by age until it is turned on).
+
+### Plan switches (decision 13, 2026-12-26)
+
+Twelve switches in one section of the plan editor, seven of them new:
+`widget_quick_topics`, `widget_booking_page`, `widget_help_search`,
+`widget_reply_estimate`, `widget_queue_place`, `widget_visitor_languages`,
+`visitor_mail_languages`. Before, these parts sat under `widget_appearance`,
+`widget_reply_time_text` or no plan key. All off, on no plan, no migration. What
+each does, what has none and why, and the rule for P4 to P8:
+`docs/visitor-widget/PLAN_SWITCHES.md`.

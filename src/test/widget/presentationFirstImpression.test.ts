@@ -143,7 +143,7 @@ describe('t1: the topics on home (placeHomeTopics)', () => {
 
 describe('the help center', () => {
   const articles = (n: number) => Array.from({ length: n }, (_, i) => ({ slug: `a${i}`, title: `Article ${i}` }));
-  const field = (vm: Vm) => draw(make('default').kbHtml({ rtl: true, categories: [], results: [], ...vm })).querySelector<HTMLInputElement>('.kb-search');
+  const field = (vm: Vm) => draw(make('default', { helpSearch: true }).kbHtml({ rtl: true, categories: [], results: [], ...vm })).querySelector<HTMLInputElement>('.kb-search');
 
   it('default: a search field from the seventh article on, and while a search is on', () => {
     expect(field({ state: 'list', articles: articles(6) })).toBeNull();
@@ -153,13 +153,15 @@ describe('the help center', () => {
       expect(el.value).toBe('a "b"');
       expect(el.closest('.wy-scroll')).toBeNull();
     }
+    // A plan without it: the list as it was.
+    expect(draw(make('default').kbHtml({ rtl: true, categories: [], results: [], state: 'list', articles: articles(9) })).querySelector('.kb-search')).toBeNull();
     expect(field({ state: 'article', articles: articles(9), article: { title: 'x', contentHtml: '' } })).toBeNull();
   });
 
   // The field is drawn anew with each state: whoever types in it types on.
   it('default: the field keeps the focus and the caret while a search runs, and when it is emptied', async () => {
     resetWindow();
-    const h = boot({ renderer: 'default', kb: { articles: articles(7) }, kbSearch: { abc: articles(1) }, holdKbSearch: true });
+    const h = boot({ renderer: 'default', config: { helpSearch: true }, kb: { articles: articles(7) }, kbSearch: { abc: articles(1) }, holdKbSearch: true });
     try {
       h.runtime.setTab('help');
       // Past the open's own parking of the focus (jsdom lays nothing out: on the panel).

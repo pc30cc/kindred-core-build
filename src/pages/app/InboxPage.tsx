@@ -16,6 +16,11 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useIsGlobalAdmin } from '@/hooks/useAdmin';
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
 import { useInboxDepartments } from '@/hooks/useInboxDepartments';
+import { SendFormMenu } from '@/features/widgetForms/SendFormMenu';
+import { FormAnswersCard } from '@/features/widgetForms/FormAnswersCard';
+import { formErrorWords, isFormError } from '@/features/widgetForms/words';
+import type { WidgetForm } from '@/lib/widget-forms-api';
+import { FORM_ANSWERS_KIND } from '../../../shared/widgetForms';
 import {
   canSeeAllConversations, effectiveInboxScope, isAssignmentConflict, readStoredInboxScope, writeStoredInboxScope, type InboxScope,
 } from '@/lib/inboxAccess';
@@ -617,7 +622,7 @@ export default function InboxPage() {
   // the chat on their screen. Only while it is on screen (threadOnScreen):
   // under the Colleagues view, or behind the list on a phone, it stays unread.
   const onScreen = threadOnScreen({ selectedId, view: extraChip, isDesktop: sideBySide, showList: showMobileList });
-  const { takeReply, takeSuggestion } = useReplyBox(composer, selectedId, onScreen);
+  const { takeReply, takeSuggestion, tell } = useReplyBox(composer, selectedId, onScreen);
   const keepSeen = useKeepThreadSeen(onScreen ? selectedId : null, markSeen.mutate);
   // The same thread back on screen: what arrived meanwhile is read once (a
   // new selection is marked by the effect above).
@@ -869,6 +874,8 @@ export default function InboxPage() {
   // The revision is the NEWEST message: an older page put before the rows
   // is no new message (useKeepScrollOnPrepend keeps the reader's place).
   const newestMessage = rawMessages?.[rawMessages.length - 1];
+  /** Changes with every form the visitor fills in, so its card is read again. */
+  const formAnswersToken = rawMessages?.filter((m) => metaOf(m).kind === FORM_ANSWERS_KIND).map((m) => m.id).join();
   useStickToBottom(messagesContainerRef, messagesContentRef, {
     conversationKey: selectedId,
     revision: newestMessage?.id,
@@ -1281,6 +1288,23 @@ export default function InboxPage() {
         postSendAction: action,
       })
       .then(() => { translated?.sent(); return true; }, () => false);
+  };
+
+  /** One of the workspace's forms, to the visitor of a widget conversation. What stands in the box stays there. */
+  const sendForm = async (form: WidgetForm, clientMessageId: string): Promise<boolean> => {
+    if (!workspace?.id || !selectedId || !user || sending || reopening) return false;
+    const to = customer;
+    if (selectedClosed && !(await reopenSelected())) return false;
+    movedByMe(selectedId);
+    return sendMessage
+      .mutateAsync({
+        workspaceId: workspace.id, conversationId: selectedId, body: '', formId: form.id, clientMessageId,
+        onFailed: (error) => {
+          if (isFormError(error)) toast({ title: t('widgetForms.send.failed'), description: formErrorWords(t, error), variant: 'destructive' });
+          else tell(error, to, []);
+        },
+      })
+      .then(() => true, () => false);
   };
 
   // The preview's own buttons, for whichever reply it shows.
@@ -3155,6 +3179,9 @@ export default function InboxPage() {
                 >
                   <Zap className="w-[18px] h-[18px]" />
                 </button>
+                {selectedChannel === 'widget' && selectedId && (
+                  <SendFormMenu workspaceId={workspace?.id} conversationId={selectedId} disabled={sending || reopening} onSend={sendForm} />
+                )}
                 <Textarea
                   ref={messageInputRef}
                   placeholder={t('inbox.typeMessage') || 'Type a message...'}
@@ -3627,6 +3654,11 @@ export default function InboxPage() {
                       setComposerMode('guide');
                     }}
                   />
+                )}
+
+                {/* What the visitor filled in, before the chat and in it. */}
+                {selectedChannel === 'widget' && selectedId && (
+                  <FormAnswersCard key={`answers-${selectedId}`} workspaceId={workspace?.id} conversationId={selectedId} refreshToken={formAnswersToken} />
                 )}
 
                 {/* Phase 3 — Editable action panel */}

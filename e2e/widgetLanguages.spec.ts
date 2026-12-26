@@ -18,7 +18,7 @@
 import { test, expect, type Browser, type Page } from '@playwright/test';
 import path from 'node:path';
 import { VISITOR_LANGUAGE_IDS, visitorLanguage } from '../shared/visitorLanguages';
-import { atOnce, buildWidgets, cutWords, demoThread, LanguageSite, word, wordsOf, type LanguageBuild, type SiteOptions } from './harness/languageWidget';
+import { atOnce, buildWidgets, cutWords, DEMO_FORM, demoThread, LanguageSite, word, wordsOf, type LanguageBuild, type SiteOptions } from './harness/languageWidget';
 import { CHAT_TEMPLATES as TEMPLATES, CHAT_WIDTHS, faultLine, recordFit, type Fault } from './harness/layoutMatrix';
 import { resolveChromium } from './harness/widgetHarness';
 
@@ -136,15 +136,39 @@ for (const template of TEMPLATES) {
 
       // Someone new: the questions before a first message.
       const form = await site(browser, {
-        template, offered,
+        template, offered, forms: true,
         identity: { identity_state: 'anonymous', contact: null, prechat: { ask_name: true, require_name: true, ask_email: true, require_email: true, ask_phone: true, require_phone: false, timing: 'always' } },
       });
       await form.visit();
       await form.open();
       await form.inst('i.__test.startNew()');
       await form.page.locator('gs-widget [data-prechat-submit]:visible').waitFor();
+      // The workspace's own fields stand in it (docs/visitor-widget/P3A.md §5), and say what is missing.
+      await form.page.locator('gs-widget [data-gs-form="prechat"] .gs-form').waitFor();
       await look(form, 'form');
+      const field = (key: string) => form.page.locator(`gs-widget [data-prechat="${key}"]`);
+      await field('name').fill('Sara');
+      await field('email').fill('a@example.com');
+      await form.page.locator('gs-widget [data-prechat-submit]').click();
+      await expect(form.page.locator('gs-widget .gs-form [aria-invalid="true"]').first()).toBeFocused();
+      await look(form, 'form-errors');
       await close(form);
+
+      // A form sent into the thread.
+      const asked = await site(browser, {
+        template, offered, forms: true, conversations: [row('c3')],
+        // Someone with a conversation has a contact: the form before a chat is behind them (routes/widgetIdentity.ts).
+        identity: { identity_state: 'identified', contact: { name: null, email: null, phone: null }, prechat: { ask_name: false, ask_email: false, ask_phone: false, timing: 'after_handoff' } },
+        threads: { c3: [...demoThread(), { id: 'd6', role: 'agent', sender_type: 'agent', sender_name: 'Sara', text: 'Sara', time: new Date().toISOString(), metadata: { kind: 'form_request', v: 1, form_id: DEMO_FORM } }] },
+      });
+      await asked.visit();
+      await asked.open();
+      await asked.inst("i.__test.openConversation('c3'); i.__test.setConnectionState('online')");
+      await asked.page.locator('gs-widget [data-gs-form="chat"] .gs-form').waitFor();
+      // Nothing is chosen yet: no file to take away.
+      await expect(asked.page.locator('gs-widget .gs-form .gf-fl')).toBeHidden();
+      await look(asked, 'thread-form');
+      await close(asked);
 
       // The team away: a message to leave.
       const away = await site(browser, { template, offered, config: { availability: { state: 'offline', offlineMode: 'capture_message', offline_mode: 'capture_message', liveChatEnabled: true, next_open_at: new Date(Date.now() + 15 * 3600_000).toISOString() } } });

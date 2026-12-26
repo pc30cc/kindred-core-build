@@ -46,6 +46,9 @@ export interface WidgetManifest {
   // The visitor's language selector (only while there is something to choose).
   'runtime-lang.js'?: string;
   'runtime-lang.css'?: string;
+  // The workspace's own forms (only where one is asked).
+  'runtime-form.js'?: string;
+  'runtime-form.css'?: string;
   'runtime-call.js'?: string;
   'runtime-rt-centrifugo.js'?: string;
   'runtime-rt-supabase.js'?: string;
@@ -84,6 +87,8 @@ type WidgetCoreAssetKey =
   | 'runtime-queue.js'
   | 'runtime-lang.js'
   | 'runtime-lang.css'
+  | 'runtime-form.js'
+  | 'runtime-form.css'
   | 'runtime-call.js'
   | 'runtime-rt-centrifugo.js'
   | 'runtime-rt-supabase.js'
@@ -303,6 +308,8 @@ function fallbackManifest(): WidgetManifest {
     'runtime-queue.js': 'runtime-queue.js',
     'runtime-lang.js': 'runtime-lang.js',
     'runtime-lang.css': 'runtime-lang.css',
+    'runtime-form.js': 'runtime-form.js',
+    'runtime-form.css': 'runtime-form.css',
     'runtime-call.js': 'runtime-call.js',
     'runtime-rt-centrifugo.js': 'runtime-rt-centrifugo.js',
     'runtime-rt-supabase.js': 'runtime-rt-supabase.js',

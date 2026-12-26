@@ -7,7 +7,7 @@ this document (the foundation, §11); everything else is a lane's (§12).
 | | |
 |---|---|
 | Migration | `449c_widget_booking_language_preview.sql` (done), before the code |
-| New plan keys, flags | none. Booking and the topics are under `widget_appearance`; home cards keep `widget_home_cards` |
+| New plan keys, flags | since decision 13: `widget_quick_topics`, `widget_booking_page` (with quick topics); home cards keep `widget_home_cards`. `PLAN_SWITCHES.md` |
 | New config keys | `templateOptions.homeTopics`, `templateOptions.topics[].departmentId`, `availability.unknown`: each only when used |
 | New widget files | none. Every budget stays as it is |
 | Changes for widgets of today | the default reply line (decision 1), three Turkish lines, `callback_intro`, the presence check once a minute, one line of the call widget's `runtime.css`. All else is identical |
@@ -186,7 +186,7 @@ pasted: a longer address stays whole, is refused with a text that names the 300,
 ### 4.2 Server
 
 - `PATCH /api/widget-settings/:ws { booking_url: string | null }` (done): 400 "Invalid input" with issue
-  `invalid_booking_url`; 403 `plan_upgrade_required` (`widget_appearance`); 409 before 449c. `''` clears it.
+  `invalid_booking_url`; 403 `plan_upgrade_required` (`widget_booking_page`); 409 before 449c. `''` clears it.
 - On a save of `widget_template_options`, a topic's `departmentId` that is no department of this workspace that
   takes chats is dropped before the write (a deleted department must not block the save); the answer shows it
   gone. An unreadable list drops nothing. The Super Admin's catalog never stores a `departmentId`.
@@ -410,7 +410,7 @@ the direction rule in `shared/visitorLanguagePack.ts`; `shared/visitorLanguageRe
 `chatTemplateCatalog`, `widgetStarterPresets`. These files are finished: a lane that finds a fault in one tells
 the lead.
 
-No new plan key, no new lazy module, so no registry row, manifest entry or budget line.
+No new lazy module, so no manifest entry or budget line. (The plan keys came with decision 13.)
 
 ## 12. File ownership
 
@@ -474,8 +474,9 @@ complete suite on a still tree.
 1. Apply 449c by hand on WebYar before the merge; RESPOK's migrator applies it.
 2. After the deploy nothing is on. Per brand, in Super Admin → Widget settings → Widget templates: the booking
    link; the languages (Preview, look, Published).
-3. Home cards, only after the owner names the plans: the plan editor, or `scripts/plan-home-cards.mts` (dry run,
-   read it, then `--apply`).
+3. Per plan, after the owner names them: "Quick Topics in the Widget", "Book a Time", "Widget in Several Languages" and home cards in the plan
+   editor (Plans → the plan → New widget and chat features). For home cards alone also `scripts/plan-home-cards.mts`
+   (dry run, read it, then `--apply`).
 4. Back: redeploy the older build. Topics stay (§4.1), preview languages turn off at its next save of the list,
    the links wait unused.
 

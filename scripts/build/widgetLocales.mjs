@@ -115,6 +115,7 @@ export function readWidgetWords(root = ROOT) {
     loader: literalAfter(chat('loader.js'), 'var LOADER_STRINGS = ', 'loader.js'),
     server: serverWords(read),
     call: blocksOf(read('public/call-widget/runtime.js')),
+    form: tableWords(read, 'shared/widgetFormWords.ts', 'FORM_WORDS: Readonly<Record<FormWordLocale, Readonly<Record<FormWordKey, string>>>> = '),
     ai: tableWords(read, 'shared/aiFixedLines.ts', 'AI_FIXED_LINES: Readonly<Record<AiFixedLineLocale, Readonly<Record<AiFixedLineKey, string>>>> = '),
     mail: tableWords(read, 'shared/visitorMailWords.ts', 'VISITOR_MAIL_WORDS: Readonly<Record<VisitorMailWordLocale, VisitorMailWords>> = '),
   };

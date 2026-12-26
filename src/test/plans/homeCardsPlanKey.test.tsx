@@ -10,7 +10,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
-import { capabilityLabel } from '@/lib/capability-i18n';
+import { capabilityGroupLabel, capabilityLabel } from '@/lib/capability-i18n';
 import { listCapabilities, getCapability } from '../../../server/services/billing/capabilityRegistry';
 import { resolveEffectiveEntitlements } from '../../../server/services/billing/effectiveEntitlements';
 
@@ -57,7 +57,7 @@ vi.mock('@/lib/platformPublicConfig', () => ({
 const { default: AdminPlansPage } = await import('@/pages/admin/PlansPage');
 const { __resetEditionForTests } = await import('@/lib/edition');
 
-const SECTION = en.admin.plans.form.sections.features.split('{{')[0].trim();
+const SECTION = capabilityGroupLabel('visitor_widget', 'en');
 // A plan saved by the editor names every switch; this one has two on.
 const stored: Record<string, boolean> = Object.fromEntries(
   listCapabilities().filter((cap) => cap.type !== 'limit' && cap.key !== KEY).map((cap) => [cap.key, cap.key === 'chat' || cap.key === 'widget_appearance']),

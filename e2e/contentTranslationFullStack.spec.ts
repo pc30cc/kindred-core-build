@@ -112,7 +112,7 @@ for (const side of [
     await q(`INSERT INTO public.billing_plans (id, name, slug, entitlements, limits) VALUES ($1, 'Content', $2, $3, '{"storage_mb": 100}')`,
       [plan, SLUG, {
         chat: true, chat_widget: true, visitor_tracking: true, widget_appearance: true, widget_welcome_message: true, widget_home_cards: true,
-        knowledge_base: true, help_center: true, ai_assistant: true, content_translation: true,
+        knowledge_base: true, help_center: true, ai_assistant: true, content_translation: true, widget_visitor_languages: true, widget_quick_topics: true,
       }]);
     await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Shop', $2, $3)`, [ws, SLUG, person]);
     await q(`INSERT INTO public.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'owner') ON CONFLICT DO NOTHING`, [ws, person]);
@@ -178,6 +178,8 @@ for (const side of [
   });
 
   test.afterAll(async () => {
+    // The panel asks on by itself: a request still under way is nobody's any more.
+    for (const who of [owner, german]) await who?.context.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => undefined);
     await owner?.context.close().catch(() => undefined);
     await german?.context.close().catch(() => undefined);
     if (server && server.exitCode === null) {

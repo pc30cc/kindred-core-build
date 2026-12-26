@@ -78,6 +78,8 @@ import { useBrandAssets } from '@/lib/brandAssets';
 import { useVisitorPacks } from '@/lib/visitorPacks';
 import { visitorLanguageErrorText, visitorLanguageLabel, visitorLanguageName } from '@/hooks/useVisitorLanguages';
 import { isPackLanguage, visitorLanguage } from '../../../../shared/visitorLanguages';
+import { WIDGET_VISITOR_LANGUAGES_KEY } from '../../../../shared/visitorWidgetPlanKeys';
+import { LockedWidgetFeatures } from '@/components/app/widget/LockedWidgetFeatures';
 // CC-2G-UI-Architecture-Fix — read canonical departments from
 // Team & Departments instead of the deprecated Call Center departments
 // hook. Only departments with a Call Center channel enabled are
@@ -607,6 +609,7 @@ export default function CallCenterSettingsPage() {
             title={t('callCenter.settingsPage.widgetLanguages')}
             description={t('callCenter.settingsPage.widgetLanguagesHint')}
           >
+            {data?.pack_languages_locked && <LockedWidgetFeatures keys={[WIDGET_VISITOR_LANGUAGES_KEY]} />}
             {singleLanguage ? (
               <p className="text-sm text-muted-foreground">
                 {nameOf(platformAvail[0])} (<bdi lang={platformAvail[0]}>{ownNameOf(platformAvail[0])}</bdi>)

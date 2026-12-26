@@ -574,6 +574,7 @@ export function WidgetLivePreview({
       // As the bootstrap: the template and its options (never its name).
       templateId: previewTemplateId,
       templateOptions: previewTemplateOptions,
+      ...(s.help_search === true ? { helpSearch: true } : {}),
     };
 
     // The panel's view key, as Core names it (panel[data-view], the tabs).

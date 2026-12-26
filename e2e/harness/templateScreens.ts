@@ -1961,6 +1961,8 @@ async function shoot(browser: Browser, name: string, spec: StateSpec, opts: Scre
   EN_FIXTURE = intl && locale !== 'fa';
   const fixture = baseFixture();
   fixture.config.templateId = tpl.id;
+  // As /config on a plan with the help search: only a template that had none asks.
+  if (/^(default|intl)$/.test(tpl.id)) fixture.config.helpSearch = true;
   fixture.config.locale = locale;
   fixture.config.primaryColor = opts.accent || '#3B82F6';
   if (opts.templateOptions) fixture.config.templateOptions = { ...opts.templateOptions };

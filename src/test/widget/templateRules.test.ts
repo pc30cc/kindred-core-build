@@ -72,6 +72,10 @@ export const BUDGETS = {
     lang: 2_000,
     /** Its stylesheet (runtime-lang.css), likewise. */
     langCss: 1_200,
+    /** The workspace's own forms (runtime-form.js), only where one is asked: with the pre-chat or leave-a-message form, or a form in the thread. */
+    form: 7_000,
+    /** Their stylesheet (runtime-form.css), likewise. */
+    formCss: 2_000,
     /** One language on its own (runtime-i18n-<file>.js), on a switch in the page; a pack language's first paint carries the same bytes in its runtime-<file>.js. */
     languagePack: 9_000,
   },
@@ -229,8 +233,9 @@ describe('template stylesheets carry no fonts and fetch nothing', () => {
     `${CHAT_DIR}/runtime.css`,
     // The launcher styles (the loader's shadow root, like runtime.css).
     FAB,
-    // The home cards' (Core links it into the same root).
+    // The home cards' (Core links it into the same root) and the forms'.
     `${CHAT_DIR}/runtime-home.css`,
+    `${CHAT_DIR}/runtime-form.css`,
   ]);
   for (const sheet of sheets) {
     it(sheet, () => {
@@ -294,6 +299,7 @@ describe('template stylesheets: a :has() selector never shares a rule with other
     `${CHAT_DIR}/runtime.css`,
     `${CHAT_DIR}/runtime-fab.css`,
     `${CHAT_DIR}/runtime-home.css`,
+    `${CHAT_DIR}/runtime-form.css`,
   ]);
   for (const sheet of sheets) {
     it(sheet, () => {
@@ -395,6 +401,7 @@ describe('fonts: one document-level stylesheet per template, each face fetched o
       ...chatTemplates.flatMap((t) => [t.style, t.skin].filter(Boolean).map((f) => `${CHAT_DIR}/${f}`)),
       ...callTemplates.flatMap((t) => [`${CALL_DIR}/${t.style}`, `${CALL_DIR}/${t.panel.style}`]),
       `${CALL_DIR}/runtime.css`, `${CHAT_DIR}/runtime.css`, `${CHAT_DIR}/runtime-fab.css`, `${CHAT_DIR}/runtime-home.css`, `${CHAT_DIR}/runtime-lang.css`,
+      `${CHAT_DIR}/runtime-form.css`,
     ]);
     let named = 0;
     for (const sheet of sheets) {
@@ -568,6 +575,8 @@ describe('renderers reach no network, no storage and no other host', () => {
     `${CHAT_DIR}/runtime-queue.js`,
     // The language selector (Core asks for the language and keeps the choice).
     `${CHAT_DIR}/runtime-lang.js`,
+    // The workspace's forms (Core asks, keeps and sends).
+    `${CHAT_DIR}/runtime-form.js`,
   ]);
   for (const script of scripts) {
     it(script, () => {
@@ -632,6 +641,14 @@ describe('size budgets (minified as shipped, gzip level 5)', () => {
   it(`chat runtime-fab.css ≤ ${BUDGETS.chat.fab} B, in both builds`, () => {
     for (const brand of ['iran', 'respok'] as const) {
       expect(shippedGzip(`${CHAT_DIR}/runtime-fab.css`, brand)).toBeLessThanOrEqual(BUDGETS.chat.fab);
+    }
+  });
+
+  // The workspace's forms: only the visitors who are asked download them.
+  it(`chat runtime-form.js ≤ ${BUDGETS.chat.form} B and .css ≤ ${BUDGETS.chat.formCss} B, in both builds`, () => {
+    for (const brand of ['iran', 'respok'] as const) {
+      expect(shippedGzip(`${CHAT_DIR}/runtime-form.js`, brand), `runtime-form.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.form);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-form.css`, brand), `runtime-form.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.formCss);
     }
   });
 

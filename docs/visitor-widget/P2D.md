@@ -19,9 +19,9 @@ Decision 6, sentence by sentence:
 | suggested questions | `ask_example` / `text` |
 | topics | `topic` / `label` (shown and sent), `fallback` |
 | buttons | `widget_text` / `launcher_label`; `smart_rule` / `cta`; the call widget's button texts (`call_text`) |
-| pre-chat forms | `ai_text` / `handoff_prechat`; the call form (`call_form`). The chat form's own labels are the widget's words (packs); custom forms come with P3 through §6 |
+| pre-chat forms | `ai_text` / `handoff_prechat`; the call form (`call_form`). The chat form's own labels are the widget's words (packs); the workspace's own forms are `widget_form` (P3A) |
 | offline messages | `widget_text` / `offline`, `label_offline`, `label_online` |
-| consent messages | the call widget's `call_text` / `consent_required`, which gives way to its original when that changed. The chat has no consent text yet: P3, §6 |
+| consent messages | the call widget's `call_text` / `consent_required`, which gives way to its original when that changed. The chat has no consent text and gets none (`OWNER_DECISIONS.md`, 12) |
 | custom placeholders | `widget_text` / `placeholder`, `reply_time`; `call_form` / `placeholder` |
 | automated messages | `smart_rule` / `title`, `body`. The AI's intro, handoff and fallback: P2E, §6. Triggers and workflow messages: §13 |
 | help center content where supported | `kb_article`, `kb_category` in the widget's help and the public help API. Server-rendered `/help` pages: §13 |
@@ -188,25 +188,25 @@ The bootstrap's cache entry stays without a language.
 ## 6. The registry (done: `registry.ts`, `kinds/departments.ts`; server and help-center add kinds)
 
 A later phase adds one line to `CONTENT_KINDS`, one file in `kinds/` with its import in `kinds/index.ts`, and
-`texts.text(…)` where it serves. P3's consent, complete:
+`texts.text(…)` where it serves. An example, the forms of P3A, shortened (whole: `kinds/widgetForms.ts`):
 
 ```ts
 // shared/contentTranslation.ts
-{ id: 'consent', group: 'forms', permission: 'manage', served: 'snapshot', whenOutdated: 'original', planKey: 'widget_consent' },
+{ id: 'widget_form', group: 'forms', permission: 'manage', served: 'snapshot', planKey: 'advanced_forms', strictFields: ['agreement'] },
 
-// server/services/contentTranslation/kinds/consent.ts
+// server/services/contentTranslation/kinds/widgetForms.ts
 registerContentKind({
-  id: 'consent',
+  id: 'widget_form',
   screen: () => 'widget?tab=prechat',
   async list({ config, workspaceId }) {
-    const row = await readConsent(config, workspaceId);
-    return { texts: row?.text ? [{ itemId: '', field: 'text', source: row.text, max: 500, format: 'text',
-      label: { key: 'contentTranslation.fields.consentText' } }] : [] };
+    const forms = await readWidgetForms(getServiceClient(config), workspaceId);
+    return { texts: forms.filter((f) => f.document.title).map((f) => ({ itemId: f.id, field: 'title', source: f.document.title,
+      max: FORM_LIMITS.title, format: 'label', label: { key: 'contentTranslation.fields.formTitle', params: { name: f.name } } })) };
   },
 });
 
-// where it is served
-texts.text('consent', '', 'text', row.text)
+// where it is served (forms/publicForms.ts)
+texts.text('widget_form', form.id, 'title', form.document.title)
 ```
 
 Rules: one original per text, a plain string with a stable id, no new `{fa,en,tr}` map; ids are assigned once
@@ -364,7 +364,7 @@ says "save first".
 
 ## 10. Plan, privacy, failure
 
-- `content_translation` (done): registry (group `widget`, off, plan only), capability words, plan card, the
+- `content_translation` (done): registry (group `visitor_widget`, off, plan only), capability words, plan card, the
   entry point's words, `WIDGET_CAPABILITY_KEYS` (the snapshot's verdict; clears no column). No migration or
   price names it. The Super Admin turns it on per plan.
 - Plan off, or lost: rows stay, visitors read the originals, the page is locked with its counts.
@@ -428,7 +428,7 @@ the button is not drawn). `kinds/index.ts`: each adds its own line.
 ## 13. Not in P2D
 
 Triggers, workflow messages and AI Q&A (later); the AI's intro, handoff and fallback (P2E: a kind each and
-`contentTextsFor` where they are said); chat consent and custom forms (P3); a home card's link per language;
+`contentTextsFor` where they are said); a home card's link per language;
 server-rendered `/help/:locale` pages and the sitemap (they need hreflang and canonical rules; the article's
 "open in the help center" link shows the original); a translated live preview; image `alt` in articles;
 `business_hours` labels (no visitor sees them).
@@ -464,7 +464,7 @@ both editions; only the AI provider and the visitor's site are stand-ins).
 
 | What | Where |
 |---|---|
-| Turn it on | Super Admin → Plans → the plan → group Widget → "Content in Several Languages" (`content_translation`, off). AI Translate also needs the plan's AI Assistant and a priced model |
+| Turn it on | Super Admin → Plans → the plan → "New widget and chat features" → "Content in Several Languages" (`content_translation`, off). Languages beyond the region's also need `widget_visitor_languages`; AI Translate also needs the plan's AI Assistant and a priced model |
 | Languages | Super Admin → Widget settings → Widget templates → "Visitor languages" (the published ones); the workspace: its language setting on the Widget page |
 | All texts | Widget → "Translations" beside its tabs (`/app/…/translations`), also from the help center; a "Translate" link beside each text's own field |
 | An article, a category | Help center → the article → Translations; the category's dialog |
@@ -486,6 +486,7 @@ answer are byte for byte as before.
 
 1. WebYar: dry-run 449d in `BEGIN … ROLLBACK`, apply it by hand, then merge. RESPOK: its migrator. Before it the
    panel says the page is not ready and visitors read the originals.
-2. Check `/config` of a workspace (unchanged), then turn the key on for the plans the owner names.
+2. Check `/config` of a workspace (unchanged), then turn the key on for the plans the owner names, with `widget_visitor_languages` where
+   visitors should read more than the region's languages.
 3. Back: turn the key off (rows stay, originals are served at once), or deploy the older code, which reads
    neither table. Nothing has to be dropped; the call form's trigger is harmless without the code.

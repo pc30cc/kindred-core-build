@@ -94,6 +94,16 @@ Once the fence is lifted, deleting a session deletes its page views and
 presence (ON DELETE CASCADE) and unlinks its analytics events, calls and
 article votes; conversations and their messages stay.
 
+### The widget's form answers (migration 450)
+One more `rolling` policy, seeded **disabled**: `widget_form_submissions` (730
+days after the answer). It is platform-wide (`workspace_overridable` off), so
+the workspace's own period above and its six-hourly sweep do not touch it: once
+enabled it runs like every other generic policy, from Super Admin → Data
+Retention or the `retention` worker, and 171's fence holds its delete too.
+Nothing is deleted until then. Erasing a person deletes their form answers at
+once, whatever the policy (`services/privacy/anonymizer.ts`), and an export has
+them (`form_submissions.json`).
+
 ### The raw visitor IP (migration 327)
 Not one of the policies above: it removes an address, never a row. A
 workspace may keep its visitors' raw IP (`widget_settings.store_raw_ip`, off

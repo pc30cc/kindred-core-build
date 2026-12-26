@@ -4,12 +4,13 @@
  * added since the brief's base commit off, GET /api/widget/config is what it
  * was there, key order included, for all six chat templates. Three rows are
  * asked: one from before the new columns exist, one with them at their
- * defaults, and one whose plan refuses every capability added since.
+ * defaults, and one that uses them all; each on a plan without the capabilities added since,
+ * which is every plan until the Super Admin turns one on.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Request } from 'express';
 import { allowAllRpc, createFakeDb, widgetScenarioTables, WS, type FakeDb } from './widgetConfigFakeDb';
-import { BASELINE_CASES, COLUMNS_AT_DEFAULT, NEW_CAPABILITIES, ROW_IN_USE, comparableConfig, readBaseline, type ConfigBody } from './configBaseline';
+import { BASELINE_CASES, COLUMNS_AT_DEFAULT, NEW_CAPABILITIES, optionsInUse, ROW_IN_USE, comparableConfig, readBaseline, type ConfigBody } from './configBaseline';
 
 const holder = vi.hoisted(() => ({ db: null as unknown as FakeDb }));
 vi.mock('@supabase/supabase-js', () => ({
@@ -32,11 +33,16 @@ const NOW = new Date('2026-10-17T10:00:00Z');
 
 async function configFor(
   { id, edition }: (typeof BASELINE_CASES)[number],
-  opts: { row?: Record<string, unknown>; denied?: readonly string[] } = {},
+  opts: { row?: Record<string, unknown>; denied?: readonly string[]; platformInUse?: boolean } = {},
 ): Promise<ConfigBody> {
   const tables = widgetScenarioTables({ edition, ai: false, smart: false });
   Object.assign(tables.widget_settings[0], { widget_template_id: id, widget_template_options: {} }, opts.row);
-  (tables as Record<string, unknown[]>).widget_edition_settings = [{ edition, chat_templates: { items: { [id]: { enabled: true } } } }];
+  (tables as Record<string, unknown[]>).widget_edition_settings = [{
+    edition,
+    // What the Super Admin has set up reaches no plan without the switch for it.
+    chat_templates: { items: { [id]: { enabled: true, ...(opts.platformInUse ? { options: optionsInUse(id) } : {}) } } },
+    ...(opts.platformInUse ? { visitor_languages: { enabled: ['en', 'fa', 'de'], fallback: 'en' }, booking_url: 'https://book.example.com/brand' } : {}),
+  }];
   const denied = new Set(opts.denied ?? []);
   holder.db = createFakeDb(tables, {
     rpc: (fn, args) => (fn === 'check_workspace_entitlement' && denied.has(String(args?._feature))
@@ -66,9 +72,13 @@ describe('GET /config with every new option off is the base commit’s', () => {
       expect(recorded.templateId).toBe(c.id);
       // As text: the order of the keys counts too.
       const was = JSON.stringify(recorded, null, 1);
-      expect(JSON.stringify(await configFor(c), null, 1), 'before the new columns').toBe(was);
-      expect(JSON.stringify(await configFor(c, { row: COLUMNS_AT_DEFAULT }), null, 1), 'the new columns at their defaults').toBe(was);
-      const inUse = { row: { ...COLUMNS_AT_DEFAULT, ...ROW_IN_USE } };
+      expect(JSON.stringify(await configFor(c, { denied: NEW_CAPABILITIES }), null, 1), 'before the new columns').toBe(was);
+      expect(JSON.stringify(await configFor(c, { row: COLUMNS_AT_DEFAULT, denied: NEW_CAPABILITIES }), null, 1), 'the new columns at their defaults').toBe(was);
+      // On a plan with them all, a workspace that set nothing up gets the help search and nothing else.
+      const { helpSearch, ...rest } = await configFor(c, { row: COLUMNS_AT_DEFAULT });
+      expect(helpSearch).toBe(c.id === 'default' || c.id === 'intl' ? true : undefined);
+      expect(JSON.stringify(rest, null, 1), 'the plan has them, nothing is set up').toBe(was);
+      const inUse = { row: { ...COLUMNS_AT_DEFAULT, ...ROW_IN_USE, widget_template_options: optionsInUse(c.id) }, platformInUse: true };
       expect(JSON.stringify(await configFor(c, { ...inUse, denied: NEW_CAPABILITIES }), null, 1), 'in use, on a plan that refuses it').toBe(was);
       // The row above does say something once the plan allows it.
       expect(JSON.stringify(await configFor(c, inUse), null, 1), 'in use, on a plan with it').not.toBe(was);

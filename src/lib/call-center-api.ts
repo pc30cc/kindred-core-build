@@ -676,6 +676,8 @@ export const callCenterApi = {
       /** The call channels the plan includes; null when it could not be read (absent from an older backend). */
       plan_channels?: { voice: boolean; video: boolean; callback: boolean } | null;
       pack_languages?: CallPackLanguage[];
+      /** The call widget speaks more languages on a plan with visitor languages; this one has none. */
+      pack_languages_locked?: boolean;
     }>(
       `/api/call-center/settings?workspaceId=${encodeURIComponent(workspaceId)}`,
     ),

@@ -43,7 +43,7 @@ vi.mock('../../../../server/middleware/featureGating.js', async (original) => ({
   ...(await original<object>()), checkEntitlementFromDB: async () => ({ allowed: true }),
 }));
 vi.mock('../../../../server/services/widget/configSnapshot.js', async (original) => ({
-  ...(await original<object>()), getWidgetPlatformSnapshot: async () => ({}), visitorLanguagePolicyOf: () => ({ enabled: [...VISITOR_LANGUAGE_IDS], fallback: null }),
+  ...(await original<object>()), getWidgetPlatformSnapshot: async () => ({}), editionVisitorLanguagePolicy: () => ({ enabled: [...VISITOR_LANGUAGE_IDS], fallback: null }),
 }));
 vi.mock('../../../../server/services/realtime/publish.js', () => ({ publishOperatorEvent: async () => {} }));
 

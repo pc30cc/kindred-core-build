@@ -3,7 +3,8 @@
  * (docs/visitor-widget/P2E.md §8.2, owner decision 8), and its words.
  *
  * Off by default (`widget_edition_settings.visitor_mail_languages`, migration
- * 449e, per edition: Super Admin → Widget settings → Visitor languages). It
+ * 449e, per edition: Super Admin → Widget settings → Visitor languages), and
+ * then only for a workspace whose plan has `visitor_mail_languages`. It
  * only ever adds: `visitorMailLanguage` answers null wherever today's choice
  * (resolveEmailScope) should stand, which is also what anything unreadable
  * means. A visitor whose language the region has costs no read here.
@@ -11,10 +12,12 @@
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { resolveVisitorLanguage, visitorLanguage } from '../../shared/visitorLanguages.js';
+import { VISITOR_MAIL_LANGUAGES_KEY } from '../../shared/visitorWidgetPlanKeys.js';
 import { VISITOR_MAIL_WORDS, type VisitorMailWordLocale, type VisitorMailWords } from '../../shared/visitorMailWords.js';
 import { VISITOR_EMAIL_SLUGS } from './email/visitorMail.js';
 import { escapeHtml } from './notificationEmail/unsubscribe.js';
 import { getPlatformAllowedLocales, getPlatformEditionOrNull } from './platformRegion.js';
+import { resolveWidgetCapability } from './widget/entitlements.js';
 import { readEditionVisitorLanguages, readVisitorMailSwitch, visitorPackWords } from './widget/visitorLanguages.js';
 
 /** The mail's words in a registry language: the table's (en, fa, tr) or its pack's; null when this server has none. */
@@ -32,7 +35,7 @@ export function visitorMailWords(id: unknown): VisitorMailWords | null {
  */
 export async function visitorMailLanguage(
   config: ServerConfig,
-  input: { slug: string; candidates: readonly unknown[] },
+  input: { workspaceId: string; slug: string; candidates: readonly unknown[] },
 ): Promise<string | null> {
   if (!VISITOR_EMAIL_SLUGS.includes(input.slug)) return null;
   try {
@@ -46,6 +49,7 @@ export async function visitorMailLanguage(
     if (!wanted.length) return null;
     const edition = await getPlatformEditionOrNull(config);
     if (!edition || !(await readVisitorMailSwitch(config, edition)).enabled) return null;
+    if (!await resolveWidgetCapability(config, input.workspaceId, VISITOR_MAIL_LANGUAGES_KEY)) return null;
     const { policy } = await readEditionVisitorLanguages(config, edition);
     const published = wanted.filter((id) => policy.enabled.includes(id));
     if (!published.length) return null;

@@ -75,8 +75,8 @@ an answer needs no built widget file). Every caller that lets the AI write to a 
 
 | | Interface (P2A, P2C) | AI answers | Human translation (P2B) | Visitor mail |
 |---|---|---|---|---|
-| Turned on by | Super Admin, Published | plan key, then the workspace | plan key, then an operator per conversation | Super Admin, per edition |
-| Key | `widget_edition_settings.visitor_languages` | `ai_multilingual_answers`; `ai_agent_settings.multilingual_answers`, `.answer_languages` | `ai_message_translation` | `widget_edition_settings.visitor_mail_languages` |
+| Turned on by | Super Admin, Published, and the plan key | plan key, then the workspace | plan key, then an operator per conversation | Super Admin, per edition, and the plan key |
+| Key | `widget_visitor_languages`; `widget_edition_settings.visitor_languages` | `ai_multilingual_answers`; `ai_agent_settings.multilingual_answers`, `.answer_languages` | `ai_message_translation` | `visitor_mail_languages`; `widget_edition_settings.visitor_mail_languages` |
 | Off | region's languages | today's AI | nothing translated | today's mail |
 | AI credit | never | the turn's run | its own run | never |
 
@@ -88,7 +88,7 @@ an answer needs no built widget file). Every caller that lets the AI write to a 
 
 ### 2.4 Plan key and settings (done)
 
-`ai_multilingual_answers`: group `ai`, default false, plan-only, visible; names en/fa/tr in `capability-i18n.ts`, plan
+`ai_multilingual_answers`: group `visitor_widget`, default false, plan-only, visible; names en/fa/tr in `capability-i18n.ts`, plan
 card and `billing.plans.feat`. No migration names it, **no plan has it**. Not in `WIDGET_CAPABILITY_KEYS`.
 `AgentSettings` has the two fields as optional; they are **not** in `defaults()` (creating a row must work before 449e).
 
@@ -267,9 +267,9 @@ U+2068/U+2069).
 
 ### 8.2 The language
 
-`server/services/visitorMailLanguage.ts`: `visitorMailLanguage(config, { slug, candidates }): Promise<string | null>`, candidates in today's order
+`server/services/visitorMailLanguage.ts`: `visitorMailLanguage(config, { workspaceId, slug, candidates }): Promise<string | null>`, candidates in today's order
 (last message's `ui_language`, fixed widget language, `visitor_sessions.language`, `widget_settings.locale`). With the edition's
-`visitor_mail_languages` on: the first that is Published **and beyond the region's languages** and has an active row for this edition and
+`visitor_mail_languages` on and the plan's key of the same name: the first that is Published **and beyond the region's languages** and has an active row for this edition and
 slug and has `mail` words. A candidate of the region's stops the search (null: today's code decides). Switch off, before 449e,
 unreadable: null.
 
@@ -401,7 +401,7 @@ Also run by every lane: `src/test/ai-agent` files it touches, `src/test/commerce
 ## 15. Rollout and the owner's list
 
 1. 449e by hand on WebYar (dump `email_templates`, `ai_agent_settings`, `widget_edition_settings` schema first). 2. Merge. 3. Nothing changes until: the
-Super Admin publishes a language, a plan gets `ai_multilingual_answers`, a workspace turns it on; the mail switch is separate.
+Super Admin publishes a language, a plan gets `ai_multilingual_answers`, a workspace turns it on; the mail needs its own plan key `visitor_mail_languages` and the edition's switch.
 
 For the owner: which plans get the key; that Published in WebYar also bounds the AI there; the extra call's cost (§3.4); when the mail switch goes on;
 who reads the machine-written lines and mails; whether the fact check should later cover Persian, English and Turkish answers too.

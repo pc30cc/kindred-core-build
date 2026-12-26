@@ -115,6 +115,9 @@ is not tracking: it works whatever the visitor answered.
   `['consent', true]` from your page starts tracking for that visitor. The
   server applies the same rule to the page views and custom events
   (`gsAnalytics.track`) it is sent, and stores nothing it was not allowed to.
+- **What a request carries.** Smart Engagement events, AI nudges and the live
+  presence follow the same rule as page views, GPC and "waiting for consent"
+  included: a request that says `consent: false` leaves nothing of them.
 - **Query strings.** A tracked page is recorded as its path only:
   `/checkout?email=…&token=…` is stored as `/checkout`. A workspace that
   needs them can turn on *Keep query strings in page history*. A referrer is
@@ -129,6 +132,9 @@ is not tracking: it works whatever the visitor answered.
 - **The visitor's forms.** The pre-chat and leave-a-message forms can show
   a privacy line with a link to your policy, and a consent box the visitor
   ticks before sending (Widget → Pre-chat → Privacy notice in the form).
+  Where the plan has them, the workspace's own fields follow. What a visitor
+  answers there, the sentences they agreed to included, is part of their data
+  export and is deleted with them.
 
 ## Events
 

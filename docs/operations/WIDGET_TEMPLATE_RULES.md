@@ -265,6 +265,18 @@ templates: `docs/operations/EDITIONS.md`.
   names, for the canonical-name retry. The call widget's packs share one hash
   (`packs` in the build object, "<hash> ar de …"), so l.js carries ids, not
   seventeen names.
+- A form of the workspace's own (`runtime-form.js`, `runtime-form.css`,
+  `config.modules.form`, `config.forms`; `docs/visitor-widget/P3A.md` §5) is
+  Core's in every template, `default` included, and downloaded only where one
+  is asked. The module (`create(options)`, documented at the top of the file)
+  draws and checks the fields and touches neither network nor storage: Core
+  mounts it in a `[data-gs-form]` host inside the pre-chat form (`prechat`),
+  the leave-a-message form (`offline`) or a thread's `form_request` row
+  (`chat`), sends the answers, uploads the file and keeps the draft. A
+  renderer draws nothing for it and is not told of it. Its colours come from the template's own properties (`--a`, `--ink`,
+  `--line-2`, or `--wy-*`), read once at the top of the stylesheet: a new
+  template needs one of the two sets there. It must fit at 320 px in every
+  language, so a narrow field's name stands over it, never in it as a hint.
 - A language runs longer than the three the designs were drawn with (up to a
   half again in German or Russian). A line that must stay one line in `en` and
   `fa` is let wrap in the others (`:not(:lang(en), :lang(fa))`), never cut.
@@ -622,6 +634,7 @@ one is a decision, with the reason in the commit and here.
 | chat `runtime-home.js` / `runtime-home.css` | 2 KB / 1.5 KB | the first open of a workspace with home cards |
 | chat `runtime-queue.js` | 1.5 KB | a `default`/`intl` visitor waiting in the queue, its option on |
 | chat `runtime-lang.js` / `runtime-lang.css` | 2 KB / 1.2 KB | the first open of a visitor with languages to choose from |
+| chat `runtime-form.js` / `runtime-form.css` | 7 KB / 2 KB | a form of the workspace's own about to be asked |
 | one language's words (`runtime-i18n-<file>.js`) | 9 KB | a switch of language in the page (a pack language's first paint: the same words inside its `runtime-<file>.js`) |
 | call `l.js` (built) | 2.6 KB | every page view |
 | call `runtime-i18n-content.js` (the workspace's own texts on a switch) | 1 KB | page views of a workspace with published translations only |

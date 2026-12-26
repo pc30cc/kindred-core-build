@@ -21,6 +21,7 @@
  *     remain authoritative — see docs/ENTITLEMENT_ARCHITECTURE.md.
  * ============================================================
  */
+import { VISITOR_WIDGET_PLAN_GROUP } from '../../../shared/visitorWidgetPlanKeys.js';
 import { AI_CREDIT_LIMIT_KEY, AI_CREDIT_NOT_UNLIMITED } from '../../../shared/planLimits.js';
 
 export type CapabilityType = 'feature' | 'module' | 'channel' | 'limit';
@@ -144,18 +145,6 @@ export const CAPABILITY_REGISTRY: CapabilityDefinition[] = [
   // (shared/aiModelChoice.ts); without it a saved choice is kept but never
   // used. Plan-only, never overridden per workspace.
   { key: 'ai_model_choice',       type: 'feature', label: 'Choose the AI model',    group: 'ai',       description: 'The workspace\'s owner and admins choose which AI model answers, among the models the platform offers to workspaces; the platform falls back automatically when it does not answer. Bounded by the AI Assistant module.', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 50 },
-  // Two-way translation of website conversations (docs/visitor-widget/P2B.md).
-  // Off by default, so off on every plan until the Super Admin turns it on in
-  // one (no migration names it). With it on, whoever answers in the Inbox may
-  // turn it on for a conversation (shared/messageTranslation.ts); it spends
-  // the workspace's ordinary AI credit. Plan-only.
-  { key: 'ai_message_translation', type: 'feature', label: 'AI Message Translation', group: 'ai',      description: 'Operators read visitors\' messages and answer them in their own language: website conversations are translated both ways, once an operator turns it on in a conversation. Uses the workspace\'s AI credit. Bounded by the AI Assistant module.', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 60 },
-  // The AI answers in the visitor languages the Super Admin has Published
-  // (docs/visitor-widget/P2E.md). Off by default, so off on every plan until
-  // the Super Admin turns it on in one (no migration names it); the workspace
-  // then turns it on for itself (shared/aiAnswerLanguages.ts). It spends the
-  // workspace's ordinary AI credit. Plan-only.
-  { key: 'ai_multilingual_answers', type: 'feature', label: 'AI Answers in Every Visitor Language', group: 'ai', description: 'The AI agent understands and answers website visitors in the languages the platform has published for visitors, from articles written in any language, once the workspace turns it on. A message in such a language takes one more short AI call. Uses the workspace\'s AI credit. Bounded by the AI Assistant module.', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 65 },
   { key: 'priority_support',      type: 'feature', label: 'Priority Support',       group: 'support',  defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 10 },
   // RESERVED: there is no single sign-on; nothing reads the key.
   { key: 'sso',                   type: 'feature', label: 'SSO / SAML',             group: 'security', description: 'Reserved: there is no single sign-on yet, so this grants nothing. Kept because existing plans may set it.', defaultValue: false, planConfigurable: false, workspaceOverridable: false, userVisible: false, sortOrder: 10 },
@@ -203,12 +192,26 @@ export const CAPABILITY_REGISTRY: CapabilityDefinition[] = [
   { key: 'widget_appearance',         type: 'feature', label: 'Widget Appearance Editor',      group: 'widget', description: 'Workspace may customise the widget look & feel (Widget → Appearance). When denied the platform defaults are used.', defaultValue: true, planConfigurable: true, workspaceOverridable: true, userVisible: true, sortOrder: 180 },
   { key: 'widget_behavior',           type: 'feature', label: 'Widget Behaviour Settings',     group: 'widget', description: 'Workspace may configure widget behaviour (Widget → Behaviour).', defaultValue: true, planConfigurable: true, workspaceOverridable: true, userVisible: true, sortOrder: 190 },
   { key: 'widget_prechat_form',       type: 'feature', label: 'Widget Pre-chat Form',          group: 'widget', description: 'Collect visitor details before the chat starts (Widget → Pre-chat form).', defaultValue: true, planConfigurable: true, workspaceOverridable: true, userVisible: true, sortOrder: 200 },
-  { key: 'widget_home_cards',         type: 'feature', label: 'Widget Home Cards',             group: 'widget', description: 'Workspace may add cards to the widget home screen: help articles, pictures with a link, videos and a contact card (Widget → Appearance). Saved cards are kept, and hidden from visitors, when the plan no longer allows them.', defaultValue: false, planConfigurable: true, workspaceOverridable: true, userVisible: true, sortOrder: 210 },
-  // The workspace's own texts in several languages (docs/visitor-widget/P2D.md).
-  // Off by default, so off on every plan until the Super Admin turns it on in
-  // one (no migration names it). By hand it needs nothing else; AI Translate
-  // needs the AI Assistant module and spends the ordinary AI credit. Plan-only.
-  { key: 'content_translation',       type: 'feature', label: 'Content in Several Languages',  group: 'widget', description: 'Workspace may write its own widget texts and help center articles in every language the widget offers, by hand or, with the AI Assistant module, as AI drafts it reviews and publishes (the AI uses the workspace\'s AI credit). Saved translations are kept, and visitors read the originals, when the plan no longer allows it.', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 220 },
+
+  // ─── The visitor-widget work's switches (shared/visitorWidgetPlanKeys.ts) ───
+  // One key per thing the owner sells or withholds, together in the plan
+  // editor's own section (docs/visitor-widget/PLAN_SWITCHES.md). Off by
+  // default, so off on every plan until the Super Admin turns one on there (no
+  // migration names any). Off is the widget as it was before the work; what a
+  // workspace saved is kept. The descriptions are what that section shows:
+  // one plain line each, naming the switch a key needs beside it.
+  { key: 'widget_home_cards', type: 'feature', label: 'Widget Home Cards', group: VISITOR_WIDGET_PLAN_GROUP, description: 'Cards on the widget\'s home screen: help articles, pictures with a link, videos and a contact card. The workspace makes them under Widget → Appearance.', defaultValue: false, planConfigurable: true, workspaceOverridable: true, userVisible: true, sortOrder: 10 },
+  { key: 'widget_quick_topics', type: 'feature', label: 'Quick Topics in the Widget', group: VISITOR_WIDGET_PLAN_GROUP, description: 'Buttons on which visitors pick what they want to talk about. Each one starts a chat, asks the AI or opens a page. The workspace writes their texts under Widget → Appearance.', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 20 },
+  { key: 'widget_booking_page', type: 'feature', label: '"Book a Time" Button', group: VISITOR_WIDGET_PLAN_GROUP, description: 'One of the topic buttons opens the workspace\'s booking page. Works only together with "Quick Topics in the Widget", and once the workspace enters its booking link.', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 30 },
+  { key: 'widget_help_search', type: 'feature', label: 'Search in the Widget\'s Help', group: VISITOR_WIDGET_PLAN_GROUP, description: 'A search field above the help articles once there are more than six. It is for the "Familiar" template; the others always have their own.', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 40 },
+  { key: 'widget_reply_estimate', type: 'feature', label: 'Estimated Reply Time', group: VISITOR_WIDGET_PLAN_GROUP, description: 'The widget says in about how many minutes the team usually answers. The time is measured from the workspace\'s recent chats. Each workspace must also turn it on under Widget → Appearance.', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 50 },
+  { key: 'widget_queue_place', type: 'feature', label: 'Place in the Queue', group: VISITOR_WIDGET_PLAN_GROUP, description: 'Waiting visitors see their place in the queue and about how long it takes. Each workspace must also turn it on under Widget → Appearance. The "Turquoise" template ("Classic" on the international edition) always shows it, with or without this switch.', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 60 },
+  { key: 'advanced_forms', type: 'feature', label: 'Widget Forms', group: VISITOR_WIDGET_PLAN_GROUP, description: 'The workspace adds its own fields to the pre-chat and leave-a-message forms, and operators can send a form into a chat. The workspace makes the forms under Widget → Pre-chat.', defaultValue: false, planConfigurable: true, workspaceOverridable: true, userVisible: true, sortOrder: 70 },
+  { key: 'widget_visitor_languages', type: 'feature', label: 'Widget in Several Languages', group: VISITOR_WIDGET_PLAN_GROUP, description: 'Visitors read the chat and call widgets in the languages you published under Widget settings → Visitor languages, and may switch between them.', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 80 },
+  { key: 'content_translation', type: 'feature', label: 'Content in Several Languages', group: VISITOR_WIDGET_PLAN_GROUP, description: 'The workspace\'s own texts and help articles in several languages. Any language besides the platform\'s own (Persian on the Iranian edition; English, Persian and Turkish on the international one) also needs "Widget in Several Languages". Translating with AI needs the AI Assistant module.', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 90 },
+  { key: 'ai_message_translation', type: 'feature', label: 'AI Message Translation', group: VISITOR_WIDGET_PLAN_GROUP, description: 'Operators and visitors each read the chat in their own language. The operator turns it on in each chat. Needs the AI Assistant module and uses the AI credit.', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 100 },
+  { key: 'ai_multilingual_answers', type: 'feature', label: 'AI Answers in Every Visitor Language', group: VISITOR_WIDGET_PLAN_GROUP, description: 'The AI agent answers in every language you published for visitors. Each workspace must also turn it on in its AI settings, under Personality & behavior. Needs the AI Assistant module and uses the AI credit.', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 110 },
+  { key: 'visitor_mail_languages', type: 'feature', label: 'Reply E-mail in the Visitor\'s Language', group: VISITOR_WIDGET_PLAN_GROUP, description: 'The "you have a reply" e-mail in the visitor\'s own language. Works only while the same switch is on under Widget settings → Visitor languages.', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 120 },
 
   // ─── Inbox surface tabs (operator Inbox tab strip) ───
   // When a plan denies one of these the tab is removed from the operator Inbox.

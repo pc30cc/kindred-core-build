@@ -29,7 +29,7 @@ export const PRECHAT_ROUTING_GRACE_MS = 2 * 60_000;
  * messages route it at once), the form the workspace's visitors are actually
  * asked (shared/prechatPolicy.ts effectivePrechat: the Super Admin's policy,
  * the plan and the workspace's own row) has a timing other than "never" and
- * asks at least one field, and the contact has neither answered it (sent it,
+ * asks at least one field (its own or the workspace's), and the contact has neither answered it (sent it,
  * even empty: `metadata.prechat_submitted_at`) nor given a real name, email or
  * phone some other way. Fails open (false = route now) on any lookup error so
  * a DB hiccup can never strand a conversation unrouted.
@@ -57,7 +57,11 @@ export async function shouldDeferRoutingForPrechat(
     const { loadEffectivePrechat } = await import('./widget/prechatEffective.js');
     const prechat = await loadEffectivePrechat(config, sb, workspaceId);
     if (prechat.timing === 'never') return false;
-    if (!(prechat.ask_name || prechat.ask_email || prechat.ask_phone)) return false;
+    if (!(prechat.ask_name || prechat.ask_email || prechat.ask_phone)) {
+      // The workspace's own fields alone are a form too (runtime.js needsPrechat).
+      const [{ getWorkspaceWidgetSnapshot }, { askedPrechatForm }] = await Promise.all([import('./widget/configSnapshot.js'), import('./widget/forms/publicForms.js')]);
+      if (!askedPrechatForm(await getWorkspaceWidgetSnapshot(config, workspaceId))) return false;
+    }
 
     if (!row.contact_id) return true;
     const { data: contact } = await sb

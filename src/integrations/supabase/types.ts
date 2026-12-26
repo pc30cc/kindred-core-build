@@ -16746,6 +16746,152 @@ export type Database = {
           },
         ]
       }
+      widget_form_submissions: {
+        Row: {
+          answers: Json
+          client_submission_id: string
+          contact_id: string | null
+          conversation_id: string | null
+          created_at: string
+          form_id: string | null
+          form_name: string
+          form_revision: number
+          id: string
+          language: string
+          message_id: string | null
+          placement: string
+          request_hash: string
+          revision: number
+          updated_at: string
+          visitor_id: string
+          workspace_id: string
+        }
+        Insert: {
+          answers: Json
+          client_submission_id: string
+          contact_id?: string | null
+          conversation_id?: string | null
+          created_at?: string
+          form_id?: string | null
+          form_name: string
+          form_revision: number
+          id?: string
+          language: string
+          message_id?: string | null
+          placement: string
+          request_hash: string
+          revision?: number
+          updated_at?: string
+          visitor_id: string
+          workspace_id: string
+        }
+        Update: {
+          answers?: Json
+          client_submission_id?: string
+          contact_id?: string | null
+          conversation_id?: string | null
+          created_at?: string
+          form_id?: string | null
+          form_name?: string
+          form_revision?: number
+          id?: string
+          language?: string
+          message_id?: string | null
+          placement?: string
+          request_hash?: string
+          revision?: number
+          updated_at?: string
+          visitor_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "widget_form_submissions_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "widget_form_submissions_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "widget_form_submissions_form_id_fkey"
+            columns: ["form_id"]
+            isOneToOne: false
+            referencedRelation: "widget_forms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "widget_form_submissions_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "conversation_messages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "widget_form_submissions_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      widget_forms: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          document: Json
+          enabled: boolean
+          id: string
+          name: string
+          placement: string
+          revision: number
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          document: Json
+          enabled?: boolean
+          id?: string
+          name: string
+          placement: string
+          revision?: number
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          document?: Json
+          enabled?: boolean
+          id?: string
+          name?: string
+          placement?: string
+          revision?: number
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "widget_forms_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       widget_platform_settings: {
         Row: {
           admin_notes: string | null

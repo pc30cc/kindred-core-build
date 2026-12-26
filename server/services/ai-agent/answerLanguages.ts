@@ -73,10 +73,10 @@ const withWords = async (enabled: readonly string[]): Promise<string[]> => {
 export async function publishedVisitorLanguages(config: ServerConfig): Promise<string[]> {
   try {
     // Read only where the feature is on: the widget's snapshot is no part of an ordinary turn.
-    const [{ getWidgetPlatformSnapshot, visitorLanguagePolicyOf }, edition] = await Promise.all([
+    const [{ getWidgetPlatformSnapshot, editionVisitorLanguagePolicy }, edition] = await Promise.all([
       import('../widget/configSnapshot.js'), getPlatformEditionOrNull(config),
     ]);
-    return await withWords(visitorLanguagePolicyOf(await getWidgetPlatformSnapshot(config), edition).enabled);
+    return await withWords(editionVisitorLanguagePolicy(await getWidgetPlatformSnapshot(config), edition).enabled);
   } catch (err) {
     console.warn('[ai-agent] published languages unreadable, answering in today\'s:', err instanceof Error ? err.message : String(err));
     return [];

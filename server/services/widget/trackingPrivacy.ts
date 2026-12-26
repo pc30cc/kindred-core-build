@@ -67,6 +67,16 @@ export function trackingAllowed(req: Pick<Request, 'get'>, privacy: TrackingPriv
   return !privacy.requiresConsent && !gpcRequested(req);
 }
 
+/**
+ * The same for a request that carried no `consent` before 2026-12-26 (a smart
+ * event, a nudge, a heartbeat): without the field it comes from an older page,
+ * which only sends one once the visitor may be tracked. A page of today says
+ * what it knows: null is "nothing was said".
+ */
+export function trackingAllowedOrOlderPage(req: Pick<Request, 'get'>, privacy: TrackingPrivacy, consent: unknown): boolean {
+  return consent === undefined || trackingAllowed(req, privacy, consent);
+}
+
 /** The limits of what a page view stores, POST /api/visitors/track's too: every open panel reads them back for each live visitor. */
 const MAX_PAGE_LENGTH = 2048;
 const MAX_VISITOR_ID_LENGTH = 255;

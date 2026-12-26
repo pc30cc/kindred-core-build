@@ -20,6 +20,12 @@ const state = vi.hoisted(() => ({
   published: [] as unknown[],
   learned: 0,
   aiCalls: 0,
+  plan: { allowed: true } as { allowed: boolean; plan?: string },
+}));
+vi.mock('../../../server/middleware/featureGating.js', async (orig) => ({
+  ...(await orig<typeof import('../../../server/middleware/featureGating.js')>()),
+  checkModuleAccess: async () => ({ allowed: true }),
+  checkEntitlementFromDB: async () => state.plan,
 }));
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeServiceClient(state.db) }));
 vi.mock('../../../server/lib/workspaceAuth.js', async (orig) => ({
@@ -62,7 +68,7 @@ beforeEach(() => {
   seedWorld(state.db);
   chat = addConversation(state.db);
   state.db.tables.conversation_translation_settings = [{ conversation_id: chat, workspace_id: WS, enabled: true, visitor_language: 'de', detected_visitor_language: null }];
-  Object.assign(state, { user: SARA, learned: 0, aiCalls: 0 });
+  Object.assign(state, { user: SARA, learned: 0, aiCalls: 0, plan: { allowed: true } });
   state.published.length = 0;
 });
 
@@ -122,6 +128,22 @@ describe('a translated reply', () => {
     expect(again.body).toMatchObject({ duplicate: true, message: { id: messages()[0].id } });
     expect(messages()).toHaveLength(1);
     expect(stored(row).message_id).toBe(messages()[0].id);
+  });
+
+  it('a translation made before the plan lost it does not go out; what went out already is still answered for', async () => {
+    const [went, key] = [translation(), randomUUID()];
+    await sendIt(went, { client_message_id: key }).expect(200);
+    const kept = translation();
+    for (const [plan, status, code] of [[{ allowed: false }, 403, 'feature_not_available'], [{ allowed: false, plan: 'error' }, 503, 'translation_unavailable']] as const) {
+      state.plan = plan;
+      const refused = await sendIt(kept);
+      expect([refused.status, refused.body.code]).toEqual([status, code]);
+      expect((await sendIt(went, { client_message_id: key }).expect(200)).body.duplicate).toBe(true);
+    }
+    expect(messages()).toHaveLength(1);
+    expect(stored(kept).send_key).toBeNull();
+    // The operator's own words are an ordinary message, whatever the plan.
+    await send({ body: 'Merhaba', client_message_id: randomUUID() }).expect(200);
   });
 
   it('a key that is on a message with other words is no replay: it is told that one went out, and nothing changes', async () => {

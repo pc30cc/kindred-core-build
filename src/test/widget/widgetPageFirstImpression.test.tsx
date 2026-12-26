@@ -15,6 +15,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
 import { widgetStarterPreset } from '../../../shared/widgetStarterPresets';
+import { VISITOR_WIDGET_PLAN } from './visitorWidgetPlan';
 
 const WS = { id: '11111111-1111-4111-8111-111111111111', name: 'Acme', slug: 'acme' };
 const state = vi.hoisted(() => ({
@@ -23,6 +24,7 @@ const state = vi.hoisted(() => ({
   welcome: {} as Record<string, unknown>,
   estimate: { sample: 64, minSample: 20, windowDays: 28, minutes: 10, reason: 'ok' } as Record<string, unknown>,
   estimateAsked: false,
+  planUnread: false,
   catalog: undefined as Record<string, unknown> | undefined,
   articles: [] as Array<Record<string, unknown>>,
   patches: [] as Array<Record<string, unknown>>,
@@ -52,9 +54,15 @@ vi.mock('@/hooks/useWidgetFirstImpression', async (orig) => ({
   useWidgetReplyEstimate: (_ws: string, enabled: boolean) => { state.estimateAsked = enabled; return { data: enabled ? state.estimate : undefined, isError: false }; },
 }));
 vi.mock('@/hooks/useEntitlements', () => ({
-  useWorkspaceEffectiveEntitlements: () => ({ data: { features: state.features, modules: {}, limits: {} }, loading: false, error: null, reload: vi.fn() }),
+  useWorkspaceEffectiveEntitlements: () => (state.planUnread
+    ? { data: null, loading: false, error: 'HTTP 503', reload: vi.fn() }
+    : { data: { features: state.features, modules: {}, limits: {} }, loading: false, error: null, reload: vi.fn() }),
 }));
 vi.mock('@/features/branding/BrandingContext', () => ({ useBrandingContext: () => ({ branding: { primary_color: '#3B82F6' }, platformName: 'Acme' }) }));
+vi.mock('@/hooks/usePlans', async (orig) => ({
+  ...(await orig<object>()),
+  usePlans: () => ({ data: [{ entitlements: Object.fromEntries(Object.keys(VISITOR_WIDGET_PLAN).map((k) => [k, true])) }] }),
+}));
 vi.mock('@/hooks/useWidgetPlatformSettings', () => ({ useWidgetPlatformPublicSettings: () => ({ data: null }) }));
 vi.mock('@/hooks/useWidgetCatalog', async (orig) => ({
   ...(await orig<object>()),
@@ -109,13 +117,14 @@ beforeEach(() => {
     welcome_message: null, brand_name: null, reply_time_text: null, widget_template_id: null, widget_template_options: {},
     home_cards: [], reply_time_estimate_enabled: false,
   };
-  state.features = Object.fromEntries(['widget_appearance', 'widget_home_cards', 'widget_reply_time_text', 'knowledge_base'].map((k) => [k, { value: true }]));
+  state.features = Object.fromEntries(['widget_appearance', 'widget_reply_time_text', 'knowledge_base', ...Object.keys(VISITOR_WIDGET_PLAN)].map((k) => [k, { value: true }]));
   state.welcome = { default_text: 'Hello!', ai_greeting: false, ai_answers: false };
   state.catalog = catalog();
   state.articles = [];
   state.patches = [];
   state.previewProps = null;
   state.estimateAsked = false;
+  state.planUnread = false;
 });
 afterEach(cleanup);
 
@@ -381,5 +390,33 @@ describe('the measured reply time', () => {
     mount();
     expect(state.previewProps!.replyMinutes).toBeNull();
     state.estimate = { sample: 64, minSample: 20, windowDays: 28, minutes: 10, reason: 'ok' };
+  });
+});
+
+describe('what the plan does not give', () => {
+  const locked = () => document.querySelector('[data-locked-widget-features]')?.getAttribute('data-locked-widget-features')?.split(' ') ?? [];
+  const without = (...keys: string[]) => { for (const key of keys) state.features[key] = { value: false }; };
+
+  it('a plan that could not be read is not called one without them: nothing is locked, the server decides', () => {
+    state.row.home_cards = [{ id: 'c1', type: 'contact', title: { en: 'Ask us' } }];
+    state.planUnread = true;
+    mount();
+    expect(locked()).toEqual([]);
+    expect(screen.queryByText(en.homeCards.notes.locked)).toBeNull();
+    expect(document.querySelector('[data-add-card]')).not.toBeNull();
+  });
+
+  it('names only what the worn template does not do by itself', () => {
+    without('widget_help_search', 'widget_queue_place');
+    const names = (id: string) => {
+      state.catalog = catalog({ templates: [{ id, name: null, isDefault: true, options: {} }], defaultId: id, effectiveId: id });
+      mount();
+      const out = locked();
+      cleanup();
+      return out;
+    };
+    expect(names('intl')).toEqual(['widget_help_search', 'widget_queue_place']);
+    expect(names('t2-intl')).toEqual(['widget_queue_place']);
+    expect(names('t1-intl')).toEqual([]);
   });
 });

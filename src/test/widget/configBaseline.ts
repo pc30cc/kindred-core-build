@@ -13,6 +13,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { VISITOR_WIDGET_PLAN_KEYS } from '../../../shared/visitorWidgetPlanKeys';
 
 export const BASELINE_FILE = resolve(process.cwd(), 'src/test/widget/fixtures/widgetConfigBaseline.json');
 
@@ -40,10 +41,22 @@ export const COLUMNS_AT_DEFAULT: Record<string, unknown> = {
  * Every plan capability added since the base commit, and a row that uses
  * them: refused, the answer is the recorded one too (a downgrade).
  */
-export const NEW_CAPABILITIES: readonly string[] = ['widget_home_cards', 'content_translation'];
+export const NEW_CAPABILITIES: readonly string[] = VISITOR_WIDGET_PLAN_KEYS;
 export const ROW_IN_USE: Record<string, unknown> = {
   home_cards: [{ id: 'c1', type: 'contact', title: { en: 'Talk to us', fa: 'با ما گفتگو کنید' } }],
+  reply_time_estimate_enabled: true,
+  widget_language: 'de',
+  widget_languages: ['de', 'en'],
+  booking_url: 'https://book.example.com/visit',
 };
+/** Topics of the templates that had none, and every option that came later. */
+export const optionsInUse = (templateId: string): Record<string, unknown> => ({
+  queuePlace: true,
+  homeTopics: true,
+  ...(['default', 'intl'].includes(templateId) ? {
+    topics: [{ label: 'Orders', icon: 'box' }, { label: 'Ask', icon: 'help', kind: 'ai' }, { label: 'Visit', icon: 'clock', kind: 'link', booking: true }],
+  } : {}),
+});
 
 export type ConfigBody = Record<string, unknown>;
 

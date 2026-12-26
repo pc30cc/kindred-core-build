@@ -1,0 +1,359 @@
+/**
+ * The plan switches of the visitor-widget work on the real stack
+ * (E2E_FULL_STACK=1: e2e/harness/setupFullStack.ts;
+ * docs/visitor-widget/PLAN_SWITCHES.md): the Super Admin turns them on and
+ * off for a plan in the panel's plan editor, and the shipped widget on a
+ * customer's site and the workspace's own Widget page follow, on both
+ * editions. What the workspace saved stays through every "off".
+ *
+ * This file runs a server of its own. Stubbed: only the visitor's site.
+ */
+import { test, expect, type Browser, type BrowserContext, type Page, type Route } from '@playwright/test';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import path from 'node:path';
+import { Pool } from 'pg';
+import en from '../src/i18n/locales/en';
+import fa from '../src/i18n/locales/fa';
+import { capabilityDescription, capabilityGroupLabel, capabilityLabel } from '../src/lib/capability-i18n';
+import { buildWidgetEmbedSnippet, resolveWidgetUrls } from '../src/lib/widgetEmbed';
+import { getCapability } from '../server/services/billing/capabilityRegistry';
+import { VISITOR_WIDGET_PLAN_KEYS, type VisitorWidgetPlanKey } from '../shared/visitorWidgetPlanKeys';
+import { API, buildWidgets, FILES, SITE, type LanguageBuild } from './harness/languageWidget';
+
+const ROOT = process.cwd();
+const DSN = (process.env.E2E_PG_SUPERUSER_DSN || 'postgres://app_test:app_test@127.0.0.1:5432/postgres')
+  .replace(/\/[^/]*$/, `/${process.env.E2E_DB_NAME || 'gv_e2e_stack'}`);
+const PORT = Number(process.env.E2E_PLAN_SWITCHES_PORT || 34173);
+const MANIFEST_PORT = PORT + 1;
+const TYPES: Record<string, string> = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
+const SLUG = 'plan-switches-e2e';
+/** What the plan had before the work. */
+const BEFORE = { chat: true, chat_widget: true, visitor_tracking: true, widget_appearance: true, widget_reply_time_text: true, knowledge_base: true, ai_assistant: true };
+const ALL = Object.fromEntries(VISITOR_WIDGET_PLAN_KEYS.map((key) => [key, true]));
+
+interface Runtime {
+  ports: { gateway: number; proxy: number };
+  superAdmin: { token: string };
+  workspaceAdmin: { userId: string; token: string };
+  serviceRoleKey: string;
+  anonKey: string;
+}
+type Row = Record<string, unknown>;
+
+for (const side of [
+  { edition: 'international', build: 'respok', region: 'multi', active: ['en', 'tr'], main: 'en', locale: 'en-US', words: en, card: 'Talk to our team', topic: 'Orders', template: 'intl' },
+  { edition: 'iran', build: 'iran', region: 'iran', active: ['fa'], main: 'fa', locale: 'fa-IR', words: fa, card: 'با تیم ما گفتگو کنید', topic: 'سفارش‌ها', template: 'default' },
+] as const) test.describe(`plan switches (real stack), ${side.edition}`, () => {
+  test.skip(process.env.E2E_FULL_STACK !== '1', 'needs E2E_FULL_STACK=1');
+  test.describe.configure({ mode: 'serial', timeout: 120_000 });
+  const words = side.words as typeof en;
+  const [plan, onSale, ws] = [randomUUID(), randomUUID(), randomUUID()];
+  const planName = 'Growth e2e';
+
+  let rt: Runtime;
+  let db: Pool;
+  let server: ChildProcess;
+  let manifest: Server;
+  let build: LanguageBuild;
+  let log = '';
+  let owner: { page: Page; context: BrowserContext; errors: string[] };
+  let boss: { page: Page; context: BrowserContext; errors: string[] };
+
+  const q = async (sql: string, params: unknown[] = []) => (await db.query(sql, params)).rows as Row[];
+  async function ask(method: string, url: string, body?: unknown, token = rt.workspaceAdmin.token): Promise<{ status: number; body: Row }> {
+    const res = await fetch(`http://127.0.0.1:${PORT}${url}`, {
+      method,
+      headers: { 'content-type': 'application/json', cookie: `gs_session=${token}`, origin: `http://localhost:${rt.ports.proxy}` },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: res.status, body: JSON.parse((await res.text()) || '{}') as Row };
+  }
+  async function call(method: string, url: string, body?: unknown, token?: string): Promise<Row> {
+    const res = await ask(method, url, body, token);
+    expect(res.status, `${method} ${url}: ${JSON.stringify(res.body).slice(0, 300)}`).toBeLessThan(300);
+    return res.body;
+  }
+  const admin = (method: string, url: string, body?: unknown) => call(method, url, body, rt.superAdmin.token);
+  const settings = (patch: Row) => ask('PATCH', `/api/widget-settings/${ws}`, patch);
+  const stored = async () => (await q('SELECT home_cards, widget_template_options, widget_language FROM public.widget_settings WHERE workspace_id = $1', [ws]))[0];
+  const entitlements = async () => (await q('SELECT entitlements FROM public.billing_plans WHERE id = $1', [plan]))[0].entitlements as Row;
+
+  /** A signed-in person's browser on the panel, its API on this file's server. */
+  async function panel(browser: Browser, token: string) {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: side.locale });
+    await context.addCookies([{ name: 'gs_session', value: token, domain: 'localhost', path: '/', httpOnly: true, sameSite: 'Lax' }]);
+    await context.route(`http://localhost:${rt.ports.proxy}/api/**`, async (r) => {
+      const to = new URL(r.request().url());
+      await r.fulfill({ response: await r.fetch({ url: `http://127.0.0.1:${PORT}${to.pathname}${to.search}`, headers: { ...r.request().headers(), cookie: `gs_session=${token}` } }) }).catch(() => undefined);
+    });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    return { page, context, errors };
+  }
+
+  test.beforeAll(async ({ browser }) => {
+    test.setTimeout(120_000);
+    rt = JSON.parse(readFileSync(path.join(ROOT, 'e2e/harness/.runtime.json'), 'utf8')) as Runtime;
+    build = buildWidgets(side.build);
+    manifest = createServer((_req, res) => {
+      res.setHeader('content-type', 'application/json');
+      res.end(readFileSync(path.join(build.dist, 'widget/widget-manifest.json')));
+    });
+    await new Promise<void>((ready) => { manifest.listen(MANIFEST_PORT, '127.0.0.1', ready); });
+    db = new Pool({ connectionString: DSN, max: 2 });
+    // The harness's chain leaves 251 out: the plan and phone checks it holds, as shipped.
+    const parity = readFileSync(path.join(ROOT, 'database/migrations/251_production_parity.sql'), 'utf8');
+    for (const name of ['check_workspace_entitlement', 'check_module_access', 'workspace_owner_phone_verified']) {
+      await q(new RegExp(`CREATE OR REPLACE FUNCTION public\\.${name}\\([\\s\\S]*?\\n(\\$\\w*\\$);\\n`).exec(parity)![0]);
+    }
+    await q('GRANT EXECUTE ON FUNCTION public.check_workspace_entitlement(uuid, text), public.check_module_access(uuid, text), public.workspace_owner_phone_verified(uuid) TO service_role');
+    const person = rt.workspaceAdmin.userId;
+    await q(`INSERT INTO public.user_phone_verifications (user_id, phone_e164, phone_verified_at) VALUES ($1, '+989120000000', now()) ON CONFLICT (user_id) DO UPDATE SET phone_verified_at = now()`, [person]);
+    // The workspace's plan, first with everything (to set it all up), and one on sale that has it all.
+    const price = JSON.stringify({ [side.edition === 'iran' ? 'IRR' : 'USD']: { monthly: 1900, yearly: 19000 } });
+    await q(`INSERT INTO public.billing_plans (id, name, slug, entitlements, limits, prices, is_active, is_hidden, sort_order) VALUES
+      ($1, $3, $4, $5, '{"storage_mb": 100, "max_kb_articles": 100}', $6, true, false, 900),
+      ($2, 'Everything e2e', 'everything-e2e', $5, '{"storage_mb": 100}', $6, true, false, 901)`, [plan, onSale, planName, SLUG, { ...BEFORE, ...ALL }, price]);
+    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Shop', $2, $3)`, [ws, SLUG, person]);
+    await q(`INSERT INTO public.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'owner') ON CONFLICT DO NOTHING`, [ws, person]);
+    await q('INSERT INTO public.widget_settings (workspace_id) VALUES ($1) ON CONFLICT DO NOTHING', [ws]);
+    await q(
+      `INSERT INTO public.workspace_subscriptions (workspace_id, plan_id, status) VALUES ($1, $2, 'active')
+       ON CONFLICT (workspace_id) DO UPDATE SET plan_id = EXCLUDED.plan_id, status = 'active'`, [ws, plan]);
+    await q(`NOTIFY pgrst, 'reload schema'`);
+
+    server = spawn(path.join(ROOT, 'node_modules/.bin/tsx'), [path.join(ROOT, 'server/index.ts')], {
+      cwd: ROOT,
+      env: {
+        ...process.env, PORT: String(PORT), SUPABASE_URL: `http://127.0.0.1:${rt.ports.gateway}`, SUPABASE_ANON_KEY: rt.anonKey,
+        SUPABASE_SERVICE_ROLE_KEY: rt.serviceRoleKey, CORS_ORIGINS: `http://localhost:${rt.ports.proxy}`, SELF_HOST_BILLING_MODE: '', NODE_ENV: 'development',
+        WIDGET_MANIFEST_URL: `http://127.0.0.1:${MANIFEST_PORT}/widget/widget-manifest.json`,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    for (const out of [server.stdout, server.stderr]) out?.on('data', (d: Buffer) => { log += d.toString(); });
+    await expect(async () => {
+      const up = await fetch(`http://127.0.0.1:${PORT}/api/health`).then((res) => res.status, () => 599);
+      expect(up, log.slice(-2000)).toBeLessThan(500);
+    }).toPass({ timeout: 45_000 });
+    const platform = ((await admin('GET', '/api/widget-settings/platform/config')) as { settings: Row }).settings;
+    await admin('PATCH', '/api/widget-settings/platform/config', {
+      id: platform.id, widget_loader_base_url: FILES, widget_asset_base_url: FILES, widget_public_base_url: FILES, widget_api_base_url: API,
+      prechat_name_policy: 'force_off', prechat_email_policy: 'force_off', prechat_phone_policy: 'force_off',
+    });
+    await admin('PUT', '/api/admin/management/platform-settings', { region_mode: side.region, active_locales: side.active, default_locale: side.main });
+    await admin('PUT', '/api/admin/widget-catalog', { defaultId: side.template, templates: [{ id: side.template, enabled: true }] });
+    await q(`INSERT INTO public.widget_edition_settings (edition, visitor_languages) VALUES ($1, $2) ON CONFLICT (edition) DO UPDATE SET visitor_languages = EXCLUDED.visitor_languages`,
+      [side.edition, { enabled: [side.main, 'de'], fallback: side.main }]);
+    // Everything is set up while the plan has it…
+    const saved = await settings({
+      enabled: true, brand_name: 'Shop', chat_enabled: true, widget_language: 'auto', reply_time_estimate_enabled: true,
+      home_cards: [{ id: 'c1', type: 'contact', title: { [side.main]: side.card } }],
+      widget_template_options: { topics: [{ label: side.topic, icon: 'box' }], queuePlace: true },
+      booking_url: 'https://book.example.com/visit',
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    // …and then it is a plan of before the work.
+    await admin('PUT', `/api/plans/admin/${plan}`, { entitlements: BEFORE });
+    owner = await panel(browser, rt.workspaceAdmin.token);
+    boss = await panel(browser, rt.superAdmin.token);
+  });
+
+  test.afterAll(async () => {
+    await owner?.context.close().catch(() => undefined);
+    await boss?.context.close().catch(() => undefined);
+    if (server && server.exitCode === null) {
+      server.kill('SIGTERM');
+      await once(server, 'exit');
+    }
+    manifest?.close();
+    build?.cleanup();
+    if (!db) return;
+    for (const sql of [
+      'DROP FUNCTION IF EXISTS public.check_module_access(uuid, text), public.check_workspace_entitlement(uuid, text), public.workspace_owner_phone_verified(uuid)',
+      `UPDATE public.widget_edition_settings SET visitor_languages = '{}', chat_templates = '{}'`,
+      `UPDATE public.platform_settings SET region_mode = 'multi', active_locales = '{en}'`,
+    ]) await q(sql).catch(() => undefined);
+    await q('DELETE FROM public.workspaces WHERE id = $1', [ws]).catch(() => undefined);
+    await q('DELETE FROM public.billing_plans WHERE id = ANY($1)', [[plan, onSale]]).catch(() => undefined);
+    await db.end();
+  });
+
+  /** A new visitor's browser on the site, the widget open on its home. */
+  async function visitor(browser: Browser, locale: string = side.locale) {
+    const context = await browser.newContext({ viewport: { width: 390, height: 780 }, locale });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    let config: Row = {};
+    page.on('pageerror', (e) => errors.push(e.message));
+    const urls = resolveWidgetUrls({ widget_loader_base_url: FILES, widget_asset_base_url: FILES, widget_public_base_url: FILES, widget_api_base_url: API });
+    const snippet = buildWidgetEmbedSnippet(urls, { variant: 'window', workspaceId: ws });
+    await context.route('**/*', async (r: Route) => {
+      const url = new URL(r.request().url());
+      if (url.origin === API) {
+        const res = await r.fetch({ url: `http://127.0.0.1:${PORT}${url.pathname}${url.search}` });
+        if (/\/widget\/(boot|bootstrap)$/.test(url.pathname) && res.ok()) config = ((await res.json()) as { config: Row }).config;
+        return r.fulfill({ response: res });
+      }
+      if (url.origin === FILES) {
+        const file = path.join(build.dist, url.pathname);
+        if (!existsSync(file)) return r.fulfill({ status: 404, body: '' });
+        return r.fulfill({ status: 200, contentType: TYPES[path.extname(file)] || 'application/octet-stream', headers: { 'access-control-allow-origin': '*' }, body: readFileSync(file) });
+      }
+      if (url.origin !== SITE) return r.fulfill({ status: 404, body: '' });
+      return r.fulfill({ status: 200, contentType: 'text/html', body: `<!doctype html><html><head><meta charset="utf-8"><title>Site</title><link rel="icon" href="data:,">${snippet}</head><body><h1>Site</h1></body></html>` });
+    });
+    await page.goto(`${SITE}/`);
+    await page.locator('gs-widget .launcher:not(.pending)').waitFor();
+    await page.locator('gs-widget .launcher').press('Enter');
+    await page.locator('gs-widget .panel.visible').waitFor();
+    await page.locator('gs-widget .home-root:not(.wy-skeleton)').waitFor();
+    return {
+      config, errors,
+      card: page.locator('gs-widget').getByText(side.card),
+      topic: page.locator(`gs-widget [data-topic="${side.topic}"]`),
+      close: async () => { expect(errors).toEqual([]); await context.unrouteAll({ behavior: 'ignoreErrors' }); await context.close(); },
+    };
+  }
+
+  /** Super Admin → Plans → the plan → the section of this work. */
+  async function openSection() {
+    await boss.page.goto(`http://localhost:${rt.ports.proxy}/admin/plans`, { waitUntil: 'domcontentloaded' });
+    // The pencil of the plan's own card (the page's "new plan" button has words).
+    const PENCIL = 'button[@aria-haspopup="dialog" and not(normalize-space())]';
+    await boss.page.locator(`xpath=(//*[.//*[normalize-space(text())="${planName}"] and count(.//${PENCIL})=1])[last()]//${PENCIL}`).click();
+    const dialog = boss.page.getByRole('dialog');
+    await expect(dialog).toContainText(`${words.admin.plans.editPlan}: ${planName}`);
+    await dialog.getByRole('button', { name: capabilityGroupLabel('visitor_widget', side.main) }).click();
+    const section = dialog.locator('[data-plan-section="visitor_widget"]');
+    await section.waitFor();
+    return { dialog, section, toggle: (key: VisitorWidgetPlanKey) => section.getByRole('switch', { name: capabilityLabel(key, side.main), exact: true }) };
+  }
+  /** Flips switches in the plan editor and saves the plan. */
+  async function flip(keys: readonly VisitorWidgetPlanKey[], on: boolean) {
+    const before = await entitlements();
+    const { dialog, toggle } = await openSection();
+    for (const key of keys) {
+      await expect(toggle(key), key).toHaveAttribute('aria-checked', String(!on));
+      await toggle(key).click();
+    }
+    await dialog.getByRole('button', { name: words.admin.plans.form.updatePlan }).click();
+    await expect.poll(async () => { const now = await entitlements(); return keys.map((k) => now[k] === true); }).toEqual(keys.map(() => on));
+    // Nothing else of the plan moved.
+    const after = await entitlements();
+    for (const key of Object.keys(before).filter((k) => !(keys as readonly string[]).includes(k))) expect(after[key], key).toEqual(before[key]);
+    expect(boss.errors).toEqual([]);
+  }
+  /** Widget → Appearance, as the owner sees it. */
+  async function appearance() {
+    await owner.page.goto(`http://localhost:${rt.ports.proxy}/${SLUG}/widget?tab=appearance`, { waitUntil: 'domcontentloaded' });
+    await owner.page.locator('[data-locked-widget-features], [data-home-cards-editor]').first().waitFor();
+    return owner.page.locator('[data-locked-widget-features]');
+  }
+
+  test('the plan editor shows all of them in one section, off, each with a line of words', async () => {
+    const { section, toggle } = await openSection();
+    await expect(section.getByRole('switch')).toHaveCount(VISITOR_WIDGET_PLAN_KEYS.length);
+    await expect(section).toContainText(words.admin.plans.form.widgetWorkHint);
+    for (const key of VISITOR_WIDGET_PLAN_KEYS) {
+      await expect(toggle(key), key).toHaveAttribute('aria-checked', 'false');
+      await expect(section).toContainText(capabilityDescription(key, side.main, getCapability(key)?.description)!);
+    }
+    for (const width of [390, 1440]) {
+      await boss.page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await boss.page.waitForTimeout(400);
+      // Nothing of it runs out of a phone's screen.
+      expect(await section.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      const box = (await section.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      if (process.env.SHOTS_DIR) {
+        mkdirSync(process.env.SHOTS_DIR, { recursive: true });
+        await boss.page.screenshot({ path: path.join(process.env.SHOTS_DIR, `plan-${side.main}-${width}.png`) });
+      }
+    }
+    if (process.env.SHOTS_DIR) {
+      await boss.page.setViewportSize({ width: 390, height: 844 });
+      await section.getByRole('switch').last().scrollIntoViewIfNeeded();
+      await boss.page.screenshot({ path: path.join(process.env.SHOTS_DIR, `plan-${side.main}-390-end.png`) });
+      await boss.page.setViewportSize({ width: 1440, height: 900 });
+      await section.getByRole('switch').last().scrollIntoViewIfNeeded();
+      await boss.page.screenshot({ path: path.join(process.env.SHOTS_DIR, `plan-${side.main}-1440-end.png`) });
+    }
+  });
+
+  test('all off: the widget is what it was, the page names what another plan has, and the server refuses it', async ({ browser }) => {
+    const v = await visitor(browser, 'de-DE');
+    for (const key of ['homeCards', 'homeStyleUrl', 'replyEstimate', 'helpSearch', 'language', 'forms']) expect(v.config, key).not.toHaveProperty(key);
+    expect(v.config.locale).toBe(side.main);
+    expect(JSON.stringify(v.config.templateOptions ?? {})).not.toMatch(/topics|queuePlace|book\.example/);
+    await expect(v.card).toHaveCount(0);
+    await expect(v.topic).toHaveCount(0);
+    await v.close();
+
+    const locked = await appearance();
+    for (const key of ['widget_home_cards', 'widget_quick_topics', 'widget_visitor_languages', 'widget_reply_estimate'] as const) {
+      await expect(locked, key).toContainText(capabilityLabel(key, side.main));
+    }
+    await expect(locked.getByRole('link')).toHaveAttribute('href', new RegExp(`/${SLUG}/billing$`));
+    if (process.env.SHOTS_DIR) {
+      await locked.scrollIntoViewIfNeeded();
+      await owner.page.screenshot({ path: path.join(process.env.SHOTS_DIR, `plan-locked-${side.main}-1440.png`) });
+      await owner.page.setViewportSize({ width: 390, height: 844 });
+      await locked.scrollIntoViewIfNeeded();
+      await owner.page.screenshot({ path: path.join(process.env.SHOTS_DIR, `plan-locked-${side.main}-390.png`) });
+      await owner.page.setViewportSize({ width: 1440, height: 900 });
+    }
+    for (const [body, key] of [
+      [{ home_cards: [{ id: 'c2', type: 'contact', title: { [side.main]: 'x' } }] }, 'widget_home_cards'],
+      [{ widget_language: 'de' }, 'widget_visitor_languages'],
+      [{ booking_url: 'https://book.example.com/other' }, 'widget_booking_page'],
+    ] as const) expect(await settings(body as Row)).toMatchObject({ status: 403, body: { error: 'plan_upgrade_required', denied: [key] } });
+    // Another setting of the page is saved as ever.
+    expect((await settings({ primary_color: '#0F766E' })).status).toBe(200);
+  });
+
+  test('turned on in the plan editor: the visitor gets it at once, the owner edits it, and only what is still off is named', async ({ browser }) => {
+    const kept = await stored();
+    await flip(['widget_home_cards', 'widget_quick_topics', 'widget_visitor_languages'], true);
+    const v = await visitor(browser);
+    await expect(v.card).toBeVisible();
+    await expect(v.topic).toBeVisible();
+    expect(v.config).not.toHaveProperty('helpSearch');
+    expect(JSON.stringify(v.config.templateOptions)).not.toContain('queuePlace');
+    await v.close();
+    const german = await visitor(browser, 'de-DE');
+    expect(german.config.locale).toBe('de');
+    await german.close();
+    // It is what was saved before the plan lost it.
+    expect(await stored()).toEqual(kept);
+
+    const locked = await appearance();
+    await expect(owner.page.locator('[data-home-cards-editor]')).toBeVisible();
+    await expect(locked).toContainText(capabilityLabel('widget_reply_estimate', side.main));
+    for (const key of ['widget_home_cards', 'widget_quick_topics', 'widget_visitor_languages'] as const) {
+      await expect(locked, key).not.toContainText(capabilityLabel(key, side.main));
+    }
+    expect((await settings({ home_cards: kept.home_cards })).status).toBe(200);
+    expect(owner.errors).toEqual([]);
+  });
+
+  test('one turned off again: it alone goes, everywhere, and the setting is kept', async ({ browser }) => {
+    const kept = await stored();
+    await flip(['widget_home_cards'], false);
+    const v = await visitor(browser);
+    await expect(v.topic).toBeVisible();
+    await expect(v.card).toHaveCount(0);
+    expect(v.config).not.toHaveProperty('homeCards');
+    await v.close();
+    const locked = await appearance();
+    await expect(locked).toContainText(capabilityLabel('widget_home_cards', side.main));
+    expect(await stored()).toEqual(kept);
+    expect(owner.errors).toEqual([]);
+  });
+});

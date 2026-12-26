@@ -86,7 +86,28 @@ export interface SiteOptions {
   threads?: Record<string, Array<Record<string, unknown>>>;
   csat?: Record<string, unknown>;
   identity?: Record<string, unknown>;
+  /** The workspace's own form (DEMO_FIELDS) before a chat, with a message left and in a thread's `form_request` of DEMO_FORM. */
+  forms?: boolean;
 }
+
+export const DEMO_FORM = '5d1f0c3a-8b52-4b0e-9a51-0c7e6f1a2b3c';
+/** One of every kind of field; the labels are the workspace's own text. */
+export const DEMO_FIELDS = [
+  { id: 'line', type: 'short_text', label: 'Company', required: true, editable: true },
+  { id: 'text', type: 'long_text', label: 'Your project', required: false, help: 'A few lines are enough.' },
+  { id: 'mail', type: 'email', label: 'Work address', required: false, contact: true },
+  { id: 'tel', type: 'phone', label: 'Work number', required: true, contact: true },
+  { id: 'drop', type: 'dropdown', label: 'Size', required: false, options: [{ id: 's', label: 'Small' }, { id: 'l', label: 'Large' }] },
+  { id: 'one', type: 'radio', label: 'Plan', required: true, options: [{ id: 'a', label: 'Monthly' }, { id: 'b', label: 'Yearly' }] },
+  { id: 'many', type: 'multi_select', label: 'Topics', required: false, options: [{ id: 'a', label: 'Prices' }, { id: 'b', label: 'Delivery' }] },
+  { id: 'tick', type: 'checkbox', label: 'We already work together', required: false },
+  { id: 'day', type: 'date', label: 'Start', required: true, range: 'future' },
+  { id: 'file', type: 'attachment', label: 'Brief', required: false },
+  { id: 'dept', type: 'department', label: 'Team', required: false, options: [{ id: 'd1', label: 'Sales' }, { id: 'd2', label: 'Support' }] },
+  { id: 'how', type: 'contact_preference', label: 'Reply', required: false },
+  { id: 'news', type: 'agreement', label: 'Send me your news once a month', required: false, purpose: 'marketing', url: 'https://site.test/privacy' },
+];
+export const demoForm = () => ({ id: DEMO_FORM, revision: 1, title: 'About your project', intro: 'It takes one minute.', fields: DEMO_FIELDS });
 
 const NOW = () => new Date().toISOString();
 
@@ -95,6 +116,7 @@ export class LanguageSite {
   readonly requests: string[] = [];
   readonly boots: Array<Record<string, unknown>> = [];
   readonly messages: Array<Record<string, unknown>> = [];
+  readonly submissions: Array<Record<string, unknown>> = [];
   readonly errors: string[] = [];
   /** Requests to a host that is neither the site, the files nor the API. */
   readonly foreign: string[] = [];
@@ -137,6 +159,8 @@ export class LanguageSite {
     const intl = template.includes('intl');
     return {
       enabled: true, workspaceId: WS, edition: intl ? 'international' : 'iran', templateId: t.id, locale: id, widgetLanguage: id,
+      // As /config on a plan with the help search: only a template that had none asks.
+      ...(t.coreFeatures ? {} : { helpSearch: true }),
       ...(offered.length ? { language: {
         id, dir: row.dir, intl: row.intl,
         ...(pack ? { loader: wordsOf(id, 'loader') } : {}),
@@ -158,7 +182,9 @@ export class LanguageSite {
       modules: {
         chat: this.url('runtime-chat.js'), kb: this.url('runtime-kb.js'), late: this.url('runtime-late.js'), extras: this.url(t.extras),
         ...(t.coreFeatures ? { ext: this.url('runtime-ext.js') } : {}), ...(choice ? { lang: this.url('runtime-lang.js') } : {}),
+        ...(this.options.forms ? { form: this.url('runtime-form.js') } : {}),
       },
+      ...(this.options.forms ? { forms: { words: wordsOf(id, 'form'), styleUrl: this.url('runtime-form.css'), prechat: demoForm(), offline: demoForm() } } : {}),
       ...this.options.config,
     };
   }
@@ -223,6 +249,11 @@ export class LanguageSite {
         this.messages.push(body);
         return json({ ok: true, conversation_id: body.conversation_id || 'c-new', message_id: `m-${this.messages.length}` });
       }
+      if (p.endsWith('/submissions')) {
+        this.submissions.push(JSON.parse(req.postData() || '{}') as Record<string, unknown>);
+        return json({ submission: { id: 's1', revision: 1, answers: [], editable: true }, message_id: 'm-form' });
+      }
+      if (p.startsWith('/api/widget/forms/')) return json({ form: demoForm(), submission: null });
       if (p.endsWith('/attachments/init')) return json({ attachment_id: 'att-1' });
       if (p.endsWith('/upload')) return json({ ok: true });
       if (p.endsWith('/csat')) return json(csat || { closed_id: null, rateable: false, rating: null, operator: null, transcript: { available: false, to: null } });
@@ -287,9 +318,9 @@ export async function cutWords(page: Page, view: string, [host, frame]: [string,
       const hides = style.display !== 'inline' && style.overflowX !== 'visible' && style.overflowX !== 'auto';
       const over = hides ? Math.max(el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight > 4 ? el.scrollHeight - el.clientHeight : 0)
         : control ? Math.max(box.left - text.left, text.right - box.right, control.getBoundingClientRect().left - text.left, text.right - control.getBoundingClientRect().right) : 0;
-      // Under the close button, which stands over the header.
+      // Under the close button, which stands over the header (a thread's own content scrolls away behind it).
       const shut = panel.querySelector('.panel-close')?.getBoundingClientRect();
-      const inHead = shut && !el.closest('.panel-close, .gs-lang-list, .msg-row') && Math.min(text.right, box.right, shut.right) - Math.max(text.left, box.left, shut.left) > 1 && Math.min(text.bottom, shut.bottom) - Math.max(text.top, shut.top) > 1;
+      const inHead = shut && !el.closest('.panel-close, .gs-lang-list, .msg-row, .gs-form') && Math.min(text.right, box.right, shut.right) - Math.max(text.left, box.left, shut.left) > 1 && Math.min(text.bottom, shut.bottom) - Math.max(text.top, shut.top) > 1;
       if (inHead) out.push({ view, what: `${named(el)} under the close button`, text: el.textContent!.trim().slice(0, 60), over: Math.round(Math.min(text.right, shut.right) - Math.max(text.left, shut.left)) });
       // (A row that scrolls sideways goes past the panel on purpose.)
       let rail = el.parentElement;

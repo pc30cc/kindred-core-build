@@ -125,7 +125,7 @@ for (const side of [
     await q(`INSERT INTO public.user_phone_verifications (user_id, phone_e164, phone_verified_at) VALUES ($1, '+989120000000', now()) ON CONFLICT (user_id) DO UPDATE SET phone_verified_at = now()`, [person]);
     await q(`INSERT INTO public.billing_plans (id, name, slug, entitlements, limits) VALUES ($1, 'Answers', $2, $3, '{"storage_mb": 100}')`,
       [plan, SLUG, {
-        chat: true, chat_widget: true, visitor_tracking: true, widget_appearance: true, knowledge_base: true, help_center: true, ai_assistant: true, ai_multilingual_answers: true,
+        chat: true, chat_widget: true, visitor_tracking: true, widget_appearance: true, knowledge_base: true, help_center: true, ai_assistant: true, ai_multilingual_answers: true, widget_visitor_languages: true, visitor_mail_languages: true,
       }]);
     await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Shop', $2, $3)`, [ws, SLUG, person]);
     await q(`INSERT INTO public.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'owner') ON CONFLICT DO NOTHING`, [ws, person]);
@@ -188,7 +188,9 @@ for (const side of [
   });
 
   test.afterAll(async () => {
+    await owner?.context.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => undefined);
     await owner?.context.close().catch(() => undefined);
+    await german?.context.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => undefined);
     await german?.context.close().catch(() => undefined);
     if (server && server.exitCode === null) {
       server.kill('SIGTERM');

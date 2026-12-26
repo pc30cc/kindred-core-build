@@ -51,6 +51,8 @@ vi.mock('../../../server/services/platformHosts.js', async (importOriginal) => (
 vi.mock('../../../server/middleware/featureGating.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/middleware/featureGating.js')>()),
   checkEntitlementFromDB: async (_u: string, _k: string, _w: string, key: string) => {
+    // GET also asks whether the plan has the visitor languages; no other key is this page's.
+    if (key === 'widget_visitor_languages') return { allowed: false, plan: 'pro' };
     expect(key).toBe('max_call_widget_domains');
     return { ...state.limit, plan: 'pro' };
   },

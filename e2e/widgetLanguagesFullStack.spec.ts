@@ -90,7 +90,7 @@ for (const side of [
     await db.query('GRANT EXECUTE ON FUNCTION public.check_workspace_entitlement(uuid, text), public.check_module_access(uuid, text), public.workspace_owner_phone_verified(uuid) TO service_role');
     await db.query(`INSERT INTO public.user_phone_verifications (user_id, phone_e164, phone_verified_at) VALUES ($1, '+989120000000', now()) ON CONFLICT (user_id) DO UPDATE SET phone_verified_at = now()`, [rt.workspaceAdmin.userId]);
     await db.query(`INSERT INTO public.billing_plans (id, name, slug, entitlements, limits) VALUES ($1, 'Visitor languages', 'visitor-languages', $2, '{"storage_mb": 100}')`,
-      [plan, { chat: true, knowledge_base: true, chat_widget: true, visitor_tracking: true, widget_appearance: true, widget_attachments: true }]);
+      [plan, { chat: true, knowledge_base: true, chat_widget: true, visitor_tracking: true, widget_appearance: true, widget_attachments: true, widget_visitor_languages: true, widget_quick_topics: true, widget_booking_page: true }]);
     await db.query(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'visitor-languages', 'visitor-languages', $2)`, [ws, rt.workspaceAdmin.userId]);
     await db.query(`INSERT INTO public.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'owner') ON CONFLICT DO NOTHING`, [ws, rt.workspaceAdmin.userId]);
     await db.query('INSERT INTO public.widget_settings (workspace_id) VALUES ($1) ON CONFLICT DO NOTHING', [ws]);

@@ -7,9 +7,9 @@ both brands, as built (2026-12-25; local, not deployed). Translation of messages
 | | |
 |---|---|
 | Super Admin | Widget settings → Widget templates tab → "Visitor languages": the list, its order, the fallback. Per edition |
-| Workspace | Widget → Appearance → Language: Automatic or one fixed language; on Automatic, "Languages visitors can choose". Needs the plan's `widget_appearance`, as before |
+| Workspace | Widget → Appearance → Language: Automatic or one fixed language; on Automatic, "Languages visitors can choose". The language field needs `widget_appearance`, as before; the visitor languages need `widget_visitor_languages` |
 | Call center | Call center → Settings and Super Admin → Call center: the widget's language lists, bounded by the same Super Admin list |
-| Plan keys, flags | none new |
+| Plan keys, flags | `widget_visitor_languages`, for the chat and the call widget (since decision 13; `PLAN_SWITCHES.md`). Without it: the region's languages |
 | Off by default | an empty list is off, and it is the default |
 | Migration | `449_widget_visitor_languages.sql`, before the code |
 
@@ -167,8 +167,9 @@ node scripts/widget-packs.mjs check de fr                  # every problem of th
   `.widget_default_locale`: any language tag instead of en/fa/tr.
 - No table (no purge list), no function, no grant, no data written.
 
-No new plan key: `widget_languages` is held by the existing `widget_appearance`
-capability, as `widget_language` is.
+Plan key: `widget_languages`, and a pack language in `widget_language` or in the call
+widget's lists, need `widget_visitor_languages` (decision 13). en, fa and tr stay under
+`widget_appearance`.
 
 ### 5.2 `config.language`
 
@@ -242,7 +243,8 @@ And:
   shipped), so the panel never guesses.
 - A save that **changes** `widget_language` to a pack language, or
   `widget_languages` to a list with an id, that the platform does not offer: 400
-  `visitor_language_not_offered` `{id}`. An unchanged stored value never blocks
+  `visitor_language_not_offered` `{id}`. Without the plan key: 403 `plan_upgrade_required`, and GET answers
+  `on: false` with `locked: true`. An unchanged stored value never blocks
   another save. en, fa and tr are accepted as today while the list is empty.
 - `locale` is never written with a pack language: the AI, e-mails and the help
   center read it.
@@ -493,7 +495,8 @@ in a local database only (insert the row when there is none).
 
 449 by hand on WebYar before the merge, by the migrator on RESPOK. The deploy
 changes nothing a visitor sees. Turning it on: Super Admin → Widget settings →
-Widget templates → Visitor languages. Way back:
+Widget templates → Visitor languages, **and** "Widget in Several Languages" in each plan that gets
+them (Plans → the plan → New widget and chat features). Way back: that switch, or
 clear the list (at once; open pages at their next load), or deploy the older
 code, which ignores both columns and `metadata.ui_language`; first set back a call center default language that
 is not en, fa or tr (older code reads it as English).

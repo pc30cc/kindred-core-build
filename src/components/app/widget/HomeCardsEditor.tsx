@@ -357,11 +357,11 @@ export function HomeCardsEditor({
                       <Button type="button" variant="ghost" size="icon" className="h-8 w-8" data-card-move="down" disabled={index === cards.length - 1} aria-label={t('homeCards.moveDown', { n })} onClick={() => move(index, index + 1)}>
                         <ArrowDown className="h-4 w-4" />
                       </Button>
-                      <Button type="button" variant="ghost" size="icon" className="h-8 w-8" aria-label={t('homeCards.remove', { n })} onClick={() => onChange(cards.filter((c) => c.id !== card.id))}>
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
                     </>
                   )}
+                  <Button type="button" variant="ghost" size="icon" className="h-8 w-8" aria-label={t('homeCards.remove', { n })} onClick={() => onChange(cards.filter((c) => c.id !== card.id))}>
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
                 </div>
 
                 {card.type === 'article' && (

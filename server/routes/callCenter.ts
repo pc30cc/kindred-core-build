@@ -23,6 +23,8 @@ import {
 import type { WorkspaceCallCenterSettings, PlatformCallCenterSettings } from '../services/callCenter/settings.js';
 import { isGlobalAdmin } from '../middleware/adminBypass.js';
 import { platformVisitorLanguages, visitorLanguageRows } from '../services/widget/visitorLanguages.js';
+import { resolveWidgetCapability } from '../services/widget/entitlements.js';
+import { WIDGET_VISITOR_LANGUAGES_KEY } from '../../shared/visitorWidgetPlanKeys.js';
 import { isPackLanguage, visitorLanguage } from '../../shared/visitorLanguages.js';
 import { respondEditionUnavailable } from '../services/editionSettings.js';
 import { resolveEffectiveCallProvider } from '../services/calls/providerResolver.js';
@@ -429,8 +431,14 @@ callCenterRouter.get('/settings', async (req, res) => {
   // plan does not back says so: the widget offers no such button.
   const plan_channels = (await loadWorkspaceCallChannels(ctx.config, wid))?.plan ?? null;
   // The visitor language packs the call widget may speak (shared/visitorLanguages.ts).
-  const pack_languages = await callPackLanguages(ctx.config);
-  res.json({ settings, platform, effective, recording, registered_domains, plan_channels, pack_languages });
+  // A plan without visitor languages offers none, and the page says so (never of a plan that could not be read).
+  let planRead = true;
+  const [packs, planned] = await Promise.all([
+    callPackLanguages(ctx.config), resolveWidgetCapability(ctx.config, wid, WIDGET_VISITOR_LANGUAGES_KEY, () => { planRead = false; }),
+  ]);
+  const pack_languages = planned ? packs : [];
+  const pack_languages_locked = planRead && !planned && packs.some(({ id }) => (platform.widget_available_locales ?? []).includes(id));
+  res.json({ settings, platform, effective, recording, registered_domains, plan_channels, pack_languages, pack_languages_locked });
 });
 
 /**
@@ -572,12 +580,18 @@ callCenterRouter.put('/settings', async (req, res) => {
   // A visitor language pack only as the platform offers it to the call widget.
   const languages = [patch.widget_default_locale, ...((patch.widget_enabled_locales as string[] | null | undefined) ?? [])]
     .filter((id): id is string => typeof id === 'string');
-  if (languages.some(isPackLanguage) && await answerCallLanguageRefusal(res, async () => {
-    const [current, platform] = await Promise.all([getOrCreateWorkspaceSettings(ctx.config, wid), getPlatformCallCenterSettings(ctx.config)]);
-    return refusedCallLanguage(
-      ctx.config, languages, [current.widget_default_locale, ...(current.widget_enabled_locales ?? [])], platform.widget_available_locales ?? [],
-    );
-  })) return;
+  if (languages.some(isPackLanguage)) {
+    let withheld = false;
+    const answered = await answerCallLanguageRefusal(res, async () => {
+      const [current, platform] = await Promise.all([getOrCreateWorkspaceSettings(ctx.config, wid), getPlatformCallCenterSettings(ctx.config)]);
+      const stored: unknown[] = [current.widget_default_locale, ...(current.widget_enabled_locales ?? [])];
+      withheld = languages.some((id) => isPackLanguage(id) && !stored.includes(id))
+        && !await resolveWidgetCapability(ctx.config, wid, WIDGET_VISITOR_LANGUAGES_KEY, () => { throw new Error('the plan cannot be read'); });
+      return withheld ? null : refusedCallLanguage(ctx.config, languages, stored, platform.widget_available_locales ?? []);
+    });
+    if (answered) return;
+    if (withheld) return res.status(403).json({ error: 'plan_upgrade_required', denied: [WIDGET_VISITOR_LANGUAGES_KEY] });
+  }
   // The workspace's call center switch is the owner's alone (owner,
   // 2026-11-28; the switch sits in the call center's masthead, shown to the
   // owner only). An admin's save that resends the stored value writes

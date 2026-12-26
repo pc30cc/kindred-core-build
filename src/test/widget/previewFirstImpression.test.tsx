@@ -205,7 +205,9 @@ describe('a help center with nothing in it', () => {
 
   it('default: the search field from the seventh article on', () => {
     const kbArticles = Array.from({ length: 7 }, (_, i) => ({ title: `Article ${i}` }));
-    expect(paint('default', { view: 'kb', kbArticles, kbTotal: 7 }).panel.querySelector('.kb-search')).not.toBeNull();
-    expect(paint('default', { view: 'kb', kbArticles: kbArticles.slice(1), kbTotal: 6 }).panel.querySelector('.kb-search')).toBeNull();
+    const settings = { help_search: true };
+    expect(paint('default', { view: 'kb', kbArticles, kbTotal: 7, settings }).panel.querySelector('.kb-search')).not.toBeNull();
+    expect(paint('default', { view: 'kb', kbArticles, kbTotal: 7 }).panel.querySelector('.kb-search'), 'a plan without it').toBeNull();
+    expect(paint('default', { view: 'kb', kbArticles: kbArticles.slice(1), kbTotal: 6, settings }).panel.querySelector('.kb-search')).toBeNull();
   });
 });

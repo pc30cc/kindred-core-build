@@ -1619,8 +1619,8 @@
           '</div>';
 
       // The search, once the list is too long to take in at a glance (and
-      // while a search is on, whatever it found).
-      var search = !isArticle && (state !== 'list' || (vm.articles || []).length > KB_SEARCH_FROM) ? kbSearchBarHtml(vm) : '';
+      // while a search is on, whatever it found), for a plan with it.
+      var search = config.helpSearch && !isArticle && (state !== 'list' || (vm.articles || []).length > KB_SEARCH_FROM) ? kbSearchBarHtml(vm) : '';
 
       return '<div class="wy-view wy-view-kb kb-root"' + (vm.rtl ? ' dir="rtl"' : '') + '>' + head +
         '<div class="wy-body-pad wy-kb-body">' + search +

@@ -734,6 +734,7 @@ workspaceMembersRouter.put('/user/:userId/departments', async (req, res) => {
   }
   // Routing's cached member lists follow at once, also when only the delete was written.
   invalidateDepartmentCache(workspaceId);
+  publishCacheInvalidation([`widget:${workspaceId}`]);
   if (insErr) return res.status(500).json({ error: insErr.message });
   return res.json({ ok: true });
 });

@@ -164,6 +164,7 @@ export const pluginsShellTr: typeof pluginsShellEn = {
     requirements: 'Başlamadan önce',
     steps: 'Adım adım',
     check: 'Çalıştığını nasıl anlarsınız?',
+    shopInChat: 'Sohbette alışveriş',
     hideChat: 'Sohbeti sitenizde gizleme',
     update: 'Güncelleme',
     turnOff: 'Kapattığınızda',

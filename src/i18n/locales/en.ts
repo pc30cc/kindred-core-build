@@ -6,6 +6,7 @@ import { messageTranslationEn } from '../messageTranslation';
 import { contentTranslationEn } from '../contentTranslation';
 import { widgetFormsEn } from '../widgetForms';
 import { widgetFlowsEn } from '../widgetFlows';
+import { widgetShopEn } from '../widgetShop';
 import { contentTranslationHelpEn } from '../contentTranslationHelp';
 import { aiAnswerLanguagesEn } from '../aiAnswerLanguages';
 import { adminAiModelsEn } from '../adminAiModels';
@@ -36,6 +37,7 @@ const en = {
   contentTranslation: contentTranslationEn,
   widgetForms: widgetFormsEn,
   widgetFlows: widgetFlowsEn,
+  widgetShop: widgetShopEn,
   contentTranslationHelp: contentTranslationHelpEn,
   adminAiModels: adminAiModelsEn,
   adminPages: {
@@ -545,6 +547,9 @@ const en = {
         content_translation: 'Your widget and help center in several languages',
         advanced_forms: 'Your own fields in the chat forms, and forms sent into a chat',
         visitor_flows: 'Step-by-step conversation flows with choices, cards and forms',
+        widget_product_cards: 'Product cards from your store in the chat',
+        widget_cart: 'Add to cart without leaving the chat',
+        widget_coupons: 'Your discount codes in the chat',
         widget_home_cards: 'Cards on the widget\'s home screen',
         widget_quick_topics: 'Quick topics in the widget',
         widget_booking_page: 'A "Book a time" button in the widget',
@@ -12328,6 +12333,7 @@ const en = {
       behavior: 'Behavior',
       smart: 'Smart actions',
       flows: 'Guided flows',
+      shop: 'Shopping',
       prechat: 'Pre-chat',
       availability: 'Availability',
       domains: 'Domains',
@@ -12338,6 +12344,7 @@ const en = {
       behavior: 'Modules and privacy',
       smart: 'Automatic widget actions',
       flows: 'Step-by-step paths for visitors',
+      shop: 'Product cards, cart and discount codes',
       prechat: 'Fields asked before chat',
       availability: 'Working hours and presence',
       domains: 'Where the widget may load',

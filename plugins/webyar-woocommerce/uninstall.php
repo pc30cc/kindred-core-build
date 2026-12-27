@@ -33,12 +33,13 @@ if ( function_exists( 'as_unschedule_all_actions' ) ) {
 	as_unschedule_all_actions( 'webyar_wc_deliver_event' );
 }
 
-// Replay-guard nonce transients — pattern-matched delete, this plugin's
-// only transient family.
+// The replay guard's nonce transients and the cart's keys (Cart/CartLedger):
+// this plugin's only option families.
 $wpdb->query(
 	$wpdb->prepare(
-		"DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s",
+		"DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s",
 		$wpdb->esc_like( '_transient_webyar_wc_nonce_' ) . '%',
-		$wpdb->esc_like( '_transient_timeout_webyar_wc_nonce_' ) . '%'
+		$wpdb->esc_like( '_transient_timeout_webyar_wc_nonce_' ) . '%',
+		$wpdb->esc_like( 'webyar_cart_' ) . '%'
 	)
 );

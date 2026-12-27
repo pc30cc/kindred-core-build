@@ -20,12 +20,16 @@ import { getServiceClient } from '../../supabase.js';
 import { normalizeDomain } from '../../utils/domain.js';
 import { isPackLanguage } from '../../../shared/visitorLanguages.js';
 import { CAPABILITY_REGISTRY } from '../billing/capabilityRegistry.js';
+import { SHOP_SWITCHES } from '../../../shared/widgetShop.js';
 import {
   VISITOR_FLOWS_KEY,
   VISITOR_MAIL_LANGUAGES_KEY,
   VISITOR_WIDGET_PLAN_KEYS,
   WIDGET_BOOKING_KEY,
+  WIDGET_CART_KEY,
+  WIDGET_COUPONS_KEY,
   WIDGET_HELP_SEARCH_KEY,
+  WIDGET_PRODUCT_CARDS_KEY,
   WIDGET_QUEUE_PLACE_KEY,
   WIDGET_QUICK_TOPICS_KEY,
   WIDGET_REPLY_ESTIMATE_KEY,
@@ -48,6 +52,8 @@ export const WIDGET_SETTING_CAPABILITY: Record<string, string> = {
   show_team_avatars: 'widget_team_avatars',
   show_logo: 'widget_workspace_logo',
   reply_time_estimate_enabled: WIDGET_REPLY_ESTIMATE_KEY,
+  // Shopping in the chat (migration 451): one switch per part.
+  ...Object.fromEntries(Object.values(SHOP_SWITCHES).map(({ column, planKey }) => [column, planKey])),
 };
 
 /**
@@ -182,6 +188,10 @@ export const WIDGET_CAPABILITY_KEYS = [
   // The guided flows (services/widget/flows). No column either: without it no
   // flow is offered and no step answered.
   VISITOR_FLOWS_KEY,
+  // Shopping in the chat (services/widget/shop), each with a column above.
+  WIDGET_PRODUCT_CARDS_KEY,
+  WIDGET_CART_KEY,
+  WIDGET_COUPONS_KEY,
   // Grants the workspace switch that may hide the powered-by footer. Never
   // mapped in WIDGET_SETTING_CAPABILITY: denial forces `show_powered_by` ON.
   'widget_powered_by_toggle',

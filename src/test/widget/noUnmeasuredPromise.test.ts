@@ -63,6 +63,7 @@ const NO_PROMISE: Record<string, string> = {
   'core.kbLoadErrorNoChat': 'when to try again',
   'core.csErrProviderNotReady': 'when to try again',
   'core.formRate': 'when to try again',
+  'shop.wait': 'the same words',
   'core.msgFailRate': 'when the widget sends again by itself',
   'core.ciExpiringSoon': 'the invitation ends',
   'core.fallbackSentTransitioning': '"we may be back sooner": no time',

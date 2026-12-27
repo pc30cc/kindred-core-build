@@ -137,6 +137,10 @@ final class ProductController {
 		$products = wc_get_products( $args );
 		$products = array_values( array_filter( $products, array( ProductReader::class, 'is_public' ) ) );
 		$payload  = array_map( array( ProductReader::class, 'to_canonical' ), $products );
+		if ( $range ) {
+			// Which prices a hidden one lies between is that price, by asking often enough.
+			$payload = array_values( array_filter( $payload, static function ( $product ) { return ! $product['priceHidden']; } ) );
+		}
 
 		return new \WP_REST_Response(
 			array(
@@ -233,12 +237,14 @@ final class ProductController {
 			return new \WP_REST_Response( array( 'found' => false ), 404 );
 		}
 
+		$hidden = ProductReader::is_price_hidden( $target );
 		return new \WP_REST_Response(
 			array(
 				'found'           => true,
 				'stock_state'     => $target->is_on_backorder() ? 'backorder' : ( $target->is_in_stock() ? 'in_stock' : 'out_of_stock' ),
 				'stock_quantity'  => $target->managing_stock() ? $target->get_stock_quantity() : null,
-				'effective_price' => (string) ProductReader::display_price( $target, $target->get_price() ),
+				'effective_price' => $hidden ? '' : (string) ProductReader::display_price( $target, $target->get_price() ),
+				'price_hidden'    => $hidden,
 				'currency'        => get_woocommerce_currency(),
 			),
 			200

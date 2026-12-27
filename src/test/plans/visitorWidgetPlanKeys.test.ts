@@ -76,6 +76,9 @@ function world(without: VisitorWidgetPlanKey | null, row: Row = {}, templateId =
     reply_time_estimate_enabled: true,
     widget_language: 'en',
     widget_languages: null,
+    shop_cards_enabled: true,
+    shop_cart_enabled: true,
+    shop_coupons_enabled: true,
   }, row);
   tables.widget_edition_settings = [{
     edition: 'international',
@@ -111,7 +114,7 @@ function world(without: VisitorWidgetPlanKey | null, row: Row = {}, templateId =
 /** The plan's reads answer with an error. */
 const unread = { on: false };
 
-interface Body extends Row { templateOptions?: { topics?: unknown[]; queuePlace?: boolean } }
+interface Body extends Row { templateOptions?: { topics?: unknown[]; queuePlace?: boolean }; shop?: { products: boolean; cart: boolean; coupons: boolean } }
 async function configOf(): Promise<Body> {
   const req = { query: {}, headers: { origin: SHOP_ORIGIN }, protocol: 'https', get: () => 'api.test', socket: { remoteAddress: '127.0.0.1' } };
   const out = await snapshotMod.resolveWidgetConfigBody(CONFIG, req as never, WS, { edition: 'international', quotaFull: null });
@@ -162,6 +165,19 @@ const ENFORCED: Record<VisitorWidgetPlanKey, Enforced> = {
     works: async () => !!(await configOf()).flows,
     // Every place that starts a flow holds the key too; the editor's own routes are widgetFlowsRoutes.test.ts'.
     turnOn: { from: { widget_template_options: {} }, ask: () => patch({ widget_template_options: { topics: [{ label: 'Returns', icon: 'box', kind: 'link', flowId: FLOW }] } }) },
+  },
+  // Each shop key has its own switch; the cart is a product card's button.
+  widget_product_cards: {
+    works: async () => (await configOf()).shop?.products === true,
+    turnOn: { from: { shop_cards_enabled: false }, ask: () => patch({ shop_cards_enabled: true }) },
+  },
+  widget_cart: {
+    works: async () => (await configOf()).shop?.cart === true,
+    turnOn: { from: { shop_cart_enabled: false }, ask: () => patch({ shop_cart_enabled: true }) },
+  },
+  widget_coupons: {
+    works: async () => (await configOf()).shop?.coupons === true,
+    turnOn: { from: { shop_coupons_enabled: false }, ask: () => patch({ shop_coupons_enabled: true }) },
   },
   widget_visitor_languages: {
     works: async () => { holder.db.tables.widget_settings[0].widget_language = 'de'; return (await configOf()).locale === 'de'; },
@@ -309,6 +325,7 @@ describe('the plan switches of the visitor-widget work', () => {
     expect(body).not.toHaveProperty('homeCards');
     expect(body).not.toHaveProperty('forms');
     expect(body).not.toHaveProperty('flows');
+    expect(body).not.toHaveProperty('shop');
     expect(body.helpSearch).not.toBe(true);
     expect(JSON.stringify(body)).not.toMatch(/book\.example\.com|queuePlace":true/);
     const save = await patch({ booking_url: 'https://book.example.com/other' });
@@ -335,6 +352,9 @@ describe('the plan switches of the visitor-widget work', () => {
       expect(words('ai_multilingual_answers')[i]).toContain(t.aiAgent.menu.behavior);
       expect(words('widget_booking_page')[i]).toContain(capabilityLabel('widget_quick_topics', l));
       expect(words('content_translation')[i]).toContain(capabilityLabel('widget_visitor_languages', l));
+      for (const needed of ['commerce', 'commerce_catalog', 'ai_assistant']) expect(words('widget_product_cards')[i]).toContain(capabilityLabel(needed, l));
+      expect(words('widget_cart')[i]).toContain(capabilityLabel('widget_product_cards', l));
+      expect(words('widget_coupons')[i]).toContain(capabilityLabel('ai_assistant', l));
     });
   });
 });

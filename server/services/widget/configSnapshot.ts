@@ -87,6 +87,7 @@ import { NO_SNAPSHOT_FORMS, planHasForms, publicFormsConfig, type SnapshotForms 
 import { readWidgetForms } from './forms/store.js';
 import { planHasFlows, publicFlowsConfig, smartRulesWithFlows, startableFlows } from './flows/publicFlows.js';
 import { readLiveFlowIds } from './flows/store.js';
+import { publicShopConfig } from './shop/publicShop.js';
 import { publicHomeCards, readHomeCards } from '../../../shared/widgetHomeCards.js';
 import { INTL_BRAND } from '../../../shared/internationalMode.js';
 import { resolveLauncherStyle } from '../../../shared/launcherStyles.js';
@@ -191,6 +192,10 @@ export const DEFAULT_WIDGET_SETTINGS = {
   // Migration 448: no cards, and no measured reply time.
   home_cards: [] as unknown,
   reply_time_estimate_enabled: false,
+  // Migration 451: no shopping in the chat.
+  shop_cards_enabled: false,
+  shop_cart_enabled: false,
+  shop_coupons_enabled: false,
   // Migration 449c: no page to book a time on.
   booking_url: null as string | null,
   fab_text_color: '#ffffff',
@@ -1510,6 +1515,12 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
   });
   const startable = startableFlows(snap.flowIds, widgetEntitlements, ws.chat_enabled ?? true);
   const flows = publicFlowsConfig(startable, effectiveLocale, widgetAssetUrl(assetBase, getWidgetAssetName('runtime-flow.css'), loaderVersion));
+  const shop = publicShopConfig({
+    entitlements: widgetEntitlements,
+    settings: ws,
+    language: effectiveLocale,
+    styleUrl: widgetAssetUrl(assetBase, getWidgetAssetName('runtime-shop.css'), loaderVersion),
+  });
   const effectiveWidgetLanguage = visitorUi
     ? (ws.widget_language && ws.widget_language !== 'auto' ? effectiveLocale : 'auto')
     : platformLocales.length === 1
@@ -1807,6 +1818,9 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     // Additive, only for a workspace with a live guided flow and a plan that
     // has them (docs/visitor-widget/P3B.md §4.1), with `modules.flow`.
     ...(flows ? { flows } : {}),
+    // Additive, only while the workspace turned shopping in the chat on and
+    // its plan has it (docs/visitor-widget/P4.md §4), with `modules.shop`.
+    ...(shop ? { shop } : {}),
     // Additive, only for a plan with it: the help list's search field in the
     // templates that had none (t1 and t2 always draw theirs).
     ...(!templateDescriptor?.coreFeatures && planGives(widgetEntitlements, WIDGET_HELP_SEARCH_KEY) ? { helpSearch: true } : {}),
@@ -1860,6 +1874,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
       ...(language?.options ? { lang: assetUrl(getWidgetAssetName('runtime-lang.js')) } : {}),
       ...(forms ? { form: assetUrl(getWidgetAssetName('runtime-form.js')) } : {}),
       ...(flows ? { flow: assetUrl(getWidgetAssetName('runtime-flow.js')) } : {}),
+      ...(shop ? { shop: assetUrl(getWidgetAssetName('runtime-shop.js')) } : {}),
       rt_resolver: assetUrl(getWidgetAssetName('runtime-rt-resolver.js')),
       rt_centrifugo: assetUrl(getWidgetAssetName('runtime-rt-centrifugo.js')),
       rt_supabase: assetUrl(getWidgetAssetName('runtime-rt-supabase.js')),

@@ -130,6 +130,8 @@ export const CONTENT_KINDS = [
   { id: 'widget_form', group: 'forms', permission: 'manage', served: 'snapshot', planKey: 'advanced_forms', strictFields: ['agreement'] },
   /** item = flowStepItemId(flow, step): text, `c.` + a choice's id (label), `t.`, `b.`, `a.` + a card's id (title, line, picture's description). A step in old words may lead elsewhere, so none outlives its original. */
   { id: 'widget_flow', group: 'chat', permission: 'manage', served: 'request', planKey: 'visitor_flows', whenOutdated: 'original' },
+  /** item = the coupon's id; title, terms, success. Terms in old words may promise what the coupon no longer gives, so none outlives its original. */
+  { id: 'shop_coupon', group: 'store', permission: 'manage', served: 'request', planKey: 'widget_coupons', whenOutdated: 'original' },
 ] as const satisfies readonly ContentKindInfo[];
 
 export type ContentKindId = (typeof CONTENT_KINDS)[number]['id'];

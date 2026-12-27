@@ -23,7 +23,6 @@ if ( ! function_exists( 'home_url' ) ) {
 	/** The same, to an address somebody typed in: WordPress refuses private ones here. */
 	function wp_safe_remote_post( string $url, array $args = array() ) { return wp_remote_post( $url, $args ); }
 	function wp_unslash( $value ) { return is_string( $value ) ? stripslashes( $value ) : $value; }
-	function get_current_user_id(): int { return $GLOBALS['__webyar_test_user'] ?? 0; }
 	function wp_get_current_user() { return (object) array( 'user_email' => 'a@example.com', 'display_name' => 'A', 'user_login' => 'a' ); }
 	function get_user_meta( $id, $key, $single = false ) { return ''; }
 	function esc_url( string $url ): string { return $url; }
@@ -36,6 +35,17 @@ if ( ! function_exists( 'home_url' ) ) {
 	function wp_nonce_field( $action = -1 ): void {}
 	function checked( $value ): void { echo $value ? 'checked' : ''; }
 	function wp_die( $message = '' ) { throw new RuntimeException( (string) $message ); }
+}
+
+if ( ! function_exists( 'is_product' ) ) {
+	/** The page being viewed is this product's, when one is set. */
+	function is_product(): bool { return isset( $GLOBALS['__webyar_test_product_page'] ); }
+	function get_queried_object_id(): int { return (int) ( $GLOBALS['__webyar_test_product_page'] ?? 0 ); }
+}
+if ( ! class_exists( 'WC_AJAX' ) ) {
+	class WC_AJAX {
+		public static function get_endpoint( string $request = '' ): string { return '/?wc-ajax=' . $request; }
+	}
 }
 
 require_once __DIR__ . '/../../src/Support/Capabilities.php';

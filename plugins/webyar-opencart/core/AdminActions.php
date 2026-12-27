@@ -74,6 +74,7 @@ trait AdminActions {
 			'status'     => (int)$this->config->get('module_webyar_status'),
 			'orders'     => $this->wyToggle('orders'),
 			'reviews'    => $this->wyToggle('reviews'),
+			'cart'       => (int)$this->config->get('module_webyar_cart'), // off until it is turned on here
 			'auto_update' => $this->wyToggle('auto_update'),
 			'customer_scope' => (string)($this->config->get('module_webyar_customer_scope') ?: 'installation'),
 			'update_supported' => Updater::supported(),
@@ -123,6 +124,13 @@ trait AdminActions {
 			$settings->set(0, 'orders', !empty($post['module_webyar_orders']) ? '1' : '0');
 			$settings->set(0, 'reviews', !empty($post['module_webyar_reviews']) ? '1' : '0');
 			$settings->set(0, 'auto_update', !empty($post['module_webyar_auto_update']) ? '1' : '0');
+			$cart = !empty($post['module_webyar_cart']);
+
+			if ($cart) {
+				(new Schema(new Db($this->db, DB_PREFIX), DB_DATABASE))->installCart();
+			}
+
+			$settings->set(0, 'cart', $cart ? '1' : '0');
 			$settings->set(0, 'customer_scope', ($post['module_webyar_customer_scope'] ?? '') === 'registration_store' ? 'registration_store' : 'installation');
 
 			foreach ($this->wyStores() as $store) {

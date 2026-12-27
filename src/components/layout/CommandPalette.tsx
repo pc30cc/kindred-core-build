@@ -17,7 +17,7 @@ import { useWorkspaceSections } from '@/hooks/useWorkspaceSections';
 import { teamChatPageVisible, type AppSection } from '@/lib/planAccess';
 import { isSearchKey } from '@/lib/shortcuts';
 import { foldForSearch, searchable } from '@/lib/searchText';
-import { WIDGET_TABS } from '@/lib/widgetTabs';
+import { SHOP_PLAN_KEYS, WIDGET_TABS } from '@/lib/widgetTabs';
 import { VISITOR_FLOWS_KEY } from '../../../shared/visitorWidgetPlanKeys';
 import { settingsMenu } from './settingsMenu';
 
@@ -90,7 +90,7 @@ export function CommandPalette() {
     {
       key: 'widget',
       items: sections.visible('widget')
-        ? WIDGET_TABS.filter(({ v }) => v !== 'flows' || sections.plan.feature(VISITOR_FLOWS_KEY)).map(({ v, icon }) => ({ key: v, icon, path: `/widget?tab=${v}`, text: label(`widgetPage.tabs.${v}`) }))
+        ? WIDGET_TABS.filter(({ v }) => (v !== 'flows' || sections.plan.feature(VISITOR_FLOWS_KEY)) && (v !== 'shop' || SHOP_PLAN_KEYS.some((key) => sections.plan.feature(key)))).map(({ v, icon }) => ({ key: v, icon, path: `/widget?tab=${v}`, text: label(`widgetPage.tabs.${v}`) }))
         : [],
     },
   ].filter((g) => g.items.length > 0);

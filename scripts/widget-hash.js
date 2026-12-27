@@ -102,8 +102,9 @@ if (!existsSync(SRC_DIR)) {
 // has languages to choose from;
 // `runtime-form.js` / `.css`: the workspace's own forms, only where one is
 // asked;
-// `runtime-flow.js` / `.css`: a guided flow, only once a visitor starts one.
-const CORE_HASHED_FILES = ['runtime.js', 'smart-engine.js', 'runtime.css', 'runtime-chat.js', 'runtime-kb.js', 'runtime-ext.js', 'runtime-late.js', 'runtime-emoji.js', 'runtime-fab.css', 'runtime-home.js', 'runtime-home.css', 'runtime-queue.js', 'runtime-lang.js', 'runtime-lang.css', 'runtime-form.js', 'runtime-form.css', 'runtime-flow.js', 'runtime-flow.css', 'runtime-call.js', 'runtime-rt-centrifugo.js', 'runtime-rt-supabase.js', 'runtime-rt-resolver.js'];
+// `runtime-flow.js` / `.css`: a guided flow, only once a visitor starts one;
+// `runtime-shop.js` / `.css`: product and coupon cards, only once a message has one.
+const CORE_HASHED_FILES = ['runtime.js', 'smart-engine.js', 'runtime.css', 'runtime-chat.js', 'runtime-kb.js', 'runtime-ext.js', 'runtime-late.js', 'runtime-emoji.js', 'runtime-fab.css', 'runtime-home.js', 'runtime-home.css', 'runtime-queue.js', 'runtime-lang.js', 'runtime-lang.css', 'runtime-form.js', 'runtime-form.css', 'runtime-flow.js', 'runtime-flow.css', 'runtime-shop.js', 'runtime-shop.css', 'runtime-call.js', 'runtime-rt-centrifugo.js', 'runtime-rt-supabase.js', 'runtime-rt-resolver.js'];
 
 // Presentation layer (template system) — DISCOVERED, never hard-coded.
 // Any `presentation-<id>.js` / `presentation-<id>.css` dropped into

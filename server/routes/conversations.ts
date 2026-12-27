@@ -83,6 +83,7 @@ import { channelOutboundStop, channelStoppedBody, dispatchOutboundIfChannelConve
 import { dispatchOutboundFileIfChannelConversation, FILE_NOT_SENT } from '../services/channels/mediaOutbound.js';
 import { sanitizeClientMessageMetadata } from '../services/channels/clientMessageMetadata.js';
 import { formRequestFor } from '../services/widget/forms/request.js';
+import { couponMessageFor } from '../services/widget/shop/couponMessage.js';
 import { isIntegrationOff } from '../services/channels/integrations.js';
 import { cancelWorkspaceChatReplies } from '../services/channels/jobs.js';
 
@@ -185,12 +186,17 @@ const sendMessageSchema = z.object({
   translation: z.object({ id: z.string().uuid() }).optional(),
   /** A form for the visitor to fill in (docs/visitor-widget/P3A.md §4.6), instead of a text and a file. */
   form_id: z.string().uuid().optional(),
+  /** One of the workspace's coupons (docs/visitor-widget/P4.md §4.6), alone as well. */
+  coupon_id: z.string().uuid().optional(),
 }).refine(
-  d => (d.body && d.body.trim().length > 0) || !!d.attachment_id || !!d.form_id,
+  d => (d.body && d.body.trim().length > 0) || !!d.attachment_id || !!d.form_id || !!d.coupon_id,
   { message: 'body or attachment_id required' }
 ).refine(
   d => !d.form_id || !(d.body.trim() || d.attachment_id || d.translation),
   { message: 'a form is sent alone', path: ['form_id'] }
+).refine(
+  d => !d.coupon_id || !(d.body.trim() || d.attachment_id || d.translation || d.form_id),
+  { message: 'a coupon is sent alone', path: ['coupon_id'] }
 ).refine(
   d => !d.translation || !!d.client_message_id,
   { message: 'client_message_id required with translation', path: ['client_message_id'] }
@@ -547,6 +553,14 @@ conversationsRouter.post('/send-message', async (req, res) => {
       if ('refused' in form) return res.status(form.refused.status).json(form.refused.body);
       messageBody = form.message.body;
       Object.assign(baseMetadata, form.message.metadata);
+    }
+    // A coupon: likewise, and never with its code.
+    if (parsed.data.coupon_id && !inserted) {
+      if (!isWidgetChannel((conv as { channel?: string | null }).channel)) return res.status(409).json({ error: 'coupon_widget_only' });
+      const coupon = await couponMessageFor(config, sb, conv.workspace_id, conv.id, parsed.data.coupon_id.toLowerCase());
+      if ('refused' in coupon) return res.status(coupon.refused.status).json(coupon.refused.body);
+      messageBody = coupon.message.body;
+      Object.assign(baseMetadata, coupon.message.metadata);
     }
 
     // A reply may only quote a message of the same conversation.

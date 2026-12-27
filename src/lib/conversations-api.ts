@@ -136,10 +136,12 @@ export const conversationsApi = {
   async sendMessage(payload: {
     workspace_id: string;
     conversation_id: string;
-    /** Required, unless a file or a form goes without words. */
+    /** Required, unless a file, a form or a coupon goes without words. */
     body?: string;
     /** A form of the workspace (shared/widgetForms.ts), in place of `body` and a file. */
     form_id?: string;
+    /** A coupon of the workspace (shared/widgetShop.ts), likewise. */
+    coupon_id?: string;
     metadata?: Record<string, unknown>;
     attachment_id?: string | null;
     post_send_action?: PostSendAction;

@@ -11,7 +11,9 @@
  *     domain; WHMCS folder = module name = function prefix; OpenCart 4.1
  *     file name = extension code = namespace);
  *   - their wire names are the server's neutral dialect;
- *   - the Iran packages come out byte for byte as committed;
+ *   - the packages come out byte for byte as committed while the source is
+ *     the released version; once it is the next one, an ordinary build keeps
+ *     what the site serves and only the release host's replaces it;
  *   - with PHP available: every RESPOK PHP file parses, and the OpenCart
  *     core's own unit tests pass on the rewritten core, against a signature
  *     vector computed by the server's signing code in the neutral dialect.
@@ -22,11 +24,11 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { IRAN_BRAND_PATTERNS } from '../../../scripts/build/brandAudit.mjs';
+import { isLaterVersion } from '../../../scripts/plugin-release-signature.mjs';
 import { compileMo, parsePo, readMo, respokName, respokText } from '../../../scripts/build/pluginEdition.mjs';
 import { checkDist, editionDownloads } from '../../../scripts/build/assertDist.mjs';
 import { computeSignature, sha256Hex } from '../../../server/services/commerce/signing.js';
 import { NEUTRAL_DIALECT } from '../../../server/services/commerce/pluginDialect.js';
-import { OPENCART_LATEST_CONNECTOR_VERSION } from '../../../server/services/commerce/connectors/opencart.js';
 
 const root = join(__dirname, '..', '..', '..');
 const has = (bin: string, arg = '-v') => { try { execFileSync(bin, [arg], { stdio: 'ignore' }); return true; } catch { return false; } };
@@ -44,6 +46,15 @@ function unpack(zip: string, into: string): string[] {
   execFileSync('unzip', ['-q', zip, '-d', into]);
   return walk(into).map((f) => relative(into, f));
 }
+
+const DOWNLOADS = join(root, 'public', 'downloads');
+const versionIn = (file: string): string => JSON.parse(readFileSync(file, 'utf8')).version;
+/** Whether the source is still what is published: `manifest` as built, against the committed one. */
+const isReleased = (dir: string, manifest: string): boolean => {
+  const [built, published] = [versionIn(join(dir, manifest)), versionIn(join(DOWNLOADS, manifest))];
+  expect(isLaterVersion(published, built), `${manifest}: ${built} is older than the published ${published}`).toBe(false);
+  return built === published;
+};
 
 const quiet = { log: () => {}, warn: () => {} };
 let work = '';
@@ -177,14 +188,17 @@ describe.skipIf(!HAS_ZIP)('commerce plugin editions, built from one source', () 
       const oc = JSON.parse(readFileSync(join(out.respok, 'opencart', 'respok-manifest.json'), 'utf8'));
       expect(oc.slug).toBe('respok-opencart');
       expect(oc.protocol).toBe(NEUTRAL_DIALECT.protocol);
-      expect(oc.version).toBe(OPENCART_LATEST_CONNECTOR_VERSION);
+      expect(oc.version).toBe(readFileSync(join(root, 'plugins', 'webyar-opencart', 'core', 'Protocol.php'), 'utf8').match(/CONNECTOR_VERSION = '([^']+)'/)?.[1]);
       expect(oc.packages.map((p: { path: string }) => p.path)).toEqual(['/downloads/opencart/4.1/respok.ocmod.zip', '/downloads/opencart/3.0/respok-oc3.ocmod.zip']);
       for (const p of oc.packages) expect(sha256Hex(readFileSync(join(out.respok, p.path.replace('/downloads/', ''))))).toBe(p.sha256);
     });
 
-    it('are deterministic: the committed ones are what the source builds', () => {
-      for (const rel of ['respok-woocommerce.zip', 'respok-whmcs.zip', 'opencart/4.1/respok.ocmod.zip', 'opencart/3.0/respok-oc3.ocmod.zip', 'respok-whmcs.json', 'opencart/respok-manifest.json']) {
-        expect(sha256Hex(readFileSync(join(root, 'public', 'downloads', rel))), rel).toBe(sha256Hex(readFileSync(join(out.respok, rel))));
+    it('are deterministic: the committed ones are what the source of their version builds', () => {
+      const same = (rel: string) => expect(sha256Hex(readFileSync(join(DOWNLOADS, rel))), rel).toBe(sha256Hex(readFileSync(join(out.respok, rel))));
+      for (const rel of ['respok-whmcs.zip', 'respok-whmcs.json']) same(rel);
+      if (isReleased(out.respok, 'respok-woocommerce.json')) same('respok-woocommerce.zip');
+      if (isReleased(out.respok, 'opencart/respok-manifest.json')) {
+        for (const rel of ['opencart/4.1/respok.ocmod.zip', 'opencart/3.0/respok-oc3.ocmod.zip', 'opencart/respok-manifest.json']) same(rel);
       }
     });
 
@@ -229,11 +243,12 @@ describe.skipIf(!HAS_ZIP)('commerce plugin editions, built from one source', () 
       expect(v.protocolVersion).toBe(NEUTRAL_DIALECT.protocol);
       v.expectedSignature = computeSignature(v.secret, { ...v, bodySha256Hex: sha256Hex(v.body) });
       writeFileSync(vectorFile, JSON.stringify(v));
-      cpSync(join(out.respok, 'opencart'), join(tree, 'public', 'downloads', 'opencart'), { recursive: true });
-      const output = execFileSync('php', [join(dst, 'tests', 'unit', 'run.php')], { encoding: 'utf8' });
+      const run = (dir: string, packages: string) =>
+        execFileSync('php', [join(dir, 'tests', 'unit', 'run.php')], { encoding: 'utf8', env: { ...process.env, PLUGIN_TEST_PACKAGES: packages } });
+      const output = run(dst, out.respok);
       expect(output).toMatch(/core unit tests: \d+ passed, 0 failed/);
       // Including the checks that unpack the real 4.1 and 3.0 packages.
-      const original = execFileSync('php', [join(src, 'tests', 'unit', 'run.php')], { encoding: 'utf8' });
+      const original = run(src, out.iran);
       expect(output.match(/(\d+) passed/)?.[1]).toBe(original.match(/(\d+) passed/)?.[1]);
     }, 60_000);
   });
@@ -252,15 +267,65 @@ describe.skipIf(!HAS_ZIP)('commerce plugin editions, built from one source', () 
     });
 
     it('come out byte for byte as the committed releases', () => {
-      for (const rel of ['webyar-woocommerce.zip', 'webyar-whmcs.zip']) {
-        expect(sha256Hex(readFileSync(join(out.iran, rel))), rel).toBe(sha256Hex(readFileSync(join(root, 'public', 'downloads', rel))));
-      }
+      const same = (rel: string) => expect(sha256Hex(readFileSync(join(out.iran, rel))), rel).toBe(sha256Hex(readFileSync(join(DOWNLOADS, rel))));
+      same('webyar-whmcs.zip');
+      if (isReleased(out.iran, 'webyar-woocommerce.json')) same('webyar-woocommerce.zip');
+      if (!isReleased(out.iran, 'opencart/manifest.json')) return;
       // OpenCart's committed release is signed and frozen; a fresh build is
       // still the same extension under the same names and protocol.
       const oc = JSON.parse(readFileSync(join(out.iran, 'opencart', 'manifest.json'), 'utf8'));
       const committed = JSON.parse(readFileSync(join(root, 'public', 'downloads', 'opencart', 'manifest.json'), 'utf8'));
       expect({ ...oc, packages: oc.packages.map(({ sha256: _s, ...p }: Record<string, unknown>) => p) })
         .toEqual({ ...committed, packages: committed.packages.map(({ sha256: _s, ...p }: Record<string, unknown>) => p) });
+    });
+  });
+
+  describe('what the site serves', () => {
+    const FILES = [
+      'webyar-woocommerce.zip', 'webyar-woocommerce.json', 'webyar-woocommerce.json.sig', 'respok-woocommerce.zip', 'respok-woocommerce.json', 'respok-woocommerce.json.sig',
+      'opencart/4.1/webyar.ocmod.zip', 'opencart/3.0/webyar-oc3.ocmod.zip', 'opencart/manifest.json', 'opencart/manifest.json.sig',
+      'opencart/4.1/respok.ocmod.zip', 'opencart/3.0/respok-oc3.ocmod.zip', 'opencart/respok-manifest.json', 'opencart/respok-manifest.json.sig',
+    ];
+    const REBUILD = ['WEBYAR_WOOCOMMERCE_REBUILD', 'WEBYAR_OPENCART_REBUILD'];
+    let site = '';
+    const build = async () => {
+      const { packageWooCommerce } = await import('../../../scripts/build-woocommerce-plugin-zip.mjs');
+      const { packageOpenCart } = await import('../../../scripts/build-opencart-plugin-zip.mjs');
+      return (['iran', 'respok'] as const).flatMap((edition) => [
+        packageWooCommerce({ edition, outDir: site, log: quiet }), packageOpenCart({ edition, outDir: join(site, 'opencart'), log: quiet }),
+      ]);
+    };
+    beforeAll(() => {
+      site = mkdtempSync(join(tmpdir(), 'plugin-site-'));
+      for (const file of FILES) cpSync(join(DOWNLOADS, file), join(site, file));
+    });
+    afterAll(() => {
+      for (const name of REBUILD) delete process.env[name];
+      rmSync(site, { recursive: true, force: true });
+    });
+
+    it('is the signed release after an ordinary build, whatever version the source is', async () => {
+      const built = await build();
+      for (const file of FILES) expect(sha256Hex(readFileSync(join(site, file))), file).toBe(sha256Hex(readFileSync(join(DOWNLOADS, file))));
+      // The version a build reports is the one it leaves there.
+      expect(built.map((b) => b.version)).toEqual(['webyar-woocommerce.json', 'opencart/manifest.json', 'respok-woocommerce.json', 'opencart/respok-manifest.json'].map((f) => versionIn(join(DOWNLOADS, f))));
+    }, 60_000);
+
+    it('becomes the source’s version only when the release host asks, and then waits for its signature', async () => {
+      for (const name of REBUILD) process.env[name] = '1';
+      await build();
+      for (const file of ['webyar-woocommerce.json', 'respok-woocommerce.json', 'opencart/manifest.json', 'opencart/respok-manifest.json']) {
+        const source = join(file.includes('respok') ? out.respok : out.iran, file);
+        expect(versionIn(join(site, file)), file).toBe(versionIn(source));
+      }
+      for (const file of FILES.filter((f) => f.endsWith('.zip'))) {
+        expect(sha256Hex(readFileSync(join(site, file))), file).toBe(sha256Hex(readFileSync(join(file.includes('respok') ? out.respok : out.iran, file))));
+      }
+    }, 60_000);
+
+    it('is never where test packages go', async () => {
+      const { buildPluginTestPackages } = await import('../../../scripts/build-plugin-test-packages.mjs');
+      for (const dir of [DOWNLOADS, join(root, 'public'), root]) expect(() => buildPluginTestPackages(dir, quiet)).toThrow(/never go/);
     });
   });
 });

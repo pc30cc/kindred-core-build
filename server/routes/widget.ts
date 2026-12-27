@@ -146,6 +146,8 @@ import {
 import { widgetIdentityRouter } from './widgetIdentity.js';
 import { widgetVisitorFormsRouter } from './widgetVisitorForms.js';
 import { widgetVisitorFlowsRouter } from './widgetVisitorFlows.js';
+import { widgetShopRouter } from './widgetShop.js';
+import { SHOP_PRODUCT_ID } from '../../shared/widgetShop.js';
 import { flowOfMessage, flowThreadKey } from '../services/widget/flows/settle.js';
 import { FLOW_SUMMARY_KIND } from '../../shared/widgetFlows.js';
 import { widgetAttachmentsRouter, attachUploadedFileToMessage, visitorFileSendable, enrichMessagesWithAttachments, enrichMessagesWithReplyTo, isVisitorVisibleMessageMeta, filterVisitorVisibleMessages, visitorReplyPreview, type ReplyToPreview } from './widgetAttachments.js';
@@ -264,6 +266,9 @@ widgetRouter.use('/forms', widgetVisitorFormsRouter);
 
 // The workspace's guided flows (docs/visitor-widget/P3B.md). Token + origin inside.
 widgetRouter.use('/flows', widgetVisitorFlowsRouter);
+
+// Products and the coupon a message names (docs/visitor-widget/P4.md). Token + origin inside.
+widgetRouter.use('/shop', widgetShopRouter);
 
 // ═══════════════════════════════════════════════
 // POST /bootstrap — Public. Issues session token
@@ -1913,6 +1918,8 @@ const messageSchema = z.object({
     currentPagePath: z.string().max(1000).optional().nullable(),
     currentPageTitle: z.string().max(300).optional().nullable(),
     referrer: z.string().max(1000).optional().nullable(),
+    /** The product this page is of (P4.md §6.3). A hint for the AI only: a value that is no id is dropped, and none is stored. */
+    product_id: z.preprocess((v) => (SHOP_PRODUCT_ID.test(String(v ?? '')) ? String(v) : undefined), z.string().optional()),
   }).optional().nullable(),
   /**
    * AI Proactive Nudge continuity — sent only when this message resulted
@@ -2052,6 +2059,7 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
     currentPageTitle: string | null;
     referrer: string | null;
     source: 'widget';
+    productId?: string;
   } | null = null;
   try {
     // Accept both canonical and camelCase aliases for forward compat.
@@ -2102,6 +2110,7 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
           currentPageTitle: sanitizeStr(raw.currentPageTitle, 300),
           referrer: cleanRef,
           source: 'widget',
+          ...(data.page_context?.product_id ? { productId: data.page_context.product_id } : {}),
         };
         if (debugPC) console.log('[widget-page-ctx] accepted', {
           workspaceId, currentPageUrl: cleanUrl, ctxHost, reqOriginHost,
@@ -2340,7 +2349,7 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
       session_id: ownSessionId || undefined,
       attachment_id: data.attachment_id || undefined,
       department_id: (await widgetChatDepartmentId(config, workspaceId, data.department_id || flow?.departmentId || prechatDepartment)) || undefined,
-      page_context: pageContext || undefined,
+      page_context: pageContext ? { ...pageContext, productId: undefined } : undefined,
       nudge_context: nudgeIdForAttribution ? { source: 'ai_proactive_nudge', nudge_id: nudgeIdForAttribution } : undefined,
       ui_language: data.ui_language,
     };

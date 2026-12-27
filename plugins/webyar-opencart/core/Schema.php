@@ -30,9 +30,28 @@ final class Schema {
 			PRIMARY KEY (`nonce_hash`),
 			KEY `created_at` (`created_at`)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+		$this->installCart();
+	}
+
+	/** The keys of the chat's cart (CartLedger): with the rest at install, and when the owner turns the cart on in a shop installed before 1.2.0. */
+	public function installCart(): void {
+		$this->db->exec('CREATE TABLE IF NOT EXISTS ' . $this->db->t(CartLedger::TABLE) . ' (
+			`key_hash` CHAR(64) NOT NULL,
+			`session_hash` CHAR(64) NOT NULL,
+			`quote_hash` CHAR(64) NOT NULL,
+			`done` TINYINT(1) UNSIGNED NOT NULL DEFAULT 0,
+			`created_at` INT UNSIGNED NOT NULL,
+			PRIMARY KEY (`key_hash`),
+			KEY `created_at` (`created_at`)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+	}
+
+	public function hasCart(): bool {
+		return $this->hasTable(CartLedger::TABLE);
 	}
 
 	public function uninstall(): void {
+		$this->db->exec('DROP TABLE IF EXISTS ' . $this->db->t(CartLedger::TABLE));
 		$this->db->exec('DROP TABLE IF EXISTS ' . $this->db->t('webyar_nonce'));
 	}
 

@@ -10,4 +10,7 @@ describe('sanitizeClientMessageMetadata', () => {
     expect(sanitizeClientMessageMetadata({ kind, note: 'x', client_message_id: 'y' })).toEqual({ note: 'x' });
     expect(sanitizeClientMessageMetadata({ kind: 'other' })).toEqual({ kind: 'other' });
   });
+  it('drops the products or the coupon of a card: a visitor may not name one to read it or to try its cart', () => {
+    expect(sanitizeClientMessageMetadata({ shop: { v: 1, coupon: { id: '22222222-2222-4222-8222-222222222222' } }, note: 'x' })).toEqual({ note: 'x' });
+  });
 });

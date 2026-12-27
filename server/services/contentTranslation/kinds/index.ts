@@ -7,3 +7,4 @@ import './callWidget.js';
 import './helpCenter.js';
 import './widgetForms.js';
 import './widgetFlows.js';
+import './shopCoupons.js';

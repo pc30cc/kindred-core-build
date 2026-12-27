@@ -12,14 +12,15 @@
 
 /**
  * The sections of a pack, in the order they are written. `form`
- * (shared/widgetFormWords.ts) and `flow` (shared/widgetFlowWords.ts) are
+ * (shared/widgetFormWords.ts), `flow` (shared/widgetFlowWords.ts) and
+ * `shop` (shared/widgetShopWords.ts) are
  * drawn by the widget but sent by the server with /config, only where they
  * are used; `ai` (the AI's fixed lines,
  * shared/aiFixedLines.ts) and `mail` (the visitor's reply e-mail,
  * shared/visitorMailWords.ts) are the server's alone. chatPackOf() names none
- * of the four, so no widget file carries them.
+ * of the five, so no widget file carries them.
  */
-export const PACK_SECTIONS = ['core', 't1', 't1x', 't2', 't2x', 'csat', 'loader', 'server', 'call', 'form', 'flow', 'ai', 'mail'] as const;
+export const PACK_SECTIONS = ['core', 't1', 't1x', 't2', 't2x', 'csat', 'loader', 'server', 'call', 'form', 'flow', 'shop', 'ai', 'mail'] as const;
 export type PackSection = (typeof PACK_SECTIONS)[number];
 export type PackWords = Record<string, string>;
 

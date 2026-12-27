@@ -207,6 +207,13 @@ if ( ! function_exists( 'delete_site_transient' ) ) {
 		return true;
 	}
 }
+if ( ! function_exists( 'has_filter' ) ) {
+	function has_filter( string $hook ): bool { return ! empty( $GLOBALS['__webyar_test_filters'][ $hook ] ); }
+}
+if ( ! function_exists( 'wp_set_current_user' ) ) {
+	function wp_set_current_user( int $id ): void { $GLOBALS['__webyar_test_user'] = $id; }
+	function get_current_user_id(): int { return $GLOBALS['__webyar_test_user'] ?? 0; }
+}
 if ( ! function_exists( 'apply_filters' ) ) {
 	function apply_filters( string $hook, $value, ...$rest ) {
 		foreach ( $GLOBALS['__webyar_test_filters'][ $hook ] ?? array() as $filter ) {
@@ -249,4 +256,7 @@ require_once __DIR__ . '/../src/Auth/RequestSigner.php';
 require_once __DIR__ . '/../src/Auth/CredentialStore.php';
 require_once __DIR__ . '/../src/Auth/PairingService.php';
 require_once __DIR__ . '/../src/Support/Updater.php';
+foreach ( array( 'CartAuthorization', 'CartLedger', 'StoreCart', 'CartEndpoint' ) as $webyar_test_class ) {
+	require_once __DIR__ . "/../src/Cart/$webyar_test_class.php";
+}
 require_once __DIR__ . '/../src/Admin/PluginsScreen.php';

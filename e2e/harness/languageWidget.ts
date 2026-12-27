@@ -13,8 +13,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { readPack, readWidgetWords } from '../../scripts/build/widgetLocales.mjs';
 import { visitorLanguage } from '../../shared/visitorLanguages';
+import { shopMeta, type CartRequest, type ShopProductCard } from '../../shared/widgetShop';
 import { chatWidgetTemplate } from '../../shared/widgetTemplates';
 import { buildWidgetEmbedSnippet, resolveWidgetUrls } from '../../src/lib/widgetEmbed';
+import { StandInStore } from '../../src/test/widget/shop/standInStore';
 
 const ROOT = process.cwd();
 export const FILES = 'https://app.widget.test';
@@ -90,7 +92,24 @@ export interface SiteOptions {
   forms?: boolean;
   /** A guided flow, DEMO_FLOW: a long list of choices, then cards. */
   flows?: boolean;
+  /** The cards of a message that carries DEMO_SHOP, on the pages of a store with a cart (standInStore.ts). */
+  shop?: boolean;
+  /** The pages are a running store's own (e2e/shopRealStore.spec.ts), with the script tag its plugin writes; only Web Yar's side is answered here. */
+  store?: {
+    origin: string;
+    /** Web Yar's addresses in that tag: /api/… is the API, the rest are the files. */
+    web: string[];
+    products: ShopProductCard[];
+    authorize(product: string): string;
+  };
 }
+
+/** `metadata` of a message that names products and a coupon. */
+export const DEMO_SHOP = { shop: shopMeta({ connectionId: 'b0d6c1de-0000-4000-8000-000000000002', products: ['101', '102', '105'].map((id) => ({ id, name: `Product ${id}` })), couponId: 'b0d6c1de-0000-4000-8000-000000000003' }) };
+const demoProducts = (store: StandInStore): ShopProductCard[] => store.products.filter((p) => ['101', '102', '105'].includes(p.id)).map((p, n) => ({
+  id: p.id, name: p.name, image: null, url: p.url, price: { amount: String(p.price), currency: 'USD', text: store.money(p.price) }, stock: (['in_stock', 'backorder', 'out_of_stock'] as const)[n],
+  ...(p.variants ? { from: true as const } : { was: { amount: String(p.price + 5), currency: 'USD', text: store.money(p.price + 5) } }),
+}));
 
 export const DEMO_FLOW = '7a1c5e2d-3f64-4b8a-9d20-1e5b7c9f0a34';
 const DEMO_CHOICES = Array.from({ length: 12 }, (_, n) => ({ id: `choice${n}`, label: n ? `Option number ${n + 1}` : 'I would like to send something back' }));
@@ -197,10 +216,11 @@ export class LanguageSite {
       modules: {
         chat: this.url('runtime-chat.js'), kb: this.url('runtime-kb.js'), late: this.url('runtime-late.js'), extras: this.url(t.extras),
         ...(t.coreFeatures ? { ext: this.url('runtime-ext.js') } : {}), ...(choice ? { lang: this.url('runtime-lang.js') } : {}),
-        ...(this.options.forms ? { form: this.url('runtime-form.js') } : {}), ...(this.options.flows ? { flow: this.url('runtime-flow.js') } : {}),
+        ...(this.options.forms ? { form: this.url('runtime-form.js') } : {}), ...(this.options.flows ? { flow: this.url('runtime-flow.js') } : {}), ...(this.options.shop ? { shop: this.url('runtime-shop.js') } : {}),
       },
       ...(this.options.forms ? { forms: { words: wordsOf(id, 'form'), styleUrl: this.url('runtime-form.css'), prechat: demoForm(), offline: demoForm() } } : {}),
       ...(this.options.flows ? { flows: { ids: [DEMO_FLOW], words: wordsOf(id, 'flow'), styleUrl: this.url('runtime-flow.css') } } : {}),
+      ...(this.options.shop ? { shop: { products: true, cart: true, coupons: true, words: wordsOf(id, 'shop'), styleUrl: this.url('runtime-shop.css') } } : {}),
       ...this.options.config,
     };
   }
@@ -228,14 +248,22 @@ export class LanguageSite {
 
   async route(context: BrowserContext): Promise<void> {
     const urls = resolveWidgetUrls({ widget_loader_base_url: FILES, widget_asset_base_url: FILES, widget_public_base_url: FILES, widget_api_base_url: API });
-    const snippet = buildWidgetEmbedSnippet(urls, { variant: 'script', workspaceId: WS });
-    const cors = { 'access-control-allow-origin': SITE, 'access-control-allow-credentials': 'true', 'access-control-allow-headers': '*, content-type, x-widget-token, x-widget-visitor, authorization', 'access-control-allow-methods': '*' };
+    const embed = buildWidgetEmbedSnippet(urls, { variant: 'script', workspaceId: WS });
+    const snippet = this.options.shop ? embed.replace('<script', '<script data-commerce-cart-url="/cart-of-the-store"') : embed;
+    const store = new StandInStore(SITE);
+    const { store: real } = this.options;
+    const cors = { 'access-control-allow-origin': real?.origin ?? SITE, 'access-control-allow-credentials': 'true', 'access-control-allow-headers': '*, content-type, x-widget-token, x-widget-visitor, authorization', 'access-control-allow-methods': '*' };
     await context.route('**/*', async (r: Route) => {
       const req = r.request();
-      const url = new URL(req.url());
+      let url = new URL(req.url());
       const p = url.pathname;
+      if (url.origin === real?.origin) return r.continue().catch(() => undefined);
+      if (real?.web.includes(url.origin)) url = new URL(p + url.search, p.startsWith('/api/') ? API : FILES);
       if (req.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
-      if (url.origin === FILES || url.origin === API) this.requests.push(req.url());
+      if (url.origin === FILES || url.origin === API) this.requests.push(url.href);
+      if (url.origin === SITE && p === '/cart-of-the-store') {
+        return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(store.answer('visitor', JSON.parse(req.postData() || '{}') as CartRequest)) });
+      }
       if (url.origin === SITE) {
         return r.fulfill({ status: 200, contentType: 'text/html', body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Site</title><link rel="icon" href="data:,">${snippet}</head><body><main><h1>Nilufar</h1></main></body></html>` });
       }
@@ -276,6 +304,9 @@ export class LanguageSite {
         const again = p.includes('/flows/') && (JSON.parse(req.postData() || '{}') as { step: number }).step > 0;
         return again ? json({ error: 'flow_stale', state: demoFlow(1, true) }, 409) : json({ state: demoFlow(1) });
       }
+      if (p.endsWith('/shop/products')) return json({ products: real?.products ?? demoProducts(store), cart: true });
+      if (p.endsWith('/shop/cart/authorize')) return json({ authorization: real?.authorize((JSON.parse(req.postData() || '{}') as { product_id: string }).product_id) ?? 'a', expires_at: new Date(Date.now() + 120_000).toISOString() });
+      if (p.endsWith('/shop/coupon')) return json({ state: 'on', code: 'WINTER-2026-FREE-DELIVERY', title: 'Winter offer', terms: 'Once for each customer.', success: '', ends_at: '2027-01-31T18:00:00Z' });
       if (p.endsWith('/attachments/init')) return json({ attachment_id: 'att-1' });
       if (p.endsWith('/upload')) return json({ ok: true });
       if (p.endsWith('/csat')) return json(csat || { closed_id: null, rateable: false, rating: null, operator: null, transcript: { available: false, to: null } });
@@ -342,7 +373,7 @@ export async function cutWords(page: Page, view: string, [host, frame]: [string,
         : control ? Math.max(box.left - text.left, text.right - box.right, control.getBoundingClientRect().left - text.left, text.right - control.getBoundingClientRect().right) : 0;
       // Under the close button, which stands over the header (a thread's own content scrolls away behind it).
       const shut = panel.querySelector('.panel-close')?.getBoundingClientRect();
-      const inHead = shut && !el.closest('.panel-close, .gs-lang-list, .msg-row, .gs-form, .gs-flow') && Math.min(text.right, box.right, shut.right) - Math.max(text.left, box.left, shut.left) > 1 && Math.min(text.bottom, shut.bottom) - Math.max(text.top, shut.top) > 1;
+      const inHead = shut && !el.closest('.panel-close, .gs-lang-list, .msg-row, .gs-form, .gs-flow, .gs-shop') && Math.min(text.right, box.right, shut.right) - Math.max(text.left, box.left, shut.left) > 1 && Math.min(text.bottom, shut.bottom) - Math.max(text.top, shut.top) > 1;
       if (inHead) out.push({ view, what: `${named(el)} under the close button`, text: el.textContent!.trim().slice(0, 60), over: Math.round(Math.min(text.right, shut.right) - Math.max(text.left, shut.left)) });
       // (A row that scrolls sideways goes past the panel on purpose.)
       let rail = el.parentElement;

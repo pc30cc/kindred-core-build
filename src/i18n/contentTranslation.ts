@@ -34,6 +34,7 @@ export const contentTranslationEn = {
     kb_category: 'Help center categories',
     widget_form: 'Forms',
     widget_flow: 'Guided flows',
+    shop_coupon: 'Discount codes',
   },
   fields: {
     welcome: 'Welcome message',
@@ -79,6 +80,9 @@ export const contentTranslationEn = {
     flowCardTitle: 'Card title in step {{step}} of “{{name}}”',
     flowCardBody: 'Card text in step {{step}} of “{{name}}”',
     flowCardAlt: 'Card picture’s description in step {{step}} of “{{name}}”',
+    couponTitle: 'Title of “{{name}}”',
+    couponTerms: 'Terms of “{{name}}”',
+    couponSuccess: 'Text after copying “{{name}}”',
   },
   status: {
     own: 'Written on its own page',
@@ -243,6 +247,7 @@ export const contentTranslationFa: ContentTranslationWords = {
     kb_category: 'دسته‌های مرکز راهنما',
     widget_form: 'فرم‌ها',
     widget_flow: 'گفتگوهای مرحله‌ای',
+    shop_coupon: 'کدهای تخفیف',
   },
   fields: {
     welcome: 'پیام خوش‌آمد',
@@ -288,6 +293,9 @@ export const contentTranslationFa: ContentTranslationWords = {
     flowCardTitle: 'عنوان کارت در مرحله {{step}} از «{{name}}»',
     flowCardBody: 'متن کارت در مرحله {{step}} از «{{name}}»',
     flowCardAlt: 'توضیح تصویر کارت در مرحله {{step}} از «{{name}}»',
+    couponTitle: 'عنوان «{{name}}»',
+    couponTerms: 'شرایط «{{name}}»',
+    couponSuccess: 'متن پس از کپی «{{name}}»',
   },
   status: {
     own: 'در صفحهٔ خودش نوشته شده',
@@ -450,6 +458,7 @@ export const contentTranslationTr: ContentTranslationWords = {
     kb_category: 'Yardım merkezi kategorileri',
     widget_form: 'Formlar',
     widget_flow: 'Adım adım akışlar',
+    shop_coupon: 'İndirim kodları',
   },
   fields: {
     welcome: 'Karşılama mesajı',
@@ -495,6 +504,9 @@ export const contentTranslationTr: ContentTranslationWords = {
     flowCardTitle: '“{{name}}” akışının {{step}}. adımındaki kart başlığı',
     flowCardBody: '“{{name}}” akışının {{step}}. adımındaki kart metni',
     flowCardAlt: '“{{name}}” akışının {{step}}. adımındaki kart görselinin açıklaması',
+    couponTitle: '“{{name}}” başlığı',
+    couponTerms: '“{{name}}” koşulları',
+    couponSuccess: '“{{name}}” kopyalandıktan sonraki metin',
   },
   status: {
     own: 'Kendi sayfasında yazılmış',

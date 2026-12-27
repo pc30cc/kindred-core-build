@@ -27,8 +27,11 @@
  * key built into the extension (core/Protocol.php UPDATE_PUBLIC_KEY). Once a
  * version is signed, its packages are frozen: a rebuild keeps the committed,
  * signed archives (and says so if the source differs — bump the version and
- * sign again). A new, unsigned version builds normally; stores simply do not
- * pick it up until it is signed.
+ * sign again). A source that is already the next version changes nothing here
+ * either: an ordinary build keeps serving the signed release and says that
+ * the next one waits. The release host builds it with
+ * WEBYAR_OPENCART_REBUILD=1, then signs it. An unsigned package to try out
+ * goes to a folder of its own: scripts/build-plugin-test-packages.mjs.
  *
  * Two editions from the same source (scripts/build/pluginEdition.mjs), as
  * the client build's brand asks (scripts/build/brand.mjs):
@@ -54,6 +57,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveBuildBrand } from './build/brand.mjs';
+import { isLaterVersion } from './plugin-release-signature.mjs';
 import { EDITION_CODE, pluginEditionsFor, respokText, transformTreeToRespok } from './build/pluginEdition.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -232,22 +236,27 @@ export function packageOpenCart({ edition = 'iran', outDir = OUT_DIR, log = cons
   const protocol = edition === 'iran' ? protocolSource.match(/PROTOCOL_VERSION = '([^']+)'/)?.[1] : respokText(protocolSource).match(/PROTOCOL_VERSION = '([^']+)'/)?.[1];
   if (!protocol) throw new Error('PROTOCOL_VERSION not found in core/Protocol.php');
   const work = mkdtempSync(join(tmpdir(), 'webyar-opencart-'));
+  let served = version;
   try {
     const built = join(work, 'out');
     const fresh = { oc4: buildOc4(work, join(built, TARGETS.oc4), edition), oc3: buildOc3(work, join(built, TARGETS.oc3), edition) };
     const signed = signedManifest(outDir, TARGETS.manifest);
     const signedSha = (line) => signed?.packages?.find((p) => p.opencart === line)?.sha256;
-    const frozen = signed?.version === version
+    const waits = !!signed && isLaterVersion(version, signed.version);
+    const frozen = (signed?.version === version || waits)
       && sha256File(join(outDir, TARGETS.oc4)) === signedSha('4.1.x')
       && sha256File(join(outDir, TARGETS.oc3)) === signedSha('3.0.5.x')
       && !process.env.WEBYAR_OPENCART_REBUILD;
 
     if (frozen) {
+      served = signed.version;
       // The signed release is what stores verify and install: keep it byte for byte.
-      if (fresh.oc4 !== signedSha('4.1.x') || fresh.oc3 !== signedSha('3.0.5.x')) {
+      if (waits) {
+        log.warn(`[opencart] ${code} ${version} waits for its release: the site keeps serving the signed ${signed.version}. To release it, build with WEBYAR_OPENCART_REBUILD=1 and sign the new manifest.`);
+      } else if (fresh.oc4 !== signedSha('4.1.x') || fresh.oc3 !== signedSha('3.0.5.x')) {
         log.warn(`[opencart] ${code} ${version} is signed and frozen; the source now builds different packages — bump CONNECTOR_VERSION and sign the new manifest to release them.`);
       }
-      log.log(`[opencart] kept signed ${code} ${version}: 4.1 ${signedSha('4.1.x').slice(0, 12)}…, 3.0 ${signedSha('3.0.5.x').slice(0, 12)}…`);
+      log.log(`[opencart] kept signed ${code} ${signed.version}: 4.1 ${signedSha('4.1.x').slice(0, 12)}…, 3.0 ${signedSha('3.0.5.x').slice(0, 12)}…`);
     } else {
       for (const target of [TARGETS.oc4, TARGETS.oc3]) {
         mkdirSync(dirname(join(outDir, target)), { recursive: true });
@@ -276,7 +285,7 @@ export function packageOpenCart({ edition = 'iran', outDir = OUT_DIR, log = cons
     rmSync(work, { recursive: true, force: true });
   }
   if (!existsSync(join(outDir, TARGETS.oc4))) throw new Error(`[opencart] ${TARGETS.oc4} was not produced`);
-  return { code, version, oc4: join(outDir, TARGETS.oc4), oc3: join(outDir, TARGETS.oc3), manifest: join(outDir, TARGETS.manifest) };
+  return { code, version: served, oc4: join(outDir, TARGETS.oc4), oc3: join(outDir, TARGETS.oc3), manifest: join(outDir, TARGETS.manifest) };
 }
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);

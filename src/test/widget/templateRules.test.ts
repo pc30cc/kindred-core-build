@@ -80,6 +80,10 @@ export const BUDGETS = {
     flow: 7_000,
     /** Its stylesheet (runtime-flow.css), likewise. */
     flowCss: 2_000,
+    /** Product and coupon cards (runtime-shop.js), only once a message has one. */
+    shop: 9_000,
+    /** Their stylesheet (runtime-shop.css), likewise. */
+    shopCss: 2_000,
     /** One language on its own (runtime-i18n-<file>.js), on a switch in the page; a pack language's first paint carries the same bytes in its runtime-<file>.js. */
     languagePack: 9_000,
   },
@@ -241,6 +245,7 @@ describe('template stylesheets carry no fonts and fetch nothing', () => {
     `${CHAT_DIR}/runtime-home.css`,
     `${CHAT_DIR}/runtime-form.css`,
     `${CHAT_DIR}/runtime-flow.css`,
+    `${CHAT_DIR}/runtime-shop.css`,
   ]);
   for (const sheet of sheets) {
     it(sheet, () => {
@@ -306,6 +311,7 @@ describe('template stylesheets: a :has() selector never shares a rule with other
     `${CHAT_DIR}/runtime-home.css`,
     `${CHAT_DIR}/runtime-form.css`,
     `${CHAT_DIR}/runtime-flow.css`,
+    `${CHAT_DIR}/runtime-shop.css`,
   ]);
   for (const sheet of sheets) {
     it(sheet, () => {
@@ -409,6 +415,7 @@ describe('fonts: one document-level stylesheet per template, each face fetched o
       `${CALL_DIR}/runtime.css`, `${CHAT_DIR}/runtime.css`, `${CHAT_DIR}/runtime-fab.css`, `${CHAT_DIR}/runtime-home.css`, `${CHAT_DIR}/runtime-lang.css`,
       `${CHAT_DIR}/runtime-form.css`,
       `${CHAT_DIR}/runtime-flow.css`,
+      `${CHAT_DIR}/runtime-shop.css`,
     ]);
     let named = 0;
     for (const sheet of sheets) {
@@ -585,6 +592,7 @@ describe('renderers reach no network, no storage and no other host', () => {
     // The workspace's forms (Core asks, keeps and sends).
     `${CHAT_DIR}/runtime-form.js`,
     `${CHAT_DIR}/runtime-flow.js`,
+    `${CHAT_DIR}/runtime-shop.js`,
   ]);
   for (const script of scripts) {
     it(script, () => {
@@ -657,6 +665,14 @@ describe('size budgets (minified as shipped, gzip level 5)', () => {
     for (const brand of ['iran', 'respok'] as const) {
       expect(shippedGzip(`${CHAT_DIR}/runtime-form.js`, brand), `runtime-form.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.form);
       expect(shippedGzip(`${CHAT_DIR}/runtime-form.css`, brand), `runtime-form.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.formCss);
+    }
+  });
+
+  // Shopping cards: only the visitors whose chat has one download them.
+  it(`chat runtime-shop.js ≤ ${BUDGETS.chat.shop} B and .css ≤ ${BUDGETS.chat.shopCss} B, in both builds`, () => {
+    for (const brand of ['iran', 'respok'] as const) {
+      expect(shippedGzip(`${CHAT_DIR}/runtime-shop.js`, brand), `runtime-shop.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.shop);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-shop.css`, brand), `runtime-shop.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.shopCss);
     }
   });
 

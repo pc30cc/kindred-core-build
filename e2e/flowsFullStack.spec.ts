@@ -23,7 +23,7 @@ import { API, buildWidgets, FILES, SITE, wordsOf, type LanguageBuild } from './h
 const ROOT = process.cwd();
 const DSN = (process.env.E2E_PG_SUPERUSER_DSN || 'postgres://app_test:app_test@127.0.0.1:5432/postgres')
   .replace(/\/[^/]*$/, `/${process.env.E2E_DB_NAME || 'gv_e2e_stack'}`);
-const PORT = Number(process.env.E2E_FLOWS_PORT || 34173);
+const PORT = Number(process.env.E2E_FLOWS_PORT || 24173);
 const MANIFEST_PORT = PORT + 1;
 const TYPES: Record<string, string> = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
 const SLUG = 'flows-e2e';

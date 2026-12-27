@@ -13,7 +13,8 @@
 #   run.sh test   (once per fresh `up`) for each version: install the built package through the
 #                 real admin, seed, pair (test-only record), then the PHP
 #                 scenarios, the TypeScript end-to-end run, SQL measurement,
-#                 the admin checks, the settings page clicked in a real
+#                 the admin checks, the chat's cart (cart_checks.py), the shipped widget
+#                 in the shop's own pages (e2e/shopRealStore.spec.ts), the settings page clicked in a real
 #                 browser (PW_CHROMIUM=<path> if Playwright's own is not
 #                 installed), the upgrade check and the self-update check. Results land in $WYOC/sp/*.json.
 #   run.sh down   stop every process started by `up` and delete $WYOC.
@@ -47,11 +48,14 @@ INST1=22222222-2222-4222-8222-222222222222
 sql() { mariadb --socket=$SOCK -uroot "$@"; }
 serve() { # dir port [extra args...]
   local dir=$1 port=$2; shift 2
+  # Several workers, so that two requests of one visitor really meet.
   (cd "$dir" || exit 1
-   php -S 127.0.0.1:$port -d memory_limit=128M "$@" </dev/null >"$SP/php-$port.log" 2>&1 &
+   PHP_CLI_SERVER_WORKERS=5 php -S 127.0.0.1:$port -d memory_limit=128M "$@" </dev/null >"$SP/php-$port.log" 2>&1 &
    echo $! >"$SP/php-$port.pid")
 }
-zip_for() { [ "$1" = 4 ] && echo "$REPO/public/downloads/opencart/4.1/webyar.ocmod.zip" || echo "$REPO/public/downloads/opencart/3.0/webyar-oc3.ocmod.zip"; }
+# The packages this source builds, not the signed release the site serves.
+export PLUGIN_TEST_PACKAGES=$SP/packages
+zip_for() { [ "$1" = 4 ] && echo "$PLUGIN_TEST_PACKAGES/opencart/4.1/webyar.ocmod.zip" || echo "$PLUGIN_TEST_PACKAGES/opencart/3.0/webyar-oc3.ocmod.zip"; }
 secret() { echo "test-secret-oc$1-store$2-$( [ "$2" = 0 ] && echo aaaaaaaaaaaaaaaaaaaa || echo bbbbbbbbbbbbbbbbbbbb )"; }
 pair() { # name major store_id port
   local site=$SP/sites/$1 inst conn
@@ -78,6 +82,7 @@ fresh_data() { # name major second-store-port
 
 up() {
   mkdir -p "$SP/oc" "$SP/sites" "$SP/slow"
+  node "$REPO/scripts/build-plugin-test-packages.mjs" "$PLUGIN_TEST_PACKAGES"
   if [ ! -d "$SP/mysql-data/mysql" ]; then
     mariadb-install-db --user=root --datadir="$SP/mysql-data" --auth-root-authentication-method=normal >"$SP/mysql-init.log" 2>&1
   fi
@@ -117,8 +122,24 @@ PHP
   serve "$SP/release" $RELEASE_PORT
 }
 
+# After `cart_checks.py … shop-on`: the shoe (901), the cap (902), the chat's cart on.
+widget_in_shop() { # name major port
+  local lang='' info='common/cart/info'
+  [ "$2" = 4 ] && { lang='&language=en-gb'; info='common/cart.info'; }
+  local shop; shop=$(python3 -c "
+import json
+page = lambda n: '/index.php?route=product/product&product_id=%d$lang' % n
+print(json.dumps({
+  'kind': 'opencart', 'base': 'http://127.0.0.1:$3', 'web': ['http://127.0.0.1:9999'], 'secret': '$(secret "$2" 0)',
+  'workspace': '$WS', 'installation': '$INST0', 'connection': 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+  'shoe': {'id': '901', 'path': page(901), 'choose': ['Black', '42'], 'refused': [], 'unit': '\$122.00'}, 'plain': {'id': '902', 'path': page(902)},
+  'cart': {'path': '/index.php?route=$info$lang', 'count': '(\\\\d+) item\\\\(s\\\\)', 'none': 'empty'}, 'shown': '#cart',
+}))")
+  (cd "$REPO" && E2E_REAL_STORE=$shop PLAYWRIGHT_CHROMIUM_PATH=${PLAYWRIGHT_CHROMIUM_PATH:-${PW_CHROMIUM:-}} npx playwright test e2e/shopRealStore.spec.ts --trace off)
+}
+
 test_all() {
-  (cd "$REPO" && node scripts/build-opencart-plugin-zip.mjs >/dev/null)
+  node "$REPO/scripts/build-plugin-test-packages.mjs" "$PLUGIN_TEST_PACKAGES" >/dev/null
   local status=0
   for s in "${SITES[@]}"; do
     set -- $s; local name=$1 major=$2 ver=$3 p0=$4 p1=$5 zip; zip=$(zip_for "$major")
@@ -146,6 +167,16 @@ test_all() {
     echo "$ver admin checks: $(python3 -c "import json;d=json.load(open('$SP/admin-$name.json'));print(d['passed'],'/',d['passed']+d['failed'],'page view SQL',d['pageview_queries'])")"
     pair "$name" "$major" 1 "$p1"   # admin_checks disconnected store 1
 
+    fresh_data "$name" "$major" "$p1"
+    pair "$name" "$major" 0 "$p0"; pair "$name" "$major" 1 "$p1"
+    local C="python3 cart_checks.py $major http://127.0.0.1:$p0/ http://127.0.0.1:$p1/ $name $SP/sites/$name $(secret "$major" 0) $(secret "$major" 1)"
+    $C >"$SP/cart-$name.json" || status=1
+    echo "$ver the chat's cart: $(python3 -c "import json;d=json.load(open('$SP/cart-$name.json'));print(d['passed'],'/',d['passed']+d['failed'])" 2>/dev/null || echo FAILED)"
+    r=ok
+    { $C shop-on && widget_in_shop "$name" "$major" "$p0" && $C shop-off; } >"$SP/widget-$name.log" 2>&1 || { r=FAILED; status=1; }
+    echo "$ver the widget in the shop's pages: $r (log: $SP/widget-$name.log)"
+    fresh_data "$name" "$major" "$p1"
+
     (cd "$REPO" && node "$HERE/browser_checks.mjs" "$major" "http://127.0.0.1:$p0" "$SP/browser-$name.png" >"$SP/browser-$name.json" 2>&1) || status=1
     echo "$ver browser clicks: $(python3 -c "import json;d=json.load(open('$SP/browser-$name.json'));print(d['passed'],'/',d['passed']+d['failed'])" 2>/dev/null || echo FAILED)"
 
@@ -163,7 +194,7 @@ test_all() {
 }
 
 down() {
-  for f in "$SP"/php-*.pid; do [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null || true; done
+  for f in "$SP"/php-*.pid; do [ -f "$f" ] && { pkill -P "$(cat "$f")"; kill "$(cat "$f")"; } 2>/dev/null || true; done
   [ -f $WYOC/my.pid ] && kill "$(cat $WYOC/my.pid)" 2>/dev/null || true
   for _ in $(seq 20); do [ -f $WYOC/my.pid ] || break; sleep 1; done
   rm -rf "$WYOC"

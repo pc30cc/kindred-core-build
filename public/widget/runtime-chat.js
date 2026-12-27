@@ -204,6 +204,8 @@
           currentPageTitle: pageCtx.currentPageTitle,
           referrer: pageCtx.referrer,
         };
+        // The product the store says this page shows: a hint the server reads again from that store.
+        if (opts.pageProduct) pageCtxOut.product_id = opts.pageProduct;
       }
       dbg('[Widget Runtime] active message sender', { file: 'runtime-chat.js', path: '/api/widget/message' });
       dbg('[Widget Runtime] page_context built', pageCtxOut ? {

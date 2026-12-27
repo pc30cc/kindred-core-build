@@ -192,4 +192,86 @@ final class DisplayedPriceTest extends TestCase {
 		$GLOBALS['__webyar_test_options'] = array( 'woocommerce_calc_taxes' => 'no' );
 		$this->assertSame( array(), $this->changed_since( gmdate( 'c', time() - 60 ) ) );
 	}
+
+	// ── A shop that keeps its prices to its customers ──────────────────
+
+	/** Every number of what is sent about a product. */
+	private function numbers( array $sent ): string {
+		return (string) json_encode( array_intersect_key( $sent, array_flip( array( 'regularPrice', 'salePrice', 'effectivePrice', 'priceRange', 'variants' ) ) ) );
+	}
+
+	private function hide_from_guests( ?int $only = null ): void {
+		$GLOBALS['__webyar_test_filters']['woocommerce_get_price_html'] = array( array( static function ( $html, $product ) use ( $only ) {
+			return get_current_user_id() || ( $only && $only !== $product->get_id() ) ? $html : 'Log in, call 021 777';
+		}, 2 ) );
+	}
+
+	public function test_a_price_hidden_from_visitors_never_leaves_the_shop(): void {
+		$product = new WC_Product( array( 'id' => 5, 'taxable' => true, 'regular_price' => '900', 'sale_price' => '777', 'price' => '777' ) );
+		$this->hide_from_guests();
+		// Whoever saves the product: the administrator sees the price.
+		foreach ( array( 0, 1 ) as $user ) {
+			wp_set_current_user( $user );
+			$sent = ProductReader::to_canonical( $product );
+			$this->assertTrue( $sent['priceHidden'] );
+			$this->assertSame( array( 'regularPrice' => null, 'salePrice' => null, 'effectivePrice' => null ), $this->prices( $sent ) );
+			$this->assertSame( $user, get_current_user_id(), 'they stay signed in' );
+			$said = ( new ProductController() )->availability( new WP_REST_Request( array( 'product_id' => '5' ) ) )->get_data();
+			$this->assertSame( array( '', true ), array( $said['effective_price'], $said['price_hidden'] ) );
+		}
+		wp_set_current_user( 0 );
+		$found = ( new ProductController() )->search( new WP_REST_Request() )->get_data()['products'];
+		$this->assertDoesNotMatchRegularExpression( '/777|924|900/', $this->numbers( $found[0] ) );
+		$this->assertSame( array(), ( new ProductController() )->search( new WP_REST_Request( array( 'max_price' => '5000' ) ) )->get_data()['products'], 'nor by asking what it lies between' );
+	}
+
+	public function test_a_shop_with_such_a_rule_sends_every_product_once_more(): void {
+		new WC_Product( array( 'id' => 5 ) );
+		$this->changed_since( '' );
+		$this->settle();
+		$this->assertSame( array(), $this->changed_since( gmdate( 'c', time() - 60 ) ) );
+		$this->hide_from_guests();
+		$this->assertSame( array( '5' ), $this->changed_since( gmdate( 'c', time() - 60 ) ) );
+		$this->settle();
+		$this->assertSame( array(), $this->changed_since( gmdate( 'c', time() - 60 ) ), 'once' );
+	}
+
+	public function test_nor_one_of_its_variations(): void {
+		$parent = new WC_Product_Variable( array( 'id' => 6, 'children' => array( 7, 8 ), 'price' => '700', 'regular_price' => '' ) );
+		new WC_Product_Variation( array( 'id' => 7, 'parent_id' => 6, 'price' => '700', 'regular_price' => '700' ) );
+		$other = new WC_Product_Variation( array( 'id' => 8, 'parent_id' => 6, 'price' => '800', 'regular_price' => '800' ) );
+		$this->hide_from_guests( 6 );
+		$this->assertDoesNotMatchRegularExpression( '/[78]00/', $this->numbers( ProductReader::to_canonical( $parent ) ) );
+		$this->assertDoesNotMatchRegularExpression( '/[78]00/', (string) json_encode( ProductReader::variant_to_canonical( $other ) ) );
+		$this->hide_from_guests( 8 );
+		$sent = ProductReader::to_canonical( $parent );
+		$this->assertSame( array( false, true ), array_column( $sent['variants'], 'priceHidden' ) );
+		$this->assertNull( $sent['variants'][1]['effectivePrice'] );
+	}
+
+	public function test_a_shop_that_hides_nothing_says_so_and_one_whose_rule_breaks_gives_no_price(): void {
+		$product = new WC_Product( array( 'id' => 5, 'price' => '777' ) );
+		$this->assertFalse( ProductReader::to_canonical( $product )['priceHidden'] );
+		$GLOBALS['__webyar_test_filters']['woocommerce_get_price_html'] = array( array( static function () { throw new \RuntimeException( 'needs a session' ); }, 1 ) );
+		$this->assertNull( ProductReader::to_canonical( $product )['effectivePrice'] );
+	}
+
+	public function test_a_product_kept_to_members_is_not_sent(): void {
+		$product = new WC_Product( array( 'id' => 5 ) );
+		$GLOBALS['__webyar_test_filters']['woocommerce_product_is_visible'] = array( array( static function ( $visible, $id ) { return $visible && ( 5 !== $id || get_current_user_id() ); }, 2 ) );
+		wp_set_current_user( 1 );
+		$this->assertFalse( ProductReader::is_public( $product ) );
+		wp_set_current_user( 0 );
+		$this->assertTrue( ProductReader::is_public( new WC_Product( array( 'id' => 6 ) ) ) );
+	}
+
+	public function test_the_range_is_of_all_variations(): void {
+		$ids = range( 100, 159 );
+		foreach ( $ids as $n => $id ) {
+			new WC_Product_Variation( array( 'id' => $id, 'parent_id' => 6, 'price' => (string) ( 50 + $n ), 'regular_price' => '80' ) );
+		}
+		$sent = ProductReader::to_canonical( new WC_Product_Variable( array( 'id' => 6, 'children' => $ids, 'price' => '50', 'regular_price' => '' ) ) );
+		$this->assertCount( 50, $sent['variants'] );
+		$this->assertSame( array( '50', '109', '80' ), array_column( array( $sent['priceRange']['min'], $sent['priceRange']['max'], $sent['priceRange']['regular'] ), 'amountMinor' ) );
+	}
 }

@@ -283,6 +283,13 @@ templates: `docs/operations/EDITIONS.md`.
   steps the server says and reports what was pressed; it touches neither
   network nor storage. A form in a step is `runtime-form.js`'s, mounted by
   Core. No renderer is told of it, and its colours follow the forms' rule.
+- Product cards, the cart and the coupon card (`runtime-shop.js`,
+  `runtime-shop.css`, `config.modules.shop`, `config.shop`;
+  `docs/visitor-widget/P4.md` §6) are Core's in every template too, and
+  downloaded only once a message has a card. The module draws what the server
+  and the store say and reports what was pressed; Core makes every request.
+  The message's own text stays in its bubble. No renderer is told of it, and
+  its colours follow the forms' rule.
 - A language runs longer than the three the designs were drawn with (up to a
   half again in German or Russian). A line that must stay one line in `en` and
   `fa` is let wrap in the others (`:not(:lang(en), :lang(fa))`), never cut.
@@ -642,6 +649,7 @@ one is a decision, with the reason in the commit and here.
 | chat `runtime-lang.js` / `runtime-lang.css` | 2 KB / 1.2 KB | the first open of a visitor with languages to choose from |
 | chat `runtime-form.js` / `runtime-form.css` | 7 KB / 2 KB | a form of the workspace's own about to be asked |
 | chat `runtime-flow.js` / `runtime-flow.css` | 7 KB / 2 KB | a guided flow the visitor started |
+| chat `runtime-shop.js` / `runtime-shop.css` | 9 KB / 2 KB | a message with a product or a coupon card |
 | one language's words (`runtime-i18n-<file>.js`) | 9 KB | a switch of language in the page (a pack language's first paint: the same words inside its `runtime-<file>.js`) |
 | call `l.js` (built) | 2.6 KB | every page view |
 | call `runtime-i18n-content.js` (the workspace's own texts on a switch) | 1 KB | page views of a workspace with published translations only |

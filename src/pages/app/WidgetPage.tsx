@@ -22,7 +22,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { Slider } from '@/components/ui/slider';
-import { WIDGET_TABS } from '@/lib/widgetTabs';
+import { SHOP_PLAN_KEYS, WIDGET_TABS } from '@/lib/widgetTabs';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Copy, Check, Code, ExternalLink, Globe, Info, Palette, Settings, Shield, Eye, MessageSquare, Link2, Clock, Sparkles, Plus, Paperclip, Mic, Smile, Lock, Mail } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
@@ -72,6 +72,7 @@ import {
   type TemplateOptionsPlan,
   type VisitorWidgetPlanKey,
 } from '../../../shared/visitorWidgetPlanKeys';
+import { SHOP_SWITCHES, type ShopParts } from '../../../shared/widgetShop';
 import { useEdition } from '@/hooks/useEdition';
 import { widgetTextDefault, widgetTextValue } from '../../../shared/widgetTextDefaults';
 import { WIDGET_COLOR_PATTERN, widgetBrandColor, widgetOwnColor } from '../../../shared/widgetColor';
@@ -80,6 +81,8 @@ import { settingsErrorMessage } from '@/lib/settingsErrors';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { WidgetFlowsSection } from '@/features/widgetFlows/WidgetFlowsSection';
 import type { FlowOffer } from '@/features/widgetFlows/flowOffer';
+import { WidgetShopSection } from '@/features/widgetShop/WidgetShopSection';
+import { useCoupons } from '@/features/widgetShop/useCoupons';
 import { useWidgetFlows } from '@/hooks/useWidgetFlows';
 import { SmartRulesTab } from '@/components/app/widget/smart/SmartRulesTab';
 import { TranslateLink } from '@/features/contentTranslation/TranslateLink';
@@ -205,7 +208,7 @@ function WidgetPageContent() {
   // the page's draft: only leaving the page asks for it.
   const setTab = useCallback((next: string) => {
     if (next === shownTab.current) return;
-    if (shownTab.current === 'smart' || shownTab.current === 'flows') askFirst(() => showTab(next));
+    if (shownTab.current === 'smart' || shownTab.current === 'flows' || shownTab.current === 'shop') askFirst(() => showTab(next));
     else showTab(next);
   }, []);
   useEffect(() => {
@@ -368,6 +371,15 @@ function WidgetPageContent() {
   // Without the plan the tab is there for what is stored, and where another plan on sale has it.
   const flowsOnSale = useKeysOnSale(FLOWS_ONLY).length > 0;
   const flowsTabShown = flowsPlanned || flowsOnSale || !!flowsRead?.flows.length || tab === 'flows';
+  // Shopping in the chat: the same rule, with what is stored of it (nothing before migration 451).
+  const shopPlanned: ShopParts = {
+    products: planGives(SHOP_SWITCHES.products.planKey), cart: planGives(SHOP_SWITCHES.cart.planKey), coupons: planGives(SHOP_SWITCHES.coupons.planKey),
+  };
+  const shopTabPlanned = shopPlanned.products || shopPlanned.cart || shopPlanned.coupons;
+  const shopOnSale = useKeysOnSale(SHOP_PLAN_KEYS).length > 0;
+  const { data: couponsRead } = useCoupons(workspace?.id, { enabled: typeof widget?.shop_coupons_enabled === 'boolean' });
+  const shopTabShown = shopTabPlanned || shopOnSale || tab === 'shop' || !!couponsRead?.coupons.length
+    || Object.values(SHOP_SWITCHES).some(({ column }) => widget?.[column] === true);
   const optionsPlan = useMemo<TemplateOptionsPlan>(
     () => ({ quickTopics: quickTopicsPlanned, booking: bookingPlanned, queuePlace: queuePlacePlanned, flows: flowsPlanned }),
     [quickTopicsPlanned, bookingPlanned, queuePlacePlanned, flowsPlanned],
@@ -724,9 +736,12 @@ function WidgetPageContent() {
     install: null,
     // Its own key, off unless the plan says so (planGives).
     flows: VISITOR_FLOWS_KEY,
+    // Three keys (SHOP_SWITCHES): its section says what each lacks.
+    shop: null,
   };
   const tabAllowed = (v: string): boolean => {
     if (v === 'flows') return flowsPlanned;
+    if (v === 'shop') return shopTabPlanned;
     const cap = TAB_CAPABILITY[v];
     return !cap || capAllowed(cap);
   };
@@ -791,7 +806,7 @@ function WidgetPageContent() {
           </div>
 
           <TabsList className="mt-4 flex h-auto w-full flex-wrap items-center justify-start gap-1 rounded-3xl border border-border/70 bg-secondary/40 p-1 sm:rounded-full">
-            {WIDGET_TABS.filter(({ v }) => v !== 'flows' || flowsTabShown).map(({ v, icon: Icon }) => (
+            {WIDGET_TABS.filter(({ v }) => (v !== 'flows' || flowsTabShown) && (v !== 'shop' || shopTabShown)).map(({ v, icon: Icon }) => (
               <TabsTrigger
                 key={v}
                 value={v}
@@ -1548,6 +1563,11 @@ function WidgetPageContent() {
                 key={workspace?.id} workspaceId={workspace?.id} language={shownLanguage}
                 languages={visitorLanguages?.on ? visitorLanguages.offered.map((l) => l.id) : regionLocales}
               />
+            </TabsContent>
+
+            {/* ─── Shopping in the chat ─── */}
+            <TabsContent value="shop">
+              {widget && <WidgetShopSection key={workspace?.id} workspaceId={workspace?.id} settings={widget} planned={shopPlanned} includes={capAllowed} onSave={saveNow} />}
             </TabsContent>
 
             {/* ─── Availability ─── */}

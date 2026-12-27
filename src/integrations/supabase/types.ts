@@ -17348,6 +17348,9 @@ export type Database = {
           round_robin_cursor_user_id: string | null
           secondary_color: string | null
           shadow_color: string | null
+          shop_cards_enabled: boolean
+          shop_cart_enabled: boolean
+          shop_coupons_enabled: boolean
           show_logo: boolean | null
           show_team_avatars: boolean
           smart_engagement_enabled: boolean
@@ -17415,6 +17418,9 @@ export type Database = {
           round_robin_cursor_user_id?: string | null
           secondary_color?: string | null
           shadow_color?: string | null
+          shop_cards_enabled?: boolean
+          shop_cart_enabled?: boolean
+          shop_coupons_enabled?: boolean
           show_logo?: boolean | null
           show_team_avatars?: boolean
           smart_engagement_enabled?: boolean
@@ -17482,6 +17488,9 @@ export type Database = {
           round_robin_cursor_user_id?: string | null
           secondary_color?: string | null
           shadow_color?: string | null
+          shop_cards_enabled?: boolean
+          shop_cart_enabled?: boolean
+          shop_coupons_enabled?: boolean
           show_logo?: boolean | null
           show_team_avatars?: boolean
           smart_engagement_enabled?: boolean
@@ -18246,6 +18255,68 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "workspace_content_translations_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      workspace_coupons: {
+        Row: {
+          code: string
+          created_at: string
+          created_by: string | null
+          enabled: boolean
+          ends_at: string | null
+          id: string
+          starts_at: string | null
+          store_origin: string | null
+          success: string
+          terms: string
+          title: string
+          updated_at: string
+          updated_by: string | null
+          version: number
+          workspace_id: string
+        }
+        Insert: {
+          code: string
+          created_at?: string
+          created_by?: string | null
+          enabled?: boolean
+          ends_at?: string | null
+          id?: string
+          starts_at?: string | null
+          store_origin?: string | null
+          success?: string
+          terms?: string
+          title: string
+          updated_at?: string
+          updated_by?: string | null
+          version?: number
+          workspace_id: string
+        }
+        Update: {
+          code?: string
+          created_at?: string
+          created_by?: string | null
+          enabled?: boolean
+          ends_at?: string | null
+          id?: string
+          starts_at?: string | null
+          store_origin?: string | null
+          success?: string
+          terms?: string
+          title?: string
+          updated_at?: string
+          updated_by?: string | null
+          version?: number
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_coupons_workspace_id_fkey"
             columns: ["workspace_id"]
             isOneToOne: false
             referencedRelation: "workspaces"

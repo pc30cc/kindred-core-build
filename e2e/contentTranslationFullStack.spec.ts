@@ -27,7 +27,7 @@ import { API, buildWidgets, FILES, SITE, type LanguageBuild } from './harness/la
 const ROOT = process.cwd();
 const DSN = (process.env.E2E_PG_SUPERUSER_DSN || 'postgres://app_test:app_test@127.0.0.1:5432/postgres')
   .replace(/\/[^/]*$/, `/${process.env.E2E_DB_NAME || 'gv_e2e_stack'}`);
-const PORT = Number(process.env.E2E_CONTENT_PORT || 34153);
+const PORT = Number(process.env.E2E_CONTENT_PORT || 24153);
 const MANIFEST_PORT = PORT + 1;
 const TYPES: Record<string, string> = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
 const MODEL = 'model-one';

@@ -16,7 +16,9 @@ Measured cost: [`docs/commerce/OPENCART_RESOURCE_REPORT.md`](../../docs/commerce
 | 4.1.0.x (tested on 4.1.0.0 and 4.1.0.4) | `public/downloads/opencart/4.1/webyar.ocmod.zip` | `core/` + `oc4/` |
 | 3.0.5.x (tested on 3.0.5.1) | `public/downloads/opencart/3.0/webyar-oc3.ocmod.zip` | `core/` + `oc3/` |
 
-PHP 8.1 or later. Build with `npm run build:opencart-plugin-zip`. The build
+PHP 8.1 or later. These are the published, signed packages; the source may be a
+version ahead of them. Build test packages of the source with
+`node scripts/build-plugin-test-packages.mjs` (into `.plugin-packages/`). The build
 is deterministic, and `public/downloads/opencart/manifest.json` carries each
 package's sha256. The 4.1 archive must keep the name `webyar.ocmod.zip`
 because OpenCart 4 derives the extension code and namespace from it.

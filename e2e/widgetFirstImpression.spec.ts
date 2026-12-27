@@ -34,7 +34,7 @@ const ROOT = process.cwd();
 const RUNTIME_FILE = path.join(ROOT, 'e2e/harness/.runtime.json');
 const DSN = (process.env.E2E_PG_SUPERUSER_DSN || 'postgres://app_test:app_test@127.0.0.1:5432/postgres')
   .replace(/\/[^/]*$/, `/${process.env.E2E_DB_NAME || 'gv_e2e_stack'}`);
-const PORT = 34132;
+const PORT = 24132;
 const FILES = 'https://app.widget.test';
 const API = 'https://api.widget.test';
 const UPLOADS = 'https://files.widget.test';

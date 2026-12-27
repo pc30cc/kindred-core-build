@@ -1,6 +1,8 @@
 <?php
 namespace WebYar\WooCommerce\Support;
 
+use WebYar\WooCommerce\Cart\CartEndpoint;
+
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
@@ -24,9 +26,9 @@ final class Capabilities {
 	public const MANAGE_CAPABILITY  = 'manage_woocommerce';
 	public const CONNECT_CAPABILITY = 'manage_options';
 
-	/** @return string[] */
+	/** @return string[] `cart.v1` only while the owner has it on: WebYar offers no more than the store does. */
 	public static function declared(): array {
-		return array(
+		$declared = array(
 			'store.read',
 			'products.read',
 			'catalog.export',
@@ -38,6 +40,10 @@ final class Capabilities {
 			'events.push',
 			'widget.bootstrap',
 		);
+		if ( CartEndpoint::is_on() ) {
+			$declared[] = 'cart.v1';
+		}
+		return $declared;
 	}
 
 	public static function current_user_can_manage(): bool {

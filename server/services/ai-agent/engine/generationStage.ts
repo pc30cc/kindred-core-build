@@ -54,6 +54,9 @@ import type { RetrievalStageResult } from './retrievalStage.js';
 import type { AnswerStageResult } from './answerStage.js';
 import { repairCommerceLinks, urlsFromToolResults, urlsInText, verifyStoreLinks } from '../commerce-tools/answerLinks.js';
 import type { OrderStatusCard } from '../commerce-tools/orderCard.js';
+import { asksForDiscount, inventsACode } from '../commerce-tools/couponIntent.js';
+import { asksOfPageProduct, cardsInText, couponOffer, foundNothing, onlyPageProduct, pageProductStage, shopTurnOf, withPageProduct } from '../commerce-tools/shopCards.js';
+import { shopMeta, type ShopMeta } from '../../../../shared/widgetShop.js';
 import { plainAnswer } from '../plainAnswer.js';
 import { checkedAnswer } from '../answerCheck.js';
 import { withoutPersonPromise } from '../actions/personPromiseLanguages.js';
@@ -77,6 +80,8 @@ export interface GenerationStageResult {
    * the commerce stage beside its tool results, never part of the prompt.
    */
   orderCard?: OrderStatusCard | null;
+  /** The products and the coupon the reply names (commerce-tools/shopCards.ts): decided from its final text. */
+  shop?: ShopMeta | null;
 }
 
 export async function runGenerationStage(
@@ -254,13 +259,28 @@ export async function runGenerationStage(
     workspaceId, conversationId: conversationId || null, question: asked,
     locale, connections: commerceConnections ?? undefined, ...commerceSite,
   }).catch(() => ({ toolResults: [], toolsUsed: [] } as Awaited<ReturnType<typeof runCommerceToolStage>>));
-  let commerceStage = await storeTools(readable);
+  // Product cards and coupons (commerce-tools/shopCards.ts), for a visitor of
+  // the widget whose workspace turned them on. The product of the page is read
+  // by its id when the question is about it and names no other.
+  const shopTurn = await shopTurnOf(config, workspaceId, conversationId || null);
+  const pageProduct = answer.pageProduct ?? (shopTurn.products && pageContext?.productId && asksOfPageProduct(readable, pre.isPageIntent)
+    ? await pageProductStage(config, pageContext.productId, commerceConnections, { workspaceId, conversationId: conversationId || null, question: readable, locale, ...commerceSite })
+    : null);
+  const pageProductAlone = !!pageProduct && onlyPageProduct(readable);
+  let commerceStage = pageProductAlone ? pageProduct! : await storeTools(readable);
   // A product is found by its name as the store writes it, which may be the
   // visitor's own language and not English.
-  if (readable !== question && commerceStage.toolResults.every((r) => (r.data as { error_code?: unknown } | undefined)?.error_code === 'product_not_found')) {
+  if (!pageProductAlone && readable !== question && commerceStage.toolResults.every((r) => (r.data as { error_code?: unknown } | undefined)?.error_code === 'product_not_found')) {
     const inOwnWords = await storeTools(question);
     if (inOwnWords.toolResults.length) commerceStage = inOwnWords;
   }
+  if (pageProduct && !pageProductAlone) commerceStage = withPageProduct(pageProduct, commerceStage);
+  // The coupon of a visitor who asks for a discount: its words are a fact of
+  // this turn, its code is not (the card reads it from the workspace).
+  const coupon = shopTurn.coupons && decision.canAutoReply && (asksForDiscount(question) || (readable !== question && asksForDiscount(readable)))
+    ? await couponOffer(config, workspaceId, pageContext?.currentPageOrigin ?? null, locale)
+    : null;
+  if (coupon) commerceStage = { ...commerceStage, toolResults: [...(foundNothing(commerceStage) ? [] : commerceStage.toolResults), coupon.fact] };
   const commerceUrls = [...urlsFromToolResults(commerceStage.toolResults), ...(commerceStage.allowedUrls ?? [])];
   const orderCard = commerceStage.orderCard ?? null;
   // The signed-in store customer changed (or signed out) in this browser:
@@ -875,6 +895,33 @@ export async function runGenerationStage(
     if (check.dropped) decisionTimeline.push(safeLine ? 'answer_check_safe_line' : 'answer_check_sentence_dropped');
   }
 
+  // ─── What the reply shows beside its words (commerce-tools/shopCards.ts) ─
+  // A code in an answer of a workspace with coupons is a code nobody gave: the
+  // offer's own words go instead, or the line for what has no confirmed answer.
+  let codeWithheld = false;
+  if (shopTurn.coupons && inventsACode(aiResult.text || '', {
+    given: [coupon?.words, toolResultsBlock].join('\n'),
+    sources: [systemPrompt, sent.prompt, ...sent.messages.map((m) => m.content)].join('\n'),
+    asked: !!coupon,
+  })) {
+    codeWithheld = true;
+    aiResult = { ...aiResult, text: coupon?.words || aiFixedLine('noConfirmed', locale) };
+    delete memoryPatch.addAttempt;
+    delete memoryPatch.addEntities;
+    delete memoryPatch.awaitingUserAction;
+    decisionTimeline.push('coupon_code_withheld');
+  }
+  // Nothing is drawn beside a line that stands for an answer, nor beside a handover.
+  const answered = !safeLine && !actionHandoffExecuted && aiResult.text !== pickActionNotDone(locale);
+  const found = shopTurn.products && !codeWithheld ? commerceStage.shop : undefined;
+  const shop = answered
+    ? shopMeta({
+        connectionId: found?.connectionId,
+        products: found ? [...(pageProduct?.shop?.products ?? []), ...cardsInText(aiResult.text || '', found.products)] : [],
+        couponId: coupon?.id,
+      })
+    : null;
+
   // ─── Was the reply a clarifying question? (clarification.ts) ──────────
   // The model's own word in its status block decides; without it, the
   // reply's shape. Recorded as the turn's decision type, which the run log
@@ -1009,5 +1056,5 @@ export async function runGenerationStage(
     return { terminal: { ran: true, action: 'handoff', reason: valid.reason, runId, messageId: inserted.id } };
   }
 
-  return { aiResult, actionsMeta, actionHandoffExecuted, aiControl, memoryPatch, vnextMeta, ...(orderCard ? { orderCard } : {}) };
+  return { aiResult, actionsMeta, actionHandoffExecuted, aiControl, memoryPatch, vnextMeta, ...(orderCard ? { orderCard } : {}), ...(shop ? { shop } : {}) };
 }

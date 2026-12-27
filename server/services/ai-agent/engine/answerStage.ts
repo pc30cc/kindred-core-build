@@ -43,6 +43,9 @@ import {
   ownerFallbackLine,
 } from './helpers.js';
 import { textForRules } from '../messageLanguage.js';
+import { listWorkspaceConnections } from '../../commerce/connectionSelection.js';
+import type { CommerceStageResult } from '../commerce-tools/runner.js';
+import { pageProductStage, shopTurnOf } from '../commerce-tools/shopCards.js';
 import type { MaybeRunInput, MaybeRunResult } from './types.js';
 import type { PreflightResult } from './preflightStage.js';
 import type { ContextStageResult } from './contextStage.js';
@@ -64,6 +67,8 @@ export interface AnswerStageResult {
   routingMeta: ReturnType<typeof buildRoutingMetadata>;
   /** Clarifying questions the conversation already has (the prompt's limit, clarification.ts). */
   clarificationAttemptCount: number;
+  /** The product of a page nothing was indexed of, read for a question about that page (commerce-tools/shopCards.ts). */
+  pageProduct?: CommerceStageResult | null;
 }
 
 /**
@@ -301,6 +306,7 @@ export async function runAnswerStage(
   // but no page is matched, force a short honest no-answer message.
   const pageExact = !!pageContextDebug?.exact_page_match;
   const pagePath = !!pageContextDebug?.same_path_match;
+  let pageProduct: CommerceStageResult | null = null;
   let pageIntentOverride: 'answer' | 'no_indexed_page' | 'no_url' | null = null;
   if (isPageIntent) {
     if (pageExact || pagePath) {
@@ -331,7 +337,22 @@ export async function runAnswerStage(
     } else if (!pageContext?.currentPageUrl) {
       pageIntentOverride = 'no_url';
     } else {
-      pageIntentOverride = 'no_indexed_page';
+      // Nothing of it is indexed, but it may be a product's page and its store answers for it.
+      if (pageContext.productId && decision.canAutoReply && (await shopTurnOf(config, workspaceId, conversationId)).products) {
+        pageProduct = await pageProductStage(config, pageContext.productId, await listWorkspaceConnections(config, workspaceId).catch(() => null), {
+          workspaceId, conversationId, question, locale, pageOrigin: pageContext.currentPageOrigin, pagePath: pageContext.currentPagePath,
+        });
+      }
+      if (pageProduct) {
+        strategy.decisionType = 'answer';
+        strategy.reason = 'page_product';
+        strategy.handoffRequired = false;
+        strategyMeta.decision_type = strategy.decisionType;
+        strategyMeta.reason = strategy.reason;
+        strategyMeta.handoff_required = false;
+        decisionTimeline.push('page_product_answer_override');
+      }
+      pageIntentOverride = pageProduct ? 'answer' : 'no_indexed_page';
     }
   }
   // Reflect page-intent override into the closure-captured metadata bundle.
@@ -630,5 +651,6 @@ export async function runAnswerStage(
   return {
     strategy, strategyMeta, pageExact, pagePath, triggerMeta, workflowMeta, toolMeta,
     pageContextMetaRef, sources, routingMeta: currentRoutingMeta, clarificationAttemptCount,
+    ...(pageProduct ? { pageProduct } : {}),
   };
 }

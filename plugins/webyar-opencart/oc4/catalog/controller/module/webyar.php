@@ -5,6 +5,7 @@ require_once DIR_EXTENSION . 'webyar/system/library/webyar/autoload.php';
 
 use WebYar\OpenCart\Api;
 use WebYar\OpenCart\CallbackPage;
+use WebYar\OpenCart\Cart;
 use WebYar\OpenCart\Connection;
 use WebYar\OpenCart\Db;
 use WebYar\OpenCart\I18n;
@@ -21,6 +22,7 @@ use WebYar\OpenCart\Widget;
  *   injectWidget  event on catalog/view/common/footer/after — no DB, no network
  *   api           the signed machine endpoint Web Yar calls (POST only)
  *   context       same-origin, never cached; called by the loader on chat open
+ *   cart          same-origin, POST: a visitor adds a product from the chat (off by default)
  *   callback      pairing return (state + single-use code)
  *   order         "view this order" link target for the signed-in owner
  */
@@ -43,8 +45,9 @@ class Webyar extends \Opencart\System\Engine\Controller {
 		// Built by hand, not through url->link(): the SEO rewriter would look
 		// the route up in seo_url — queries on every page view for a link no
 		// visitor ever sees.
-		$contextUrl = rtrim((string)$this->config->get('config_url'), '/') . '/index.php?route=extension/webyar/module/webyar.context';
-		$output = Widget::inject($output, Widget::snippet($record, $contextUrl));
+		$base = rtrim((string)$this->config->get('config_url'), '/') . '/index.php?route=';
+		$cartUrl = Cart::isOn([$this->config, 'get']) ? $base . 'extension/webyar/module/webyar.cart&language=' . rawurlencode((string)$this->config->get('config_language')) : '';
+		$output = Widget::inject($output, Widget::snippet($record, $base . 'extension/webyar/module/webyar.context', $cartUrl, $this->productOfPage()));
 	}
 
 	public function api(): void {
@@ -110,6 +113,29 @@ class Webyar extends \Opencart\System\Engine\Controller {
 		$this->json($identity->assertionFor($conn, $this->session->getId(), $this->session->data));
 	}
 
+	/** The chat's cart on this shop's own pages (core/Cart.php): POST, same origin, never cached. */
+	public function cart(): void {
+		ignore_user_abort(true); // the visitor's browser may leave: what was begun is finished and noted
+		$record = $this->config->get('module_webyar_conn');
+		$key = LocalKey::load(DIR_STORAGE);
+		$conn = (is_array($record) && (int)($record['store_id'] ?? -1) === (int)$this->config->get('config_store_id')) ? $this->connectionFromRecord($record) : null;
+
+		if ($key === null) {
+			$this->json(['ok' => false, 'code' => 'not_allowed'], 403);
+		} else {
+			$raw = (string)file_get_contents('php://input', false, null, 0, Cart::MAX_BODY_BYTES + 1);
+			ob_start(); // a shop that shows PHP's warnings prints them before the answer, which is then no JSON
+			[$status, $answer] = (new Cart($this->registry, $this->platform(), DB_PREFIX, $key))->handle($_SERVER, $raw, $conn);
+			ob_end_clean();
+			$this->json($answer, $status);
+		}
+
+		$this->response->addHeader('Cache-Control: no-store, private');
+		// OpenCart 4 lets every site read every answer (system/framework.php);
+		// a visitor's cart and prices are for this shop's own pages only.
+		$this->response->addHeader('Access-Control-Allow-Origin: ' . preg_replace('#^(https?://[^/]+).*$#i', '$1', (string)$this->config->get('config_url')));
+	}
+
 	public function callback(): void {
 		$key = LocalKey::load(DIR_STORAGE);
 		$state = (string)($this->request->get['state'] ?? '');
@@ -165,6 +191,11 @@ class Webyar extends \Opencart\System\Engine\Controller {
 		} else {
 			$this->response->redirect($this->url->link('account/order', 'language=' . $language . '&customer_token=' . $token, true));
 		}
+	}
+
+	/** The product this page is about, from its own address; 0 on every other page. */
+	private function productOfPage(): int {
+		return (string)($this->request->get['route'] ?? '') === 'product/product' ? (int)($this->request->get['product_id'] ?? 0) : 0;
 	}
 
 	private function platform(): Oc4Platform {

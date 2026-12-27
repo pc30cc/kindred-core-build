@@ -371,6 +371,9 @@
   var _loaderScript = getLoaderScript();
   function attr(name) { return _loaderScript && _loaderScript.getAttribute(name); }
 
+  // The page as it was when its store wrote the product into this tag.
+  var _page = location.pathname + location.search;
+
   if (attr("data-debug") === "true") DEBUG = true;
 
   function getWorkspaceId() {
@@ -2290,6 +2293,8 @@
         try {
           // The token in use now: the bootstrap's may have been renewed since.
           configData._sessionToken = window.__gs_token.get() || sessionToken;
+          // What the store's plugin says of this page (hints: the runtime and the server check them).
+          configData._store = { cart: attr("data-commerce-cart-url"), product: attr("data-commerce-product"), page: _page };
           var instance = window.__gs_runtime.init(configData, {
             shadowRoot: shadowRoot,
             shellEl: shellEl,

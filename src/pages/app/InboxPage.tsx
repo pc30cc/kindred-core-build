@@ -20,6 +20,13 @@ import { SendFormMenu } from '@/features/widgetForms/SendFormMenu';
 import { FormAnswersCard } from '@/features/widgetForms/FormAnswersCard';
 import { FlowRunsCard, FlowSummaryRow } from '@/features/widgetFlows/FlowRuns';
 import { formErrorWords, isFormError } from '@/features/widgetForms/words';
+import { usePlanAccess } from '@/hooks/useEntitlements';
+import { WIDGET_COUPONS_KEY } from '../../../shared/visitorWidgetPlanKeys';
+import type { SendableCoupon } from '@/features/widgetShop/api';
+import { SendCouponMenu } from '@/features/widgetShop/SendCouponMenu';
+import { ShopMessageNote } from '@/features/widgetShop/ShopMessageNote';
+import { useSendableCoupons } from '@/features/widgetShop/useCoupons';
+import { couponErrorWords, isCouponError, shopWords } from '@/features/widgetShop/words';
 import type { WidgetForm } from '@/lib/widget-forms-api';
 import { FLOW_SUMMARY_KIND } from '../../../shared/widgetFlows';
 import { FORM_ANSWERS_KIND } from '../../../shared/widgetForms';
@@ -804,6 +811,9 @@ export default function InboxPage() {
      viewer) exist only while the AI still owns the conversation. */
   /** Where its messages come from (`widget` when nothing says otherwise). */
   const selectedChannel = resolveChannelKey(selected?.metadata);
+  // What "Send a discount code" offers in a chat of the website; asked for only with the plan.
+  const couponsPlanned = usePlanAccess(workspace?.id).feature(WIDGET_COUPONS_KEY);
+  const { data: sendableCoupons, refetch: rereadSendableCoupons } = useSendableCoupons(workspace?.id, couponsPlanned && selectedChannel === 'widget');
   const aiManagedConversation = metaOf(selected).ai_state === 'ai_managed';
   const customer = { name: conversationTitle(selected, t, locale), channel: metaOf(selected).channel };
 
@@ -1306,6 +1316,26 @@ export default function InboxPage() {
         onFailed: (error) => {
           if (isFormError(error)) toast({ title: t('widgetForms.send.failed'), description: formErrorWords(t, error), variant: 'destructive' });
           else tell(error, to, []);
+        },
+      })
+      .then(() => true, () => false);
+  };
+
+  /** One of the workspace's discount codes, the same way. */
+  const sendCoupon = async (coupon: SendableCoupon, clientMessageId: string): Promise<boolean> => {
+    if (!workspace?.id || !selectedId || !user || sending || reopening) return false;
+    const to = customer;
+    if (selectedClosed && !(await reopenSelected())) return false;
+    movedByMe(selectedId);
+    return sendMessage
+      .mutateAsync({
+        workspaceId: workspace.id, conversationId: selectedId, body: '', couponId: coupon.id, clientMessageId,
+        onFailed: (error) => {
+          const w = shopWords(t, locale);
+          if (isCouponError(error)) toast({ title: w('inbox.failed'), description: couponErrorWords(t, w, error), variant: 'destructive' });
+          else tell(error, to, []);
+          // Ended or turned off meanwhile: it goes from the menu.
+          void rereadSendableCoupons();
         },
       })
       .then(() => true, () => false);
@@ -2880,6 +2910,7 @@ export default function InboxPage() {
                           );
                         }}
                         </TranslatedBubble>
+                        <ShopMessageNote metadata={msg.metadata} coupons={sendableCoupons} />
                       </div>
                       {/* Side actions — hugging the bubble (shown on hover, and
                           while one of them has the keyboard focus) */}
@@ -3196,6 +3227,9 @@ export default function InboxPage() {
                 </button>
                 {selectedChannel === 'widget' && selectedId && (
                   <SendFormMenu workspaceId={workspace?.id} conversationId={selectedId} disabled={sending || reopening} onSend={sendForm} />
+                )}
+                {selectedChannel === 'widget' && selectedId && (
+                  <SendCouponMenu coupons={sendableCoupons} conversationId={selectedId} disabled={sending || reopening} onSend={sendCoupon} />
                 )}
                 <Textarea
                   ref={messageInputRef}

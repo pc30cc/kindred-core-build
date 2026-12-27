@@ -7,6 +7,7 @@ import { messageTranslationFa } from '../messageTranslation';
 import { contentTranslationFa } from '../contentTranslation';
 import { widgetFormsFa } from '../widgetForms';
 import { widgetFlowsFa } from '../widgetFlows';
+import { widgetShopFa } from '../widgetShop';
 import { contentTranslationHelpFa } from '../contentTranslationHelp';
 import { aiAnswerLanguagesFa } from '../aiAnswerLanguages';
 import { adminAiModelsFa } from '../adminAiModels';
@@ -38,6 +39,7 @@ const fa: TranslationKeys = {
   contentTranslation: contentTranslationFa,
   widgetForms: widgetFormsFa,
   widgetFlows: widgetFlowsFa,
+  widgetShop: widgetShopFa,
   contentTranslationHelp: contentTranslationHelpFa,
   adminAiModels: adminAiModelsFa,
   adminPages: {
@@ -547,6 +549,9 @@ const fa: TranslationKeys = {
         content_translation: 'متن‌های ویجت و مرکز راهنما به چند زبان',
         advanced_forms: 'فیلدهای دلخواه در فرم‌های گفتگو و ارسال فرم داخل گفتگو',
         visitor_flows: 'گفتگوی مرحله‌ای با گزینه، کارت و فرم',
+        widget_product_cards: 'کارت محصول‌های فروشگاه شما در گفتگو',
+        widget_cart: 'افزودن به سبد خرید از داخل گفتگو',
+        widget_coupons: 'کدهای تخفیف شما در گفتگو',
         widget_home_cards: 'کارت‌های صفحه‌ی اول ویجت',
         widget_quick_topics: 'دکمه‌های موضوع در ویجت',
         widget_booking_page: 'دکمه‌ی رزرو وقت در ویجت',
@@ -12308,6 +12313,7 @@ const fa: TranslationKeys = {
       behavior: 'رفتار',
       smart: 'هوشمندسازی',
       flows: 'گفتگوی مرحله‌ای',
+      shop: 'خرید',
       prechat: 'فرم پیش از گفتگو',
       availability: 'ساعات پاسخگویی',
       domains: 'دامنه‌ها',
@@ -12318,6 +12324,7 @@ const fa: TranslationKeys = {
       behavior: 'ماژول‌ها و حریم خصوصی',
       smart: 'حرکت‌های خودکار ویجت',
       flows: 'مسیرهای قدم‌به‌قدم برای بازدیدکننده',
+      shop: 'کارت محصول، سبد خرید و کد تخفیف',
       prechat: 'فیلدهای پیش از گفتگو',
       availability: 'ساعات کاری و حضور',
       domains: 'دامنه‌های مجاز نمایش ویجت',

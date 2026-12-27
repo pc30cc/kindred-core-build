@@ -21,13 +21,14 @@ import fa from '../src/i18n/locales/fa';
 import { capabilityDescription, capabilityGroupLabel, capabilityLabel } from '../src/lib/capability-i18n';
 import { buildWidgetEmbedSnippet, resolveWidgetUrls } from '../src/lib/widgetEmbed';
 import { getCapability } from '../server/services/billing/capabilityRegistry';
+import { SHOP_SWITCHES } from '../shared/widgetShop';
 import { VISITOR_WIDGET_PLAN_KEYS, type VisitorWidgetPlanKey } from '../shared/visitorWidgetPlanKeys';
 import { API, buildWidgets, FILES, SITE, type LanguageBuild } from './harness/languageWidget';
 
 const ROOT = process.cwd();
 const DSN = (process.env.E2E_PG_SUPERUSER_DSN || 'postgres://app_test:app_test@127.0.0.1:5432/postgres')
   .replace(/\/[^/]*$/, `/${process.env.E2E_DB_NAME || 'gv_e2e_stack'}`);
-const PORT = Number(process.env.E2E_PLAN_SWITCHES_PORT || 34173);
+const PORT = Number(process.env.E2E_PLAN_SWITCHES_PORT || 24173);
 const MANIFEST_PORT = PORT + 1;
 const TYPES: Record<string, string> = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
 const SLUG = 'plan-switches-e2e';
@@ -45,8 +46,8 @@ interface Runtime {
 type Row = Record<string, unknown>;
 
 for (const side of [
-  { edition: 'international', build: 'respok', region: 'multi', active: ['en', 'tr'], main: 'en', locale: 'en-US', words: en, card: 'Talk to our team', topic: 'Orders', guided: 'Track an order', plain: 'Ask about an order', template: 'intl' },
-  { edition: 'iran', build: 'iran', region: 'iran', active: ['fa'], main: 'fa', locale: 'fa-IR', words: fa, card: 'با تیم ما گفتگو کنید', topic: 'سفارش‌ها', guided: 'پیگیری سفارش', plain: 'پرسش درباره‌ی سفارش', template: 'default' },
+  { edition: 'international', build: 'respok', region: 'multi', active: ['en', 'tr'], main: 'en', locale: 'en-US', words: en, card: 'Talk to our team', topic: 'Orders', guided: 'Track an order', offer: 'Ten percent off', plain: 'Ask about an order', template: 'intl' },
+  { edition: 'iran', build: 'iran', region: 'iran', active: ['fa'], main: 'fa', locale: 'fa-IR', words: fa, card: 'با تیم ما گفتگو کنید', topic: 'سفارش‌ها', guided: 'پیگیری سفارش', offer: 'ده درصد تخفیف', plain: 'پرسش درباره‌ی سفارش', template: 'default' },
 ] as const) test.describe(`plan switches (real stack), ${side.edition}`, () => {
   test.skip(process.env.E2E_FULL_STACK !== '1', 'needs E2E_FULL_STACK=1');
   test.describe.configure({ mode: 'serial', timeout: 120_000 });
@@ -54,6 +55,7 @@ for (const side of [
   const [plan, onSale, ws] = [randomUUID(), randomUUID(), randomUUID()];
   const planName = 'Growth e2e';
   let flow = '';
+  const COUPON = 'E2E-WELCOME';
 
   let rt: Runtime;
   let db: Pool;
@@ -80,7 +82,7 @@ for (const side of [
   }
   const admin = (method: string, url: string, body?: unknown) => call(method, url, body, rt.superAdmin.token);
   const settings = (patch: Row) => ask('PATCH', `/api/widget-settings/${ws}`, patch);
-  const stored = async () => (await q('SELECT home_cards, widget_template_options, widget_language FROM public.widget_settings WHERE workspace_id = $1', [ws]))[0];
+  const stored = async () => (await q('SELECT home_cards, widget_template_options, widget_language, shop_cards_enabled, shop_cart_enabled, shop_coupons_enabled FROM public.widget_settings WHERE workspace_id = $1', [ws]))[0];
   const entitlements = async () => (await q('SELECT entitlements FROM public.billing_plans WHERE id = $1', [plan]))[0].entitlements as Row;
 
   /** A signed-in person's browser on the panel, its API on this file's server. */
@@ -164,9 +166,10 @@ for (const side of [
       enabled: true, brand_name: 'Shop', chat_enabled: true, widget_language: 'auto', reply_time_estimate_enabled: true,
       home_cards: [{ id: 'c1', type: 'contact', title: { [side.main]: side.card } }],
       widget_template_options: { topics: [{ label: side.topic, icon: 'box' }, { label: side.guided, icon: 'box', kind: 'link', flowId: flow, fallback: side.plain }], queuePlace: true },
-      booking_url: 'https://book.example.com/visit',
+      booking_url: 'https://book.example.com/visit', shop_cards_enabled: true, shop_cart_enabled: true, shop_coupons_enabled: true,
     });
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    await call('POST', `/api/widget-coupons/${ws}`, { code: COUPON, title: side.offer, terms: '', success: '', store_origin: null, starts_at: null, ends_at: null, enabled: true });
     // …and then it is a plan of before the work.
     await admin('PUT', `/api/plans/admin/${plan}`, { entitlements: BEFORE });
     owner = await panel(browser, rt.workspaceAdmin.token);
@@ -303,7 +306,7 @@ for (const side of [
 
   test('all off: the widget is what it was, the page names what another plan has, and the server refuses it', async ({ browser }) => {
     const v = await visitor(browser, 'de-DE');
-    for (const key of ['homeCards', 'homeStyleUrl', 'replyEstimate', 'helpSearch', 'language', 'forms', 'flows']) expect(v.config, key).not.toHaveProperty(key);
+    for (const key of ['homeCards', 'homeStyleUrl', 'replyEstimate', 'helpSearch', 'language', 'forms', 'flows', 'shop']) expect(v.config, key).not.toHaveProperty(key);
     expect(v.config.locale).toBe(side.main);
     expect(JSON.stringify(v.config.templateOptions ?? {})).not.toMatch(/topics|queuePlace|book\.example/);
     await expect(v.card).toHaveCount(0);
@@ -329,6 +332,8 @@ for (const side of [
       [{ booking_url: 'https://book.example.com/other' }, 'widget_booking_page'],
     ] as const) expect(await settings(body as Row)).toMatchObject({ status: 403, body: { error: 'plan_upgrade_required', denied: [key] } });
     expect(await ask('POST', `/api/widget-flows/${ws}`, { name: 'x' })).toMatchObject({ status: 403, body: { error: 'plan_upgrade_required', denied: ['visitor_flows'] } });
+    expect(await ask('POST', `/api/widget-coupons/${ws}`, { code: 'X', title: 'x', enabled: true })).toMatchObject({ status: 403, body: { error: 'plan_upgrade_required', denied: ['widget_coupons'] } });
+    expect((await call('GET', `/api/widget-coupons/${ws}/sendable`)).coupons).toEqual([]);
     // Another setting of the page is saved as ever.
     expect((await settings({ primary_color: '#0F766E' })).status).toBe(200);
   });
@@ -451,6 +456,99 @@ for (const side of [
     await off.close();
     expect(await stored()).toEqual(kept);
     expect(await revisions()).toBe(2);
+    expect(owner.errors).toEqual([]);
+  });
+
+  /** Widget → Shopping, as the owner sees it. */
+  async function shopPage() {
+    await owner.page.goto(`http://localhost:${rt.ports.proxy}/${SLUG}/widget?tab=shop`, { waitUntil: 'domcontentloaded' });
+    const shop = owner.page.locator('[data-widget-shop]');
+    await shop.locator('[data-coupon]').waitFor();
+    return { shop, part: (name: string) => shop.locator(`[data-shop-part="${name}"]`).getByRole('switch') };
+  }
+
+  test('shopping: each key alone brings its own part back as it was saved, and takes it away again', async ({ browser }) => {
+    const w = words.widgetShop;
+    const kept = await stored();
+    // Without the plan: what is stored is seen, and can be turned off; the code can be read and deleted, not added to.
+    let { shop, part } = await shopPage();
+    await expect(shop).toContainText(COUPON);
+    await expect(shop.locator('[data-new-coupon]')).toHaveCount(0);
+    for (const name of Object.keys(SHOP_SWITCHES)) await expect(part(name), name).toBeEnabled();
+    await expect(shop.locator('[data-locked-widget-features]')).toContainText(capabilityLabel('widget_cart', side.main));
+    await shots('shop-locked');
+
+    await flip(['widget_coupons'], true);
+    let v = await visitor(browser);
+    expect(v.config.shop).toMatchObject({ products: false, cart: false, coupons: true });
+    // A code is given out one by one, never with the page.
+    expect(JSON.stringify(v.config)).not.toContain(COUPON);
+    await v.close();
+    expect((await call('GET', `/api/widget-coupons/${ws}/sendable`)).coupons).toMatchObject([{ title: side.offer, code: COUPON }]);
+
+    // The cart is nothing without the cards.
+    await flip(['widget_cart'], true);
+    v = await visitor(browser);
+    expect(v.config.shop).toMatchObject({ products: false, cart: false, coupons: true });
+    await v.close();
+    await flip(['widget_product_cards'], true);
+    v = await visitor(browser);
+    expect(v.config.shop).toMatchObject({ products: true, cart: true, coupons: true });
+    await v.close();
+    expect(await stored()).toEqual(kept);
+
+    // The owner writes another code in a browser of their own, and stops the first part of it.
+    ({ shop, part } = await shopPage());
+    await expect(shop.locator('[data-locked-widget-features]')).toHaveCount(0);
+    await expect(shop.locator('[data-shop-stores]')).toContainText(w.stores.none);
+    await shop.locator('[data-new-coupon]').click();
+    const editor = owner.page.locator('[data-coupon-editor]');
+    await editor.getByLabel(w.editor.code, { exact: true }).fill('E2E-SECOND');
+    await editor.getByLabel(w.editor.title, { exact: true }).fill(side.offer);
+    if (side.main === 'fa') {
+      await editor.getByLabel(`${w.editor.endsAt}: ${w.editor.day}`).selectOption('1');
+      await editor.getByLabel(`${w.editor.endsAt}: ${w.editor.month}`).selectOption('1');
+      await editor.getByLabel(`${w.editor.endsAt}: ${w.editor.year}`).selectOption('1408');
+    } else {
+      await editor.getByLabel(w.editor.endsAt, { exact: true }).fill('2029-03-20T23:59');
+    }
+    for (const width of [390, 1440]) {
+      await owner.page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await owner.page.waitForTimeout(300);
+      // Nothing of it runs out of a phone's screen.
+      expect(await editor.evaluate((el) => [el, el.querySelector('form')!].map((box) => box.scrollWidth - box.clientWidth > 1)), String(width)).toEqual([false, false]);
+      const box = (await editor.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+    await shots('shop-editor');
+    await editor.getByRole('button', { name: w.editor.save }).click();
+    await expect(editor).toHaveCount(0);
+    await expect(shop.locator('[data-coupon]')).toHaveCount(2);
+    const ends = (await q('SELECT ends_at FROM public.workspace_coupons WHERE workspace_id = $1 AND code = $2', [ws, 'E2E-SECOND']))[0].ends_at as Date;
+    expect(ends.toISOString().slice(0, 7)).toBe('2029-03');
+    for (const width of [390, 1440]) {
+      await owner.page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await owner.page.waitForTimeout(300);
+      expect(await owner.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), String(width)).toBeLessThanOrEqual(1);
+    }
+    await shots('shop');
+    await part('products').click();
+    await expect.poll(async () => (await stored()).shop_cards_enabled).toBe(false);
+    v = await visitor(browser);
+    expect(v.config.shop).toMatchObject({ products: false, cart: false, coupons: true });
+    await v.close();
+
+    await flip(['widget_product_cards', 'widget_cart', 'widget_coupons'], false);
+    v = await visitor(browser);
+    expect(v.config).not.toHaveProperty('shop');
+    await v.close();
+    expect((await stored()).shop_coupons_enabled).toBe(true);
+    expect((await q('SELECT count(*)::int AS n FROM public.workspace_coupons WHERE workspace_id = $1', [ws]))[0].n).toBe(2);
+    // Without the plan each can be turned off, and not on again.
+    for (const { column, planKey } of Object.values(SHOP_SWITCHES)) {
+      expect((await settings({ [column]: false })).status, planKey).toBe(200);
+      expect(await settings({ [column]: true }), planKey).toMatchObject({ status: 403, body: { error: 'plan_upgrade_required', denied: [planKey] } });
+    }
     expect(owner.errors).toEqual([]);
   });
 });

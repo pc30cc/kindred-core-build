@@ -35,6 +35,8 @@ export interface MaybeRunInput {
     currentPageTitle?: string | null;
     referrer?: string | null;
     source?: string;
+    /** The product the page says it is of: a hint, read again from the store connected to that page (P4.md §6.3). */
+    productId?: string | null;
   } | null;
   /**
    * AI Proactive Nudge continuity — set only when this visitor message

@@ -211,6 +211,12 @@ final class Api {
 				return $this->toggleOn('auto_update') && Updater::supported();
 			}
 
+			if ($cap === 'cart.v1') {
+				// Off until the owner turns it on; without its table a key
+				// could add twice, so then it is not offered at all.
+				return Cart::isOn([$this->platform, 'config']) && (new Schema($this->db, $this->platform->databaseName()))->hasCart();
+			}
+
 			return true;
 		}));
 

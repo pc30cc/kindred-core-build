@@ -556,6 +556,8 @@ export interface ReplyToSend {
   translationId?: string;
   /** One of the workspace's chat forms, in place of `body` and a file. */
   formId?: string;
+  /** One of the workspace's discount codes, likewise. */
+  couponId?: string;
   /** It was refused, or its answer never came. */
   onFailed: (error: unknown) => void;
 }
@@ -583,7 +585,7 @@ const lastReply = new Map<string, Promise<unknown>>();
 export function useSendMessage() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ workspaceId, conversationId, body, attachmentId, postSendAction, clientMessageId, translationId, formId }: ReplyToSend) => {
+    mutationFn: ({ workspaceId, conversationId, body, attachmentId, postSendAction, clientMessageId, translationId, formId, couponId }: ReplyToSend) => {
       const session = composerDraftsEpoch();
       const send = async () => {
         // Signed out while it waited its turn: it is nobody else's to send.
@@ -591,7 +593,7 @@ export function useSendMessage() {
         return conversationsApi.sendMessage({
           workspace_id: workspaceId,
           conversation_id: conversationId,
-          ...(formId ? { form_id: formId } : { body, attachment_id: attachmentId ?? null }),
+          ...(formId ? { form_id: formId } : couponId ? { coupon_id: couponId } : { body, attachment_id: attachmentId ?? null }),
           post_send_action: postSendAction ?? 'none',
           client_message_id: clientMessageId,
           ...(translationId ? { translation: { id: translationId } } : {}),

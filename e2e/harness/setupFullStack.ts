@@ -39,7 +39,9 @@ const JWT_SECRET = 'e2e-local-jwt-secret-not-for-production-use-only-32bytes+';
 
 // E2E_PORT_BASE and E2E_PROXY_PORT: for a machine where another stack already
 // has the usual ports (its answers would be taken for this one's).
-const PORT_BASE = Number(process.env.E2E_PORT_BASE || 34120);
+// Every default is below 32768: Linux gives the ports above it to outgoing
+// connections, and one of those can hold a port a spec is about to listen on.
+const PORT_BASE = Number(process.env.E2E_PORT_BASE || 24120);
 const POSTGREST_PORT = PORT_BASE + 1;
 const POSTGREST_GATEWAY_PORT = PORT_BASE;
 const EXPRESS_PORT = PORT_BASE + 2;

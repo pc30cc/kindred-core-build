@@ -371,6 +371,25 @@ export function detectCommerceIntent(question: string): CommerceIntent {
   return { kind: 'none' };
 }
 
+// ── The product of the page (docs/visitor-widget/P4.md §6.3) ──────────
+
+const POINTED = "(?:این|همین|this|bu)";
+const PRODUCT_NOUN = '(?:محصول|کالا|مدل|یکی|جنس|product|item|one|model|ürün\\p{L}*)';
+const POINTS_AT_PRODUCT_RE = new RegExp(`${START}${POINTED}${GAP}${PRODUCT_NOUN}${END}`, 'iu');
+const POINTS_RE = new RegExp(`${START}(?:این|اینو|اینا|همین|this|it|bu|bunun|bunu|buna|bunda)${END}`, 'iu');
+
+/** Asks what one product costs, whether there is any of it, or which kinds there are, named or not. */
+export function asksOfOneProduct(question: string): boolean {
+  const scan = normalizeDigits(question || '');
+  return !NOT_A_PRODUCT.test(scan) && (PRICE_QUESTION.test(scan) || AVAILABILITY_KEYWORDS.test(scan) || OPTION_RE.test(scan) || PRODUCT_INTENT_KEYWORDS.test(scan));
+}
+
+/** «این محصول», "is this in stock in red?", «bunun fiyatı ne kadar?»: one product pointed at, not the shop or the page. */
+export function namesOneByPointing(question: string): boolean {
+  const scan = normalizeDigits(question || '');
+  return POINTS_AT_PRODUCT_RE.test(scan) || (POINTS_RE.test(scan) && asksOfOneProduct(scan));
+}
+
 // ── Follow-up references (direct connectors) ──────────────────────────
 //
 // «دومی رنگ مشکی داره؟», "the second one", «ikincisi» — a question about a

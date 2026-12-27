@@ -26,8 +26,12 @@
  * manifest is signed on the release host, never here. Once a version is
  * signed its archive is frozen: a rebuild keeps the committed, signed files
  * (and warns if the source now differs — bump the version and sign again).
- * A new, unsigned version builds normally; stores do not pick it up until it
- * is signed. WEBYAR_WOOCOMMERCE_REBUILD=1 forces a fresh build.
+ * A source that is already the next version changes nothing here either: an
+ * ordinary build (npm run build, the images) keeps serving the signed
+ * release, and says that the next one waits. The release host builds it with
+ * WEBYAR_WOOCOMMERCE_REBUILD=1, then signs it (scripts/sign-plugin-releases.mjs).
+ * An unsigned package to try out goes to a folder of its own:
+ * scripts/build-plugin-test-packages.mjs.
  *
  * Two editions from the same source (scripts/build/pluginEdition.mjs), as
  * the client build's brand asks (scripts/build/brand.mjs):
@@ -47,7 +51,7 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, existsSync, readdirSync, readFi
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fixedTimeFor, readPublicKey, sha256File, signedManifest, verifyManifest } from './plugin-release-signature.mjs';
+import { fixedTimeFor, isLaterVersion, readPublicKey, sha256File, signedManifest, verifyManifest } from './plugin-release-signature.mjs';
 import { resolveBuildBrand } from './build/brand.mjs';
 import { EDITION_CODE, pluginEditionsFor, transformTreeToRespok } from './build/pluginEdition.mjs';
 
@@ -219,16 +223,19 @@ export function packageWooCommerce({ edition = 'iran', outDir = OUT_DIR, log = c
     const fresh = sha256File(built);
 
     const signed = signedManifest(manifestFile, publicKey);
-    const frozen = signed?.version === version
+    const waits = !!signed && isLaterVersion(version, signed.version);
+    const frozen = (signed?.version === version || waits)
       && sha256File(outFile) === signed.sha256
       && !process.env.WEBYAR_WOOCOMMERCE_REBUILD;
     if (frozen) {
       // The signed release is what stores verify and install: keep it byte for byte.
-      if (fresh !== signed.sha256) {
+      if (waits) {
+        log.warn(`[woocommerce] ${slug} ${version} waits for its release: the site keeps serving the signed ${signed.version}. To release it, build with WEBYAR_WOOCOMMERCE_REBUILD=1 and sign the new manifest.`);
+      } else if (fresh !== signed.sha256) {
         log.warn(`[woocommerce] ${slug} ${version} is signed and frozen; the source now builds a different zip — bump the plugin Version and sign the new manifest to release it.`);
       }
-      log.log(`✅ WordPress plugin: kept signed ${slug} v${version} (${signed.sha256.slice(0, 12)}…)`);
-      return { slug, version, zip: outFile, manifest: manifestFile, kept: true };
+      log.log(`✅ WordPress plugin: kept signed ${slug} v${signed.version} (${signed.sha256.slice(0, 12)}…)`);
+      return { slug, version: signed.version, zip: outFile, manifest: manifestFile, kept: true };
     }
 
     mkdirSync(outDir, { recursive: true });

@@ -65,12 +65,12 @@ test.describe('the composer never moves under the visitor', () => {
     // navigation delegation used to match the panel itself for every click,
     // calling preventDefault() on all of them — which silently cancelled the
     // file picker (and every other native default inside the widget).
+    // (The listener is there from the start: a press while Playwright turns its interception on opens a chooser it never reports.)
+    page.on('filechooser', () => {});
     await routeAll(page, { threads: { c1: thread('c1') } });
     await boot(page, { resumeCid: 'c1' });
     await page.locator('[data-attach-btn]').waitFor({ timeout: 15_000 });
 
-    // (Kept for the whole test: a press while Playwright turns its interception on opens a chooser it never reports.)
-    page.on('filechooser', () => {});
     const [chooser] = await Promise.all([
       page.waitForEvent('filechooser', { timeout: 10_000 }),
       page.locator('[data-attach-btn]').click(),

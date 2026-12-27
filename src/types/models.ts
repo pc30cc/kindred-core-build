@@ -257,6 +257,10 @@ export interface WidgetSettings {
   reply_time_estimate_enabled?: boolean;
   /** The https page a "book a time" topic opens; null = it starts a conversation (migration 449c, absent before it). */
   booking_url?: string | null;
+  /** Shopping in the chat (shared/widgetShop.ts; migration 451, absent before it): product cards, the cart on them, coupons. */
+  shop_cards_enabled?: boolean;
+  shop_cart_enabled?: boolean;
+  shop_coupons_enabled?: boolean;
   allowed_domains: string[];
   allow_subdomains: boolean;
   chat_enabled: boolean;

@@ -164,6 +164,8 @@ cannot rotate through its own /64. Per minute:
 | `upload` | attachments | 10 | 10 | 40 |
 | `transcript` | POST /conversations/:id/transcript (per 10 minutes) | 3 | 3 | 10 |
 | `kb_suggest` | GET /kb-suggest (instant answers) | 30 | 30 | 300 |
+| `shop` | POST /shop/products, /shop/coupon (cards in a chat) | 60 | 60 | 600 |
+| `shop_cart` | POST /shop/cart/authorize (opening and adding; prices share the last one for 90 s) | 30 | 30 | 300 |
 
 GET /kb-suggest (instant answers while a first message is written) has its own
 bucket and its own process ceiling: the help center's `/api/widget/kb/*` routes

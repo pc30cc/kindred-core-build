@@ -36,6 +36,7 @@ import { MAX_COMMERCE_CALLS_PER_TURN, MAX_RESULTS_PER_TOOL, COMMERCE_TOOL_DEADLI
 import { randomUUID } from 'node:crypto';
 import { recordCommerceToolAudit } from '../../commerce/audit.js';
 import { orderCardFromStore, type OrderStatusCard } from './orderCard.js';
+import type { ShopFindings } from './shopCards.js';
 
 export interface CommerceStageInput {
   workspaceId: string;
@@ -49,6 +50,8 @@ export interface CommerceStageInput {
   /** Validated page context — picks the store the visitor is actually on. */
   pageOrigin?: string | null;
   pagePath?: string | null;
+  /** Read this product and nothing else, live: the one of the page (shopCards.ts pageProductStage). */
+  pageProductId?: string | null;
 }
 
 export interface CommerceStageResult {
@@ -66,6 +69,8 @@ export interface CommerceStageResult {
    * absent when the turn was not about exactly one order.
    */
   orderCard?: OrderStatusCard | null;
+  /** The products this turn's results are about, for the answer's cards (shopCards.ts); absent when there is none. */
+  shop?: ShopFindings;
 }
 
 /**
@@ -118,7 +123,7 @@ function moneyToToman(amountMinor: number | null): string | null {
  * the canonical permalink after generation, and the widget renders a button
  * either way. It exists purely so the model has something it can copy.
  */
-function modelSafeProductUrl(connection: CommerceConnectionRow, row: IndexedProductRow): string | null {
+function modelSafeProductUrl(connection: CommerceConnectionRow, row: Pick<IndexedProductRow, 'external_id' | 'canonical_url'>): string | null {
   if (connection.provider_type !== 'woocommerce') return row.canonical_url;
   const store = String(connection.store_id || '').replace(/\/+$/, '');
   if (!store || !row.external_id) return row.canonical_url;
@@ -157,6 +162,36 @@ function productRowToToolData(row: IndexedProductRow, connection: CommerceConnec
     ...priceData(connection, moneyToToman(row.effective_price_minor) ?? moneyToToman(row.regular_price_minor), row.currency),
     ...(showsStock(connection) ? { stock_state: row.stock_state, stock_quantity: row.stock_quantity } : {}),
     url: modelSafeProductUrl(connection, row),
+  };
+}
+
+const MAX_LISTED_VARIATIONS = 20;
+
+/** One product the store itself just described, its real variations included (never a combination it did not name). */
+function liveProductToToolData(p: CommerceProduct, connection: CommerceConnectionRow): Record<string, unknown> {
+  // As on its card (widget/shop/cards.ts): only a price the shop is known to show to whoever asks.
+  const priced = p.priceHidden === false;
+  const text = (parts: string[]) => parts.join(' ; ').slice(0, 1200);
+  const variations = p.variants.length <= MAX_LISTED_VARIATIONS
+    ? text(p.variants.map((v) => [
+      Object.entries(v.attributes).map(([k, value]) => `${k} ${value || 'any'}`).join(' / '),
+      ...(showsStock(connection) ? [v.stockState] : []),
+      ...(priced && showsPrices(connection) && v.effectivePrice ? [v.effectivePrice.amountMinor] : []),
+    ].join(' | ')))
+    : '';
+  const attributes = text(p.attributes.map((a) => `${a.name}: ${a.values.join(' | ')}`));
+  return {
+    external_id: p.externalId,
+    title: p.title,
+    sku: p.sku,
+    type: p.type,
+    ...(priced ? priceData(connection, p.effectivePrice?.amountMinor ?? null, p.currency) : {}),
+    ...(p.priceHidden && showsPrices(connection) ? { price: null, price_note: 'the_shop_does_not_show_it_to_visitors' } : {}),
+    ...(showsStock(connection) ? { stock_state: p.stockState, stock_quantity: p.stockQuantity } : {}),
+    ...(p.shortDescription ? { description: p.shortDescription.replace(/\s+/g, ' ').slice(0, 600) } : {}),
+    ...(attributes ? { attributes } : {}),
+    ...(variations ? { variations } : {}),
+    url: modelSafeProductUrl(connection, { external_id: p.externalId, canonical_url: p.canonicalUrl }),
   };
 }
 
@@ -226,7 +261,7 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
     const keywordIntent = detectCommerceIntent(input.question);
 
     const earlyFollowUp = detectFollowUp(input.question);
-    const noSignal = keywordIntent.kind === 'none' && earlyFollowUp.ordinal === null && !earlyFollowUp.more && !earlyFollowUp.lastOrder;
+    const noSignal = !input.pageProductId && keywordIntent.kind === 'none' && earlyFollowUp.ordinal === null && !earlyFollowUp.more && !earlyFollowUp.lastOrder;
     const connection = await resolveConversationConnection(config, input.workspaceId, {
       conversationId: input.conversationId,
       connections: input.connections,
@@ -254,10 +289,12 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
         connection,
         intent: keywordIntent,
         followUp,
+        ...(input.pageProductId ? { pageProductId: input.pageProductId } : {}),
       });
       return {
         toolResults: direct.toolResults, toolsUsed: direct.toolsUsed, historyCutoffAt: direct.historyCutoffAt, allowedUrls: direct.allowedUrls, directMeta: direct.meta,
         ...(direct.orderCard ? { orderCard: direct.orderCard } : {}),
+        ...(direct.shop ? { shop: direct.shop } : {}),
       };
     }
 
@@ -290,7 +327,7 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
      * message that names nothing («این چنده؟») would only match its fillers.
      */
     let intent = keywordIntent;
-    if (intent.kind === 'none') {
+    if (intent.kind === 'none' && !input.pageProductId) {
       if (connection.permissions?.products !== true || !namesSomething(input.question)) return empty;
       const probeStartedAt = Date.now();
       const { rows } = await searchIndexedProducts(config, connection.id, { text: input.question, limit: MAX_RESULTS_PER_TOOL })
@@ -305,6 +342,12 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
     const toolsUsed: string[] = [];
     let calls = 0;
     let orderCard: OrderStatusCard | null = null;
+    /** What the visitor may be shown cards of: named beside `results`, never added to them. */
+    let found: ShopFindings['products'] = [];
+    const rowsFound = (rows: IndexedProductRow[]) => rows.map((r) => ({ id: r.external_id, name: r.title, url: r.canonical_url }));
+    const finish = (): CommerceStageResult => ({
+      toolResults: results, toolsUsed, ...(orderCard ? { orderCard } : {}), ...(found.length ? { shop: { connectionId: connection.id, products: found } } : {}),
+    });
     // ONE id for the whole turn, so the audit rows of a single question can
     // be read together. Without it each gateway call minted its own and the
     // trail could not be joined back into a turn.
@@ -360,6 +403,16 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
       }
     };
 
+    if (input.pageProductId) {
+      // Straight from the store: the index may be behind what the page shows.
+      const id = input.pageProductId;
+      const [product] = await callGateway<CommerceProduct[]>('commerce.get_product', 'products', 'products.read', (c, ctx) => c.getProducts(ctx, [id])) ?? [];
+      if (product?.externalId !== id) return empty;
+      results.push({ name: 'commerce.get_product_live', data: liveProductToToolData(product, connection) });
+      found = [{ id, name: product.title, url: product.canonicalUrl }];
+      return finish();
+    }
+
     if (!connection.catalog_ready) {
       results.push({ name: 'commerce_status', data: { error_code: 'catalog_syncing' } });
       auditIndexRead('commerce.catalog_status', Date.now(), { errorCode: 'catalog_syncing' });
@@ -382,6 +435,7 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
         const { rows, totalMatched } = await searchIndexedProducts(config, connection.id, { limit: MAX_RESULTS_PER_TOOL })
           .catch(() => ({ rows: [] as IndexedProductRow[], totalMatched: 0 }));
         for (const row of rows) results.push({ name: 'commerce.search_products', data: productRowToToolData(row, connection) });
+        found = rowsFound(rows);
         results.push({ name: 'commerce.catalog_size', data: { total_products: totalMatched } });
         toolsUsed.push('commerce.browse_products');
         auditIndexRead('commerce.browse_products', browseStartedAt, { resultCount: rows.length });
@@ -451,6 +505,7 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
           : await searchWithinPrice(config, connection, intent.filters);
         const bounded = rows.slice(0, MAX_RESULTS_PER_TOOL);
         for (const row of bounded) results.push({ name: 'commerce.search_products', data: productRowToToolData(row, connection) });
+        found = rowsFound(bounded);
         if (outsidePrice && bounded.length) results.push({ name: 'commerce.search_meta', data: { ...OUTSIDE_PRICE_NOTE } });
         toolsUsed.push('commerce.search_products');
         auditIndexRead('commerce.search_products', searchStartedAt, { resultCount: bounded.length });
@@ -482,6 +537,7 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
           break;
         }
         const avail = await callGateway<AvailabilityResult>('commerce.get_availability', 'stock', 'availability.read', (c, ctx) => c.getAvailability(ctx, { productExternalId: top.external_id }));
+        found = rowsFound([top]);
         if (avail) {
           results.push({ name: 'commerce.get_availability', data: {
             product: top.title,
@@ -542,7 +598,7 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
       }
     }
 
-    return { toolResults: results, toolsUsed, ...(orderCard ? { orderCard } : {}) };
+    return finish();
   } catch (err) {
     if (err instanceof CommerceError) return { toolResults: [{ name: 'commerce_status', data: { error_code: err.code } }], toolsUsed: [] };
     console.warn('[commerce-tools] stage failed:', err instanceof Error ? err.message : err);

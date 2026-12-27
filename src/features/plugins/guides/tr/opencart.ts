@@ -102,6 +102,14 @@ const guide: PluginGuide = {
     'OpenCart’ta modülü açın ve o mağazanın yanındaki **Bu mağazada sohbet aracını göster** seçeneğini kapatın.',
     'Mağaza bağlı kalır; sohbeti istediğiniz zaman yeniden gösterebilirsiniz.',
   ],
+  shopInChat: [
+    'Ürün kartları: **Widget → Alışveriş** bölümünde açın. Asistan bir ürününüzün adını andığında resmi, fiyatı ve stok durumu yanıtın altında, sayfasının bağlantısıyla gösterilir.',
+    'Sepete ekleme: bunu da **Widget → Alışveriş** bölümünde açın. Sonra OpenCart’ta **{{module}}** modülünü açın, **Ziyaretçiler sohbetten sepetlerine ürün ekleyebilsin** seçeneğini açıp **Değişiklikleri kaydet** düğmesine basın. Son olarak bu sayfada **Bağlantıyı kontrol et** düğmesine basın. Modülün 1.2.0 veya daha yeni bir sürümü gerekir.',
+    'Ziyaretçi seçenekleri belirler ve onaylar; fiyat ve stok o anda mağazanıza sorulur. Ürün, ziyaretçinin kendi sepetine girer. Asistan kendiliğinden bir şey eklemez; sipariş ve ödeme her zamanki gibi mağazanızda yapılır.',
+    'Seçeneklerinden fazlasını isteyen bir ürün, örneğin bir dosya veya tarih, kendi sayfasında sipariş edilir. Kartı o sayfayı açar.',
+    'İndirim kodları: kodu önce OpenCart’ta oluşturun, sonra aynısını **Widget → Alışveriş** bölümüne yazın. Biz onu denetlemeyiz ve sepete uygulamayız: ziyaretçi kopyalar.',
+    'Bunların her biri yalnızca planınız içeriyorsa vardır.',
+  ],
   limits: [
     'Her mağaza ayrı bağlanır. Bir çalışma alanına birden fazla OpenCart mağazası bağlayabilirsiniz.',
     'Asistan yalnızca okur. Sipariş vermez, iptal etmez, para iadesi yapmaz ve kupon oluşturmaz.',

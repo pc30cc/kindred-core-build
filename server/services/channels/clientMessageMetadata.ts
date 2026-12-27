@@ -16,6 +16,9 @@
  *     is that a message asks for it, so only the server writes these.
  *   - `kind: flow_summary` — what a visitor chose in a guided flow
  *     (docs/visitor-widget/P3B.md §4.5), said by the server alone.
+ *   - `shop` — the products or the coupon a message shows as a card
+ *     (docs/visitor-widget/P4.md §3): a visitor may read a product, and may
+ *     try it in the cart, because a message of the server names it.
  *   - `channel_*` — inbound / delivery-skip / menu markers that change how the
  *     message is routed and delivered.
  *
@@ -26,8 +29,9 @@
 
 import { FLOW_SUMMARY_KIND } from '../../../shared/widgetFlows.js';
 import { FORM_ANSWERS_KIND, FORM_REQUEST_KIND } from '../../../shared/widgetForms.js';
+import { SHOP_META_KEY } from '../../../shared/widgetShop.js';
 
-const RESERVED_KEYS = new Set(['attachments', 'attachment_id', 'client_message_id']);
+const RESERVED_KEYS = new Set<string>(['attachments', 'attachment_id', 'client_message_id', SHOP_META_KEY]);
 const RESERVED_PREFIXES = ['channel_'];
 const RESERVED_KINDS: readonly unknown[] = [FORM_REQUEST_KIND, FORM_ANSWERS_KIND, FLOW_SUMMARY_KIND];
 

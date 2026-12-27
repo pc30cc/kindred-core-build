@@ -8,7 +8,7 @@
  */
 import { Fragment, type ComponentType, type ReactNode } from 'react';
 import {
-  Check, CircleHelp, ClipboardCheck, EyeOff, Info, ListChecks, PauseCircle, RefreshCw, ShieldCheck, Sparkles, Trash2, Wrench,
+  Check, CircleHelp, ClipboardCheck, EyeOff, Info, ListChecks, PauseCircle, RefreshCw, ShieldCheck, ShoppingBag, Sparkles, Trash2, Wrench,
 } from 'lucide-react';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -68,6 +68,7 @@ export function PluginGuideTab({ pluginId, showSteps }: {
         </Fragment>
       )}
 
+      <Points icon={ShoppingBag} title={t('plugins.guide.shopInChat')} items={guide.shopInChat} />
       <Points icon={Info} tone="info" title={t('plugins.guide.limits')} items={guide.limits} />
       <Points icon={EyeOff} tone="neutral" title={t('plugins.guide.hideChat')} items={guide.hideChat} />
       <Points icon={RefreshCw} title={t('plugins.guide.update')} items={guide.update} />

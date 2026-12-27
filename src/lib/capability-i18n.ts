@@ -99,6 +99,9 @@ const EN_LABELS: Record<string, string> = {
   widget_queue_place: 'Place in the Queue',
   advanced_forms: 'Widget Forms',
   visitor_flows: 'Guided Conversation Flows',
+  widget_product_cards: 'Product Cards in the Chat',
+  widget_cart: 'Add to Cart from the Chat',
+  widget_coupons: 'Discount Codes in the Chat',
   widget_visitor_languages: 'Widget in Several Languages',
   content_translation: 'Content in Several Languages',
   ai_message_translation: 'AI Message Translation',
@@ -383,6 +386,18 @@ const FA: Record<string, CapabilityText> = {
   visitor_flows: {
     label: 'گفتگوی مرحله‌ای',
     description: 'فضای کاری مسیرهای مرحله‌به‌مرحله با گزینه، کارت و پیوند می‌سازد که بازدیدکننده را به پاسخ یا به دپارتمان درست می‌رسانند. مسیر با دکمه‌ی موضوع، کارت صفحه‌ی اصلی یا پیام تعامل هوشمند شروع می‌شود و هر کدام از این‌ها گزینه‌ی جداگانه‌ی خودش را لازم دارد. فرم داخل مسیر به «فرم‌های ویجت» و مرحله‌ی هوش مصنوعی به ماژول «دستیار هوش مصنوعی» هم نیاز دارد.',
+  },
+  widget_product_cards: {
+    label: 'کارت محصول در گفتگو',
+    description: 'دستیار هوشمند محصول‌های فروشگاه ووکامرس یا اوپن‌کارت فضای کاری را با عکس، قیمت و موجودی به‌شکل کارت نشان می‌دهد. به «اتصال فروشگاه» همراه با «فروشگاه — کاتالوگ محصولات» و ماژول «دستیار هوش مصنوعی» نیاز دارد. هر فضای کاری باید آن را در «ویجت ← خرید» هم روشن کند.',
+  },
+  widget_cart: {
+    label: 'افزودن به سبد از داخل گفتگو',
+    description: 'بازدیدکننده گزینه‌های محصول را انتخاب می‌کند و بدون بیرون رفتن از گفتگو آن را به سبد خرید خودش در فروشگاه اضافه می‌کند. فقط همراه با «کارت محصول در گفتگو» کار می‌کند. هر فضای کاری باید آن را در «ویجت ← خرید» و در تنظیمات افزونه‌ی فروشگاهش هم روشن کند.',
+  },
+  widget_coupons: {
+    label: 'کد تخفیف در گفتگو',
+    description: 'فضای کاری کدهای تخفیفش را در «ویجت ← خرید» می‌نویسد. اپراتور یکی را داخل گفتگو می‌فرستد و دستیار هوشمند به بازدیدکننده‌ای که تخفیف بخواهد یکی را نشان می‌دهد. بدون ماژول «دستیار هوش مصنوعی» فقط اپراتور می‌تواند بفرستد.',
   },
   widget_visitor_languages: {
     label: 'ویجت چندزبانه',
@@ -896,6 +911,18 @@ const TR: Record<string, CapabilityText> = {
   visitor_flows: {
     label: 'Adım adım sohbet akışları',
     description: 'Çalışma alanı, ziyaretçiyi bir yanıta veya doğru departmana götüren seçenekli, kartlı ve bağlantılı adımlar hazırlar. Akışı bir konu düğmesi, bir ana sayfa kartı veya bir Akıllı Etkileşim mesajı başlatır; bunların her biri kendi ayarını gerektirir. Akış içindeki form için “Widget formları”, yapay zekâ adımı için “Yapay Zekâ Asistanı” modülü de gerekir.',
+  },
+  widget_product_cards: {
+    label: 'Sohbette ürün kartları',
+    description: 'Yapay zekâ asistanı, çalışma alanının WooCommerce veya OpenCart mağazasındaki ürünleri resmi, fiyatı ve stok durumuyla kart olarak gösterir. “Mağaza Entegrasyonları” ile “Mağaza — Ürün Kataloğu” ve “Yapay Zekâ Asistanı” modülü gerekir. Her çalışma alanı bunu Widget → Alışveriş altında da açmalıdır.',
+  },
+  widget_cart: {
+    label: 'Sohbetten sepete ekleme',
+    description: 'Ziyaretçi, ürünün seçeneklerini belirler ve sohbetten çıkmadan onu mağazadaki kendi sepetine ekler. Yalnızca “Sohbette ürün kartları” ile birlikte çalışır. Her çalışma alanı bunu Widget → Alışveriş altında ve mağazasının eklenti ayarlarında da açmalıdır.',
+  },
+  widget_coupons: {
+    label: 'Sohbette indirim kodları',
+    description: 'Çalışma alanı indirim kodlarını Widget → Alışveriş altında yazar. Operatör bir kodu sohbete gönderir; yapay zekâ asistanı da indirim isteyen ziyaretçiye bir kod gösterir. “Yapay Zekâ Asistanı” modülü yoksa kodları yalnızca operatörler gönderir.',
   },
   widget_visitor_languages: {
     label: 'Çok dilli widget',

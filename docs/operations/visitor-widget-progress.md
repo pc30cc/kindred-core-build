@@ -29,7 +29,7 @@ owner are in Persian.
 | P2E Multilingual AI and visitor mail | built, integrated and reviewed locally (16 findings, all fixed), not deployed | "Visitor widget P2E" | "P2E: state" below; `docs/visitor-widget/P2E.md` |
 | P3A Forms | done locally, reviewed twice (18 and 12 findings, all fixed), not deployed; the consent question taken out again (owner, 2026-12-26) | "Visitor widget P3A" | "P3A: state" below; `docs/visitor-widget/P3A.md` |
 | P3B Flows | done locally, reviewed (13 findings, all fixed), not deployed | "Visitor widget P3B" | "P3B: guided flows" below; `docs/visitor-widget/P3B.md` |
-| P4 Storefront | not started | | |
+| P4 Storefront | done locally, reviewed (12 findings, 10 without the repeats, all fixed), not deployed; the cart and WooCommerce prices on cards wait for the plugin releases | "Visitor widget P4" | "P4: shopping inside the chat" below; `docs/visitor-widget/P4.md` |
 | P5 Tickets | not started | | |
 | P6 Menu, window, PDF, close | not started | | |
 | P7 Calls, screen share | not started | | |
@@ -473,9 +473,44 @@ tightest first open, `t2-intl`, 39,483 / 40,000. No budget was raised, no render
 For the owner: apply 450b, choose the plans that get `visitor_flows`, have the new words of the 17 machine-made packs read,
 decide the retention row of the runs (180 days, seeded disabled).
 
+### P4: shopping inside the chat
+
+Product cards, "Add to cart" in the store's own cart, and discount codes; built and proven locally, not deployed. Contract and
+as built: `docs/visitor-widget/P4.md` (§11). Migration `451_widget_shop.sql` goes on WebYar by hand before the code. Everything
+is off: `widget_product_cards`, `widget_cart` and `widget_coupons` are on no plan, the workspace's three switches are off, and the
+cart also waits for the switch in the store plugin, whose versions with it (WooCommerce 1.3.0, OpenCart 1.2.0) are not signed or
+published.
+
+| Check (2026-12-27, all lanes together) | Result |
+| --- | --- |
+| Both typechecks, eslint on every touched and new file | clean |
+| Unit suites of the area (widget, edition, perf, i18n, plans, routing, security, architecture, commerce, plugins, AI, inbox, content translation, storage, privacy, database, ci, layout, billing, realtime, channels, `server/lib`) | green (about 1,210 files) |
+| pg: 34 files before the review (400 of 401: `widgetFormsRoutes` failed once under load, then passed 7 of 7); after it the 19 that touch the shop, the AI engine or commerce | 315 passed |
+| `e2e/shopFullStack.spec.ts`, both editions, six templates, and `planSwitchesFullStack` | 28 passed, none skipped |
+| Real WooCommerce 9.4.0; real OpenCart 4.1.0.4, 4.1.0.0, 3.0.5.1: the cart, and the shipped widget in their pages | 95; 104, 103, 102; 2 browser tests on each shop |
+| `e2e/widgetLanguages.spec.ts` | 35 passed before the review |
+| The full language matrix, both widgets, recorded in `shared/visitorLanguageReview.json` | 10 passed, no word cut off |
+
+After the last fix, on a still tree: both typechecks clean; the whole unit suite 31,021 passed, 0 failed, 2,400 not run (they want a
+database); 88 pg files 1,020 passed; the hermetic browser specs of both widgets 244 passed, 44 not run; every full-stack spec 98 passed,
+none skipped. Two faults of the specs themselves were fixed on the way: their ports are now below 32768 (an outgoing connection could hold
+one), and the file-chooser listener is there from the page's start (the form spec then passed 8 of 8 runs). Still red outside the
+gate: OpenCart's `run.sh` ends FAIL on `opencartLive.e2e` "a workspace with ONE store" (pins 4 reads, counts 3); to be compared with the
+base commit in P8.
+
+Sizes (gzip / budget): `runtime-shop.js` 5,515 / 9,000 and its sheet 1,176 / 2,000; ext 7,599 / 8,000; late 10,597 / 12,000. No budget
+was raised, no renderer changed.
+
+Decided in the review: a price a WooCommerce shop hides from visitors never leaves it, so a card of a plugin older than 1.3.0 (which cannot
+tell) shows no price; `none` in the cart protocol is final; a code nobody gave is withheld from every answer of a workspace with coupons.
+
+For the owner: apply 451, sign and publish the two plugins (P4.md §5.6), choose the plans, have the new words of the 17
+machine-made packs read. A question: may WooCommerce cards stay without a price until 1.3.0 is published (as now), or should the product
+cards be sold only after it?
+
 ### Plan switches (decision 13, 2026-12-26)
 
-Thirteen switches in one section (`visitor_flows` is P3B's) of the plan editor, seven of them new in P3A:
+Sixteen switches in one section (`visitor_flows` is P3B's, the three of the shop P4's) of the plan editor, seven of them new in P3A:
 `widget_quick_topics`, `widget_booking_page`, `widget_help_search`,
 `widget_reply_estimate`, `widget_queue_place`, `widget_visitor_languages`,
 `visitor_mail_languages`. Before, these parts sat under `widget_appearance`,

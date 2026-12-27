@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: WebYar for WooCommerce 1.2.7\n"
+"Project-Id-Version: WebYar for WooCommerce 1.3.0\n"
 "PO-Revision-Date: 2026-12-23 08:00+0000\n"
 "Last-Translator: WebYar\n"
 "Language-Team: Persian\n"
@@ -97,6 +97,9 @@ msgstr "اگر فروشگاه شما به این نشانی منتقل شده، 
 msgid "Invalid connection callback."
 msgstr "بازگشت نامعتبر از فرآیند اتصال."
 
+msgid "Let visitors add products to their cart from the chat"
+msgstr "مشتری بتواند از داخل گفتگو محصول را به سبد خریدش اضافه کند"
+
 msgid "Manage products, prices, stock, orders, permissions, and sync in WebYar under Integrations > Store."
 msgstr "کاتالوگ محصولات، قیمت‌گذاری، موجودی، سفارش‌ها، سطوح دسترسی و وضعیت همگام‌سازی از داشبورد وب‌یار، در بخش یکپارچه‌سازی‌ها ← فروشگاه، مدیریت می‌شوند."
 
@@ -162,6 +165,9 @@ msgstr "عدم تطابق در فرآیند اتصال: لطفاً دوباره 
 
 msgid "The connection request expired. Please try again."
 msgstr "زمان درخواست اتصال به پایان رسید: لطفاً دوباره تلاش کنید."
+
+msgid "The price and stock are checked in your store, and the order is always placed at your own checkout. After you turn it on, save, then press “Test connection” above so WebYar knows."
+msgstr "قیمت و موجودی در خود فروشگاه شما بررسی می‌شود و سفارش همیشه در صفحه‌ی پرداخت خودتان ثبت می‌شود. بعد از روشن کردن، ذخیره کنید و دکمه‌ی «تست اتصال» را در بالا بزنید تا وب‌یار باخبر شود."
 
 msgid "The published release is not signed yet; no update is offered"
 msgstr "نسخه‌ی منتشرشده هنوز امضا نشده است؛ فعلاً به‌روزرسانی پیشنهاد نمی‌شود"
@@ -249,4 +255,3 @@ msgstr "نسخه‌ی وب‌یار شما این درخواست را پشتیب
 
 msgid "Your store assistant"
 msgstr "دستیار هوش مصنوعی فروشگاه شما"
-

@@ -20,7 +20,7 @@ const ROOT = path.resolve(__dirname, '../..');
 // VITE_API_BASE_URL="" so every /api/* call stays on this proxy's origin.
 const DIST = path.join(ROOT, 'dist-e2e');
 const PORT = Number(process.env.E2E_PROXY_PORT || 8080);
-const EXPRESS_PORT = Number(process.env.E2E_EXPRESS_PORT || 34122);
+const EXPRESS_PORT = Number(process.env.E2E_EXPRESS_PORT || 24122);
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',

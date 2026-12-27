@@ -104,6 +104,9 @@ final class FakePlatform implements Platform {
 	public function extensionLink(string $method, array $args = []): string { return $this->link('extension/webyar/module/webyar.' . $method, $args); }
 	public function imageUrl(string $path): ?string { return null; }
 	public function trackingFromExtensions(array $order): array { return []; }
+	public function productOptions(int $productId): array { return []; }
+	public function soldByPlan(int $productId): bool { return false; }
+	public function cartRefresh(): array { return ['kind' => 'load', 'url' => $this->link('common/cart.info'), 'from' => 'body > *', 'into' => '#cart']; }
 	public function packageLine(): string { return '4.1.x'; }
 	public function updateTargets(?string $adminDir): array { return ['' => sys_get_temp_dir() . '/webyar-fake/']; }
 	public function recordInstalledFiles(array $zipNames, string $version): void {}
@@ -383,9 +386,12 @@ check('symlinks are refused', $unpackFails($zipOf(['a.php' => '<?php'], ['link.p
 check('unexpected file types are refused', $unpackFails($zipOf(['shell.phtml' => 'x']), $oc4) === 'package_file_type' && $unpackFails($zipOf(['.htaccess' => 'x']), $oc4) === 'package_file_type');
 check('a non-zip is refused', $unpackFails('not a zip', $oc4) === 'package_unreadable');
 check('unknown targets refuse everything', $unpackFails($zipOf(['a.php' => 'x']), []) === 'update_targets_unknown');
-$built = __DIR__ . '/../../../../public/downloads/opencart/4.1/webyar.ocmod.zip';
+// The packages this source builds: node scripts/build-plugin-test-packages.mjs [<folder>].
+$packages = getenv('PLUGIN_TEST_PACKAGES') ?: __DIR__ . '/../../../../.plugin-packages';
+$built = $packages . '/opencart/4.1/webyar.ocmod.zip';
 
-if (is_file($built)) {
+// A folder that was named has to hold them.
+if (getenv('PLUGIN_TEST_PACKAGES') || is_file($built)) {
 	$names = array_column(Updater::unpackFor((string)file_get_contents($built), $oc4), 'name');
 	check('the real 4.1 package passes its own update checks', in_array('system/library/webyar/Updater.php', $names, true) && in_array('admin/view/template/module/webyar.twig', $names, true));
 	$names = array_column(Updater::unpackFor((string)file_get_contents(dirname($built, 2) . '/3.0/webyar-oc3.ocmod.zip'), $oc3), 'name');
@@ -406,6 +412,7 @@ array_map('unlink', glob($cache . '/template/*/*.php'));
 
 // ── signed calls on a stand-in store database ───────────────────────
 require __DIR__ . '/api.php';
+require __DIR__ . '/cart.php';
 
 // ── the 3.0 and 4.1 controllers on a stand-in shop (wrappers.php) ───
 foreach (['admin', 'catalog'] as $side) {

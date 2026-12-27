@@ -29,6 +29,8 @@
   "help_orders": "Only for the signed-in customer who asks, only their orders in this store, and only while they are still signed in.",
   "entry_reviews": "Read approved reviews",
   "help_reviews": "Only reviews you have approved, with the name shown on them; never the reviewer's e-mail or account.",
+  "entry_cart": "Let visitors add products to their cart from the chat",
+  "help_cart": "The price and stock are checked in this shop, and the order is always placed at its own checkout. After you turn it on and save, press “Check connection” so {brand} knows.",
   "entry_customer_scope": "Customer accounts",
   "text_scope_installation": "Any customer account of this OpenCart installation (OpenCart default)",
   "text_scope_registration": "Only accounts registered in the connected store",

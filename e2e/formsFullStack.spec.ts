@@ -24,7 +24,7 @@ import { API, buildWidgets, FILES, SITE, wordsOf, type LanguageBuild } from './h
 const ROOT = process.cwd();
 const DSN = (process.env.E2E_PG_SUPERUSER_DSN || 'postgres://app_test:app_test@127.0.0.1:5432/postgres')
   .replace(/\/[^/]*$/, `/${process.env.E2E_DB_NAME || 'gv_e2e_stack'}`);
-const PORT = Number(process.env.E2E_FORMS_PORT || 34163);
+const PORT = Number(process.env.E2E_FORMS_PORT || 24163);
 const MANIFEST_PORT = PORT + 1;
 const TYPES: Record<string, string> = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
 const SLUG = 'forms-e2e';
@@ -200,6 +200,9 @@ for (const side of [
       viewport: { width: o.width ?? 390, height: 780 }, locale: side.locale,
     });
     const page = await context.newPage();
+    // From the start, and for good: Playwright starts to intercept a chooser with its first listener, and a
+    // press while it does opens one that it never reports (6 of 60 times on a bare page).
+    page.on('filechooser', () => {});
     const errors: string[] = [];
     const asked: Asked[] = [];
     /** Answers a request itself, once it says so. */
@@ -444,9 +447,7 @@ for (const side of [
       return true;
     });
     await at('photo001');
-    // One press opens it. (The listener stays: Playwright starts to intercept a chooser with its first
-    // listener, and a press in that moment opened one it never reported, 6 of 60 times on a bare page.)
-    who.page.on('filechooser', () => {});
+    // One press opens it.
     const chooser = who.page.waitForEvent('filechooser', { timeout: 10_000 });
     await keys.press('Enter');
     await (await chooser).setFiles({ name: 'crack.png', mimeType: 'image/png', buffer: PNG });

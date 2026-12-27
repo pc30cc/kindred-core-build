@@ -82,6 +82,14 @@ export interface CommerceProduct {
   regularPrice: Money | null;
   salePrice: Money | null;
   effectivePrice: Money | null;
+  /**
+   * The shop shows its price only to those it chose: then none is given. Left
+   * out by a connector that cannot tell (the WooCommerce plugin before 1.3.0):
+   * its price is not shown to a visitor as the shop's.
+   */
+  priceHidden?: boolean;
+  /** Of ALL variations, where the store says it: `variants` lists only the first ones. `regular`: of the cheapest. */
+  priceRange?: { min: Money; max: Money; regular: Money | null };
 
   stockState: StockState;
   stockQuantity: number | null;
@@ -266,6 +274,10 @@ export const COMMERCE_CAPABILITIES = [
   // connectors that answer searches live from the store and read returns.
   'returns.read',
   'search.direct',
+  // The store's own plugin lets a visitor add to their cart from the chat
+  // (docs/visitor-widget/P4.md §5): said only while its owner has it on there.
+  // Web Yar never calls it; it is the visitor's browser that asks the store.
+  'cart.v1',
   // Billing/hosting connectors (WHMCS). Additive: a WooCommerce plugin never
   // advertises these, and every gated call treats an absent capability as
   // absent — see shared/commerce/whmcs.ts for the account contract.

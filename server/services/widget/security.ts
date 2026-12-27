@@ -279,6 +279,12 @@ const RATE_LIMITS: Record<string, RateLimitCaps> = {
   // counted under `message` (refuseBeyondMessages).
   flow:           { window: 60, visitor: 60, anonymous: 60, shared: 600 },
   flow_start:     { window: 60, visitor: 10, anonymous: 10, shared: 100 },
+  // POST /shop/products and /shop/coupon: a thread asks once per card it shows
+  // and again on each copy. The store is behind a cache of a minute. The cart
+  // asks for an authorization at every step (/shop/cart/authorize), which
+  // reads everything fresh. All need a signed visitor.
+  shop:           { window: 60, visitor: 60, anonymous: 60, shared: 600 },
+  shop_cart:      { window: 60, visitor: 30, anonymous: 30, shared: 300 },
   refresh:        { window: 60, visitor: 20, anonymous: 200, shared: 2000 },
   default:        { window: 60, visitor: 30, anonymous: 300, shared: 3000 },
 };
@@ -383,6 +389,7 @@ function rateLimitIpKey(req: Request): string {
   try { return ipKeyGenerator(ip, 56); } catch { return ip; }
 }
 
+/** The page a widget request comes from: its Origin, else its Referer's. */
 function getRequestOrigin(req: Request): string | null {
   const origin = req.headers['origin'];
   if (typeof origin === 'string' && origin.length > 0) return origin;

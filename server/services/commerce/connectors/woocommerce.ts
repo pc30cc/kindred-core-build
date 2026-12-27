@@ -61,7 +61,7 @@ export function wooRestBase(dialect: Readonly<PluginDialect>): string {
 }
 
 const MAX_PRODUCTS_PER_CALL = 20;
-const MAX_VARIANTS_PER_PRODUCT = 50;
+export const MAX_VARIANTS_PER_PRODUCT = 50;
 const PRODUCT_TYPES: ReadonlyArray<CommerceProduct['type']> = ['simple', 'variable', 'grouped', 'external'];
 
 /**
@@ -189,6 +189,9 @@ export function normalizeWooCommerceProduct(value: unknown): CommerceProduct | n
   const title = sanitizeCommerceText(raw.title, 200);
   if (!title) return null;
 
+  const range = raw.priceRange && typeof raw.priceRange === 'object' ? wire(raw.priceRange) : {};
+  const [min, max] = [toMoney(range.min, currency), toMoney(range.max, currency)];
+
   return {
     externalId: String(raw.externalId),
     type: PRODUCT_TYPES.find((t) => t === raw.type) ?? 'simple',
@@ -201,6 +204,8 @@ export function normalizeWooCommerceProduct(value: unknown): CommerceProduct | n
     regularPrice: toMoney(raw.regularPrice, currency),
     salePrice: toMoney(raw.salePrice, currency),
     effectivePrice: toMoney(raw.effectivePrice, currency),
+    ...(typeof raw.priceHidden === 'boolean' ? { priceHidden: raw.priceHidden } : {}),
+    ...(min && max ? { priceRange: { min, max, regular: toMoney(range.regular, currency) } } : {}),
     stockState: toStockState(raw.stockState),
     stockQuantity: toStockQuantity(raw.stockQuantity),
     categories: wireList(raw.categories, 20).map(normalizeTaxonomy).filter((v): v is CommerceTaxonomy => !!v),

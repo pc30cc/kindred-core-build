@@ -18,7 +18,7 @@
 import { test, expect, type Browser, type Page } from '@playwright/test';
 import path from 'node:path';
 import { VISITOR_LANGUAGE_IDS, visitorLanguage } from '../shared/visitorLanguages';
-import { atOnce, buildWidgets, cutWords, DEMO_FLOW, DEMO_FORM, demoThread, LanguageSite, word, wordsOf, type LanguageBuild, type SiteOptions } from './harness/languageWidget';
+import { atOnce, buildWidgets, cutWords, DEMO_FLOW, DEMO_FORM, DEMO_SHOP, demoThread, LanguageSite, word, wordsOf, type LanguageBuild, type SiteOptions } from './harness/languageWidget';
 import { CHAT_TEMPLATES as TEMPLATES, CHAT_WIDTHS, faultLine, recordFit, type Fault } from './harness/layoutMatrix';
 import { resolveChromium } from './harness/widgetHarness';
 
@@ -187,6 +187,27 @@ for (const template of TEMPLATES) {
       await expect(guided.page.locator('gs-widget .gs-flow [role="status"]')).toHaveText(wordsOf(id, 'flow').moved);
       await look(guided, 'flow-cards');
       await close(guided);
+
+      // Products and a code under a message: the cards, what there is to choose, and the cart's answer.
+      const shop = await site(browser, {
+        template, offered, shop: true, conversations: [row('c4')],
+        threads: { c4: [...demoThread(), { id: 'd7', role: 'agent', sender_type: 'agent', sender_name: 'Sara', text: 'Sara', time: new Date().toISOString(), metadata: DEMO_SHOP }] },
+      });
+      await shop.visit();
+      await shop.open();
+      await shop.inst("i.__test.openConversation('c4'); i.__test.setConnectionState('online')");
+      const card = shop.page.locator('gs-widget [data-shop-product="101"]');
+      await card.waitFor();
+      await look(shop, 'shop');
+      await card.locator('[data-shop-do="add"]').click();
+      await card.locator('select').first().selectOption('black');
+      await card.locator('select').nth(1).selectOption('42');
+      await expect(card.locator('.gp-choose .gp-price')).toContainText('$125.00');
+      await look(shop, 'shop-choice');
+      await card.locator('[data-shop-do="confirm"]').click();
+      await expect(card.getByRole('status')).toHaveText(wordsOf(id, 'shop').added);
+      await look(shop, 'shop-added');
+      await close(shop);
 
       // The team away: a message to leave.
       const away = await site(browser, { template, offered, config: { availability: { state: 'offline', offlineMode: 'capture_message', offline_mode: 'capture_message', liveChatEnabled: true, next_open_at: new Date(Date.now() + 15 * 3600_000).toISOString() } } });

@@ -75,6 +75,9 @@ const FEATURE_KEYS = [
   'widget_queue_place',
   'advanced_forms',
   'visitor_flows',
+  'widget_product_cards',
+  'widget_cart',
+  'widget_coupons',
   'widget_visitor_languages',
   'content_translation',
   'visitor_mail_languages',
@@ -84,12 +87,14 @@ const FEATURE_KEYS = [
   'priority_support',
 ] as const;
 
-/** What gives nothing without its module: the mailboxes open in the Email Inbox, "Book a time" is a quick topic, the rest reads a connected store. */
+/** What gives nothing without its module: the mailboxes open in the Email Inbox, "Book a time" is a quick topic, the cart is a product card's, the rest reads a connected store. */
 const NEEDS_MODULE: Partial<Record<(typeof FEATURE_KEYS)[number], string>> = {
   gmail: 'email_inbox',
   commerce_orders: 'commerce',
   commerce_customer_history: 'commerce',
   widget_booking_page: 'widget_quick_topics',
+  widget_product_cards: 'commerce',
+  widget_cart: 'widget_product_cards',
 };
 
 /** The "Powered by" credit's items, after the features (see creditItem). */

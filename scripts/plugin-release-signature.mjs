@@ -12,8 +12,9 @@
  * Installed plugins verify it against the public key built into them (one
  * release key for all three plugins), then check the downloaded archive
  * against the signed sha256. A build never re-signs; it keeps a signed
- * release byte for byte (frozen) and only builds afresh for a new version,
- * which stores ignore until it is signed.
+ * release byte for byte, also while the source is already the next version:
+ * what the site serves changes only when the release host asks for it
+ * (`…_REBUILD=1`) and signs the result.
  */
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -43,6 +44,16 @@ export function signedManifest(manifestFile, publicKeyB64) {
   if (!existsSync(manifestFile) || !existsSync(sigFile)) return null;
   const body = readFileSync(manifestFile);
   return verifyManifest(body, readFileSync(sigFile, 'utf8'), publicKeyB64) ? JSON.parse(body.toString('utf8')) : null;
+}
+
+/** Whether version `a` comes after version `b` (1.10.0 after 1.9.3). */
+export function isLaterVersion(a, b) {
+  const [left, right] = [a, b].map((v) => String(v).split('.').map(Number));
+  for (let i = 0; i < Math.max(left.length, right.length); i += 1) {
+    const difference = (left[i] ?? 0) - (right[i] ?? 0);
+    if (difference) return difference > 0;
+  }
+  return false;
 }
 
 export function sha256File(file) {

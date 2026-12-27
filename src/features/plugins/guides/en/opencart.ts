@@ -102,6 +102,14 @@ const guide: PluginGuide = {
     'In OpenCart open the module and switch off **Show the chat widget on this store** beside that store.',
     'The store stays connected, and you can show the chat again whenever you like.',
   ],
+  shopInChat: [
+    'Product cards: turn them on in **Widget → Shopping**. When the assistant names one of your products, its picture, price and stock are shown under the answer, with a link to its page.',
+    'Add to cart: turn it on in **Widget → Shopping** too. Then open **{{module}}** in OpenCart, turn on **Let visitors add products to their cart from the chat** and press **Save changes**. Finally press **Check connection** on this page. It needs version 1.2.0 of the module or newer.',
+    'The visitor picks the options and confirms; the price and the stock are asked of your store at that moment. The product goes into the visitor’s own cart. The assistant adds nothing by itself, and the order is placed and paid in your store as always.',
+    'A product that asks for more than its options, such as a file or a date, is ordered on its own page. Its card opens that page.',
+    'Discount codes: create the code in OpenCart first, then write the same code in **Widget → Shopping**. We do not check it and do not apply it to the cart: the visitor copies it.',
+    'Each of these is there only when your plan includes it.',
+  ],
   limits: [
     'Each store is connected on its own. You can connect several OpenCart stores to one workspace.',
     'The assistant only reads. It does not place or cancel orders, give refunds or create coupons.',

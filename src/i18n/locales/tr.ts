@@ -7,6 +7,7 @@ import { messageTranslationTr } from '../messageTranslation';
 import { contentTranslationTr } from '../contentTranslation';
 import { widgetFormsTr } from '../widgetForms';
 import { widgetFlowsTr } from '../widgetFlows';
+import { widgetShopTr } from '../widgetShop';
 import { contentTranslationHelpTr } from '../contentTranslationHelp';
 import { aiAnswerLanguagesTr } from '../aiAnswerLanguages';
 import { adminAiModelsTr } from '../adminAiModels';
@@ -38,6 +39,7 @@ const tr: TranslationKeys = {
   contentTranslation: contentTranslationTr,
   widgetForms: widgetFormsTr,
   widgetFlows: widgetFlowsTr,
+  widgetShop: widgetShopTr,
   contentTranslationHelp: contentTranslationHelpTr,
   adminAiModels: adminAiModelsTr,
   adminPages: {
@@ -547,6 +549,9 @@ const tr: TranslationKeys = {
         content_translation: 'Widget ve yardım merkeziniz birkaç dilde',
         advanced_forms: 'Sohbet formlarında kendi alanlarınız ve sohbete form gönderme',
         visitor_flows: 'Seçenek, kart ve formlarla adım adım sohbet akışları',
+        widget_product_cards: 'Mağazanızdaki ürünler sohbette kart olarak',
+        widget_cart: 'Sohbetten çıkmadan sepete ekleme',
+        widget_coupons: 'İndirim kodlarınız sohbette',
         widget_home_cards: 'Widget ana ekranında kartlar',
         widget_quick_topics: 'Widget’ta konu düğmeleri',
         widget_booking_page: 'Widget’ta randevu düğmesi',
@@ -12310,6 +12315,7 @@ const tr: TranslationKeys = {
       behavior: 'Davranış',
       smart: 'Akıllı eylemler',
       flows: 'Adım adım akışlar',
+      shop: 'Alışveriş',
       prechat: 'Sohbet öncesi',
       availability: 'Uygunluk',
       domains: 'Alan adları',
@@ -12320,6 +12326,7 @@ const tr: TranslationKeys = {
       behavior: 'Modüller ve gizlilik',
       smart: 'Otomatik widget eylemleri',
       flows: 'Ziyaretçiler için adım adım yollar',
+      shop: 'Ürün kartları, sepet ve indirim kodları',
       prechat: 'Sohbet öncesi alanlar',
       availability: 'Çalışma saatleri ve durum',
       domains: 'Widget’ın yükleneceği alan adları',

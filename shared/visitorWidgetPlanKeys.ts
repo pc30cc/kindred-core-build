@@ -27,6 +27,12 @@ export const WIDGET_QUEUE_PLACE_KEY = 'widget_queue_place';
 export const WIDGET_HELP_SEARCH_KEY = 'widget_help_search';
 /** The workspace's guided flows (shared/widgetFlows.ts), and what starts one: a topic, a home card, a smart rule. */
 export const VISITOR_FLOWS_KEY = 'visitor_flows';
+/** Product cards in the chat, of the store the workspace connected (shared/widgetShop.ts). */
+export const WIDGET_PRODUCT_CARDS_KEY = 'widget_product_cards';
+/** "Add to cart" on such a card, so it shows only with WIDGET_PRODUCT_CARDS_KEY too. */
+export const WIDGET_CART_KEY = 'widget_cart';
+/** The workspace's own coupons, shown as a card in the chat. */
+export const WIDGET_COUPONS_KEY = 'widget_coupons';
 /** The Super Admin's visitor languages: the widget's packs, the visitor's selector, the call widget's packs. */
 export const WIDGET_VISITOR_LANGUAGES_KEY = 'widget_visitor_languages';
 /** The reply e-mail beyond the region's languages; the Super Admin's own switch for the edition is needed too. */
@@ -42,6 +48,9 @@ export const VISITOR_WIDGET_PLAN_KEYS = [
   WIDGET_QUEUE_PLACE_KEY,
   'advanced_forms',
   VISITOR_FLOWS_KEY,
+  WIDGET_PRODUCT_CARDS_KEY,
+  WIDGET_CART_KEY,
+  WIDGET_COUPONS_KEY,
   WIDGET_VISITOR_LANGUAGES_KEY,
   'content_translation',
   'ai_message_translation',

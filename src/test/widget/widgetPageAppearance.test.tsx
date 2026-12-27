@@ -19,6 +19,7 @@ const capabilityKeys = [
   'widget_emoji', 'widget_raw_ip_storage', 'widget_assignment_routing', 'widget_reply_time_text', 'widget_welcome_message',
   'widget_launcher_label', 'widget_launcher_size', 'widget_launcher_icon', 'widget_composer_placeholder',
   'widget_team_avatars', 'widget_workspace_logo', 'widget_powered_by', 'widget_powered_by_toggle', 'visitor_flows',
+  'widget_product_cards', 'widget_cart', 'widget_coupons',
 ];
 const state = vi.hoisted(() => ({
   row: {} as Record<string, unknown>,
@@ -322,6 +323,22 @@ describe('Widget page on a phone', () => {
     state.denied.add('visitor_flows');
     mount();
     expect(screen.queryByRole('tab', { name: new RegExp(en.widgetPage.tabs.flows) })).toBeNull();
+  });
+
+  it('shopping has a tab with one of its keys, or for what is stored of it', () => {
+    const tab = () => screen.queryByRole('tab', { name: new RegExp(en.widgetPage.tabs.shop) });
+    for (const key of ['widget_product_cards', 'widget_cart', 'widget_coupons']) state.denied.add(key);
+    mount();
+    expect(tab()).toBeNull();
+    cleanup();
+    state.denied.delete('widget_coupons');
+    mount();
+    expect(tab()).not.toBeNull();
+    cleanup();
+    state.denied.add('widget_coupons');
+    state.row.shop_cards_enabled = true;
+    mount();
+    expect(tab()).not.toBeNull();
   });
 });
 

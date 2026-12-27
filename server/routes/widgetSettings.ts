@@ -91,6 +91,7 @@ import { respondEditionUnavailable } from '../services/editionSettings.js';
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import { isPackLanguage, resolveVisitorLanguage, visitorLanguage } from '../../shared/visitorLanguages.js';
 import { parseBookingUrl } from '../../shared/widgetBooking.js';
+import { SHOP_MIGRATION_REQUIRED, SHOP_SWITCHES } from '../../shared/widgetShop.js';
 import { isChosenTemplateUnavailable, isTemplateColumnMissing, TEMPLATE_CATALOG_MIGRATION_REQUIRED } from '../services/widget/templateCatalog.js';
 import {
   CHAT_TEMPLATE_LOCALES,
@@ -513,6 +514,11 @@ const widgetSettingsPatchSchema = z.object({
   home_cards: boundedArray(z.record(z.string(), z.unknown()), HOME_CARD_LIMITS.cards).optional(),
   // The estimated reply time (migration 448), while reply_time_text is null.
   reply_time_estimate_enabled: z.boolean().optional(),
+  // Shopping in the chat (migration 451, shared/widgetShop.ts): the product
+  // cards, "Add to cart" on them, and the workspace's coupons.
+  shop_cards_enabled: z.boolean().optional(),
+  shop_cart_enabled: z.boolean().optional(),
+  shop_coupons_enabled: z.boolean().optional(),
   // The page "book a time" opens (migration 449c, shared/widgetBooking.ts);
   // '' and null clear it.
   booking_url: z.string().max(2000).nullable().transform((value, ctx) => {
@@ -746,6 +752,8 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
         if ('reply_time_estimate_enabled' in patch && /reply_time_estimate_enabled/.test(error.message)) {
           return res.status(409).json({ error: 'reply_estimate_migration_required' });
         }
+        // Before migration 451 there is no shopping in the chat.
+        if (Object.values(SHOP_SWITCHES).some(({ column }) => column in patch && error.message.includes(column))) return res.status(409).json(SHOP_MIGRATION_REQUIRED);
         // Before migration 449c there is no booking link.
         if ('booking_url' in patch && isBookingColumnMissing(error)) return res.status(409).json(BOOKING_MIGRATION_REQUIRED);
         // Before migration 449 there is no list of offered languages.

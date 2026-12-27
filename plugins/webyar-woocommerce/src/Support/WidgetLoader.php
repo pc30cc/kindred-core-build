@@ -3,6 +3,7 @@ namespace WebYar\WooCommerce\Support;
 
 use WebYar\WooCommerce\Auth\CredentialStore;
 use WebYar\WooCommerce\Auth\PairingService;
+use WebYar\WooCommerce\Cart\CartEndpoint;
 use WebYar\WooCommerce\Identity\CustomerContext;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -69,6 +70,13 @@ final class WidgetLoader {
 		// signed-in WooCommerce customer is an anonymous visitor to the widget
 		// and every order question can only answer `identity_required`.
 		$assertion = CustomerContext::issue_assertion();
+
+		// Hints, both safe in a cached page: where the chat may ask for a cart,
+		// and which product this page is about. What may be sold, and to whom,
+		// the store decides when it is asked (Cart/StoreCart).
+		$connected = CredentialStore::is_connected();
+		$cart_url  = CartEndpoint::is_on() ? CartEndpoint::url() : '';
+		$product   = $connected && function_exists( 'is_product' ) && is_product() ? (string) (int) get_queried_object_id() : '';
 		?>
 		<script>
 		(function(){
@@ -95,6 +103,12 @@ final class WidgetLoader {
 			<?php // connection itself in that case — so this must never gate the line above. ?>
 			<?php if ( $assertion && ! empty( $credential['connection_id'] ) ) : ?>
 			s.setAttribute('data-commerce-connection', <?php echo wp_json_encode( $credential['connection_id'] ); ?>);
+			<?php endif; ?>
+			<?php if ( '' !== $product && '0' !== $product ) : ?>
+			s.setAttribute('data-commerce-product', <?php echo wp_json_encode( $product ); ?>);
+			<?php endif; ?>
+			<?php if ( '' !== $cart_url ) : ?>
+			s.setAttribute('data-commerce-cart-url', <?php echo wp_json_encode( $cart_url ); ?>);
 			<?php endif; ?>
 			s.async = true;
 			document.head.appendChild(s);

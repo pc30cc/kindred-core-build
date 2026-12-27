@@ -406,7 +406,7 @@ async function pick(page: Page, id: string, spoken = true) {
   await page.locator(`gs-widget .gs-lang-list [data-lang="${id}"]`).click();
   if (spoken) await expect(panel(page)).toHaveAttribute('lang', id);
 }
-const languageFiles = (s: LanguageSite) => s.files().filter((f) => /^runtime(-i18n)?(-(?!call|chat|kb|late|ext|lang|rt|home|queue)[a-z-]+)?\.js$/.test(f));
+const languageFiles = (s: LanguageSite) => s.files().filter((f) => /^runtime(-i18n)?(-(?!call|chat|kb|late|ext|lang|rt|home|queue|part)[a-z-]+)?\.js$/.test(f));
 
 test('a first paint in German: its one file, and no other language', async ({ browser }) => {
   const s = await site(browser, { template: 'default', offered: ['de', 'en', 'fa'] });

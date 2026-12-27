@@ -71,6 +71,8 @@ describe('config.calls', () => {
     expect(body.calls).toMatchObject({ actions: true, share: true });
     expect(body.modules.calls).toMatch(file('calls'));
     expect(body.modules.share).toMatch(file('share'));
+    // Core's part, and the menu's where the template has a menu of its own (calls alone bring none).
+    expect(Object.keys(body.modules).filter((name) => name.startsWith('part-'))).toEqual(id.startsWith('t') ? ['part-controls', 'part-calls'] : ['part-calls']);
     expect(body.calls!.styleUrl).toMatch(file('calls'));
     expect(body.calls!.shareStyleUrl).toMatch(file('share'));
     expect(Object.values(CALL_WORDS)).toContainEqual(body.calls!.words);
@@ -99,7 +101,7 @@ describe('config.calls', () => {
 
   it('off, without the plan, with the chat off or before migration 466: the same bytes as before', async () => {
     const bare = JSON.stringify(await configOf());
-    expect(bare).not.toMatch(/"calls"|runtime-calls|runtime-share/);
+    expect(bare).not.toMatch(/"calls"|runtime-calls|runtime-share|part-calls/);
     for (const opts of [{ without: true }, { row: ALL, denied: ['widget_call_actions', 'call_screen_share'] }, { row: { call_screen_share_enabled: true }, platform: false }] as World[]) {
       expect(JSON.stringify(await configOf(opts))).toBe(bare);
     }

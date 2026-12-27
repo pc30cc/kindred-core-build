@@ -53,6 +53,8 @@ describe('config.shop', () => {
     expect(Object.keys(body.shop!)).toEqual(['products', 'cart', 'coupons', 'words', 'styleUrl']);
     expect(body.shop).toMatchObject({ products: true, cart: true, coupons: true });
     expect(body.modules.shop).toMatch(/\/widget\/runtime-shop\.(js\?v=|[0-9a-f]{8}\.js)/);
+    // Core's own part for it (runtime.js corePart).
+    expect(Object.keys(body.modules).filter((name) => name.startsWith('part-'))).toEqual(['part-shop']);
     expect(body.shop!.styleUrl).toMatch(/\/widget\/runtime-shop\./);
     expect(Object.values(SHOP_WORDS).map((w) => w.add)).toContain(body.shop!.words.add);
   });

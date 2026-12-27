@@ -119,6 +119,8 @@ describe('set up', () => {
     expect(out.language!.packUrl).toMatch(/runtime-i18n-de\.0a1b2c3d\.js$/);
     expect(out.language!.styleUrl).toMatch(/runtime-lang\b.*\.css/);
     expect(out.modules.lang).toMatch(/runtime-lang\b.*\.js/);
+    // Core's own part for it (runtime.js corePart).
+    expect(Object.keys(out.modules).filter((name) => name.startsWith('part-'))).toEqual(['part-lang']);
   });
 
   it('the visitor\'s own pick wins over the browser; one not offered does not', async () => {

@@ -27,7 +27,7 @@ import { JSDOM } from 'jsdom';
 import postcss from 'postcss';
 import { CALL_WIDGET_TEMPLATES, CHAT_WIDGET_TEMPLATES, EDITION_CALL_WIDGET_TEMPLATES, EDITION_CHAT_WIDGET_TEMPLATES } from '../../../shared/widgetTemplates';
 import { transformWidgetAsset } from '../../../scripts/build/widgetBrand.mjs';
-import { callRuntimeFiles } from '../../../scripts/build/runtimeLocales.mjs';
+import { callRuntimeFiles, runtimeForLocale } from '../../../scripts/build/runtimeLocales.mjs';
 import { callPackFiles, chatLanguageFiles } from '../../../scripts/build/widgetLocales.mjs';
 import { buildCallWidget } from './callWidgetBuildFixture';
 
@@ -98,6 +98,31 @@ export const BUDGETS = {
     print: 4_200,
     /** Its document's stylesheet (runtime-print.css), likewise. */
     printCss: 800,
+    /**
+     * Core itself (runtime.js as shipped: runtime-<id>.js), in its largest
+     * language: everyone who opens the chat. Measured 80,901 (ru, both brands;
+     * fa 78,838, which was 68,002 before the visitor widget brief and 95,538
+     * with every feature's code still in it), rounded up by about 1 KB. A feature's code
+     * goes in a part of its own (below), never in Core.
+     */
+    core: 81_900,
+    /** Core's parts (runtime-part-<id>.js), each only where its option is on, with the first open's files. */
+    /** Core's part for forms or tickets. */
+    partForms: 5_000,
+    /** Core's part for guided flows. */
+    partFlows: 4_700,
+    /** Core's part for tickets. */
+    partTickets: 4_600,
+    /** Core's part for the shop. */
+    partShop: 3_300,
+    /** Core's part for the chat controls or tickets. */
+    partControls: 3_700,
+    /** Core's part for languages to choose from. */
+    partLang: 3_900,
+    /** Core's part for home cards. */
+    partHome: 1_800,
+    /** Core's part for the call center's calls and a shown screen. */
+    partCalls: 2_900,
     /** One language on its own (runtime-i18n-<file>.js), on a switch in the page; a pack language's first paint carries the same bytes in its runtime-<file>.js. */
     languagePack: 9_000,
     /** The call center's calls in the chat (runtime-calls.js), at the first open of a workspace that turned them on. */
@@ -749,6 +774,32 @@ describe('size budgets (minified as shipped, gzip level 5)', () => {
       expect(shippedGzip(`${CHAT_DIR}/runtime-print.css`, brand), `runtime-print.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.printCss);
     }
   });
+
+  // Core: everyone who opens the chat. Its languages are cut from the one
+  // runtime.js; a pack's carries that pack.
+  const cores: Array<[string, string]> = [
+    ...['fa', 'en', 'tr'].map((id): [string, string] => [`runtime-${id}.js`, runtimeForLocale(read(`${CHAT_DIR}/runtime.js`), id)]),
+    ...chatLanguageFiles(ROOT).filter(([name]) => !name.startsWith('runtime-i18n-')),
+  ];
+  it(`chat runtime.js, as runtime-<id>.js, ≤ ${BUDGETS.chat.core} B in every language, in both builds`, () => {
+    for (const brand of ['iran', 'respok'] as const) {
+      for (const [name, source] of cores) {
+        expect(gzipSync(Buffer.from(transformWidgetAsset('runtime.js', source, brand), 'utf8'), { level: 5 }).length, `${name} (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.core);
+      }
+    }
+  }, 60_000);
+
+  // Core's parts: only the workspaces with the option, on the first open.
+  const { partForms, partFlows, partTickets, partShop, partControls, partLang, partHome, partCalls } = BUDGETS.chat;
+  const parts = { forms: partForms, flows: partFlows, tickets: partTickets, shop: partShop, controls: partControls, lang: partLang, home: partHome, calls: partCalls };
+  it('every runtime-part-*.js has its budget', () => {
+    expect(readdirSync(CHAT_DIR).filter((f) => f.startsWith('runtime-part-')).sort()).toEqual(Object.keys(parts).map((id) => `runtime-part-${id}.js`).sort());
+  });
+  for (const [id, max] of Object.entries(parts)) {
+    it(`chat runtime-part-${id}.js ≤ ${max} B, in both builds`, () => {
+      for (const brand of ['iran', 'respok'] as const) expect(shippedGzip(`${CHAT_DIR}/runtime-part-${id}.js`, brand), `runtime-part-${id}.js (${brand})`).toBeLessThanOrEqual(max);
+    });
+  }
 
   // A guided flow: only the visitors who start one download it.
   it(`chat runtime-flow.js ≤ ${BUDGETS.chat.flow} B and .css ≤ ${BUDGETS.chat.flowCss} B, in both builds`, () => {

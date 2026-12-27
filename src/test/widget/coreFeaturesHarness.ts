@@ -35,6 +35,9 @@ function loadAsset(path: string) {
   new Function(SOURCES[path]).call(window);
 }
 
+/** Core's own parts (runtime.js `corePart`), each for an option of the workspace. */
+export const CORE_PARTS = ['forms', 'flows', 'tickets', 'shop', 'controls', 'lang', 'home', 'calls'].map((id) => `public/widget/runtime-part-${id}.js`);
+
 export type Dict = Record<string, unknown>;
 export const win = window as unknown as Dict;
 
@@ -153,6 +156,13 @@ export interface BootOptions {
   share?: 'load' | 'fail' | (() => void);
   /** The visitor languages' own files (runtime-i18n-<file>.js): the script `pack(id-file)` gives after a tick, or 'fail'. */
   pack?: ((file: string) => string) | 'fail';
+  /**
+   * Core's parts (runtime-part-<id>.js): 'before' (default) as the loader
+   * leaves them, in before Core starts; else Core asks for them itself, and
+   * they answer after a tick ('tick'), when releaseParts() says ('hold') or
+   * never (onerror, 'fail').
+   */
+  coreParts?: 'before' | 'tick' | 'hold' | 'fail';
   config?: Record<string, unknown>;
   conversations?: ConversationSeed[];
   /** Keeps the thread list's answer until releaseConversations() (home paints its skeleton meanwhile). */
@@ -252,6 +262,10 @@ export interface Harness {
   releaseExt: () => void;
   /** Answers the held late pack requests (`late: 'hold'`). */
   releaseLate: () => void;
+  /** Answers the held requests for Core's parts (`coreParts: 'hold'`), or for those of `ids`. */
+  releaseParts: (...ids: string[]) => void;
+  /** The held ones do not come after all: onerror, for the canonical retry too. */
+  failParts: () => void;
   /** Answers the held thread list requests (`holdConversations`). */
   releaseConversations: () => void;
   /** Answers the held history requests (`holdHistory`). */
@@ -405,6 +419,8 @@ export function boot(opts: BootOptions = {}): Harness {
   const heldLate: Array<() => void> = [];
   const heldConversations: Array<() => void> = [];
   const heldEmoji: Array<() => void> = [];
+  const heldParts: Array<{ id: string; answer: () => void; lost: () => void }> = [];
+  let partsLost = false;
   const realTemplate = opts.renderer === 't1' || opts.renderer === 't2' ? opts.renderer : null;
   const realAppend = document.head.appendChild.bind(document.head);
   vi.spyOn(document.head, 'appendChild').mockImplementation(<T extends Node>(node: T): T => {
@@ -454,6 +470,15 @@ export function boot(opts: BootOptions = {}): Harness {
           if (typeof how === 'function') how(); else new Function(read(`public/widget/runtime-${name}.js`)).call(window);
           load();
         }, 0);
+        return node;
+      }
+      const part = /\/(runtime-part-[a-z]+)\b[^/]*\.js/.exec(script.src);
+      if (part) {
+        const answer = () => { loadAsset(`public/widget/${part[1]}.js`); load(); };
+        const lost = () => { if (typeof script.onerror === 'function') script.onerror(new Event('error')); };
+        if (opts.coreParts === 'fail' || partsLost) setTimeout(lost, 0);
+        else if (opts.coreParts === 'hold') heldParts.push({ id: part[1].replace('runtime-part-', ''), answer, lost });
+        else setTimeout(answer, 0);
         return node;
       }
       const own = /\/runtime-i18n-([a-z-]+?)\.[^/]*js/.exec(script.src);
@@ -560,6 +585,7 @@ export function boot(opts: BootOptions = {}): Harness {
   loadAsset('public/widget/runtime-kb.js');
   loadAsset('public/widget/runtime-ext.js');
   loadAsset('public/widget/runtime-rt-resolver.js');
+  if (!opts.coreParts || opts.coreParts === 'before') CORE_PARTS.forEach(loadAsset);
   loadAsset('public/widget/runtime.js');
 
   const base = win.__gs_presentation_default as PresentationModule;
@@ -663,6 +689,12 @@ export function boot(opts: BootOptions = {}): Harness {
     scripts,
     releaseExt: () => { while (heldExt.length) heldExt.shift()!(); },
     releaseLate: () => { while (heldLate.length) heldLate.shift()!(); },
+    releaseParts: (...ids) => {
+      const now = heldParts.splice(0);
+      heldParts.push(...now.filter((p) => ids.length > 0 && !ids.includes(p.id)));
+      now.filter((p) => !heldParts.includes(p)).forEach((p) => p.answer());
+    },
+    failParts: () => { partsLost = true; heldParts.splice(0).forEach((p) => p.lost()); },
     releaseConversations: () => { while (heldConversations.length) heldConversations.shift()!(); },
     releaseHistory: () => { while (heldHistory.length) heldHistory.shift()!(); },
     releaseEmoji: () => { while (heldEmoji.length) heldEmoji.shift()!(); },

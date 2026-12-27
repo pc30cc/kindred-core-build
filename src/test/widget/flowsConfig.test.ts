@@ -64,6 +64,8 @@ describe('config.flows', () => {
     expect(Object.keys(body.flows!)).toEqual(['ids', 'words', 'styleUrl']);
     expect(body.flows!.ids).toEqual([LIVE]);
     expect(body.modules.flow).toMatch(/\/widget\/runtime-flow\.(js\?v=|[0-9a-f]{8}\.js)/);
+    // Core's own part for it (runtime.js corePart).
+    expect(Object.keys(body.modules).filter((name) => name.startsWith('part-'))).toEqual(['part-flows']);
     expect(body.flows!.styleUrl).toMatch(/\/widget\/runtime-flow\./);
     expect(Object.values(FLOW_WORDS).map((w) => w.human)).toContain(body.flows!.words.human);
   });

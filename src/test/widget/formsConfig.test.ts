@@ -56,6 +56,8 @@ describe('config.forms', () => {
     // Everything in it is hidden: nothing is asked.
     expect(body.forms).not.toHaveProperty('offline');
     expect(body.modules.form).toMatch(/\/widget\/runtime-form\.(js\?v=|[0-9a-f]{8}\.js)/);
+    // Core's own part for it (runtime.js corePart).
+    expect(Object.keys(body.modules).filter((name) => name.startsWith('part-'))).toEqual(['part-forms']);
     expect(body.forms!.styleUrl).toMatch(/\/widget\/runtime-form\./);
     expect(Object.values(FORM_WORDS).map((w) => w.send)).toContain(body.forms!.words.send);
   });

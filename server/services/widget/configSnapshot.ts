@@ -1935,6 +1935,16 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
       ...(controls?.export ? { print: assetUrl(getWidgetAssetName('runtime-print.js')) } : {}),
       ...(calls?.actions ? { calls: assetUrl(getWidgetAssetName('runtime-calls.js')) } : {}),
       ...(calls?.share ? { share: assetUrl(getWidgetAssetName('runtime-share.js')) } : {}),
+      // Core's own parts for these (runtime.js `corePart`): the loader brings
+      // them with the files of the first open.
+      ...(forms || tickets ? { 'part-forms': assetUrl(getWidgetAssetName('runtime-part-forms.js')) } : {}),
+      ...(flows ? { 'part-flows': assetUrl(getWidgetAssetName('runtime-part-flows.js')) } : {}),
+      ...(shop ? { 'part-shop': assetUrl(getWidgetAssetName('runtime-part-shop.js')) } : {}),
+      ...(tickets ? { 'part-tickets': assetUrl(getWidgetAssetName('runtime-part-tickets.js')) } : {}),
+      ...(controls || tickets || (calls && templateDescriptor?.coreFeatures) ? { 'part-controls': assetUrl(getWidgetAssetName('runtime-part-controls.js')) } : {}),
+      ...(language?.options ? { 'part-lang': assetUrl(getWidgetAssetName('runtime-part-lang.js')) } : {}),
+      ...(homeCards.length ? { 'part-home': assetUrl(getWidgetAssetName('runtime-part-home.js')) } : {}),
+      ...(calls ? { 'part-calls': assetUrl(getWidgetAssetName('runtime-part-calls.js')) } : {}),
       rt_resolver: assetUrl(getWidgetAssetName('runtime-rt-resolver.js')),
       rt_centrifugo: assetUrl(getWidgetAssetName('runtime-rt-centrifugo.js')),
       rt_supabase: assetUrl(getWidgetAssetName('runtime-rt-supabase.js')),

@@ -18,7 +18,7 @@ import { gzipSync } from 'node:zlib';
 import { buildSync } from 'esbuild';
 import { transformWidgetAsset } from './build/widgetBrand.mjs';
 import { chatLanguageFiles } from './build/widgetLocales.mjs';
-import { callRuntimeFiles } from './build/runtimeLocales.mjs';
+import { callRuntimeFiles, runtimeForLocale } from './build/runtimeLocales.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const CHAT = 'public/widget';
@@ -44,11 +44,17 @@ async function loadTemplates() {
 export async function measureBudgets(budgets = readBudgets()) {
   const shared = await loadTemplates();
   const generated = new Map(callRuntimeFiles(readFileSync(resolve(ROOT, CALL, 'runtime.js'), 'utf8')));
-  const languages = new Map(chatLanguageFiles(ROOT).filter(([name]) => name.startsWith('runtime-i18n-')));
+  const all = chatLanguageFiles(ROOT);
+  const own = (name) => name.startsWith('runtime-i18n-');
+  const languages = new Map(all.filter(([name]) => own(name)));
+  // Core as its languages ship it: the built-in ones, and the largest of the packs' (the test measures every one).
+  const source = readFileSync(resolve(ROOT, CHAT, 'runtime.js'), 'utf8');
+  const packed = (name) => gzipSync(languages.get(name.replace('runtime-', 'runtime-i18n-')), { level: 5 }).length;
+  const cores = new Map([...['fa', 'en', 'tr'].map((id) => [`runtime-${id}.js`, runtimeForLocale(source, id)]), ...all.filter(([name]) => !own(name)).sort((a, b) => packed(b[0]) - packed(a[0])).slice(0, 1)]);
   const rows = [];
   for (const [brand, edition] of BRANDS) {
     const gzip = (dir, name) => {
-      const made = (dir === CALL ? generated : languages).get(name);
+      const made = dir === CALL ? generated.get(name) : languages.get(name) ?? cores.get(name);
       const bytes = made === undefined ? readFileSync(resolve(ROOT, dir, name)) : Buffer.from(made, 'utf8');
       // A chat language is branded as the runtime it is cut from.
       return gzipSync(Buffer.from(transformWidgetAsset(dir === CHAT && made !== undefined ? 'runtime.js' : name, bytes, brand), 'utf8'), { level: 5 }).length;
@@ -71,7 +77,10 @@ export async function measureBudgets(budgets = readBudgets()) {
       ['ticket', 'runtime-ticket.js'], ['ticketCss', 'runtime-ticket.css'],
       ['menu', 'runtime-menu.js'], ['menuCss', 'runtime-menu.css'],
       ['window', 'runtime-window.js'], ['print', 'runtime-print.js'], ['printCss', 'runtime-print.css'],
+      ['partForms', 'runtime-part-forms.js'], ['partFlows', 'runtime-part-flows.js'], ['partTickets', 'runtime-part-tickets.js'], ['partShop', 'runtime-part-shop.js'],
+      ['partControls', 'runtime-part-controls.js'], ['partLang', 'runtime-part-lang.js'], ['partHome', 'runtime-part-home.js'], ['partCalls', 'runtime-part-calls.js'],
     ]) add(`chat.${key}`, CHAT, [name]);
+    for (const name of cores.keys()) add('chat.core', CHAT, [name]);
     for (const name of languages.keys()) add('chat.languagePack', CHAT, [name]);
     for (const id of shared.EDITION_CHAT_WIDGET_TEMPLATES[edition].offered) {
       const t = shared.CHAT_WIDGET_TEMPLATES[id];

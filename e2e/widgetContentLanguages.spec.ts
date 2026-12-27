@@ -104,7 +104,7 @@ class WorkspaceSite extends LanguageSite {
       }),
       homeCards: publicHomeCards({ cards, locales: [language, main], imageUrl: () => null, chatEnabled: true, kbEnabled: true, words: contentCardWords(texts, language) }),
       smart: { enabled: true, engineUrl: this.url('smart-engine.js'), rules: contentSmartRules(texts, [rule], language) },
-      modules: { ...(body.modules as object), home: this.url('runtime-home.js') }, homeStyleUrl: this.url('runtime-home.css'),
+      modules: { ...(body.modules as object), home: this.url('runtime-home.js'), 'part-home': this.url('runtime-part-home.js') }, homeStyleUrl: this.url('runtime-home.css'),
     };
   }
 

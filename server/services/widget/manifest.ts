@@ -62,6 +62,15 @@ export interface WidgetManifest {
   'runtime-window.js'?: string;
   'runtime-print.js'?: string;
   'runtime-print.css'?: string;
+  // Core's parts, each only with its option (runtime.js corePart).
+  'runtime-part-forms.js'?: string;
+  'runtime-part-flows.js'?: string;
+  'runtime-part-tickets.js'?: string;
+  'runtime-part-shop.js'?: string;
+  'runtime-part-controls.js'?: string;
+  'runtime-part-lang.js'?: string;
+  'runtime-part-home.js'?: string;
+  'runtime-part-calls.js'?: string;
   'runtime-call.js'?: string;
   // The call center's calls offered in the chat, and a screen shown in a call
   // (the call widget's bootstrap names the second pair too).
@@ -119,6 +128,14 @@ type WidgetCoreAssetKey =
   | 'runtime-window.js'
   | 'runtime-print.js'
   | 'runtime-print.css'
+  | 'runtime-part-forms.js'
+  | 'runtime-part-flows.js'
+  | 'runtime-part-tickets.js'
+  | 'runtime-part-shop.js'
+  | 'runtime-part-controls.js'
+  | 'runtime-part-lang.js'
+  | 'runtime-part-home.js'
+  | 'runtime-part-calls.js'
   | 'runtime-call.js'
   | 'runtime-calls.js'
   | 'runtime-calls.css'
@@ -355,6 +372,14 @@ function fallbackManifest(): WidgetManifest {
     'runtime-window.js': 'runtime-window.js',
     'runtime-print.js': 'runtime-print.js',
     'runtime-print.css': 'runtime-print.css',
+    'runtime-part-forms.js': 'runtime-part-forms.js',
+    'runtime-part-flows.js': 'runtime-part-flows.js',
+    'runtime-part-tickets.js': 'runtime-part-tickets.js',
+    'runtime-part-shop.js': 'runtime-part-shop.js',
+    'runtime-part-controls.js': 'runtime-part-controls.js',
+    'runtime-part-lang.js': 'runtime-part-lang.js',
+    'runtime-part-home.js': 'runtime-part-home.js',
+    'runtime-part-calls.js': 'runtime-part-calls.js',
     'runtime-call.js': 'runtime-call.js',
     'runtime-calls.js': 'runtime-calls.js',
     'runtime-calls.css': 'runtime-calls.css',

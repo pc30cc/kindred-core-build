@@ -318,6 +318,42 @@ templates: `docs/operations/EDITIONS.md`.
   name from the bootstrap (`assets.share_script_url`), never from `l.js`. No
   renderer is told of either; the row's colours follow the forms' rule, the
   shown screen's are the call's own dark ones.
+- Core's parts (`public/widget/runtime-part-<id>.js`): Core's own side of each
+  of these options. **A feature's code never goes into `runtime.js`**, which
+  everyone who opens the chat downloads and which has a limit of its own (§5);
+  what a feature needs of Core goes in a part, and Core keeps a small seam.
+
+  | Part | /config names it (`modules['part-…']`) with |
+  | --- | --- |
+  | `forms` | `config.forms` or `config.tickets` |
+  | `flows` | `config.flows` |
+  | `tickets` | `config.tickets` |
+  | `shop` | `config.shop` |
+  | `controls` (the menu's items, End chat, the tabs) | `config.controls` or `config.tickets`; `config.calls` in a template with a menu of its own |
+  | `lang` (the selector and the switch) | `config.language.options` |
+  | `home` (the cards) | `config.homeCards` |
+  | `calls` (the row, the menu's calls, a shown screen) | `config.calls` |
+
+  With an option off its part is not named and never asked for. The loader
+  brings every `part-…` with the files of the first open and starts Core once
+  all the rest is in, 1.5 s later at most, so the first paint has what it
+  asks for. Core's seam is `corePart(ctx, id, stamp, on, api, make)`: `api` is the
+  object the rest of the widget calls (`ctx.flows`, `ctx.tickets`,
+  `chatUI.forms`, …), always the same one. It answers "nothing" where the
+  option is off; while the file is late (`api.due`, 8 s at most, asked for
+  again by `ModuleLoader` with the canonical-name retry) it holds back what
+  must not go without it (`api.later`: a pre-chat form's send, a flow's start,
+  a ticket's form in the place of the leave-a-message form); and it falls
+  back as for the feature's own module when the file does not come. A file
+  that comes after those 8 s is left alone: the page goes on as it began to
+  without it, until the next page. A late one never rebuilds a pre-chat form
+  on screen. The part's `create()` names Core's variables it uses, in Core's
+  order; what changes under it, it reads from `core` (getters in `init`). Its
+  `v` is a stamp of those names, the same in Core's call: a file another
+  build left in a cache, whose list is another one, counts as not come. The
+  test below says the new stamp when a list changes.
+  `src/test/widget/runtimeParts.test.ts` holds all of this. The queue's place
+  and the topics stay in Core (0.4 KB and 0.7 KB).
 - A language runs longer than the three the designs were drawn with (up to a
   half again in German or Russian). A line that must stay one line in `en` and
   `fa` is let wrap in the others (`:not(:lang(en), :lang(fa))`), never cut.
@@ -663,6 +699,8 @@ one is a decision, with the reason in the commit and here.
 | File | Budget | Paid on |
 | --- | --- | --- |
 | chat `loader.js` | 24 KB | every page view of every site |
+| chat Core (`runtime.js` as `runtime-<id>.js`, its largest language) | 81.9 KB | first open |
+| chat Core's parts (`runtime-part-<id>.js`): `forms` 5 KB, `flows` 4.7 KB, `tickets` 4.6 KB, `lang` 3.9 KB, `controls` 3.7 KB, `shop` 3.3 KB, `home` 1.8 KB, `calls` 2.9 KB | each its own | first open, only with its option (§2, "Core's parts") |
 | chat renderer | 20 KB | first open |
 | chat stylesheet | 18 KB | first open |
 | chat skin | 6 KB | first open |
@@ -698,6 +736,14 @@ one is a decision, with the reason in the commit and here.
 | call first-open total (panel module + its stylesheet) | 29.3 KB | the visitor's first intent |
 | one font file | 45 KB | when its text is on screen |
 | Persian first-paint fonts / English or Turkish | 120 KB / 50 KB | first open |
+
+Core's limit (2026-12-27): `runtime-fa.js` was 68.0 KB before the visitor
+widget brief and 95.5 KB with every feature's code in it; with that code in
+the parts it is 78.8 KB. The largest language is Russian, 80.9 KB (97.6 KB
+before), and the limit 81.9 KB. What is left of the
+growth is Core for every visitor (failed loads said and retried, one ring per
+message, held messages, reply times, languages' plurals and numbers, topics),
+the seams, and the places in the chat, home and Help the options stand in.
 
 Each brand's build is measured as it ships: the loader in both (the RESPOK
 build leaves out the Iran region's kit), each chat template in the brand of

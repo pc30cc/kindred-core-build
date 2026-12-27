@@ -65,6 +65,8 @@ describe('config.controls', () => {
     expect(Object.keys(body.controls!)).toEqual(['menu', 'window', 'end', 'export', 'rating', 'words', 'styleUrl', 'printStyleUrl']);
     expect(body.controls).toMatchObject({ menu: true, window: true, end: true, export: true, rating: 'numbers' });
     for (const name of ['menu', 'window', 'print']) expect(body.modules[name], name).toMatch(new RegExp(`/widget/runtime-${name}\\.(js\\?v=|[0-9a-f]{8}\\.js)`));
+    // Core's own part for it (runtime.js corePart).
+    expect(Object.keys(body.modules).filter((name) => name.startsWith('part-'))).toEqual(['part-controls']);
     expect(body.controls!.styleUrl).toMatch(/\/widget\/runtime-menu\./);
     expect(body.controls!.printStyleUrl).toMatch(/\/widget\/runtime-print\./);
     expect(Object.values(CONTROL_WORDS).map((w) => w.end)).toContain(body.controls!.words.end);

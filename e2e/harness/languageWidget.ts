@@ -241,6 +241,8 @@ export class LanguageSite {
         ...(t.coreFeatures ? { ext: this.url('runtime-ext.js') } : {}), ...(choice ? { lang: this.url('runtime-lang.js') } : {}),
         ...(this.options.forms || this.options.tickets ? { form: this.url('runtime-form.js') } : {}), ...(this.options.tickets ? { ticket: this.url('runtime-ticket.js') } : {}), ...(this.options.flows ? { flow: this.url('runtime-flow.js') } : {}), ...(this.options.shop ? { shop: this.url('runtime-shop.js') } : {}),
         ...(this.options.calls?.actions ? { calls: this.url('runtime-calls.js') } : {}), ...(this.options.calls?.share ? { share: this.url('runtime-share.js') } : {}),
+        // Core's parts, each with its option, as /config names them.
+        ...this.parts({ forms: this.options.forms || this.options.tickets, flows: this.options.flows, shop: this.options.shop, tickets: this.options.tickets, controls: this.options.tickets || (this.options.calls && t.coreFeatures), lang: choice, calls: this.options.calls }),
       },
       ...(this.options.forms ? { forms: { words: wordsOf(id, 'form'), styleUrl: this.url('runtime-form.css'), prechat: demoForm(), offline: demoForm() } } : {}),
       ...(this.options.flows ? { flows: { ids: [DEMO_FLOW], words: wordsOf(id, 'flow'), styleUrl: this.url('runtime-flow.css') } } : {}),
@@ -252,6 +254,11 @@ export class LanguageSite {
       } } : {}),
       ...this.options.config,
     };
+  }
+
+  /** `modules['part-<id>']` for each option that is on. */
+  protected parts(on: Record<string, unknown>): Record<string, unknown> {
+    return Object.fromEntries(Object.keys(on).filter((id) => on[id]).map((id) => [`part-${id}`, this.url(`runtime-part-${id}.js`)]));
   }
 
   /** The page keeps the widget's test hooks and starts where the tab was left: home, or a conversation. */

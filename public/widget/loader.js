@@ -2277,6 +2277,8 @@
     var templateJsLoaded = false;
     var presentationPreparing = false;
     var preparation = null;
+    var partsLeft = 0;
+    var partsWait = null;
     var failed = false;
 
     // The template's own readiness (its typeface), started as soon as the
@@ -2314,6 +2316,12 @@
     function done() {
       if (failed || !cssLoaded || !jsLoaded || !templateCssLoaded || !templateSkinLoaded || !registryLoaded || !templateJsLoaded) return;
       if (presentationPreparing) return;
+      // Core's parts, 1.5 s at most once all the rest is in: without one the
+      // panel opens all the same, and runtime.js asks for it itself.
+      if (partsLeft > 0) {
+        partsWait = partsWait || setTimeout(function () { partsLeft = 0; done(); }, 1500);
+        return;
+      }
       presentationPreparing = true;
       startPreparation().then(function () {
         // An open-intent warm-up stops here until something wants the runtime.
@@ -2558,6 +2566,21 @@
     };
     withHashFallback(script, runtimeJs, "src", document.head, function () { fail("js"); });
     document.head.appendChild(script);
+
+    // Core's parts for what this workspace has on (runtime.js corePart):
+    // /config names each (`modules['part-…']`) with its option only. They come
+    // with the first files, so the first paint has what it asks for.
+    Object.keys(configData.modules || {}).forEach(function (name) {
+      if (name.indexOf("part-")) return;
+      var part = document.createElement("script");
+      part.src = configData.modules[name];
+      part.charset = "utf-8";
+      part.async = true;
+      part.onload = function () { partsLeft--; done(); };
+      partsLeft++;
+      withHashFallback(part, part.src, "src", document.head, part.onload);
+      document.head.appendChild(part);
+    });
 
     // Core's optional module for a renderer that builds on it: /config names
     // it (`modules.ext`) for such a template only. Fetched with the

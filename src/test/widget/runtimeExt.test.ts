@@ -36,7 +36,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { boot, click, flush, resetWindow, type BaseRenderer, type Renderer } from './coreFeaturesHarness';
+import { CORE_PARTS, boot, click, flush, resetWindow, type BaseRenderer, type Renderer } from './coreFeaturesHarness';
 import { CHAT_WIDGET_TEMPLATES } from '../../../shared/widgetTemplates';
 import { chatTemplateOptionKeys } from '../../../shared/chatTemplateCatalog';
 
@@ -51,7 +51,8 @@ const names = (list: string) => list.replace(/\/\/[^\n]*/g, '').split(',').map((
 
 describe('runtime.js and runtime-ext.js agree', () => {
   it('every hook Core calls is one the module returns, and none is left over', () => {
-    const called = new Set([...RUNTIME.matchAll(/\bext\('(\w+)'/g)].map((m) => m[1]));
+    // (Core's parts are Core's own code.)
+    const called = new Set([...[RUNTIME, ...CORE_PARTS.map(read)].join('\n').matchAll(/\bext\('(\w+)'/g)].map((m) => m[1]));
     const returned = EXT.slice(EXT.indexOf('// The hooks runtime.js runs'));
     const hooks = new Set([...returned.matchAll(/^ {6}(\w+): /gm)].map((m) => m[1]));
     expect(called.size).toBeGreaterThan(20);

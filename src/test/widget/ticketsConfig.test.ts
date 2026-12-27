@@ -56,6 +56,8 @@ describe('config.tickets', () => {
     expect(body.modules.ticket).toMatch(/\/widget\/runtime-ticket\.(js\?v=|[0-9a-f]{8}\.js)/);
     // The form in it is drawn by the forms' own module, with no form of the workspace.
     expect(body.modules.form).toMatch(/\/widget\/runtime-form\./);
+    // Core's own part for it (runtime.js corePart).
+    expect(Object.keys(body.modules).filter((name) => name.startsWith('part-'))).toEqual(['part-forms', 'part-tickets', 'part-controls']);
     expect(body).not.toHaveProperty('forms');
     expect(body.tickets!.styleUrl).toMatch(/\/widget\/runtime-ticket\./);
     expect(body.tickets!.formStyleUrl).toMatch(/\/widget\/runtime-form\./);

@@ -271,7 +271,7 @@ it('a tick belongs to the sentence that was read: other words, another page or a
 });
 
 it('every word sent for a form is read by the widget or by the server that answers it', () => {
-  const code = ['public/widget/runtime-form.js', 'public/widget/runtime.js', 'server/services/widget/forms/threadAnswers.ts', 'server/services/widget/forms/submissions.ts']
+  const code = ['public/widget/runtime-form.js', 'public/widget/runtime.js', 'public/widget/runtime-part-forms.js', 'server/services/widget/forms/threadAnswers.ts', 'server/services/widget/forms/submissions.ts']
     .map((file) => readFileSync(resolve(process.cwd(), file), 'utf8')).join('\n');
   expect(Object.keys(FORM_WORDS.en).filter((key) => !new RegExp(`\\b${key}\\b`).test(code))).toEqual([]);
 });

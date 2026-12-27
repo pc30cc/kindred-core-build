@@ -83,7 +83,7 @@ async function visit(page: Page, brand: Brand, v: Visit = {}) {
     ...(homeCards.length ? { homeCards, homeStyleUrl: w('runtime-home.css') } : {}),
     modules: {
       chat: w('runtime-chat.js'), kb: w('runtime-kb.js'), late: w('runtime-late.js'), extras: w(t.extras),
-      ...(t.coreFeatures ? { ext: w('runtime-ext.js') } : {}), ...(homeCards.length ? { home: w('runtime-home.js') } : {}),
+      ...(t.coreFeatures ? { ext: w('runtime-ext.js') } : {}), ...(homeCards.length ? { home: w('runtime-home.js'), 'part-home': w('runtime-part-home.js') } : {}),
     },
     ...v.config,
   };

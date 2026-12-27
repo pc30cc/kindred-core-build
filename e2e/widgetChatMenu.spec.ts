@@ -78,7 +78,7 @@ async function site(browser: Browser, template: string, { language, offered, con
     threads: { [CID]: rows, [PAST]: thread(true) },
   });
   s.options.config = {
-    modules: { ...(s.config().modules as Row), menu: s.url('runtime-menu.js') },
+    modules: { ...(s.config().modules as Row), menu: s.url('runtime-menu.js'), 'part-controls': s.url('runtime-part-controls.js') },
     controls: { menu: true, window: false, end: true, export: true, words: wordsOf(spoken, 'controls'), styleUrl: s.url('runtime-menu.css'), ...controls },
   };
   await s.route(context);

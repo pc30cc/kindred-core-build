@@ -2028,7 +2028,10 @@ async function shoot(browser: Browser, name: string, spec: StateSpec, opts: Scre
     // (the live widget gets them after it), so every shot has them.
     // --late-after leaves them to runtime-ext.js, as the live widget.
     const late = tpl.extras && !opts.lateAfter ? [tpl.extras, 'runtime-late.js'] : [];
-    for (const f of ['presentation-registry.js', tpl.script, ...late, 'runtime-chat.js', 'runtime.js']) {
+    // Core's parts for what this state has on, as the loader has them in before Core starts.
+    const on = fixture.config as Record<string, unknown[] | undefined>;
+    const parts = [...(on.controls ? ['controls'] : []), ...(on.homeCards?.length ? ['home'] : [])].map((id) => `runtime-part-${id}.js`);
+    for (const f of ['presentation-registry.js', tpl.script, ...late, ...parts, 'runtime-chat.js', 'runtime.js']) {
       await page.addScriptTag({ url: `${ORIGIN}/widget/${f}` });
     }
     const css = [

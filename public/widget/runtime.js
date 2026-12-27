@@ -443,40 +443,6 @@
     return box;
   }
   function everyIn(root) { return Array.prototype.slice.call(root.querySelectorAll('*')); }
-  /** Do two trees (their elements in order) hold the same elements? */
-  function sameShape(a, b) {
-    return a.length === b.length && a.every(function (el, i) {
-      return el.tagName === b[i].tagName && el.children.length === b[i].children.length;
-    });
-  }
-  /**
-   * The words of a markup already on screen, in another language: `live` its
-   * elements as they were made, `was` and `next` the same markup fresh in the
-   * old and in the new language (sameShape). Only what differs between the
-   * two is written, and only where the page still says the old one: what
-   * Core, a module or the visitor put there since stays theirs.
-   */
-  function relabel(live, was, next) {
-    live.forEach(function (el, i) {
-      var a = was[i];
-      var b = next[i];
-      var names = {};
-      [a, b].forEach(function (x) { Array.prototype.forEach.call(x.attributes, function (at) { names[at.name] = 1; }); });
-      Object.keys(names).forEach(function (n) {
-        var old = a.getAttribute(n);
-        var to = b.getAttribute(n);
-        if (old === to || el.getAttribute(n) !== old) return;
-        if (to === null) el.removeAttribute(n); else el.setAttribute(n, to);
-      });
-      if (a.childNodes.length === b.childNodes.length && el.childNodes.length === a.childNodes.length) {
-        Array.prototype.forEach.call(a.childNodes, function (node, j) {
-          var there = el.childNodes[j];
-          var to = b.childNodes[j];
-          if (node.nodeType === 3 && to.nodeType === 3 && there.nodeType === 3 && there.nodeValue === node.nodeValue && to.nodeValue !== node.nodeValue) there.nodeValue = to.nodeValue;
-        });
-      } else if (!a.children.length && el.textContent === a.textContent) el.textContent = b.textContent;
-    });
-  }
 
   // ════════════════════════════════════════════════════════════════════
   // Util
@@ -1277,6 +1243,55 @@
         done();
       });
     };
+  }
+
+  // ════════════════════════════════════════════════════════════════════
+  // Core's lazy parts (docs/operations/WIDGET_TEMPLATE_RULES.md §2, "Core's parts")
+  // ════════════════════════════════════════════════════════════════════
+  /** `more` with an answer that says nothing for each of `names`. */
+  function silent(names, more) {
+    names.split(' ').forEach(function (name) { more[name] = function () {}; });
+    return more;
+  }
+  /**
+   * What only an option of the workspace needs of Core: runtime-part-<id>.js,
+   * asked for where `on()` says /config has it. `api` is what the rest of the
+   * widget calls, always the same object: its own answers until the file is
+   * in, and for good where it is not; then what `make(module)` gives. The
+   * loader brings the file with those of the first open and waits a moment
+   * for it, so it is usually here already. Else `api.due` says it is on its
+   * way (8 seconds at most) and `api.later(fn)` keeps a call for the moment
+   * that is over, whichever way; then everything is painted again. One that
+   * comes after that is left alone: the page goes on as it began to without.
+   * `stamp` names what create() is handed (runtimeParts.test.ts): the file of
+   * another build, whose list is another one, is as good as none. A
+   * language switch may turn an option on that this page began without.
+   */
+  function corePart(ctx, id, stamp, on, api, make) {
+    var name = 'part-' + id;
+    var kept = [];
+    api.later = function (fn) { kept.push(fn); };
+    api.language = function () {
+      if (api.due !== undefined || !on()) return;
+      function take(mod) {
+        try { if (mod && mod.v === stamp) Object.assign(api, make(mod)); } catch (e) { Util.warn('Module failed: ' + name, e); }
+        api.due = false;
+      }
+      if (window['__gs_mod_' + name]) { take(window['__gs_mod_' + name]); return; }
+      api.due = true;
+      function end(mod) {
+        if (!api.due) return;
+        clearTimeout(timer);
+        take(mod);
+        // (What one of them was for may have left the screen meanwhile.)
+        kept.splice(0).forEach(function (fn) { try { fn(); } catch (_) {} });
+        ctx.repaint();
+      }
+      var timer = setTimeout(end, 8000);
+      ModuleLoader.loadFor(ctx, name, 'runtime-' + name + '.js', end);
+    };
+    api.language();
+    return api;
   }
 
   // ════════════════════════════════════════════════════════════════════
@@ -2751,9 +2766,13 @@
           },
           onError: function (err) {
             markPollFailure();
-            // Also when the visitor has left that thread: its words wait for them.
-            if (err && err.code === 'ticket_closed' && ctx.tickets) ctx.tickets.ended(payload, err.ticket);
-            else if (ConvEpoch.valid(startEpoch) && hooks.onError) hooks.onError(err);
+            var closed = err && err.code === 'ticket_closed' && ctx.tickets;
+            function failed() {
+              // Also when the visitor has left that thread: its words wait for them.
+              if (closed && closed.ended(payload, err.ticket)) return;
+              if (ConvEpoch.valid(startEpoch) && hooks.onError) hooks.onError(err);
+            }
+            if (closed && closed.due) closed.later(failed); else failed();
             heard();
           },
         });
@@ -4177,558 +4196,69 @@
   }
 
   // ════════════════════════════════════════════════════════════════════
-  // The workspace's own forms (`config.forms`, docs/visitor-widget/P3A.md §5)
-  // ════════════════════════════════════════════════════════════════════
-  // Drawn by the lazy module runtime-form.js in a host of Core's,
-  // <div data-gs-form="prechat|offline|chat">, in every template:
-  //   prechat, offline   under the fields of that form (`place`), sent with
-  //                      it as `form`; without the module it is that form alone
-  //   chat               in the thread, each form in the place of its newest
-  //                      `form_request` (`thread`)
-  //   flow               a step of a guided flow (`place` with `more.form`
-  //                      and `more.host`, createFlows), answered there
-  //   ticket             a new ticket's (the same way, runtime-ticket.js); its
-  //                      words and stylesheet come with `config.tickets` when
-  //                      the workspace has no form of its own
-  // A repaint puts the same node back, so what was entered and the focus stay
-  // (`hold`). What is entered lives in the module; a copy without contact
-  // details, agreements and files waits in sessionStorage for a reload.
-  function createForms(deps) {
-    var ctx = deps.ctx;
-    var placed = {};      // 'prechat' | 'offline' -> its slot
-    var asked = {};       // a form_request's message id -> what is known of it
-    var styled = 0;       // 0 not asked, 1 on its way, 2 settled, 3 failed
-    var modWaits = null;
-
-    function cfg() {
-      var tickets = ctx.config.tickets;
-      return ctx.config.forms || (tickets ? { words: tickets.formWords, styleUrl: tickets.formStyleUrl } : null);
-    }
-    function word(key) { return ((cfg() || {}).words || {})[key] || ''; }
-    /** How the widget speaks, for the module: its id ('fa', 'pt-BR'), direction and Intl's name for it. */
-    function language() {
-      var spoken = ctx.config.language, own = languageOf(ctx.locale);
-      return { locale: spoken ? spoken.id : String(ctx.locale || 'en').split('-')[0], dir: own.dir, intl: own.intl };
-    }
-    /** The module, once it and its stylesheet settled; null when either did not come. */
-    function load(cb) {
-      if (modWaits) { modWaits.push(cb); return; }
-      if (styled === 2) { ModuleLoader.loadFor(ctx, 'form', 'runtime-form.js', cb); return; }
-      modWaits = [cb];
-      var mod = null, left = 2;
-      function done() {
-        if (--left) return;
-        var all = modWaits;
-        modWaits = null;
-        all.forEach(function (fn) { fn(styled === 2 ? mod : null); });
-      }
-      (function link(href, retry) {
-        var el = document.createElement('link');
-        el.rel = 'stylesheet';
-        el.setAttribute('data-gs-forms', '');
-        el.onload = function () { styled = 2; done(); };
-        el.onerror = function () {
-          if (el.parentNode) el.parentNode.removeChild(el);
-          if (retry) link(retry); else done();
-        };
-        el.href = href;
-        ctx.shell.shadowRoot.appendChild(el);
-      })(cfg().styleUrl || styleFallback(), cfg().styleUrl && styleFallback());
-      ModuleLoader.loadFor(ctx, 'form', 'runtime-form.js', function (m) {
-        mod = m && m.v === 1 && typeof m.create === 'function' ? m : null;
-        done();
-      });
-    }
-    // By its content hash, else by its canonical name (moduleSources).
-    function styleFallback() {
-      return ctx.assetBase + '/widget/runtime-form.css?v=' + encodeURIComponent(ctx.config.loaderVersion || ctx.config._loaderVersion || 'dev');
-    }
-
-    // ─── The draft of a reload ───
-    function draftKey(id) { return 'gs:form:' + ctx.workspaceId + ':' + id; }
-    function dropDraft(id) { try { window.sessionStorage.removeItem(draftKey(id)); } catch (_) {} }
-    function keepable(f) { return !f.contact && f.type !== 'agreement' && f.type !== 'attachment'; }
-    function saveDraft(slot) {
-      clearTimeout(slot.timer);
-      slot.timer = setTimeout(function () {
-        if (!slot.ui || slot.over) return;
-        var given = slot.ui.values(), values = {}, any = false;
-        slot.form.fields.forEach(function (f) {
-          // An unticked box is how it began.
-          if (keepable(f) && given[f.id] != null && given[f.id] !== false) { values[f.id] = given[f.id]; any = true; }
-        });
-        if (!any) { dropDraft(slot.form.id); return; }
-        try { window.sessionStorage.setItem(draftKey(slot.form.id), JSON.stringify({ revision: slot.form.revision, values: values })); } catch (_) {}
-      }, 400);
-    }
-    /** What was kept, or null: a form that lost a field or an option since starts empty. */
-    function readDraft(form) {
-      var kept = null;
-      try { kept = JSON.parse(window.sessionStorage.getItem(draftKey(form.id))); } catch (_) {}
-      if (!kept || !kept.values) return null;
-      var fits = Object.keys(kept.values).every(function (id) {
-        var f = form.fields.filter(function (x) { return x.id === id && keepable(x); })[0];
-        return f && (!f.options || [].concat(kept.values[id]).every(function (v) { return f.options.some(function (o) { return o.id === v; }); }));
-      });
-      if (!fits) { dropDraft(form.id); return null; }
-      return kept.values;
-    }
-
-    // ─── One form on screen ───
-    function hostOf(placement) {
-      var host = document.createElement('div');
-      host.setAttribute('data-gs-form', placement);
-      // Reading or writing in it, the thread does not run to its end.
-      host.addEventListener('focusin', deps.reading);
-      return host;
-    }
-    /** The words of its buttons: { submit: 'send' } → { submit: 'Send' }. */
-    function labels(actions) {
-      var out = {};
-      if (!actions) return undefined;
-      Object.keys(actions).forEach(function (k) { out[k] = word(actions[k]); });
-      return out;
-    }
-    /**
-     * `more`: actions, only, values (an edit), begin(draft) (the values it
-     * starts with, over what a reload kept), known(), enter(), send().
-     * `then(ok)` waits in it for what is on its way.
-     */
-    function slotOf(placement, form, host, more) {
-      var slot = { placement: placement, form: form, host: host, ui: null, then: null, failed: false, over: false, o: more };
-      // (Never before the caller has it: a module already in answers at once.)
-      load(function (mod) { Promise.resolve().then(function () {
-        if (slot.over) return;
-        var kept = more.values ? null : readDraft(form);
-        var limits = ctx.config.attachments || {};
-        try {
-          slot.ui = mod && mod.create(Object.assign({
-            form: slot.form, words: cfg().words, values: more.values || (more.begin ? more.begin(kept) : kept) || {}, only: more.only, actions: labels(more.actions),
-            file: { maxMb: limits.maxSizeMb || 10, accept: (limits.allowedMimes || []).join(',') },
-            has: function () { return (slot.o.known && slot.o.known()) || {}; },
-            onChange: function () { if (!more.values) saveDraft(slot); settle(slot); },
-            onSubmit: function () { if (slot.o.enter) slot.o.enter(); },
-            onCancel: more.cancel,
-            onUpload: function (file, done) {
-              var on = true;
-              uploadFile(ctx, file, deps.conversation(), function () { return on; }).then(function (id) {
-                if (!on || !id) return;
-                done('', id);
-                settle(slot);
-              }, function (err) {
-                if (!on) return;
-                done({ 'File type not allowed': 'fileType', 'File too large': 'fileTooLarge' }[err && err.message] || 'fileFailed');
-                settle(slot);
-              });
-              return function () { on = false; };
-            },
-          }, language()));
-        } catch (_) { slot.ui = null; }
-        slot.failed = !slot.ui;
-        if (slot.ui) {
-          slot.host.appendChild(slot.ui.node);
-          if (kept) slot.ui.set({ notice: word('draftBack') });
-        }
-        if (slot.o.drawn) slot.o.drawn(slot);
-        settle(slot);
-      }); });
-      return slot;
-    }
-    /** What waited for the module or for a file goes on, once neither is on its way. */
-    function settle(slot) {
-      if (!slot.then || (!slot.failed && (!slot.ui || slot.ui.waiting()))) return;
-      var then = slot.then;
-      slot.then = null;
-      clearTimeout(slot.late);
-      then(slot.ui ? slot.ui.check() : true);
-    }
-    /**
-     * then(ok): its answers can be sent; false = the visitor was told what is
-     * missing. A module that has not come in 8 s counts as failed: a slow
-     * file never keeps a visitor from the chat.
-     */
-    function ready(slot, then) {
-      if (!slot || slot.over) { then(true); return; }
-      slot.then = then;
-      settle(slot);
-      if (slot.then && !slot.ui) late(slot, function () { settle(slot); });
-    }
-    function late(slot, then) {
-      slot.late = setTimeout(function () {
-        if (slot.ui || slot.over) return;
-        slot.failed = slot.over = true;
-        then();
-      }, 8000);
-    }
-    /**
-     * The id a request is known by at the server: kept while the same words
-     * are sent again, a new one once anything was corrected. An answer that
-     * was lost on its way never makes the server take the correction for it.
-     */
-    function idFor(holder, said) {
-      var words = JSON.stringify(said);
-      if (!holder.sid || holder.said !== words) { holder.sid = Util.uuid(); holder.said = words; }
-      return holder.sid;
-    }
-    /** `form` of a POST: undefined when none is asked, or none could be drawn. `beside`: what goes with it. */
-    function answersOf(slot, beside) {
-      if (!slot || !slot.ui || slot.over) return undefined;
-      var values = slot.ui.values(), sentences = {};
-      // What an agreement said here is what is kept of it.
-      slot.form.fields.forEach(function (f) { if (f.type === 'agreement') sentences[f.id] = f.label; });
-      return {
-        id: slot.form.id, client_submission_id: idFor(slot, [values, beside]), revision: slot.form.revision,
-        locale: language().locale, answers: values, asked: slot.form.fields.map(function (f) { return f.id; }), sentences: sentences,
-      };
-    }
-    function close(slot) {
-      if (!slot || slot.over) return;
-      slot.over = true;
-      clearTimeout(slot.timer);
-      clearTimeout(slot.late);
-      if (slot.ui) slot.ui.destroy();
-      if (slot.host.parentNode && slot.placement !== 'chat' && !slot.o.host) slot.host.parentNode.removeChild(slot.host);
-    }
-    /** What the server said of the form itself; true = shown in it. */
-    function refused(slot, answer) {
-      if (!slot || !slot.ui || slot.over || !answer) return false;
-      var now = answer.form && answer.form.fields && answer.form.fields.length ? answer.form : null;
-      if (answer.error === 'form_changed' && !now && placed[slot.placement] === slot) {
-        // Asked no more: what it stands in goes on without it.
-        if (cfg()) cfg()[slot.placement] = null;
-        sent(slot);
-        return false;
-      }
-      if (answer.error === 'form_changed' && now) {
-        slot.form = now;
-        if (placed[slot.placement] === slot && cfg()) cfg()[slot.placement] = now;
-        slot.ui.set({ busy: false, form: now, notice: word('changed') });
-        slot.ui.focus();
-        return true;
-      }
-      if (answer.form === true && answer.field) {
-        slot.ui.set({ busy: false, error: { field: answer.field, code: answer.error } });
-        return true;
-      }
-      return false;
-    }
-
-    // ─── Inside the pre-chat form and the leave-a-message form ───
-    /**
-     * The workspace's fields of `placement`, before `before` in `parent`; the
-     * slot, or null when it asks nothing more. `more.known()`: the contact
-     * details given beside it, `more.enter()`: Enter in one of its lines.
-     * `more.form` in `more.host` (a guided flow's step): that form, there.
-     */
-    function place(placement, parent, before, more) {
-      var form = more.form || (cfg() || {})[placement];
-      var slot = placed[placement];
-      if (slot && (!form || slot.form.id !== form.id)) { close(slot); slot = placed[placement] = null; }
-      if (!form || !cfg() || !(parent || more.host)) return null;
-      if (slot) Object.assign(slot.o, more);
-      else slot = placed[placement] = slotOf(placement, form, more.host || hostOf(placement), Object.assign({}, more));
-      if (!more.host) parent.insertBefore(slot.host, before);
-      else if (slot.form !== form) {
-        // The same form as the server has it now (another language, a change).
-        slot.form = form;
-        if (slot.ui) slot.ui.set(Object.assign({ form: form, words: cfg().words, actions: labels(slot.o.actions) }, language()));
-      }
-      if (slot.ui && slot.o.drawn) slot.o.drawn(slot);
-      return slot;
-    }
-    /** Its answers are in: the next one is a new form. */
-    function sent(slot) {
-      if (!slot) return;
-      dropDraft(slot.form.id);
-      leave(slot);
-    }
-    /** It is on screen no more; what was entered waits in its draft. */
-    function leave(slot) {
-      if (!slot) return;
-      close(slot);
-      if (placed[slot.placement] === slot) placed[slot.placement] = null;
-    }
-
-    /**
-     * Before a repaint of `root`: what brings the focus, the caret and the
-     * place read to back afterwards, when they were in a form.
-     */
-    function hold(root) {
-      var el = root && root.getRootNode().activeElement;
-      var host = el && el.closest && (el.closest('[data-gs-flow], [data-gs-ticket]') || el.closest('[data-gs-form], [data-gs-shop]'));
-      if (!host || !root.contains(host)) return function () {};
-      var caret = null, tops = [];
-      try { if (el.selectionStart != null) caret = [el.selectionStart, el.selectionEnd]; } catch (_) {}
-      function up(fn) { for (var n = host.parentNode, i = 0; n && n !== root.parentNode; n = n.parentNode, i++) fn(n, i); }
-      up(function (n, i) { tops[i] = n.scrollTop; });
-      return function () {
-        if (!host.isConnected) return;
-        up(function (n, i) { if (tops[i]) n.scrollTop = tops[i]; });
-        try { el.focus({ preventScroll: true }); } catch (_) {}
-        if (caret) try { el.setSelectionRange(caret[0], caret[1]); } catch (_) {}
-      };
-    }
-
-    // ─── In a thread ───
-    // A request is one of: loading, open (being filled in), sent (answered:
-    // the answers' message, and "edit" while they may change), gone (said
-    // so), text (its message reads as it is: not available, or not reached).
-    function call(method, path, body, cb) {
-      var url = ctx.apiBase + '/api/widget/forms/' + path;
-      var init = { method: method };
-      if (body) {
-        init.headers = { 'Content-Type': 'application/json' };
-        init.body = JSON.stringify(Object.assign({ workspace_id: ctx.workspaceId }, body));
-      }
-      ctx.fetchWith(url, init).then(function (r) {
-        return r.json().then(function (j) { return [r.status, j]; }, function () { return [r.status, null]; });
-      }).then(function (a) { cb(a[0], a[1] || {}); }, function () { cb(0, {}); });
-    }
-    function kind(m) { return m.metadata && m.metadata.kind; }
-    /** Its answers' newest message on screen, after the request; -1 = none. */
-    function answersAt(msgs, from, submissionId) {
-      for (var i = msgs.length - 1; i > from; i--) {
-        if (kind(msgs[i]) === 'form_answers' && msgs[i].metadata.submission_id === submissionId) return i;
-      }
-      return -1;
-    }
-    function ask(rec) {
-      var cid = rec.cid;
-      rec.state = rec.slot || rec.sub ? rec.state : 'loading';
-      call('GET', encodeURIComponent(rec.formId) + '?workspace_id=' + encodeURIComponent(ctx.workspaceId) + '&conversation_id=' + encodeURIComponent(cid) +
-        '&locale=' + encodeURIComponent(language().locale), null, function (status, j) {
-        if (asked[rec.id] !== rec || rec.state === 'sending') return;
-        if (status !== 200 || !j.form) {
-          // Its message says what was asked; another paint half a minute on asks again when the server did not answer.
-          if (!rec.slot && !rec.sub) rec.state = 'text';
-          rec.again = status === 404 ? 0 : Date.now() + 30000;
-        } else if (rec.slot) {
-          // The same form in another language.
-          rec.slot.form = rec.form = j.form;
-          if (rec.slot.ui) rec.slot.ui.set({ form: j.form });
-        } else {
-          rec.form = j.form;
-          var msgs = deps.messages();
-          var at = msgs.map(function (m) { return m.__id; }).indexOf(rec.id);
-          // Answers older than this request answered an earlier one of the same form.
-          rec.sub = j.submission && (rec.fresh || answersAt(msgs, at, j.submission.id) >= 0) ? j.submission : null;
-          rec.state = rec.sub ? 'sent' : 'open';
-        }
-        deps.repaint();
-      });
-    }
-    function openSlot(rec) {
-      rec.host.textContent = '';
-      rec.slot = slotOf('chat', rec.form, rec.host, {
-        actions: { submit: 'send' }, known: deps.known,
-        enter: function () { submitChat(rec); },
-        drawn: function (slot) {
-          if (!slot.ui) { rec.state = 'text'; rec.slot = null; }
-          deps.repaint();
-          // Of several, the newest is what the thread runs to.
-          if (slot.ui && live()[0] === rec) deps.shown(rec.host);
-        },
-      });
-    }
-    function submitChat(rec) {
-      var slot = rec.slot;
-      ready(slot, function (ok) {
-        if (!ok) return;
-        var body = answersOf(slot);
-        delete body.id;
-        body.conversation_id = rec.cid;
-        begin(rec);
-        call('POST', encodeURIComponent(rec.formId) + '/submissions', body, function (status, j) {
-          if (status === 200 && j.submission) { dropDraft(rec.formId); answered(rec, j.submission); return; }
-          failed(rec, status, j);
-        });
-      });
-    }
-    function begin(rec) {
-      rec.state = 'sending';
-      rec.slot.ui.set({ busy: true, notice: '' });
-    }
-    function answered(rec, submission) {
-      var focused = hasFocus(rec);
-      close(rec.slot);
-      rec.slot = null;
-      rec.sub = submission;
-      rec.state = 'sent';
-      rec.fresh = true;
-      deps.sent(rec.cid);
-      deps.repaint();
-      if (focused) focusLine(rec);
-    }
-    function focusLine(rec) { var p = rec.host.firstChild; if (p) p.focus(); }
-    function hasFocus(rec) { return rec.host.contains(rec.host.getRootNode().activeElement); }
-    function failed(rec, status, j) {
-      var slot = rec.slot;
-      rec.state = 'open';
-      if (refused(slot, j)) return;
-      if (j.error === 'form_not_found' || j.error === 'conversation_closed' || j.error === 'edit_over' || j.error === 'form_changed') {
-        var focused = hasFocus(rec);
-        close(slot);
-        rec.slot = null;
-        if (j.error === 'form_not_found' && !rec.sub) dropDraft(rec.formId);
-        rec.over = word(rec.sub ? 'editOver' : 'gone');
-        rec.state = 'gone';
-        deps.repaint();
-        if (focused) focusLine(rec);
-        return;
-      }
-      if (j.error === 'form_conflict' && j.submission) {
-        // Changed in another tab: those answers, to be looked at again.
-        close(slot);
-        rec.slot = null;
-        rec.sub = j.submission;
-        edit(rec, word('changed'));
-        return;
-      }
-      slot.ui.set({ busy: false, notice: word('failed') });
-    }
-    /** Changing the answers that may change, in the place of the form. */
-    function edit(rec, notice) {
-      var values = {}, only = rec.form.fields.filter(function (f) { return f.editable; }).map(function (f) { return f.id; });
-      (rec.sub.answers || []).forEach(function (a) { values[a.field] = a.value; });
-      var sending = {};
-      rec.state = 'open';
-      function over() { close(rec.slot); rec.slot = null; rec.state = 'sent'; deps.repaint(); focusLine(rec); }
-      rec.slot = slotOf('chat', rec.form, rec.host, {
-        values: values, only: only, actions: { submit: 'save', cancel: 'cancel' }, known: deps.known,
-        cancel: over,
-        enter: function () {
-          ready(rec.slot, function (ok) {
-            if (!ok) return;
-            var answers = rec.slot.ui.values();
-            // Emptied is an answer too; left out, the server would keep what was there.
-            only.forEach(function (id) { if (answers[id] === undefined) answers[id] = null; });
-            var body = { client_edit_id: idFor(sending, answers), expected_revision: rec.sub.revision, answers: answers, locale: language().locale };
-            begin(rec);
-            call('PATCH', 'submissions/' + encodeURIComponent(rec.sub.id), body, function (status, j) {
-              if (status === 200 && j.submission) answered(rec, j.submission); else failed(rec, status, j);
-            });
-          });
-        },
-        drawn: function (slot) {
-          // The line with "edit" stood until the form came.
-          rec.line = null;
-          if (rec.host.firstChild !== (slot.ui || {}).node) rec.host.removeChild(rec.host.firstChild);
-          if (!slot.ui) { over(); return; }
-          if (notice) slot.ui.set({ notice: notice });
-          deps.repaint();
-          slot.ui.focus();
-        },
-      });
-    }
-    /** The line under the answers: that they were sent, and the way to change them. */
-    function line(rec) {
-      var said = rec.state === 'gone' ? rec.over : rec.fresh ? word('sent') : '';
-      var button = rec.state === 'sent' && rec.sub.editable && rec.form.fields.some(function (f) { return f.editable; });
-      var key = said + '|' + (button ? word('edit') : '');
-      if (rec.line === key && rec.host.firstChild) return;
-      rec.line = key;
-      rec.host.textContent = '';
-      var p = document.createElement('p');
-      p.className = 'gs-form-line';
-      p.tabIndex = -1;
-      p.setAttribute('role', 'status');
-      p.textContent = said;
-      if (button) {
-        var b = document.createElement('button');
-        b.type = 'button';
-        b.textContent = word('edit');
-        b.addEventListener('click', function () { b.disabled = true; edit(rec); });
-        p.appendChild(b);
-      }
-      rec.host.appendChild(p);
-    }
-    /** The thread's live requests, newest first: the last one of each form, while the conversation can be written in. */
-    function live() {
-      var out = [], seen = {}, cid = deps.conversation();
-      if (!ctx.config.forms || !deps.open() || !cid) return out;
-      var msgs = deps.messages();
-      for (var i = msgs.length - 1; i >= 0; i--) {
-        var id = msgs[i].__id, formId = kind(msgs[i]) === 'form_request' && msgs[i].metadata.form_id;
-        if (!id || !formId || seen[formId]) continue;
-        seen[formId] = true;
-        var rec = asked[id] || filling(formId, cid) || { formId: formId, cid: cid, host: hostOf('chat'), state: '' };
-        // Asked again while it is being filled in: the same form goes on at the new place.
-        if (rec.id !== id) { delete asked[rec.id]; rec.id = id; asked[id] = rec; }
-        rec.at = i;
-        out.push(rec);
-      }
-      return out;
-    }
-    function filling(formId, cid) {
-      for (var id in asked) if (asked[id].formId === formId && asked[id].cid === cid && asked[id].slot && !asked[id].sub) return asked[id];
-      return null;
-    }
-    /** After each paint of the messages in `root`: every live form stands where it belongs. */
-    function thread(root) {
-      var recs = live();
-      Array.prototype.forEach.call(root.querySelectorAll('.gs-form-asked'), function (el) { el.classList.remove('gs-form-asked'); });
-      for (var id in asked) if (recs.indexOf(asked[id]) < 0 && asked[id].host.parentNode) asked[id].host.parentNode.removeChild(asked[id].host);
-      recs.forEach(function (rec) { stand(root, rec); });
-    }
-    function stand(root, rec) {
-      if (!rec.state || (rec.state === 'text' && rec.again && rec.again < Date.now())) { rec.again = 0; ask(rec); }
-      if (rec.state === 'open' && !rec.slot) openSlot(rec);
-      if (rec.state === 'gone' || (rec.state === 'sent' && !rec.slot)) line(rec);
-      function rowOf(m) {
-        var at = root.querySelector('[data-msg-reply="' + String(m.__id).replace(/["\\]/g, '') + '"]');
-        return at && at.closest('.msg-row');
-      }
-      var msgs = deps.messages(), row = rowOf(msgs[rec.at]);
-      var drawn = rec.slot && rec.slot.ui && !rec.sub;
-      // The form says what its message says.
-      if (row) row.classList.toggle('gs-form-asked', !!drawn);
-      var under = rec.sub ? answersAt(msgs, rec.at, rec.sub.id) : -1;
-      row = (under >= 0 && rowOf(msgs[under])) || row;
-      var shown = rec.host.firstChild && rec.state !== 'text';
-      if (!row || !shown) { if (rec.host.parentNode) rec.host.parentNode.removeChild(rec.host); return; }
-      if (row.nextSibling !== rec.host) row.parentNode.insertBefore(rec.host, row.nextSibling);
-    }
-
-    return {
-      place: place,
-      ready: ready,
-      /** Asks for the module before it is known what it will draw. */
-      ahead: function () { if (cfg()) load(function () {}); },
-      /** then(), once it has not come for 8 s (the stepped pre-chat waits for nothing else). */
-      late: late,
-      answers: answersOf,
-      refused: refused,
-      sent: sent,
-      leave: leave,
-      speaks: language,
-      hold: hold,
-      thread: thread,
-      /** Something of the visitor's stands in one of them. */
-      typed: function (root) {
-        return Object.keys(placed).some(function (p) {
-          var slot = placed[p];
-          if (!slot || !slot.ui || !root.contains(slot.host)) return false;
-          var v = slot.ui.values();
-          return Object.keys(v).some(function (id) { return v[id] !== false; });
-        });
-      },
-      /** The widget speaks another language: every form on screen too, with what was entered. */
-      language: function () {
-        if (!cfg()) return;
-        Object.keys(placed).forEach(function (p) {
-          var slot = placed[p], form = cfg()[p];
-          if (!slot || !form || form.id !== slot.form.id) return;
-          slot.form = form;
-          if (slot.ui) slot.ui.set(Object.assign({ form: form, words: cfg().words, actions: labels(slot.o.actions) }, language()));
-        });
-        Object.keys(asked).forEach(function (id) {
-          var rec = asked[id];
-          if (!rec.state || rec.state === 'text' || rec.state === 'gone') { delete asked[id]; return; }
-          if (rec.slot && rec.slot.ui) rec.slot.ui.set(Object.assign({ words: cfg().words, actions: labels(rec.slot.o.actions) }, language()));
-          if (rec.state !== 'sending') ask(rec);
-        });
-      },
+  // The workspace's own forms (`config.forms`), and a ticket's: Core's part
+  // for them is runtime-part-forms.js. Here is what the rest asks of it, and
+  // what it hears while that file is on its way: a form it asks for then is
+  // put in once it is in, and what would be sent without it waits as long.
+  /** How the widget speaks, for a module: its id ('fa', 'pt-BR'), direction and Intl's name for it. */
+  function spokenBy(ctx) {
+    var spoken = ctx.config.language, own = languageOf(ctx.locale);
+    return { locale: spoken ? spoken.id : String(ctx.locale || 'en').split('-')[0], dir: own.dir, intl: own.intl };
+  }
+  /**
+   * Before a repaint of `root`: what brings the focus, the caret and the
+   * place read to back afterwards, when they were in a form.
+   */
+  function holdFocus(root) {
+    var el = root && root.getRootNode().activeElement;
+    var host = el && el.closest && (el.closest('[data-gs-flow], [data-gs-ticket]') || el.closest('[data-gs-form], [data-gs-shop]'));
+    if (!host || !root.contains(host)) return function () {};
+    var caret = null, tops = [];
+    try { if (el.selectionStart != null) caret = [el.selectionStart, el.selectionEnd]; } catch (_) {}
+    function up(fn) { for (var n = host.parentNode, i = 0; n && n !== root.parentNode; n = n.parentNode, i++) fn(n, i); }
+    up(function (n, i) { tops[i] = n.scrollTop; });
+    return function () {
+      if (!host.isConnected) return;
+      up(function (n, i) { if (tops[i]) n.scrollTop = tops[i]; });
+      try { el.focus({ preventScroll: true }); } catch (_) {}
+      if (caret) try { el.setSelectionRange(caret[0], caret[1]); } catch (_) {}
     };
+  }
+  function createForms(ctx, make) {
+    var asked = {};       // 'prechat' | 'offline' | … -> its slot, until the file is in
+    function over(slot) { if (slot) slot.over = true; }
+    var forms = corePart(ctx, 'forms', 'e543', function () { return ctx.config.forms || ctx.config.tickets; }, silent('ahead answers refused thread typed', {
+      place: function (placement, parent, before, more) {
+        var form = more.form || (ctx.config.forms || {})[placement];
+        var slot = asked[placement];
+        if (!form) return null;
+        if (!slot || slot.over) {
+          slot = asked[placement] = { form: form, host: more.host, failed: false };
+          if (forms.due) forms.later(function () { if (!slot.over) forms.place.apply(null, slot.at); });
+        }
+        slot.at = [placement, parent, before, Object.assign({ slot: slot }, more)];
+        // Not come: who asked hears it, once, as of a form that could not be drawn.
+        if (!forms.due && !slot.failed) {
+          slot.failed = true;
+          Promise.resolve().then(function () { if (!slot.over && more.drawn) more.drawn(slot); });
+        }
+        return slot;
+      },
+      /** then(ok), as the part's own: without the form when it did not come. */
+      ready: function (slot, then) {
+        if (slot && forms.due) forms.later(function () { forms.ready(slot, then); }); else then(true);
+      },
+      late: function (slot, then) {
+        if (forms.due) { forms.later(function () { forms.late(slot, then); }); return; }
+        over(slot);
+        Promise.resolve().then(then);
+      },
+      sent: over,
+      leave: over,
+      speaks: function () { return spokenBy(ctx); },
+      hold: holdFocus,
+    }), make);
+    return forms;
   }
 
   // ════════════════════════════════════════════════════════════════════
@@ -4744,518 +4274,7 @@
     return config.shop && config.shop.products && /^[1-9]\d{0,18}$/.test(store.product || '') &&
       store.page === location.pathname + location.search ? store.product : undefined;
   }
-  // A message NAMES products or a coupon (`metadata.shop`); what they are now
-  // is read when the message is seen, and drawn by the lazy module
-  // runtime-shop.js in a host of Core's under it, <div data-gs-shop>, in every
-  // template. A repaint puts the same node back (forms.hold). The cart is the
-  // page's own store's: its plugin is asked from here, on this very origin,
-  // with an authorization of the server's for one product, which its prices
-  // share while it is young. Nothing of it is kept but an `add` on its way, for a reload to ask what became of it.
-  function createShop(deps) {
-    var ctx = deps.ctx;
-    var recs = {};        // a message's id -> its cards
-    var load = lazyPart(ctx, 'shop', 'data-gs-shops', function () { return cfg().styleUrl; });
-    var watcher = null;
-    var KEY = 'gs:cart:' + ctx.workspaceId;
-    var FRESH_MS = 5 * 60 * 1000;
-    var pass = null;      // the last authorization: { of: a product's id, text, until }
-    var cartPage;         // where the store says its cart is
-
-    function cfg() { return ctx.config.shop || null; }
-    /** What of a message is a card here, or null. */
-    function named(m) {
-      var shop = m.metadata && m.metadata.shop, on = cfg();
-      if (!on || !m.__id || !shop || shop.v !== 1) return null;
-      var products = !!(on.products && shop.products && shop.products.items && shop.products.items.length);
-      var coupon = !!(on.coupons && shop.coupon);
-      return products || coupon ? { products: products, coupon: coupon } : null;
-    }
-    /** A path of this very page's origin, else ''. */
-    function onSite(url) {
-      try { var u = new URL(url, location.href); return u.origin === location.origin && /^https?:$/.test(u.protocol) ? u.href : ''; } catch (_) { return ''; }
-    }
-    function cartAddress() { var at = (ctx.config._store || {}).cart; return at ? onSite(at) : ''; }
-
-    // ─── The server ───
-    /** cb(status, json) once; 0 without an answer in 15 s. */
-    function post(path, rec, more, cb) {
-      once(ctx.fetchWith(ctx.apiBase + '/api/widget/shop/' + path, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(Object.assign({ workspace_id: ctx.workspaceId, conversation_id: rec.cid, message_id: rec.id }, more)),
-      }), cb);
-    }
-    function once(request, cb, stop) {
-      var over = false;
-      var timer = setTimeout(function () { end(0, null); if (stop) stop.abort(); }, 15000);
-      function end(status, j) {
-        if (over) return;
-        over = true;
-        clearTimeout(timer);
-        cb(status, j || {});
-      }
-      request.then(function (r) {
-        return r.json().then(function (j) { end(r.status, j); }, function () { end(r.status, null); });
-      }).catch(function () { end(0, null); });
-    }
-    /** What the message names, as it is now. What did not come leaves what is on screen. */
-    function read(rec) {
-      var turn = rec.turn = (rec.turn || 0) + 1;
-      var left = 0, got = {}, again = 0;
-      var locale = deps.speaks().locale;
-      rec.asking = true;
-      function part(path, more, take) {
-        left += 1;
-        post(path, rec, more, function (status, j) {
-          if (rec.turn !== turn) return;
-          if (status === 200) take(j); else if (status !== 404) again = Date.now() + 30000;
-          if (--left) return;
-          rec.asking = false;
-          rec.at = Date.now();
-          rec.again = again;
-          show(rec, got);
-        });
-      }
-      if (rec.has.products) part('products', { locale: locale }, function (j) { got.products = j.products || []; got.cart = j.cart === true && !!cartAddress(); });
-      if (rec.has.coupon) part('coupon', { language: locale }, function (j) { if (j.state) got.coupon = j; });
-    }
-    function show(rec, got) {
-      if (rec.ui) { rec.ui.set(got); return; }
-      if (!(got.products && got.products.length) && !got.coupon) return;
-      load(function (mod) {
-        if (rec.ui || recs[rec.id] !== rec) return;
-        try {
-          rec.ui = mod && mod.create(Object.assign({
-            words: cfg().words, uuid: Util.uuid,
-            ask: function (request, product) { return ask(rec, request, product); },
-            couponNow: function () {
-              return new Promise(function (resolve) {
-                post('coupon', rec, { language: deps.speaks().locale }, function (status, j) { resolve(status === 200 && j.state ? j : null); });
-              });
-            },
-          }, got, deps.speaks()));
-        } catch (_) { rec.ui = null; }
-        if (!rec.ui) { rec.again = Date.now() + 30000; return; }
-        rec.host.appendChild(rec.ui.node);
-        deps.repaint();
-        var msgs = deps.messages();
-        if (msgs.length && msgs[msgs.length - 1].__id === rec.id) deps.shown(rec.host);
-        resume(rec);
-      });
-    }
-
-    // ─── The store of this page ───
-    /** One question to the store's plugin: cb(its answer), null when none came that says anything. */
-    function store(request, cb) {
-      // What is not waited for any more need not arrive.
-      var stop = window.AbortController ? new AbortController() : null;
-      once(fetch(cartAddress(), {
-        signal: stop ? stop.signal : undefined,
-        method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
-      }), function (status, j) {
-        cb(status && status < 500 && (j.ok === true || (j.ok === false && typeof j.code === 'string')) ? j : null);
-      }, stop);
-    }
-    /**
-     * Every request of the module's, and an `add` followed to its end. An
-     * `open` and an `add` go with an authorization of this moment; the prices
-     * asked in between share the one before them.
-     */
-    function ask(rec, request, product) {
-      return new Promise(function (resolve) {
-        if (request.op === 'quote' && pass && pass.of === product && Date.now() < pass.until) { go(pass.text); return; }
-        // (Nothing reached the store: the same key may go again.)
-        post('cart/authorize', rec, { product_id: product }, function (status, j) {
-          if (status === 200 && j.authorization) {
-            pass = { of: product, text: j.authorization, until: Date.now() + 90000 };
-            go(j.authorization);
-          } else if (status === 429) resolve({ ok: false, code: 'wait', after: Math.min(Math.max(Number(j.retry_after) || 10, 1), 60), again: true });
-          else resolve({ ok: false, code: status === 403 || status === 404 ? 'cart_unavailable' : 'failed', again: true });
-        });
-        function go(authorization) {
-          if (request.op === 'add') keep(request.key, { token: request.token, message: rec.id, product: product, cart: cartPage, at: Date.now() });
-          store(Object.assign({ authorization: authorization }, request), function (a) {
-            if (request.op !== 'add') {
-              if (a && a.ok && a.cart_url) cartPage = a.cart_url;
-              if (!a || a.code === 'cart_unavailable') pass = null;
-              resolve(a || { ok: false, code: 'failed' });
-              return;
-            }
-            // No answer, or the same key at work: what became of it is asked, it is never sent blindly again.
-            if (a && a.code !== 'busy') over(request.key, a, resolve);
-            else follow(request.key, request.token, [1000, 2000, 4000], cartPage, resolve);
-          });
-        }
-      });
-    }
-    /** `cart`: where the visitor looks when nobody can tell. */
-    function follow(key, token, waits, cart, resolve) {
-      if (!waits.length) { over(key, { ok: false, code: 'unsure', cart_url: cart }, resolve); return; }
-      setTimeout(function () {
-        store({ op: 'state', token: token, key: key }, function (a) {
-          var state = a && a.ok && a.state;
-          cart = (a && a.cart_url) || cart;
-          if (state === 'done') over(key, Object.assign({}, a, { added: true }), resolve);
-          // (The store will not take this key any more: the next try has its own.)
-          else if (state === 'none') over(key, { ok: false, code: 'failed' }, resolve);
-          else follow(key, token, state === 'unknown' ? [] : waits.slice(1), cart, resolve);
-        });
-      }, waits[0]);
-    }
-    function over(key, a, resolve) {
-      keep(key, null);
-      // Only what the store itself confirmed was added.
-      if (a.ok && a.added !== true) a = { ok: false, code: 'unsure', cart_url: cartPage };
-      if (a.ok) refresh(a.refresh);
-      resolve(a);
-    }
-    /** The page's own cart shows it too, the way the store's own pages do. */
-    function refresh(how) {
-      try {
-        if (how && how.kind === 'woocommerce') {
-          var jq = window.jQuery;
-          // (Nothing of ours in it: the shop asks itself for its fragments.)
-          if (jq) try { jq(document.body).trigger('added_to_cart', [{}, '', jq()]).trigger('wc_fragment_refresh'); } catch (_) { /* a theme's own */ }
-          document.body.dispatchEvent(new CustomEvent('wc-blocks_added_to_cart', { bubbles: true, cancelable: true, detail: { preserveCartData: false } }));
-        } else if (how && how.kind === 'load' && onSite(how.url) && document.querySelector(how.into)) {
-          fetch(onSite(how.url), { credentials: 'same-origin', cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
-            var into = document.querySelector(how.into);
-            var found = html && into ? new DOMParser().parseFromString(html, 'text/html').querySelectorAll(how.from) : [];
-            if (!found.length) return;
-            into.textContent = '';
-            // (A match inside another came with it.)
-            Array.prototype.forEach.call(found, function (el) { if (!into.contains(el)) into.appendChild(document.adoptNode(el)); });
-          }).catch(function () { /* the next page shows it */ });
-        }
-      } catch (_) { /* the page's own markup */ }
-    }
-
-    // ─── An `add` that a page load cut off ───
-    function kept() {
-      try { return JSON.parse(window.sessionStorage.getItem(KEY)) || {}; } catch (_) { return {}; }
-    }
-    function keep(key, what) {
-      var all = kept();
-      if (what) all[key] = what; else delete all[key];
-      try {
-        if (Object.keys(all).length) window.sessionStorage.setItem(KEY, JSON.stringify(all)); else window.sessionStorage.removeItem(KEY);
-      } catch (_) {}
-    }
-    var before = kept();
-    /** Says on the card what became of it, once the card is there. */
-    function resume(rec) {
-      Object.keys(before).forEach(function (key) {
-        var was = before[key];
-        if (!was || was.message !== rec.id) return;
-        delete before[key];
-        // The store has forgotten the key by then.
-        if (!cartAddress() || !(Date.now() - was.at < 24 * 3600 * 1000)) { keep(key, null); return; }
-        rec.ui.set({ settled: { product: was.product, answer: null } });
-        follow(key, was.token, [1000, 2000, 4000], was.cart, function (a) { rec.ui.set({ settled: { product: was.product, answer: a } }); });
-      });
-    }
-
-    // ─── In a thread ───
-    function see(rec, row) {
-      if (!window.IntersectionObserver) { read(rec); return; }
-      watcher = watcher || new IntersectionObserver(function (entries) {
-        entries.forEach(function (e) {
-          var one = e.isIntersecting && e.target.__gsShop;
-          if (!one) return;
-          watcher.unobserve(e.target);
-          if (!one.asking) read(one);
-        });
-      });
-      row.__gsShop = rec;
-      watcher.observe(row);
-    }
-    /** After each paint of the messages in `root`: the cards stand under their messages. */
-    function thread(root) {
-      var here = {}, cid = deps.conversation();
-      if (watcher) watcher.disconnect();
-      if (cid) deps.messages().forEach(function (m) {
-        var has = named(m);
-        if (!has) return;
-        var rec = recs[m.__id];
-        if (!rec) {
-          rec = recs[m.__id] = { id: m.__id, cid: cid, host: document.createElement('div') };
-          rec.host.setAttribute('data-gs-shop', '');
-          // Reading or choosing in it, the thread does not run to its end.
-          rec.host.addEventListener('focusin', deps.reading);
-        }
-        rec.has = has;
-        here[m.__id] = true;
-        var at = root.querySelector('[data-msg-reply="' + String(m.__id).replace(/["\\]/g, '') + '"]');
-        var row = at && at.closest('.msg-row');
-        if (!row) { if (rec.host.parentNode) rec.host.parentNode.removeChild(rec.host); return; }
-        if (rec.ui && row.nextSibling !== rec.host) row.parentNode.insertBefore(rec.host, row.nextSibling);
-        // A price read a while ago is read again.
-        if (!rec.asking && (!rec.at || (rec.again ? rec.again : rec.ui ? rec.at + FRESH_MS : Infinity) < Date.now())) see(rec, row);
-      });
-      for (var id in recs) if (!here[id] && recs[id].host.parentNode) recs[id].host.parentNode.removeChild(recs[id].host);
-    }
-    return {
-      thread: thread,
-      /** The widget speaks another language: the words at once, the prices and the coupon's text as they come. */
-      language: function () {
-        if (!cfg()) return;
-        Object.keys(recs).forEach(function (id) {
-          var rec = recs[id];
-          if (rec.ui) rec.ui.set(Object.assign({ words: cfg().words }, deps.speaks()));
-          if (rec.at || rec.asking) read(rec);
-        });
-      },
-    };
-  }
-
-  // ════════════════════════════════════════════════════════════════════
-  // What a visitor can do with their chat (docs/visitor-widget/P6.md §6)
-  // ════════════════════════════════════════════════════════════════════
-  // The chat's ⋯ menu holds what the widget's parts offer: each pushes a
-  // provider on `ctx.menuItems`, a function (ctx) -> null, an item or a list
-  // of them: { id, order, label, icon, hint, danger, disabled, run(opener) }
-  // (and `checked`, runtime-menu.js's own: something that is on or off).
-  // Who draws the menu (runtime-late.js where the template has one of its
-  // own, else runtime-menu.js) asks `ctx.menuNow()` and is told through
-  // `ctx.menuChanged` that the answer is another one.
-  function createMenuItems(ctx, stores) {
-    ctx.menuItems = ctx.menuItems || [];
-    var draw = null; // who draws the menu
-    var told = ''; // the answer it heard of last
-    // (Through here, so that what a part told of itself is known when a store takes it away again.)
-    Object.defineProperty(ctx, 'menuChanged', {
-      configurable: true, enumerable: true,
-      get: function () { return draw && tell; },
-      set: function (fn) { draw = fn; },
-    });
-    /** What is offered now, in its order. A provider that throws offers nothing, and stops no other. */
-    ctx.menuNow = function () {
-      var all = [];
-      ctx.menuItems.forEach(function (ask) {
-        var got = null;
-        try { got = ask(ctx); } catch (_) { /* its own */ }
-        (Array.isArray(got) ? got : [got]).forEach(function (one) {
-          if (one && one.id && one.label && typeof one.run === 'function') all.push(one);
-        });
-      });
-      return all.sort(function (a, b) { return (a.order || 0) - (b.order || 0); });
-    };
-    function answer() {
-      return JSON.stringify(ctx.menuNow().map(function (one) { return [one.id, one.label, one.hint, !!one.disabled, !!one.danger, !!one.checked]; }));
-    }
-    function tell() { told = answer(); draw(); }
-    var asked = false;
-    function look() {
-      asked = false;
-      if (draw && answer() !== told) tell();
-    }
-    stores.forEach(function (store) {
-      store.subscribe(function () {
-        if (asked || !ctx.menuItems.length) return;
-        asked = true;
-        Promise.resolve().then(look);
-      });
-    });
-  }
-
-  /**
-   * `config.controls`: the menu of a template without one, End chat, the
-   * printout, the transcript and the rating's look are drawn by
-   * runtime-menu.js. What it may not do itself is done here: the requests,
-   * the visitor's stored choice, the conversation's own things.
-   */
-  function createControls(deps) {
-    var ctx = deps.ctx;
-    var soundKey = 'gs:sound:' + ctx.workspaceId;
-    var load = lazyPart(ctx, 'menu', 'data-gs-part', function () { return cfg().styleUrl; });
-    var loadPrint = lazyPart(ctx, 'print');
-    var ui = null;
-    var stands = ''; // '' | 'asked' | 'in' | 'failed'
-    var ending = false;
-
-    function cfg() { return ctx.config.controls || null; }
-    /** The visitor's first intent, a panel that opens: the module comes now (again, when it did not come before). It is told of every view after that. */
-    function wake() {
-      if (stands === 'in') { ui.refresh(); return; }
-      if (!cfg() || stands === 'asked') return;
-      stands = 'asked';
-      load(function (mod) {
-        try { ui = mod && mod.create(lend()); } catch (e) { Util.warn('Module failed: menu', e); ui = null; }
-        stands = ui ? 'in' : 'failed';
-        if (ctx.menuChanged) ctx.menuChanged();
-        // The rating's card waited for its look, and the transcript's link for who asks.
-        if (cfg() && (cfg().rating || cfg().transcript)) deps.repaint();
-      });
-    }
-    /** The rating's look in place of the template's own: null for none, false while it is on its way. */
-    function scale() {
-      if (!cfg() || !cfg().rating || stands === 'failed') return null;
-      return ui ? ui.scale || null : false;
-    }
-
-    /** done('closed' | 'busy' | 'call' | 'failed'). Nothing the visitor was writing goes before the server has ended it. */
-    function end(done) {
-      var cid = deps.thread().cid;
-      if (!cid || ending) return;
-      if (deps.pending()) { done('busy'); return; }
-      if (deps.calls()) { done('call'); return; }
-      ending = true;
-      deps.hold();
-      ctx.rating.call(cid, 'close', {}, function (status, j) {
-        ending = false;
-        deps.release(status === 200 && !!j.ok);
-        if (status === 200 && j.ok) deps.ended(cid);
-        done(status === 200 && j.ok ? 'closed' : j.error === 'call_active' ? 'call' : 'failed');
-      });
-    }
-
-    /** The conversation on screen in the browser's own print window: done('shown' | 'failed'). */
-    function print(done) {
-      var cid = deps.thread().cid;
-      var chat = null, mod = null, left = 2;
-      function ready() {
-        if (--left) return;
-        if (!chat || !mod) { done('failed'); return; }
-        try { mod.create(paper()).print(chat, done); } catch (e) { Util.warn('Module failed: print', e); done('failed'); }
-      }
-      if (!cid) { done('failed'); return; }
-      loadPrint(function (m) { mod = m; ready(); });
-      ctx.rating.call(cid, 'export', null, function (status, j) {
-        chat = status === 200 && Array.isArray(j.rows) ? j : null;
-        ready();
-      });
-    }
-    /** What the printed document needs besides the rows. */
-    function paper() {
-      var said = deps.speaks();
-      return {
-        words: cfg().words, locale: said.locale, dir: said.dir, dates: said.dates,
-        name: String(ctx.config.workspaceName || ctx.config.brandName || ''),
-        you: deps.t('you'), ai: deps.t('wyAiAssistant'),
-        /** A system row's sentence, as the thread says it. */
-        system: function (row) { return systemRowText(deps.t, ctx.locale, row.kind, row.meta); },
-        /** Its own stylesheet, and the page's for the widget's fonts: each by its address, and the one to try after it. */
-        sheets: [[cfg().printStyleUrl || plainAsset(ctx, 'runtime-print.css'), plainAsset(ctx, 'runtime-print.css')]]
-          .concat(ctx.config.presentationFontsUrl ? [[ctx.config.presentationFontsUrl, '']] : []),
-      };
-    }
-
-    /** What runtime-menu.js builds on (docs/visitor-widget/P6.md §6.3). */
-    function lend() {
-      return {
-        ctx: ctx,
-        conf: cfg,
-        t: deps.t,
-        speaks: deps.speaks,
-        say: deps.say,
-        panel: deps.panel,
-        header: deps.header,
-        own: deps.own,
-        thread: deps.thread,
-        pending: deps.pending,
-        unsaved: deps.unsaved,
-        calls: deps.calls,
-        sound: {
-          allowed: deps.soundAllowed,
-          on: deps.sound,
-          set: function (on) {
-            keepSound(on);
-            deps.sound(on);
-            if (ctx.tabs) ctx.tabs.tell({ v: 1, t: 'sound', on: on });
-          },
-        },
-        end: end,
-        print: print,
-      };
-    }
-    function keepSound(on) {
-      try { if (on) window.localStorage.removeItem(soundKey); else window.localStorage.setItem(soundKey, '0'); } catch (_) {}
-    }
-    // The visitor's own choice from an earlier visit (a template with a menu of its own reads it in runtime-late.js).
-    if (cfg() && cfg().menu && !deps.own && deps.soundAllowed) {
-      try { if (window.localStorage.getItem(soundKey) === '0') deps.sound(false); } catch (_) {}
-    }
-
-    return {
-      wake: wake,
-      scale: scale,
-      /** runtime-menu.js's part, once it is in: runtime-late.js asks for the transcript through it. */
-      ui: function () { return ui; },
-      /** Another view, or a closed panel: the menu and its question go. */
-      close: function () { if (ui) ui.close(); },
-      language: function () { if (ui) ui.language(); },
-    };
-  }
-
-  /**
-   * `controls.window`: the visitor's tabs keep in step, and the chat can
-   * stand in a window of its own (runtime-window.js). Off, every tab is by
-   * itself, as before: nothing is listened to, said or kept.
-   */
-  function createTabs(deps) {
-    var ctx = deps.ctx;
-    var load = lazyPart(ctx, 'window');
-    var ui = null;
-    var chimeKey = 'gs:chime:' + ctx.workspaceId;
-
-    function on() { return !!(ctx.config.controls && ctx.config.controls.window); }
-    /** fn(the module's part), or fn(null) while it is off or did not come. */
-    function withUi(fn) {
-      if (ui || !on()) { fn(ui); return; }
-      load(function (mod) {
-        if (!ui && mod) {
-          try { ui = mod.create(lend()); } catch (e) { Util.warn('Module failed: window', e); ui = null; }
-        }
-        fn(ui);
-      });
-    }
-    /** What runtime-window.js builds on (docs/visitor-widget/P6.md §7.2). */
-    function lend() {
-      return {
-        ctx: ctx,
-        conf: function () { return ctx.config.controls; },
-        speaks: deps.speaks,
-        say: deps.say,
-        note: deps.note,
-        here: deps.here,
-        heard: deps.heard,
-        draft: deps.draft,
-        show: deps.show,
-        hide: deps.hide,
-        hush: deps.hush,
-        // The last few messages a tab of this browser rang for: their ids, nothing else.
-        chimed: {
-          get: function () { try { return window.localStorage.getItem(chimeKey) || ''; } catch (_) { return ''; } },
-          set: function (id) { try { window.localStorage.setItem(chimeKey, id); } catch (_) {} },
-        },
-      };
-    }
-    return {
-      wake: function () { withUi(function () {}); },
-      here: deps.here,
-      language: function () { if (ui) ui.language(); },
-      /** One of shared/widgetControls.ts's TabMessage, to the visitor's other tabs. */
-      tell: function (message) { if (on()) withUi(function (w) { if (w) w.tell(message); }); },
-      /** One ring for one message, whichever tab is first. */
-      chime: function (id, play) {
-        if (!on() || !id) { play(); return; }
-        withUi(function (w) { if (w) w.chime(String(id), play); else play(); });
-      },
-      /** The visitor is reading the message here: none of their tabs rings for it. */
-      seen: function (id) { if (on() && id) withUi(function (w) { if (w && w.seen) w.seen(String(id)); }); },
-      /** play() a call invitation's ringtone, in one tab at a time for as long as it stands. */
-      ring: function (id, play) {
-        if (!on() || !id) { play(); return; }
-        withUi(function (w) { if (w && w.ring) w.ring(String(id), play); else play(); });
-      },
-      /** The invitation is answered, or over: no tab rings for it any more. */
-      quiet: function (id) { if (ui && ui.quiet) ui.quiet(String(id)); },
-      callElsewhere: function () { return !!ui && ui.callElsewhere(); },
-      /** The chat stands in a window of its own: this page does not open by itself for it. */
-      there: function () { return !!ui && !!ui.there && ui.there(); },
-    };
-  }
-
+  // (Core's parts for the shop and for `config.controls`: runtime-part-shop.js, runtime-part-controls.js.)
   // ════════════════════════════════════════════════════════════════════
   // UI.Chat — renders chat thread + pre-chat into shadow root.
   // Consumes: chatStore, identityStore, transportStore (read-only) + transport (actions)
@@ -5340,31 +4359,35 @@
       body.scrollTop += host.getBoundingClientRect().top - body.getBoundingClientRect().top;
     }
     // The workspace's own forms: with these two, and in the thread.
-    var forms = createForms({
-      ctx: ctx,
-      messages: function () { return chatStore.get().messages || []; },
-      conversation: function () { return chatStore.get().conversationId || null; },
-      // A past or ended conversation takes nothing more.
-      open: function () { return !(ctx.convNav && ctx.convNav.past()) && !lastClosedRow(chatStore.get()); },
-      known: function () { return (identityStore.get() || {}).contact || {}; },
-      reading: function () { chatStickToBottom = false; },
-      repaint: function () { if (threadShown()) renderBody(); },
-      shown: fromItsTop,
-      sent: function (cid) {
-        transport.sent(true);
-        chatStickToBottom = true;
-        loadThread(cid, renderBody);
-      },
+    var forms = createForms(ctx, function (mod) {
+      return mod.create({
+        ctx: ctx,
+        messages: function () { return chatStore.get().messages || []; },
+        conversation: function () { return chatStore.get().conversationId || null; },
+        // A past or ended conversation takes nothing more.
+        open: function () { return !(ctx.convNav && ctx.convNav.past()) && !lastClosedRow(chatStore.get()); },
+        known: function () { return (identityStore.get() || {}).contact || {}; },
+        reading: function () { chatStickToBottom = false; },
+        repaint: function () { if (threadShown()) renderBody(); },
+        shown: fromItsTop,
+        sent: function (cid) {
+          transport.sent(true);
+          chatStickToBottom = true;
+          loadThread(cid, renderBody);
+        },
+      }, Util, ModuleLoader, spokenBy, uploadFile);
     });
     // The products and the coupon a message names, under it.
-    var shop = createShop({
-      ctx: ctx,
-      messages: function () { return chatStore.get().messages || []; },
-      conversation: function () { return chatStore.get().conversationId || null; },
-      speaks: forms.speaks,
-      reading: function () { chatStickToBottom = false; },
-      repaint: function () { if (threadShown()) renderBody(); },
-      shown: fromItsTop,
+    var shop = corePart(ctx, 'shop', '7eac', function () { return ctx.config.shop; }, silent('thread', {}), function (mod) {
+      return mod.create({
+        ctx: ctx,
+        messages: function () { return chatStore.get().messages || []; },
+        conversation: function () { return chatStore.get().conversationId || null; },
+        speaks: forms.speaks,
+        reading: function () { chatStickToBottom = false; },
+        repaint: function () { if (threadShown()) renderBody(); },
+        shown: fromItsTop,
+      }, Util, lazyPart);
     });
 
 
@@ -6012,37 +5035,6 @@
         if (!r.ok) return r.json().catch(function () { return {}; })
           .then(function (b) { throw new Error(b.error || 'http_' + r.status); });
         return r.json();
-      });
-    }
-
-    /**
-     * What a call under way asks of its invitation's own routes (a shown
-     * screen, runtime-share.js): a promise of { status, body }, status 0
-     * without an answer in 15 s, never rejected. `last`: the page is going,
-     * and the request must outlive it.
-     */
-    function askCallInvitation(invitationId, method, path, more, last) {
-      var c = callInvitationContext();
-      var who = { workspace_id: c.workspaceId, visitor_id: c.visitorId || undefined, session_id: c.sessionId || undefined };
-      var url = c.apiBase + '/api/widget/call-invitations/' + encodeURIComponent(invitationId) + path;
-      var init = { method: method };
-      if (method === 'GET') {
-        url += '?' + Object.keys(who).filter(function (k) { return who[k]; })
-          .map(function (k) { return k + '=' + encodeURIComponent(who[k]); }).join('&');
-      } else {
-        init.headers = { 'Content-Type': 'application/json' };
-        init.body = JSON.stringify(Object.assign(who, more));
-      }
-      if (last) init.keepalive = true;
-      return new Promise(function (resolve) {
-        var timer = setTimeout(function () { end(0); }, 15000);
-        function end(status, body) {
-          clearTimeout(timer);
-          resolve({ status: status, body: body || {} });
-        }
-        ctx.fetchWith(url, init).then(function (r) {
-          return r.json().then(function (j) { end(r.status, j); }, function () { end(r.status); });
-        }).catch(function () { end(0); });
       });
     }
 
@@ -8087,7 +7079,7 @@
       // The call surface lives in __gs_runtime.init's closure, which cannot
       // see this one: its hang-up reaches the invitation's /end through here.
       postCallInvitationAction: postCallInvitationAction,
-      askCallInvitation: askCallInvitation,
+      callInvitationContext: callInvitationContext,
       /** An invitation's Join waits for its answer: a call is about to be on this page. */
       joining: function () { return Object.keys(answering).some(function (id) { return answering[id] === 'join'; }); },
       // What runtime-ext.js builds on (renderer features), in the order its
@@ -9319,7 +8311,7 @@
         minimized: false,
         switchingCamera: false,
       });
-      if (callShare) callShare.begin(opts.invitationId, opts.share);
+      calls.begin(opts.invitationId, opts.share);
     }
 
     // Pass A — best-effort tell the server the visitor's call is over. We
@@ -9482,8 +8474,6 @@
       // expand glyph below, which points outward.
       minimize: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4v5H4"/><path d="M15 20v-5h5"/><path d="M9 9L3 3"/><path d="M15 15l6 6"/></svg>',
       expand: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5"/><path d="M20 15v5h-5"/><path d="M4 4l6 6"/><path d="M20 20l-6-6"/></svg>',
-      // Showing a screen, in the chat's menu.
-      screen: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>',
     };
 
     /**
@@ -9541,13 +8531,13 @@
         host.hidden = true;
         host.classList.remove('is-mini');
         host.innerHTML = '';
-        if (callShare) callShare.sync();
+        calls.sync();
         return;
       }
       host.hidden = false;
       host.classList.toggle('is-mini', !!cs.minimized);
       renderCallSurface(host, cs);
-      if (callShare) callShare.sync();
+      calls.sync();
     }
 
     function renderCallSurface(container, s) {
@@ -9814,7 +8804,7 @@
           var h = callHost();
           var surf = h && h.querySelector && h.querySelector('[data-call-surface]');
           if (surf) updateCallSurfaceLive(surf, s);
-          if (callShare) callShare.watch();
+          calls.watch();
         }
       } catch (_) {}
     }, 1000);
@@ -9991,173 +8981,11 @@
       }
     }
 
-    // ─── The calls' two lazy modules (`config.calls`, docs/visitor-widget/P7.md §7) ───
-    /**
-     * One of them with its stylesheet (`config.calls[style]`): cb(module), or
-     * cb(null) when either did not come; the next call asks again.
-     */
-    function callPart(name, style) {
-      var waits = null;
-      var styled = false;
-      return function (cb) {
-        if (waits) { waits.push(cb); return; }
-        waits = [cb];
-        var mod = null, left = styled ? 1 : 2;
-        function done() {
-          if (--left) return;
-          var all = waits;
-          waits = null;
-          all.forEach(function (fn) { fn(styled ? mod : null); });
-        }
-        // By its content hash, else by its canonical name (moduleSources).
-        var canonical = ctx.assetBase + '/widget/runtime-' + name + '.css?v=' + encodeURIComponent(config.loaderVersion || config._loaderVersion || 'dev');
-        var hashed = (config.calls || {})[style];
-        if (!styled) (function link(href, retry) {
-          var el = document.createElement('link');
-          el.rel = 'stylesheet';
-          el.setAttribute('data-gs-call-style', name);
-          el.onload = function () { styled = true; done(); };
-          el.onerror = function () {
-            if (el.parentNode) el.parentNode.removeChild(el);
-            if (retry) link(retry); else done();
-          };
-          el.href = href;
-          shadowRoot.appendChild(el);
-        })(hashed || canonical, hashed && canonical);
-        ModuleLoader.loadFor(ctx, name, 'runtime-' + name + '.js', function (m) {
-          mod = m && m.v === 1 && typeof m.create === 'function' ? m : null;
-          done();
-        });
-      };
-    }
-    var callWords = {};
-    /** How both speak now: the platform's words of `config.calls` (the last there were), and the widget's language. */
-    function callSpeech() {
-      callWords = (config.calls || {}).words || callWords;
-      var says = chatUI.forms.speaks();
-      return { words: callWords, locale: says.locale, dir: says.dir };
-    }
-
-    /**
-     * A screen shown in the chat's call (`config.calls.share`). All of it is
-     * the lazy runtime-share.js: the browser's picker, the picture, the line
-     * that says a screen is being shown. Core asks for it when an invitation
-     * is on screen, tells the server with the join what this browser can do,
-     * keeps the module's two nodes in their places and asks the server in its
-     * name. Without the module, or without `screen_share` in the join's
-     * answer, the call is what it always was.
-     */
-    function createCallShare() {
-      var load = callPart('share', 'shareStyleUrl');
-      var mod = null;
-      var ui = null;         // this call's, from its first connection to its end
-      var view = null;       // what the join's answer said of it; null: nothing is shared in this call
-      var invitation = null; // the one it came with, whose routes are asked
-      var mini = false;
-      var told = '';         // what the chat's menu was last told of it
-      var leaving = false;   // the page is going: what is asked now must outlive it
-
-      function warm() { load(function (m) { mod = m; }); }
-      /** What this browser can do, for the join; null when the module is not in within 3 s. */
-      function ready() {
-        return new Promise(function (resolve) {
-          var timer = setTimeout(function () { resolve(null); }, 3000);
-          load(function (m) {
-            mod = m;
-            clearTimeout(timer);
-            resolve(m ? m.ability() : null);
-          });
-        });
-      }
-      function begin(id, answer) {
-        if (ui) drop(); // (joined over another call: that one's goes with it)
-        invitation = id;
-        view = answer || null;
-      }
-      function make() {
-        var engine = window.__gs_call && window.__gs_call.engine;
-        var media = engine && engine.media && engine.media();
-        var whose = invitation;
-        if (!media) return;
-        try {
-          ui = mod.create(Object.assign({
-            sdk: media.sdk, room: media.room, view: view, changed: changed,
-            ask: function (method, path, body, last) {
-              return chatUI.askCallInvitation(whose, method, '/screen-share' + path, body, last || leaving);
-            },
-          }, callSpeech()));
-        } catch (e) { Util.warn('Module failed: share', e); ui = null; }
-        view = null;
-      }
-      function drop() {
-        ui.destroy();
-        ui = null;
-        mini = false;
-        changed();
-      }
-      /** The chat's menu: start or stop; nothing where this browser can do neither. */
-      function item() {
-        var now = ui && ui.state();
-        if (!now || (now.mine === 'off' && !now.can)) return null;
-        var shows = now.mine !== 'off';
-        return {
-          id: 'share', order: 65, label: callWords[shows ? 'stop' : 'share'], icon: GS_ICON.screen,
-          hint: shows ? '' : now.why, disabled: !shows && !!now.why,
-          run: function () { if (ui) { if (shows) ui.stop(); else ui.start(); } },
-        };
-      }
-      /**
-       * The module's state is another one: the call's screen gives the other
-       * side's its room (the visitor's own is a small preview), and the menu
-       * says what it does now.
-       */
-      function changed() {
-        var surface = callHost() && callHost().querySelector('[data-call-surface]');
-        if (surface) surface.classList.toggle('gs-shows', !!ui && ui.state().shown === 'theirs');
-        var now = JSON.stringify(item());
-        if (now === told) return;
-        told = now;
-        if (ctx.menuChanged) ctx.menuChanged();
-      }
-      /** After every paint of the call: made once it is connected, gone with it, and back in its place where a repaint took it out. */
-      function sync() {
-        var cs = callSurfaceStore.get();
-        var over = !/^(connecting|connected|reconnecting)$/.test(cs.phase);
-        if (over) view = null;
-        if (ui && over && !leaving) drop();
-        if (!ui && view && mod && cs.phase === 'connected') make();
-        if (!ui) return;
-        var controls = callHost() && callHost().querySelector('[data-call-controls]');
-        var moved = !!controls && ui.node.nextSibling !== controls;
-        if (moved) controls.parentNode.insertBefore(ui.node, controls);
-        if (ui.bar.parentNode !== shellDiv) shellDiv.appendChild(ui.bar);
-        if (moved || mini !== !!cs.minimized) {
-          mini = !!cs.minimized;
-          ui.set({ mini: mini });
-        }
-        changed();
-      }
-
-      // The call engine leaves the room as the page goes, before the module
-      // hears of it: until then the module stays, to end its share itself.
-      window.addEventListener('pagehide', function () { leaving = true; }, true);
-      window.addEventListener('pageshow', function () { leaving = false; sync(); });
-      ctx.menuItems = ctx.menuItems || [];
-      ctx.menuItems.push(item);
-      return {
-        warm: warm,
-        ready: ready,
-        begin: begin,
-        sync: sync,
-        language: function () { if (ui) { ui.set(callSpeech()); changed(); } },
-        /** The chat was taken out of the page: no screen is shown on where nothing says so. */
-        watch: function () {
-          if (!ui || shellDiv.isConnected) return;
-          if (ui.state().mine === 'off') drop(); else ui.stop();
-        },
-      };
-    }
-    var callShare = config.calls && config.calls.share ? createCallShare() : null;
+    // The call center's calls in the chat and a screen shown in one (`config.calls`): Core's part for them, below.
+    var calls = ctx.calls = silent('ready begin sync watch busy run place', {
+      offers: function () { return {}; },
+      warm: function () { if (calls.due) calls.later(function () { if (!calls.due) calls.warm(); }); },
+    });
 
     // ─── Phase 8H — Department resolver + state (additive) ────────────
     // Optional, lightweight department layer. Default behavior (general
@@ -10691,9 +9519,9 @@
         // the rating's answers repaint it, and nothing else.
         chatInView: function () { return readInView(); },
         // The call widget's call on this page, and a screen shown in this one.
-        elsewhere: function () { return !!callActions && callActions.busy(); },
-        inviteShown: function () { if (callShare) callShare.warm(); },
-        shareReady: function () { return callShare ? callShare.ready() : null; },
+        elsewhere: function () { return calls.busy(); },
+        inviteShown: function () { calls.warm(); },
+        shareReady: function () { return calls.ready(); },
         threadShown: function () {
           var st = deriveChatTabState().name;
           var sh = shellStore.get();
@@ -13779,11 +12607,11 @@
       // A card's video that plays holds a repaint back until it stops; a
       // renderer feature may too (a field mid-composition).
       if (!body) return;
-      if (cardVideo()) { cardsHeld = true; return; }
+      if (home.hold()) return;
       if (ext('hold')) return;
       // The open list of languages is not taken from under the visitor.
-      if (langListOpen()) { langHeld = true; return; }
-      var langFocus = langUi && langUi.node.contains(shadowRoot.activeElement);
+      if (lang.hold()) return;
+      var langFocus = lang.focused();
       var pState = presenceStore.get();
       var kbState = kbStore.get() || {};
       var convState = conversationsStore.get() || {};
@@ -13837,7 +12665,7 @@
       homeChat = !!homeVm.chatEnabled;
       ctx.markTopics();
       placeHomeEnd();
-      if (langFocus) focusLanguage();
+      if (langFocus) lang.focus();
       back();
     }
 
@@ -13846,7 +12674,9 @@
       Array.prototype.forEach.call(root.querySelectorAll('[data-home-action="chat"]'), function (ctaBtn) {
         ctaBtn.addEventListener('click', function () {
           // A contact card may start a guided flow (runtime-home.js).
-          if (flows.start(ctaBtn.getAttribute('data-home-flow'))) return;
+          if (!flows.start(ctaBtn.getAttribute('data-home-flow'), chat)) chat();
+        });
+        function chat() {
           // The CTA does what it says. Beside any earlier thread every
           // template labels it as a new one ("New conversation", "Send a
           // new message", "Start chat" under a finished thread): it starts
@@ -13858,7 +12688,7 @@
           if (hasThread) { startNewConversation(); return; }
           chatStore.set({ conversationId: chatStore.get().conversationId });
           switchTab('chat');
-        });
+        }
       });
       Array.prototype.forEach.call(root.querySelectorAll('[data-home-article]'), function (el) {
         el.addEventListener('click', function () {
@@ -13869,419 +12699,68 @@
       });
     }
 
-    // ─── The home cards (`config.homeCards`, shared/widgetHomeCards.ts) ───
-    // Drawn by runtime-home.js with runtime-home.css, both asked for when
-    // home is first shown in an open panel, and put in as the last child of
-    // home's scroller, so nothing above them moves. Home's repaints keep the
-    // node: a picture does not load twice and a video keeps its place.
-    function homeCardsOf(cfg) { return Array.isArray(cfg.homeCards) && cfg.homeCards.length ? cfg.homeCards : null; }
-    var homeCards = homeCardsOf(config);
+    // ─── Core's parts (`corePart`): each only where /config has its option ───
+    // What changes under them is read, and a few of it written, here; all
+    // else is handed to a part's create() by its own name.
     var homeChat = false;    // home's last paint offered the chat
-    var cardsAsked = false;
-    var cardsMod = null;     // the module, once it and its stylesheet settled
-    var cardsBox = null;     // the node, while it is drawn
-    var cardsHtml = '';
-    var cardsHeld = false;   // a repaint of home waits for the video to stop
-    /** The card's video that is playing, or null. */
-    function cardVideo() {
-      var all = cardsBox && cardsBox.isConnected ? cardsBox.querySelectorAll('video') : [];
-      for (var i = 0; i < all.length; i++) if (!all[i].paused && !all[i].ended) return all[i];
-      return null;
-    }
-    function stopCardVideo() {
-      var v = cardVideo();
-      if (v) { try { v.pause(); } catch (_) {} }
-      return v;
-    }
-    function loadHomeCards() {
-      cardsAsked = true;
-      var mod = null;
-      var pending = 2;
-      function show() {
-        if (!mod || cardsMod) return;
-        cardsMod = mod;
-        placeHomeEnd();
-      }
-      function done() { if (!--pending) show(); }
-      // By its content hash, else by its canonical name (moduleSources).
-      var canonical = ctx.assetBase + '/widget/runtime-home.css?v=' + encodeURIComponent(config.loaderVersion || config._loaderVersion || 'dev');
-      (function link(href, retry) {
-        var el = document.createElement('link');
-        el.rel = 'stylesheet';
-        el.setAttribute('data-gs-home', '');
-        el.onload = done;
-        el.onerror = function () {
-          if (el.parentNode) el.parentNode.removeChild(el);
-          if (retry) link(retry); else done();
-        };
-        el.href = href;
-        shadowRoot.appendChild(el);
-      })(config.homeStyleUrl || canonical, config.homeStyleUrl && canonical);
-      ModuleLoader.loadFor(ctx, 'home', 'runtime-home.js', function (m) {
-        mod = m && typeof m.html === 'function' ? m : null;
-        // A stylesheet that never answers does not keep the cards away for good.
-        if (mod) setTimeout(show, 3000);
-        done();
-      });
-    }
-    /**
-     * The cards of this paint: an article while it is published (its live
-     * title, unless the owner wrote one), a way into the chat while the chat
-     * is offered.
-     */
-    function shownHomeCards() {
-      var live = {};
-      (kbStore.get().featured || []).forEach(function (a) { if (a && a.slug) live[a.slug] = a; });
-      var own = function (text) { return text ? ownText(String(text), ctx.locale) : ''; };
-      return homeCards.filter(function (c) {
-        return c && (c.type === 'article' ? kbEnabled && Object.prototype.hasOwnProperty.call(live, c.slug) : c.type !== 'contact' || homeChat);
-      }).map(function (c) {
-        var a = c.type === 'article' ? live[c.slug] : {};
-        return Object.assign({}, c, { title: own(c.title || a.title), text: own(c.text), excerpt: own(a.excerpt) });
-      });
-    }
-    function placeHomeCards() {
-      if (!homeCards || !shellStore.get().isOpen || shellStore.get().activeTab !== 'home') return;
-      if (!cardsAsked) loadHomeCards();
-      var scroller = cardsMod && body && body.querySelector('.wy-home-scroll');
-      // (Not into the skeleton, which has a scroller of the same name.)
-      if (!scroller || scroller.closest('.wy-skeleton')) return;
-      var html = cardsMod.html({ cards: shownHomeCards(), t: { video: t('homeCardPlay'), newTab: t('newTab') } }) || '';
-      if (html !== cardsHtml || !cardsBox) {
-        if (cardsBox && cardsBox.parentNode) cardsBox.parentNode.removeChild(cardsBox);
-        cardsHtml = html;
-        cardsBox = html ? homeCardsNode(html) : null;
-      }
-      // (Before what else stands there already.)
-      var after = scroller.querySelector('[data-gs-ticket]') || (langUi && langUi.node.parentNode === scroller ? langUi.node : null);
-      if (cardsBox && (cardsBox.parentNode !== scroller || cardsBox.nextSibling !== after)) scroller.insertBefore(cardsBox, after);
-    }
+    // (Not a pre-chat form being filled in: a part has nothing there but the
+    // workspace's fields, which are put into it as it stands.)
+    ctx.repaint = function () {
+      var field = body && body.querySelector('[data-prechat]');
+      if (shellStore.get().isOpen && !(field && !field.closest('.wy-skeleton'))) renderBody();
+    };
+    var core = {
+      get smartSurface() { return smartSurface; },
+      get pendingQuote() { return pendingQuote; },
+      get recordingActive() { return recordingActive; },
+      get recordPending() { return recordPending; },
+      get convRows() { return convRows; },
+      get convMeta() { return convMeta; },
+      get readTo() { return readTo; },
+      get readOwed() { return readOwed; },
+      get listedAt() { return listedAt; },
+      get instance() { return instance; },
+      get homeChat() { return homeChat; },
+      get chatFrom() { return chatFrom; },
+      get ENTRY_FLOW_STATE() { return ENTRY_FLOW_STATE; },
+      get pastCid() { return pastCid; },
+      set pastCid(cid) { pastCid = cid; },
+      get ownPlaceholder() { return ownPlaceholder; },
+      set ownPlaceholder(text) { ownPlaceholder = text; },
+      set welcomeMessage(text) { welcomeMessage = text; },
+      set noIntroEpoch(epoch) { noIntroEpoch = epoch; },
+      set paintedSkeleton(on) { __paintedSkeleton = on; },
+    };
+
+    // The home cards (`config.homeCards`, shared/widgetHomeCards.ts), the last
+    // child of home's scroller but for the two below: runtime-part-home.js.
+    var home = silent('place hold stop left', {});
+    // The visitor's language (`config.language`, docs/visitor-widget/P2A.md
+    // §7): the selector at the end of home, and `ctx.language` for whatever
+    // else offers it (null while there is nothing to choose): runtime-part-lang.js.
+    var lang = silent('place hold listOpen focused focus', { at: function () { return null; } });
+    ctx.language = null;
+    corePart(ctx, 'home', '1f01', function () { return Array.isArray(config.homeCards) && config.homeCards.length; }, home, function (mod) {
+      return mod.create(
+        ModuleLoader, ownText, ctx, config, shadowRoot, t, kbEnabled, body, core, lang, shellStore, kbStore, renderHome,
+        bindHomeDoors, placeHomeEnd
+      );
+    });
+    corePart(ctx, 'lang', '5a5e', function () { return langSwitch; }, lang, function (mod) {
+      return mod.create(
+        Util, ModuleLoader, I18n, ext, ownText, resolvePresentation, treeOf, everyIn, Presentation, ctx, config, shell,
+        shadowRoot, t, say, panel, body, langOptions, langSwitch, langShell, langMade, langFrame, shellVm, brandName, msgInput,
+        typingLabel, emojiPickerEl, replyPreviewAuthorEl, core, home, shellStore, attachmentStore, conversationsStore,
+        callSurfaceStore, departmentStore, chatUI, kbUI, notify, presence, renderBody, renderHome, switchTab, dressPanel,
+        applyComposerState, syncAttachButton, syncJumpButton, renderAttachmentPreview, renewHeadLines, callHost, renderCallHost,
+        resolveDepartmentMode, mapConversationVm
+      );
+    });
     /** What stands at the end of home: the cards, the way to the visitor's tickets, then the language selector. */
     function placeHomeEnd() {
-      placeHomeCards();
+      home.place();
       tickets.home();
-      placeLanguage();
-    }
-
-    // ─── The visitor's language (`config.language`, docs/visitor-widget/P2A.md §7) ───
-    // The selector is runtime-lang.js's, asked for with its stylesheet once
-    // home is drawn in an open panel, and stands at the end of home. A switch
-    // asks the server for the widget in the other language and says what is on
-    // screen anew where it stands: the visitor, the conversation, what they
-    // wrote, chose or are sending are never touched.
-    var langUi = null;       // the selector, once it and its stylesheet settled
-    var langAsked = null;    // what waits for it, while it is on its way
-    var langHeld = false;    // a repaint of home waits for the list to close
-    var langPick = 0;        // the latest pick: an older one's answer is dropped
-    var langBusy = false;
-    var langCurrent = langSwitch ? config.language.id : '';
-    function langWords() { return { title: t('langTitle'), change: t('langChange'), failed: t('langFailed') }; }
-    function langListOpen() { return !!langUi && !!langUi.node.querySelector('[aria-expanded="true"]'); }
-    function focusLanguage() {
-      var button = langUi && langUi.node.isConnected && langUi.node.querySelector('button');
-      try { if (button) button.focus({ preventScroll: true }); } catch (_) {}
-    }
-    /** The selector for `then(ui)`; never called when the module or its stylesheet does not come. */
-    function withLanguageUi(then) {
-      if (langUi) { then(langUi); return; }
-      if (langAsked) { langAsked.push(then); return; }
-      langAsked = [then];
-      var mod = null;
-      var styled = false;
-      function settle() {
-        if (!mod || !styled || langUi) return;
-        langUi = mod.create({
-          options: langOptions, current: langCurrent, words: langWords(), onPick: pickLanguage,
-          // Home's repaint that waited for the list (not under the pick itself:
-          // the focus is on its way back to the button).
-          onToggle: function (open) {
-            if (open || !langHeld) return;
-            setTimeout(function () {
-              if (!langHeld || langListOpen()) return;
-              langHeld = false;
-              if (shellStore.get().activeTab === 'home') renderHome();
-            }, 0);
-          },
-        });
-        langUi.set({ busy: langBusy });
-        langAsked.forEach(function (fn) { fn(langUi); });
-      }
-      (function link(href) {
-        if (!href) return;
-        var el = document.createElement('link');
-        el.rel = 'stylesheet';
-        el.setAttribute('data-gs-lang', '');
-        el.onload = function () { styled = true; settle(); };
-        // By its content hash, else by its canonical name (moduleSources).
-        el.onerror = function () {
-          if (el.parentNode) el.parentNode.removeChild(el);
-          if (href === config.language.styleUrl) link(ctx.assetBase + '/widget/runtime-lang.css?v=' + encodeURIComponent(config.loaderVersion || 'dev'));
-        };
-        el.href = href;
-        shadowRoot.appendChild(el);
-      })(config.language.styleUrl);
-      ModuleLoader.loadFor(ctx, 'lang', 'runtime-lang.js', function (m) {
-        mod = m && m.v === 1 && typeof m.create === 'function' ? m : null;
-        settle();
-      });
-    }
-    function placeLanguage() {
-      if (!langSwitch || !shellStore.get().isOpen || shellStore.get().activeTab !== 'home') return;
-      if (!langUi) { if (!langAsked) withLanguageUi(placeLanguage); return; }
-      var scroller = body && body.querySelector('.wy-home-scroll');
-      if (!scroller || scroller.closest('.wy-skeleton')) return;
-      if (scroller.lastChild !== langUi.node) scroller.appendChild(langUi.node);
-    }
-    /** `url` (or, when that fails, its canonical name) run once as a script; `done(ok)`. */
-    function loadLanguageFile(id, url, done) {
-      if (I18n.has(id)) { done(true); return; }
-      // Only from where this widget's own files come.
-      function originOf(u) { try { return new URL(u, window.location.href).origin; } catch (_) { return ''; } }
-      var from = originOf(url);
-      if (!url || !from || (from !== originOf(config.modules.lang) && from !== originOf(ctx.assetBase || config.modules.lang))) { done(false); return; }
-      function end(ok) { done(ok && I18n.has(id)); }
-      (function inject(src, canonical) {
-        var script = document.createElement('script');
-        script.src = src;
-        script.async = true;
-        script.onload = function () { end(true); };
-        script.onerror = function () {
-          if (script.parentNode) script.parentNode.removeChild(script);
-          if (canonical !== src) inject(canonical, canonical); else end(false);
-        };
-        document.head.appendChild(script);
-      })(url, String(url).replace(/\.[0-9a-f]{6,16}\.js$/, '.js?v=' + encodeURIComponent(config.loaderVersion || 'dev')));
-    }
-    /** The template's faces for `locale`, as the loader waits for them before a first paint (half a second at most). */
-    function prepareLanguage(locale) {
-      var registry = window.__gs_presentation_registry;
-      var desc = registry && registry.resolve(config.templateId);
-      var mod = desc && window[desc.globalKey];
-      try { return Promise.resolve(mod.prepare({ locale: locale, templateId: config.templateId })).catch(function () {}); }
-      catch (_) { return Promise.resolve(); }
-    }
-    /** Asks for the widget in language `id` and speaks it; a newer pick makes this one stale. */
-    function pickLanguage(id) {
-      // The recording's bar and its file belong to the language they began in.
-      if (!langSwitch || recordingActive || recordPending || !langOptions.some(function (o) { return o.id === id; })) return;
-      if (id === langCurrent && !langBusy) return;
-      var my = ++langPick;
-      var fresh = null;
-      setLangBusy(true);
-      function stale() { return my !== langPick; }
-      // Its whole way, the answer and the file: one that never comes must not keep the list shut.
-      var timer = setTimeout(function () { failed(new Error('timeout')); }, 15000);
-      function failed(e) {
-        clearTimeout(timer);
-        if (stale()) return;
-        langPick++;
-        Util.warn('language switch failed', e && e.message);
-        langBusy = false;
-        if (langUi) langUi.set({ busy: false, error: true });
-        // Its own note is an alert; without the selector on screen, said here.
-        if (!langUi || !langUi.node.isConnected) say(t('langFailed'));
-      }
-      ctx.fetchWith(ctx.apiBase + '/api/widget/config?workspace_id=' + encodeURIComponent(ctx.workspaceId) + '&ui_language=' + encodeURIComponent(id), { method: 'GET' })
-        .then(function (r) { if (!r.ok) throw new Error('config_failed_' + r.status); return r.json(); })
-        .then(function (body) {
-          // Another language than the one asked for: it is not offered any more.
-          if (!body || !body.language || body.language.id !== id) throw new Error('language_not_offered');
-          fresh = body;
-          if (stale()) return;
-          return Promise.all([
-            new Promise(function (resolve, reject) {
-              loadLanguageFile(id, body.language.packUrl, function (ok) { if (ok) resolve(); else reject(new Error('language_file')); });
-            }),
-            prepareLanguage(id),
-          ]);
-        })
-        .then(function () {
-          if (stale()) return;
-          clearTimeout(timer);
-          if (recordingActive || recordPending || !speak(fresh)) throw new Error('language_markup');
-          try { window.localStorage.setItem('gs:lang:' + ctx.workspaceId, id); } catch (_) {}
-          setLangBusy(false);
-          say(t('langChanged'));
-        })
-        .catch(failed);
-    }
-    function setLangBusy(on) {
-      langBusy = on;
-      if (langUi) langUi.set({ current: langCurrent, words: langWords(), busy: on, error: false });
-    }
-    // What of /config is in a language, and nothing else of it.
-    var LANG_KEYS = ['locale', 'widgetLanguage', 'language', 'launcherText', 'welcomeMessage', 'availability', 'teamMembers',
-      'platformBrandName', 'platformName', 'poweredBy', 'templateOptions', 'homeCards', 'greetingMessage',
-      'replyTimeText', 'placeholderText', 'offlineMessage', 'fab', 'forms', 'flows', 'shop', 'tickets', 'controls', 'calls'];
-    /** The workspace's words that are kept elsewhere: the engine's rules (it holds the list, so each is changed in place), the hand-over's line. */
-    function speakContent(fresh) {
-      if (config.aiAgent && fresh.aiAgent) config.aiAgent.handoffPrechatMessageLocalized = fresh.aiAgent.handoffPrechatMessageLocalized;
-      var said = {};
-      ((fresh.smart || {}).rules || []).forEach(function (rule) { said[rule.id] = rule.content_config; });
-      ((config.smart || {}).rules || []).forEach(function (rule) { if (said[rule.id]) rule.content_config = said[rule.id]; });
-      ownPlaceholder = String(config.placeholderText || '').trim();
-    }
-    /** The departments' names in the new language; those on screen stay until they are here, and what is on its way is in the old one. */
-    function renameDepartments() {
-      var s = departmentStore.get();
-      var asked = ['chat', 'audio', 'video'].filter(function (ch) {
-        return s._inflight[ch] || (s.modes[ch] && (s.modes[ch].visible_departments || []).length);
-      });
-      if (!asked.length) return;
-      departmentStore.set({ _inflight: {} });
-      asked.forEach(function (ch) { resolveDepartmentMode(ch, true); });
-    }
-    /** Speaks the language of `fresh` (its /config) from now on; false, with nothing changed, when the template's markup is another in it. */
-    function speak(fresh) {
-      var from = ctx.locale;
-      var pickerHtml = function () { return emojiPickerEl && emojiPickerEl.children.length && Presentation.emojiPickerHtml ? Presentation.emojiPickerHtml() : ''; };
-      var was = Object.assign({ picker: everyIn(treeOf(pickerHtml())) }, langMade);
-      var before = {};
-      LANG_KEYS.concat('words', 'ownWords', 'dir', 'intl', 'point').forEach(function (k) { before[k] = config[k]; });
-      LANG_KEYS.forEach(function (k) { config[k] = fresh[k]; });
-      ctx.locale = shellVm.locale = fresh.locale;
-      var next = resolvePresentation(ctx, t);
-      var shape = {
-        shell: everyIn(treeOf(next.shellHtml(shellVm))), frame: everyIn(treeOf(next.chatFrameHtml ? next.chatFrameHtml(shellVm) : '')),
-      };
-      if (!sameShape(was.shell, shape.shell) || !sameShape(was.frame, shape.frame) || langShell.length !== was.shell.length || langFrame.length !== was.frame.length) {
-        Object.assign(config, before);
-        ctx.locale = shellVm.locale = from;
-        return false;
-      }
-      langSwitch.swap(next);
-      langMade = shape;
-      langCurrent = ctx.language.current = fresh.language.id;
-      speakContent(fresh);
-      relabel(langShell, was.shell, shape.shell);
-      relabel(langFrame, was.frame, shape.frame);
-      if (was.picker.length) {
-        var picker = everyIn(treeOf(pickerHtml()));
-        var shown = everyIn(emojiPickerEl);
-        if (sameShape(was.picker, picker) && shown.length === picker.length) relabel(shown, was.picker, picker);
-      }
-      dressPanel();
-      panel.setAttribute('aria-label', brandName || t('chat'));
-      welcomeMessage = config.welcomeMessage || t('welcomeFallback');
-      homeCards = homeCardsOf(config);
-      // The composer's own text: the owner's, else the template's.
-      var fieldAt = langFrame.indexOf(msgInput);
-      var fieldText = ownPlaceholder ? ownText(ownPlaceholder, ctx.locale) : fieldAt < 0 ? '' : shape.frame[fieldAt].getAttribute('placeholder') || '';
-      if (msgInput && ownPlaceholder) {
-        msgInput.setAttribute('placeholder', fieldText);
-        if (msgInput.hasAttribute('aria-label')) msgInput.setAttribute('aria-label', ownPlaceholder);
-      }
-      if (typingLabel) typingLabel.textContent = I18n.translate(from, ctx.locale, typingLabel.textContent) || typingLabel.textContent;
-      // What waits in the composer (their own words quoted too), the connection's line, the call.
-      if (pendingQuote && pendingQuote.author === I18n.t(from, 'you')) {
-        pendingQuote.author = t('you');
-        if (replyPreviewAuthorEl) replyPreviewAuthorEl.textContent = pendingQuote.author;
-      }
-      var pending = attachmentStore.get();
-      if (pending.status === 'error' && pending.why) attachmentStore.set({ error: pending.why() }); else renderAttachmentPreview();
-      notify.relabel();
-      relabelCall(from);
-      // The list's lines are worded when it is read; what was seen since stays seen.
-      var items = conversationsStore.get().items || [];
-      if (items.length && convRows.length) {
-        conversationsStore.set({ items: items.map(function (it) {
-          var row = convRows.filter(function (r) { return r.id === it.id; })[0];
-          return row ? Object.assign(mapConversationVm(row), { unreadCount: it.unreadCount }) : it;
-        }) });
-      }
-      presence.apply(config.availability);
-      renewHeadLines();
-      applyComposerState();
-      syncAttachButton();
-      syncJumpButton();
-      ext('language', fieldText);
-      chatUI.forms.language();
-      chatUI.shop.language();
-      flows.language();
-      tickets.language();
-      ctx.controls.language();
-      ctx.tabs.language();
-      if (callActions) callActions.language();
-      if (callShare) callShare.language();
-      // The questions the AI offers and the help list are asked for again.
-      chatUI.x[0].loaded = false;
-      kbUI.reread();
-      renameDepartments();
-      if (shell && typeof shell.onLanguage === 'function') { try { shell.onLanguage(); } catch (_) { /* its own */ } }
-      // The view on screen, at the place it was read to.
-      var scroller = body && body.querySelector('.wy-home-scroll, .wy-list-scroll');
-      var at = scroller && scroller.scrollTop;
-      langHeld = false;
-      renderBody();
-      scroller = at && body.querySelector('.wy-home-scroll, .wy-list-scroll');
-      if (scroller) scroller.scrollTop = at;
-      return true;
-    }
-    /** The call on screen, said in the new language where it stands: its video, sound and controls stay. */
-    function relabelCall(from) {
-      var host = callHost();
-      var cs = callSurfaceStore.get();
-      var surface = host && host.querySelector('[data-call-surface]');
-      if (!surface) return;
-      // (Ended, it is drawn anew: nothing plays in it.)
-      if (cs.phase === 'ended' || cs.phase === 'failed') surface.removeAttribute('data-call-sig');
-      else everyIn(surface).forEach(function (el) {
-        ['aria-label', 'title'].forEach(function (n) {
-          var to = I18n.translate(from, ctx.locale, el.getAttribute(n));
-          if (to) el.setAttribute(n, to);
-        });
-      });
-      renderCallHost();
-    }
-    /**
-     * The visitor's language for whatever else offers it (null while there is
-     * nothing to choose): the choices, the one in use, `open()` shows the
-     * list, `pick(id)` changes it.
-     */
-    ctx.language = langSwitch ? {
-      options: langOptions,
-      current: langCurrent,
-      open: function () {
-        switchTab('home');
-        withLanguageUi(function (ui) { placeLanguage(); if (ui.node.isConnected) ui.open(); });
-      },
-      pick: pickLanguage,
-    } : null;
-    function homeCardsNode(html) {
-      var box = document.createElement('div');
-      box.setAttribute('data-home-cards', '');
-      // The picture that cannot load goes, and with it a card with no words.
-      // (Listening before the markup is in: neither event bubbles.)
-      box.addEventListener('error', function (ev) {
-        var el = ev.target;
-        if (!el || !/^(IMG|VIDEO)$/.test(el.tagName)) return;
-        el.style.display = 'none';
-        var card = el.closest('.wy-hc');
-        if (card && !card.querySelector('.wy-hc-t')) card.style.display = 'none';
-      }, true);
-      // Dragging a video's position pauses it for a moment: home waits a little.
-      var stopped = function () {
-        setTimeout(function () {
-          if (!cardsHeld || cardVideo()) return;
-          cardsHeld = false;
-          if (shellStore.get().activeTab === 'home') renderHome();
-        }, 400);
-      };
-      // A video under its cover (runtime-home.js): the press takes the cover
-      // away and starts it; nothing of it is asked for before.
-      box.addEventListener('click', function (ev) {
-        var cover = ev.target.closest('[data-home-play]');
-        var film = cover && cover.parentNode.querySelector('video');
-        if (!film) return;
-        cover.parentNode.removeChild(cover);
-        try { film.focus({ preventScroll: true }); } catch (_) {}
-        try { var p = film.play(); if (p && p.catch) p.catch(function () {}); } catch (_) {}
-      });
-      box.addEventListener('pause', stopped, true);
-      box.addEventListener('ended', stopped, true);
-      box.innerHTML = html;
-      bindHomeDoors(box);
-      return box;
+      lang.place();
     }
 
     // ─── Topics (`templateOptions.topics`), in every template ───
@@ -14351,7 +12830,7 @@
      * takes it.
      */
     ctx.bookingAction = function (topic) {
-      if (topic && !topic.url && topic.callback && callActions && callActions.offers().callback) {
+      if (topic && !topic.url && topic.callback && calls.offers().callback) {
         return topic.departmentId ? { callback: true, departmentId: topic.departmentId } : { callback: true };
       }
       return topic && topic.url ? { url: topic.url } : topic && topic.flowId ? { flowId: topic.flowId } : topic && topic.departmentId ? { departmentId: topic.departmentId } : {};
@@ -14380,16 +12859,19 @@
       var topic = (Array.isArray(list) ? list : []).filter(function (x) { return x && String(x.label).trim() === label; })[0];
       var todo = ctx.bookingAction(topic);
       if (todo.url) { window.open(todo.url, '_blank', 'noopener,noreferrer'); return; }
-      if (todo.callback) { callActions.run('callback', todo.departmentId); return; }
+      if (todo.callback) { calls.run('callback', todo.departmentId); return; }
       // (Drawn while a callback was to be had, which is over: the conversation's own words.)
       if (topic && topic.chatLabel) label = topic.chatLabel;
-      if (flows.start(todo.flowId)) return;
-      if (shellStore.get().activeTab !== 'chat') { ctx.startWith(label, todo.departmentId); return; }
-      giveDepartment(todo.departmentId);
-      chatUI.sendMessage(label, renderBody);
-      // Topics also show in a human-only thread, where a "thinking" row would
-      // wait for an AI that never answers.
-      try { if (deriveChatTabState().aiOwnsThread) showAiThinking(); } catch (_) {}
+      var inChat = shellStore.get().activeTab === 'chat';
+      function send() {
+        if (!inChat) { ctx.startWith(label, todo.departmentId); return; }
+        giveDepartment(todo.departmentId);
+        chatUI.sendMessage(label, renderBody);
+        // Topics also show in a human-only thread, where a "thinking" row would
+        // wait for an AI that never answers.
+        try { if (deriveChatTabState().aiOwnsThread) showAiThinking(); } catch (_) {}
+      }
+      if (!flows.start(todo.flowId, send)) send();
     };
     panel.addEventListener('click', function (ev) {
       var el = ev.target && ev.target.closest && ev.target.closest('[data-topic]');
@@ -14398,1096 +12880,120 @@
       ctx.openTopic(el.getAttribute('data-topic'));
     });
 
-    // ─── The call center's calls in the chat (`config.calls.actions`, docs/visitor-widget/P7.md §7.2, §7.4) ───
-    // The lazy runtime-calls.js is a bridge to the call widget of this very
-    // page: Core never puts one there. It places the module's row, lends the
-    // chat's menu its entries, lets "book a time" without a page ask for a
-    // callback through it, and holds both widgets to one call at a time.
-    function createCallActions() {
-      var load = callPart('calls', 'styleUrl');
-      var ui = null;
-      var seen = false; // the panel is open
-
-      /** A call of the chat is open on this page, or being joined. */
-      function chatCall() {
-        return shellDiv.isConnected && (/^(connecting|connected|reconnecting)$/.test(callSurfaceStore.get().phase) || chatUI.joining());
-      }
-      /** That call to the front, and the keyboard with it. */
-      function showChatCall() {
-        if (!shellStore.get().isOpen) {
-          instance.open(true);
-          // (The loader mirrors the open state after its own calls only.)
-          if (shell && typeof shell.onOpenState === 'function') { try { shell.onOpenState(); } catch (_) { /* its own */ } }
-        }
-        setCallMinimized(false);
-        var first = callHost() && callHost().querySelector('button');
-        if (first) first.focus(); else focusFirstInPanel();
-      }
-      /**
-       * Its row, after every paint: above the composer, or at the end of the
-       * leave-a-message form, which has the composer's place while the team
-       * is away. A past conversation has none.
-       */
-      function place() {
-        if (!ui) return;
-        var node = ui.node;
-        var form = body && !(chatFrame && chatFrame.isConnected) ? body.querySelector('[data-fb-submit]') : null;
-        var zone = form || isPastChat() ? null : chatQ('[data-composer-zone]');
-        var parent = form ? form.closest('.wy-scroll') : zone && zone.parentNode;
-        if (!parent) { if (node.parentNode) node.parentNode.removeChild(node); return; }
-        node.setAttribute('data-in', form ? 'form' : 'thread');
-        if (node.parentNode !== parent || node.nextSibling !== zone) parent.insertBefore(node, zone);
-      }
-      /** "Book a time" without a page says what a press does now: its own label for a callback, else the conversation's. */
-      function relabel() {
-        var list = (config.templateOptions || {}).topics;
-        var other = false;
-        (Array.isArray(list) ? list : []).forEach(function (topic) {
-          if (!topic || !topic.callback) return;
-          topic.chatLabel = topic.chatLabel || topic.label;
-          var says = ctx.bookingAction(topic).callback ? topic.callback : topic.chatLabel;
-          if (topic.label !== says) { topic.label = says; other = true; }
-        });
-        return other;
-      }
-      function changed() {
-        if (relabel()) renderBody(); else place();
-        // The thread keeps to its end when the row takes some of its height.
-        if (chatMessagesHost && chatMessagesHost.isConnected) chatUI.follow(chatMessagesHost);
-        if (ctx.menuChanged) ctx.menuChanged();
-      }
-      // Asked for as the panel opens (one that did not come: as it opens again).
-      shellStore.subscribe(function () {
-        var open = !!shellStore.get().isOpen;
-        if (open === seen) return;
-        seen = open;
-        if (ui) ui.set({ open: open });
-        else if (open) load(function (mod) {
-          if (ui || !mod || !(config.calls && config.calls.actions)) return;
-          try {
-            ui = mod.create(Object.assign({
-              workspaceId: ctx.workspaceId, chatCall: chatCall, showChatCall: showChatCall,
-              // The chat's call in another tab of this visitor's (`controls.window`).
-              elsewhere: function () { return ctx.tabs.callElsewhere(); }, aside: closePanelFromWithin, changed: changed,
-            }, callSpeech()));
-            ui.set({ open: seen });
-          } catch (e) { Util.warn('Module failed: calls', e); }
-        });
-      });
-      // The chat's own call hides the row, and brings it back.
-      callSurfaceStore.subscribe(function () { if (ui) ui.set({}); });
-      ctx.menuItems = ctx.menuItems || [];
-      ctx.menuItems.push(function () { return ui ? ui.items() : null; });
-      return {
-        offers: function () { return ui ? ui.offers() : {}; },
-        busy: function () { return !!ui && ui.busy(); },
-        run: function (kind, departmentId) { ui.run(kind, departmentId); },
-        place: place,
-        language: function () {
-          // Turned off since the page was loaded: the new language's /config has none.
-          if (ui && !(config.calls && config.calls.actions)) { ui.destroy(); ui = null; }
-          if (ui) ui.set(callSpeech());
-          relabel();
-          if (ctx.menuChanged) ctx.menuChanged();
-        },
-      };
-    }
-    var callActions = config.calls && config.calls.actions ? createCallActions() : null;
-
-    // ─── Guided flows (`config.flows`, docs/visitor-widget/P3B.md §5.2) ───
-    // A topic, a contact card or a smart rule starts one by its id. The server
-    // decides where every step leads; the lazy runtime-flow.js draws what it
-    // answers into one node of Core's, <div data-gs-flow>, which every repaint
-    // of the thread puts back: at its end, or above what was written since the
-    // flow began. Nothing the visitor answers is kept in the browser, only
-    // which run a reload asks for.
-    function createFlows() {
-      var forms = chatUI.forms;
-      // The one on screen. at: 'wait' (the chat is on its way), 'gate' (a form
-      // before any chat), 'load', 'on', 'line' (a sentence in its place).
-      // cid/epoch: the conversation it stands in; from: how many messages were
-      // there before it; past: it ended, and the thread goes on under it;
-      // asks: the pre-chat form comes first; form: the leave-a-message form does.
-      var flow = null;
-      var load = lazyPart(ctx, 'flow', 'data-gs-flows', function () { return config.flows.styleUrl; });
-      var reading = false; // an article opened from a step
-      var host = document.createElement('div');
-      host.setAttribute('data-gs-flow', '');
-      // Reading or answering in it, the thread does not run to its end.
-      host.addEventListener('focusin', chatUI.reading);
-      var KEY = 'gs:flow:' + ctx.workspaceId;
-
-      function word(key) { return ((config.flows || {}).words || {})[key] || ''; }
-      function active() { return !!(flow && flow.state && flow.state.status === 'active'); }
-      /** The conversation on screen is the one it stands in (a thread that begins or is adopted meanwhile takes it along). */
-      function here() {
-        if (!flow || flow.at === 'wait' || isPastChat()) return false;
-        var cid = chatStore.get().conversationId || null;
-        var epoch = ConvEpoch.get();
-        if (epoch === flow.epoch) flow.cid = cid;
-        else if (String(cid) === String(flow.cid)) flow.epoch = epoch;
-        else return false;
-        return true;
-      }
-      function leaves() { return here() && (!!flow.form || active() && flow.state.outcome === 'offline'); }
-      function run() { return here() && active() ? flow.state.run_id : null; }
-      /** Somebody is there for the visitor now, as far as the widget knows. */
-      function team() {
-        var p = presenceStore.get();
-        return p.status === 'online' && p.liveChatEnabled !== false && ctx.__quotaFull !== true && !(config.availability || {}).quota_full;
-      }
-      presenceStore.subscribe(function () { if (flow && flow.ui) flow.ui.set({ team: team() }); });
-      function keep(on) {
-        try {
-          if (on) window.sessionStorage.setItem(KEY, JSON.stringify({ run: flow.state.run_id, v: 1 }));
-          else window.sessionStorage.removeItem(KEY);
-        } catch (_) {}
-      }
-      function drop() {
-        if (!flow) return;
-        clearTimeout(flow.timer);
-        clearTimeout(flow.again);
-        forms.leave(flow.slot);
-        if (flow.ui) flow.ui.destroy();
-        if (host.parentNode) host.parentNode.removeChild(host);
-        host.textContent = '';
-        flow = null;
-      }
-
-      // ─── The server ───
-      /** cb(status, json), 0 without an answer. One that may still pass is asked again after 1 and 3 seconds: every request is safe to repeat. */
-      function call(method, path, body, cb) {
-        var mine = flow;
-        (function attempt(n) {
-          var over = false;
-          var timer = setTimeout(function () { end(0, {}); }, 15000);
-          function end(status, j) {
-            if (over) return;
-            over = true;
-            clearTimeout(timer);
-            if (mine !== flow) return;
-            if ((!status || status >= 500) && n < 2) { setTimeout(function () { if (mine === flow) attempt(n + 1); }, n ? 3000 : 1000); return; }
-            cb(status, j || {});
-          }
-          var init = { method: method };
-          if (body) {
-            init.headers = { 'Content-Type': 'application/json' };
-            init.body = JSON.stringify(Object.assign({ workspace_id: ctx.workspaceId, locale: forms.speaks().locale }, body));
-          }
-          ctx.fetchWith(ctx.apiBase + '/api/widget/flows/' + path, init).then(function (r) {
-            return r.json().then(function (j) { end(r.status, j); }, function () { end(r.status, null); });
-          }).catch(function () { end(0, {}); });
-        })(0);
-      }
-      function readState(cb) {
-        call('GET', 'current?workspace_id=' + encodeURIComponent(ctx.workspaceId) + '&locale=' + encodeURIComponent(forms.speaks().locale), null, cb);
-      }
-      // ─── What the visitor does ───
-      function start(id) {
-        if (!id || !chatEnabled || !config.flows || (config.flows.ids || []).indexOf(id) < 0) return false;
-        if (here() && flow.id === id && flow.at !== 'line' && !(flow.state && !active())) {
-          if (shellStore.get().activeTab !== 'chat') goCurrent({ noIntro: true });
-          return true;
-        }
-        drop();
-        // The surface that offered it has done its work.
-        if (smartSurface) clearSmartSurface();
-        var mine = flow = { id: id, sid: Util.uuid(), at: 'wait', land: true };
-        function ready() {
-          if (flow !== mine) return;
-          stand('gate');
-          flow.from = (chatStore.get().messages || []).length;
-          switchTab('chat');
-          notifySmartInteractionChange();
-        }
-        if (shellStore.get().activeTab === 'chat' && !isPastChat()) ready();
-        else if (oneChat()) goCurrent({ noIntro: true, then: ready });
-        else { startNewConversation(); ready(); }
-        return true;
-      }
-      function stand(at) {
-        flow.at = at;
-        flow.cid = chatStore.get().conversationId || null;
-        flow.epoch = noIntroEpoch = ConvEpoch.get();
-      }
-      function begin() {
-        var mine = flow, mod = null, state = null;
-        flow.at = 'load';
-        function failed(key) { if (flow === mine && mine.at === 'load') line(key); }
-        function both() { if (flow === mine && mine.at === 'load' && mod && state) { clearTimeout(mine.timer); draw(mod); take(state, ''); } }
-        flow.timer = setTimeout(function () { failed('failed'); }, 8000);
-        load(function (m) { mod = m; if (m) both(); else failed('failed'); });
-        call('POST', 'start', { flow_id: flow.id, start_id: flow.sid }, function (status, j) {
-          state = j.state;
-          if (status === 200 && state) both(); else failed(status === 404 || status === 410 ? 'gone' : 'failed');
-        });
-      }
-      function draw(mod) {
-        flow.at = 'on';
-        host.textContent = '';
-        flow.make = function (state) {
-          var spoken = forms.speaks();
-          flow.ui = mod.create({
-            state: state, words: config.flows.words, locale: spoken.locale, dir: spoken.dir, team: team(), ticket: tickets.word('create'),
-            onAct: act, onArticle: article, onForm: askForm, onTicket: function () { tickets.open({ source: 'flow' }); },
-          });
-          host.appendChild(flow.ui.node);
-        };
-      }
-      /** `state` is where the visitor stands now; `notice`: what to say of it (a key of the words). */
-      function take(state, notice) {
-        var was = flow.state;
-        flow.state = state;
-        flow.form = false;
-        var on = active();
-        var last = state.blocks[state.blocks.length - 1] || {};
-        if (flow.slot && !(on && last.form && last.form.id === flow.slot.form.id && last.step === flow.slot.step)) { forms.leave(flow.slot); flow.slot = null; }
-        // Ended with a conversation, the thread is what goes on.
-        flow.past = !on && (state.outcome !== 'finished' || !!state.conversation_id);
-        if (!on && state.outcome === 'human') notice = 'handed';
-        keep(on);
-        if (flow.ui) flow.ui.set({ state: state, busy: false, notice: notice }); else { flow.make(state); if (notice) flow.ui.set({ notice: notice }); }
-        giveDepartment(state.department_id);
-        if (state.conversation_id && (!was || was.step !== state.step || String(flow.cid) !== String(state.conversation_id))) join(state.conversation_id);
-        renderBody();
-        show();
-        // What was pressed to start it is gone: its first step has the focus,
-        // unless the visitor is writing something by now.
-        if (flow.land) {
-          var held = shadowRoot.activeElement;
-          flow.land = false;
-          if (host.isConnected && !(held && held.value)) flow.ui.focus(true);
-        }
-        notifySmartInteractionChange();
-      }
-      /** The conversation its answers are in, as after a message was sent: on screen, live, its rows read. */
-      function join(cid) {
-        var s = chatStore.get();
-        transport.sent(true);
-        if (String(s.conversationId) === String(cid)) { chatUI.loadConversationHistory(cid, renderBody); return; }
-        if (s.conversationId) transport.unsubscribeConversation(s.conversationId);
-        ConvEpoch.adopt(cid);
-        flow.from = 0;
-        chatStore.set({
-          freshIntent: false, conversationId: cid, seenIds: {}, historyLoading: true,
-          messages: s.conversationId ? [] : s.messages.filter(function (m) { return !m.introLocal; }),
-        });
-        flow.cid = cid;
-        transport.subscribeConversation(cid);
-        Util.activeHint(true);
-        chatUI.loadConversationHistory(cid, function () {
-          chatStore.set({ historyLoading: false });
-          renderBody();
-        });
-      }
-      function act(what) {
-        if (!flow || flow.busy || flow.at !== 'on') return;
-        var mine = flow, state = flow.state;
-        // Finished, it is begun anew; a person is asked for as in the middle of it.
-        if (!active() && what.do === 'restart') { if (!start(flow.id)) line('gone'); return; }
-        // The leave-a-message form came for what they wrote, not for a step: back is where they wrote it.
-        if (what.do === 'back' && flow.form && state.outcome !== 'offline') {
-          flow.form = false;
-          flow.ui.set({ state: state });
-          if (flow.said && !getDraftFor(currentDraftKey())) setDraftFor(currentDraftKey(), flow.said);
-          renderBody();
-          restoreDraftToInput();
-          show();
-          return;
-        }
-        // Pressed again after a failure, it is the same act: the first try may have arrived.
-        var same = JSON.stringify([state.step, what]);
-        if (!flow.last || flow.last.same !== same) flow.last = { same: same, id: Util.uuid() };
-        flow.busy = true;
-        flow.ui.set({ busy: true, notice: '' });
-        call('POST', 'runs/' + encodeURIComponent(state.run_id) + '/act', Object.assign({
-          action_id: flow.last.id, step: state.step, node: state.node, conversation_id: here() ? flow.cid : null,
-        }, what), function (status, j) {
-          mine.busy = false;
-          var slot = what.do === 'form' ? mine.slot : null;
-          if (slot && !(status === 200 || j.error === 'flow_stale')) {
-            if (forms.refused(slot, j)) { mine.ui.set({ busy: false }); return; }
-            // (A form that asks nothing any more is gone from its slot: the server says where that leads.)
-            if (j.error === 'form_changed') { mine.slot = null; readState(function (s2, j2) { if (j2.state) take(j2.state, ''); else line(s2 === 200 ? 'gone' : 'failed'); }); return; }
-            if (slot.ui) slot.ui.set({ busy: false });
-          }
-          if (j.state && (status === 200 || status === 409 || (status === 410 && j.state.outcome !== 'replaced'))) {
-            if (slot && j.state.node !== state.node) { forms.sent(slot); mine.slot = null; }
-            take(j.state, status === 200 ? '' : 'moved');
-            return;
-          }
-          if (status === 404 || status === 410) { line('gone'); return; }
-          mine.ui.set({ busy: false, notice: status === 403 ? t('msgFailClosed') : 'failed' });
-        });
-      }
-      /** The form of a step, drawn and checked by runtime-form.js as anywhere else; its answers are the act. */
-      function askForm(el, block) {
-        var mine = flow;
-        flow.slot = forms.place('flow', null, null, {
-          form: block.form, host: el, actions: { submit: 'send' },
-          known: function () { return identityStore.get().contact || {}; },
-          enter: function () {
-            var slot = mine.slot;
-            forms.ready(slot, function (complete) {
-              if (!complete || flow !== mine || mine.busy) return;
-              var given = forms.answers(slot);
-              if (!given) return;
-              delete given.id;
-              delete given.locale;
-              slot.ui.set({ busy: true, notice: '' });
-              act(Object.assign({ do: 'form' }, given));
-            });
-          },
-          drawn: function (slot) {
-            if (flow !== mine) return;
-            if (!slot.ui) mine.ui.set({ notice: 'failed' });
-            if (chatUI.sticks()) show();
-          },
-        });
-        if (flow.slot) flow.slot.step = block.step;
-      }
-      function article(slug) {
-        switchTab('help');
-        reading = true;
-        if (kbUI.openArticle) kbUI.openArticle(slug);
-      }
-      shellStore.subscribe(function (s) { if (s.activeTab !== 'help') reading = false; });
-      /** It cannot go on: said in its place, with the way that is left (the form under it, when that is up, is one itself). */
-      function line(key) {
-        clearTimeout(flow.timer);
-        forms.leave(flow.slot);
-        flow.slot = null;
-        if (flow.ui) flow.ui.destroy();
-        flow.ui = null;
-        flow.state = null;
-        flow.at = 'line';
-        flow.says = key;
-        flow.form = false;
-        keep(false);
-        host.innerHTML = '<div class="wy-empty" role="status"><p>' + Util.escapeHtml(word(key)) + '</p><button type="button" class="wy-btn wy-btn-outline">' +
-          Util.escapeHtml(key === 'gone' ? word('human') : t('convRetry')) + '</button></div>';
-        host.querySelector('button').addEventListener('click', function () {
-          if (key === 'gone') { drop(); ctx.startWith(word('human')); return; }
-          host.textContent = '';
-          flow.at = 'gate';
-          renderBody();
-        });
-        renderBody();
-        show();
-        say(word(key));
-        notifySmartInteractionChange();
-      }
-
-      // ─── In the thread ───
-      function threadRoot() { return chatMessagesHost && body.contains(chatMessagesHost) ? chatMessagesHost : body; }
-      /** Shows the step to be answered. */
-      function show() {
-        if (!host.isConnected || leaves()) return;
-        chatUI.showStep(threadRoot(), active() ? host.querySelector('[data-flow-current]') : null);
-      }
-      /** The row of the first message from `at` on that has one; null = none. */
-      function rowFrom(list, at) {
-        var msgs = chatStore.get().messages || [];
-        var rows = list.querySelectorAll('[data-msg-reply]');
-        var after = 0;
-        // (Every spoken row has this button, in the messages' order; not every message has its id yet.)
-        for (var i = at; i < msgs.length; i++) {
-          var m = msgs[i];
-          if (String(m.body || '').trim() && (m.senderType !== 'system' || (m.metadata || {}).kind === 'offline_received_local')) after++;
-        }
-        var button = after && rows[rows.length - after];
-        return button ? button.closest('.msg-row') : null;
-      }
-      /** Where it stands in what was just painted: [parent, before], or null. */
-      function spot() {
-        if (!here() || shellStore.get().activeTab !== 'chat' || flow.asks || (flow.at !== 'on' && flow.at !== 'line')) return null;
-        // (The ticket form, where it has the place of the leave-a-message form.)
-        var ticket = body.querySelector('[data-gs-ticket="page"]');
-        if (ticket) return [ticket.parentNode, ticket];
-        if (body.querySelector('[data-fb-submit]')) {
-          var top = body.querySelector('.prechat-intro, .prechat-fields');
-          return top && [top.parentNode, top];
-        }
-        var list = threadRoot().querySelector('.messages');
-        if (!list || list.closest('.wy-skeleton')) return null;
-        var msgs = chatStore.get().messages || [];
-        if (flow.from == null) {
-          if (chatStore.get().historyLoading) return null;
-          flow.from = msgs.length;
-        }
-        var from = flow.from;
-        // What the team reads of it says the same: not twice on this screen.
-        // (The visitor's rows name no run: it is the newest such row, once
-        // this one has a conversation or the row came after it began.)
-        var chose = !!flow.state && flow.state.blocks.some(function (b) { return b.chosen || b.sent; });
-        for (var i = msgs.length - 1; chose && i >= (flow.state.conversation_id ? 0 : from); i--) {
-          if ((msgs[i].metadata || {}).kind !== 'flow_summary') continue;
-          from = i;
-          var own = msgs[i].__id && list.querySelector('[data-msg-reply="' + String(msgs[i].__id).replace(/["\\]/g, '') + '"]');
-          if (own && own.closest('.msg-row')) own.closest('.msg-row').classList.add('gs-flow-said');
-          break;
-        }
-        return [list, rowFrom(list, from)];
-      }
-
-      return {
-        start: start,
-        run: run,
-        shows: here,
-        leaves: leaves,
-        /** It is what the visitor is asked now. */
-        asks: function () { return here() && !flow.past && flow.at !== 'line'; },
-        /** What a step led to did not come: said there, with its other ways. */
-        failed: function () { if (flow && flow.ui) flow.ui.set({ notice: 'failed' }); },
-        department: function () { return flow && flow.state ? flow.state.department_id : null; },
-        /** Whether it has the chat tab in this paint; what comes before it (a form) is asked first. */
-        turn: function () {
-          if (!here()) return false;
-          if (flow.asks && contextualNeedsPrechat()) return false;
-          flow.asks = false;
-          if (flow.at === 'gate') {
-            if (identity.prechatTiming() === 'always' && contextualNeedsPrechat()) return false;
-            begin();
-          }
-          // The monthly quota filled up under what was written: the form has the words.
-          if (ctx.__quotaDraft && flow.at === 'on') flow.form = true;
-          return (flow.at === 'load' || flow.at === 'on') && !flow.past && !leaves();
-        },
-        /** The pre-chat form comes before what the visitor just wrote. */
-        ask: function () { if (here() && flow.at === 'on') flow.asks = true; },
-        /** Nobody is there for what they wrote: the leave-a-message form, with it. */
-        away: function (text) {
-          ctx.__quotaDraft = flow.said = text;
-          flow.form = true;
-          if (active()) flow.ui.set({ state: Object.assign({}, flow.state, { outcome: 'offline', can_back: true }) });
-          renderBody();
-        },
-        /** Run `id` ended with what the visitor wrote or left. */
-        over: function (id, outcome) {
-          if (!flow || !flow.state || flow.state.run_id !== id) return;
-          flow.state = Object.assign({}, flow.state, { status: 'ended', outcome: outcome });
-          flow.past = true;
-          flow.form = false;
-          keep(false);
-          forms.leave(flow.slot);
-          flow.slot = null;
-          flow.ui.set({ state: flow.state, busy: false, notice: '' });
-          renderBody();
-          show();
-          notifySmartInteractionChange();
-        },
-        /** Before a repaint of the panel: what puts it back afterwards, with the focus and the place read to. */
-        hold: function () {
-          if (!flow || !body) return null;
-          var was = host.isConnected;
-          var top = threadRoot().scrollTop;
-          var back = forms.hold(body);
-          return function () {
-            var at = spot();
-            threadRoot().classList.toggle('gs-flow-on', !!at && flow.at === 'on' && active());
-            if (!at) { if (host.parentNode) host.parentNode.removeChild(host); return; }
-            var before = at[1] === host ? host.nextSibling : at[1];
-            if (host.parentNode !== at[0] || host.nextSibling !== before) {
-              at[0].insertBefore(host, before);
-              if (flow.ui && flow.ui.placed) flow.ui.placed();
-            }
-            if (!at[0].classList.contains('messages')) { back(); return; }
-            var root = threadRoot();
-            chatUI.follow(root);
-            if (!was) show();
-            else if (!chatUI.sticks()) root.scrollTop = top;
-            back();
-          };
-        },
-        /** "Back" in an article a step opened. */
-        returns: function () {
-          if (!reading || !here() || shellStore.get().activeTab !== 'help') return false;
-          switchTab('chat');
-          if (flow.ui) flow.ui.focus();
-          return true;
-        },
-        language: function () {
-          if (!flow || !config.flows) return;
-          var spoken = forms.speaks();
-          if (flow.at === 'line') { line(flow.says); return; }
-          if (!flow.ui) return;
-          flow.ui.set({ words: config.flows.words, locale: spoken.locale, dir: spoken.dir, ticket: tickets.word('create') });
-          // Its steps in this language, from where the visitor stands.
-          readState(function (status, j) { if (j.state && !flow.busy && j.state.run_id === flow.state.run_id) take(j.state, ''); });
-        },
-        /** A reload in the middle of one (`inChat`: the chat was on screen). */
-        resume: function (inChat) {
-          var kept = null;
-          try { kept = window.sessionStorage.getItem(KEY); } catch (_) {}
-          if (!kept || flow) return;
-          if (!config.flows) { keep(false); return; }
-          readState(function (status, j) {
-            if (flow || !status || status >= 500) return;
-            if (!j.state) { keep(false); return; }
-            var mine = flow = { id: j.state.flow_id, sid: Util.uuid(), at: 'load', from: null };
-            stand('load');
-            load(function (mod) {
-              if (flow !== mine) return;
-              if (!mod) { drop(); return; }
-              draw(mod);
-              take(j.state, '');
-              if (inChat && active() && shellStore.get().activeTab === 'home') goCurrent({ noIntro: true });
-            });
-          });
-        },
-      };
-    }
-    flows = ctx.flows = createFlows();
-
-    // ─── A visitor's tickets (`config.tickets`, docs/visitor-widget/P5.md §7.2) ───
-    // A ticket is one of the visitor's conversations with a subject and a
-    // reference beside it: its thread is Core's own, as any other. The lazy
-    // runtime-ticket.js draws their page (the tab `tickets`: the list, the
-    // form, the confirmation) and the line above a ticket's thread, and knows
-    // which comes when; here are the ways to them, what a ticket changes of a
-    // thread, and the server's route. Each node of it is kept over the
-    // repaints in <div data-gs-ticket="page|bar|home|chat|offline">.
-    function createTickets() {
-      var forms = chatUI.forms;
-      var load = lazyPart(ctx, 'ticket', 'data-gs-tickets', function () { return (config.tickets || {}).styleUrl; });
-      var hosts = {};
-      // Conversation id -> { ticket: as the server last said it, after: the
-      // thread's newest line by then ('' = none, null = it was not here) }.
-      var known = {};
-      var waits = {};      // conversation id -> what was written for another ticket while that one is open
-      var mod = null, page = null, bar = null;
-      var at = null;       // how their page is open (`opened` in runtime-ticket.js); null: it is not
-      var from = 'home';   // the tab its back goes to
-      var reads = null;    // the thread opened from it: its back leads to the list again
-      var lands = null;    // that thread, until the line above it has the focus the page had
-      var plain = false;   // the leave-a-message form was asked for in the ticket form's place
-      var off = false;     // the server says there are none here any more
-      var early = null;    // the first reading, asked together with the module
-      var frame = '';      // the page as the template last framed it
-      var painted = false, entering = false, barAsked = false, wasOpen = false;
-      var timer = null;
-      // Whether they have one, for the words of the way in after a reload: that
-      // alone, and nothing of the ticket, is kept in the browser.
-      var HAS = 'gs:tickets:' + ctx.workspaceId;
-      var has = false;
-      try { has = !!config.tickets && window.localStorage.getItem(HAS) === '1'; } catch (_) {}
-
-      function cfg() { return (chatEnabled && (!off || at) && config.tickets) || null; }
-      function word(key) { return ((cfg() || {}).words || {})[key] || ''; }
-      function speaks() { return Object.assign({ words: (config.tickets || {}).words }, forms.speaks(), { intl: localeTag(true) }); }
-      function host(name) {
-        if (!hosts[name]) (hosts[name] = document.createElement('div')).setAttribute('data-gs-ticket', name);
-        return hosts[name];
-      }
-      /** What waits to be said for `cid`: in its composer, after what stands there. */
-      function addDraft(cid, text) {
-        if (text) setDraftFor(cid, getDraftFor(cid) ? getDraftFor(cid) + '\n' + text : text);
-      }
-      function drop(name) { var el = hosts[name]; if (el && el.parentNode) el.parentNode.removeChild(el); }
-      /** then(status, answer) of GET /tickets, or of POST with `body`; 0 without one in 20 s. */
-      function ask(body, then) {
-        var over = false;
-        function end(status, j) { if (!over) { over = true; then(status, j || {}); } }
-        var url = ctx.apiBase + '/api/widget/tickets', spoken = forms.speaks().locale;
-        setTimeout(function () { end(0); }, 20000);
-        ctx.fetchWith(body ? url : url + '?workspace_id=' + encodeURIComponent(ctx.workspaceId) + '&locale=' + encodeURIComponent(spoken), body ? {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(Object.assign({ workspace_id: ctx.workspaceId, locale: spoken, ui_language: config.language ? config.language.id : undefined }, body)),
-        } : { method: 'GET' }).then(function (r) {
-          return r.json().then(function (j) { end(r.status, j); }, function () { end(r.status); });
-        }).catch(function () { end(0); });
-      }
-
-      // ─── What is known of a ticket ───
-      function onScreen(cid) { return String(chatStore.get().conversationId) === String(cid); }
-      /** What was said in the thread that is here, as the server has it. */
-      function said() {
-        return (chatStore.get().messages || []).filter(function (m) { return m.__id && m.senderType !== 'system' && !m.introLocal; });
-      }
-      function keep(cid, ticket) {
-        var last = onScreen(cid) ? said().pop() : null;
-        known[cid] = { ticket: ticket, after: last ? last.__id : onScreen(cid) ? '' : null };
-      }
-      function note(list, all) {
-        if (all && !list.length) known = {};
-        list.forEach(function (ticket) { keep(ticket.conversation_id, ticket); });
-        has = list.length > 0 || (has && !all);
-        try { if (has) window.localStorage.setItem(HAS, '1'); else window.localStorage.removeItem(HAS); } catch (_) {}
-      }
-      /**
-       * Its state now: as the server said it, then by who wrote in its thread
-       * since. An answer in a closed one opens it again: that is asked for.
-       */
-      function stateOf(cid) {
-        var k = known[cid], state = k.ticket.state, lines = k.after !== null && onScreen(cid) ? said() : [];
-        var first = k.after ? lines.map(function (m) { return m.__id; }).indexOf(k.after) + 1 : 0;
-        if (k.after && !first) return state;
-        lines.slice(first).forEach(function (m) {
-          if (k.ticket.state === 'closed') {
-            if (!k.asked) { k.asked = true; chatUI.loadConversationHistory(cid, repaintChat, isPastChat()); }
-          } else if (m.sender === 'visitor') state = 'waiting_for_team';
-          else if (state !== 'resolved') state = 'waiting_for_you';
-        });
-        return state;
-      }
-
-      // ─── Their page ───
-      /** then(module), null when it or its stylesheet has not come in 8 s. */
-      function withModule(then) {
-        var over = false;
-        function end(m) {
-          if (over) return;
-          over = true;
-          mod = m || mod;
-          then(m);
-        }
-        setTimeout(function () { end(null); }, 8000);
-        load(function (m) { Promise.resolve().then(function () { end(m); }); });
-      }
-      function enter(next) {
-        at = next;
-        entering = true; // (its caller paints)
-        if (page) page.enter(next);
-        else {
-          if (!early) { early = { then: null, said: null }; first(early); }
-          if (next.form) forms.ahead();
-          withModule(function (m) {
-            if (m && !page) { page = m.core(hands); host('page').appendChild(page.node); }
-            if (at !== next) return; // gone elsewhere meanwhile
-            if (page) page.enter(next); else instead();
-          });
-        }
-        entering = false;
-      }
-      /** `one` keeps the answer until the module takes it. */
-      function first(one) {
-        ask(null, function (status, j) { one.said = [status, j]; if (one.then) one.then(status, j); });
-      }
-      /** The page, over whatever the visitor sees; the chat while there are no tickets. */
-      function go(next, back) {
-        var tab = shellStore.get().activeTab;
-        if (!cfg()) { goCurrent(); return; }
-        if (back || tab !== 'tickets') from = back || tab;
-        enter(Object.assign({ land: true }, next));
-        switchTab('tickets');
-      }
-      function open(o) {
-        o = o || {};
-        var flow = o.source === 'flow', of = o.followUp && known[o.followUp];
-        // What was typed in the chat and not sent goes along; with the ticket it leaves the composer (`moved`).
-        var key = o.source === 'chat' && (o.followUp || currentDraftKey()), typed = key ? getDraftFor(key) : '';
-        go({
-          source: o.source || 'list', form: true, of: of ? of.ticket : null, said: o.said, typed: typed ? [key, typed] : null,
-          department: flow ? flows.department() : ctx.departments.getSelectedId(), run: flow ? flows.run() : null, lead: o.lead,
-        });
-      }
-      /** The composer's words that went into the form are where that went: they are there no longer. */
-      function moved(opened) {
-        var typed = opened.typed;
-        if (typed && getDraftFor(typed[0]) === typed[1]) setDraftFor(typed[0], '');
-      }
-      function list(o) { go({ source: (o && o.source) || 'list' }); }
-      /** `cid` is closed, and read: what was written in it and not sent (also `id`) waits for its follow-up. */
-      function unsent(cid, id) { if (onScreen(cid)) addDraft(cid, chatUI.takeBack(id)); }
-      /** Out of it, to where the visitor came from: a follow-up's closed ticket is read again. */
-      function leave() {
-        var of = at && at.of;
-        if (!of || from !== 'chat') { switchTab(from); return; }
-        pastCid = of.conversation_id;
-        openConversation(pastCid, { past: true });
-      }
-      /** What of it is on screen: the template's frame with the kept node in it, or a skeleton until the page has something to show. */
-      function paint() {
-        var el = host('page');
-        painted = true;
-        if (!page || (!page.ready() && !body.contains(el))) {
-          __paintedSkeleton = true;
-          body.innerHTML = skeletonFor(at.form ? 'prechat' : 'list');
-          return;
-        }
-        var html = Presentation.pageHtml('<div data-gs-ticket-here></div>');
-        if (html !== frame || !body.contains(el)) {
-          frame = html;
-          body.innerHTML = html;
-          var here = body.querySelector('[data-gs-ticket-here]');
-          here.parentNode.replaceChild(el, here);
-        }
-        // What was pressed to open it is gone: it has the focus, unless the visitor is on the site by now.
-        var held = document.activeElement;
-        if (at.land && (!held || held === document.body || held === shadowRoot.host)) page.focus(at.row);
-        at.land = false;
-      }
-      /** The chat, or its leave-a-message form, in the page's place, with what was written ({ message, name, email, phone }). */
-      function instead(given) {
-        var was = at || {};
-        at = null;
-        plain = true;
-        function put() {
-          var text = given && given.message;
-          if (text) moved(was);
-          if (deriveChatTabState().name === ENTRY_FLOW_STATE.OFFLINE_CONTACT) { if (given) chatUI.fallbackValues(given); }
-          else if (text && !getDraftFor(currentDraftKey())) setDraftFor(currentDraftKey(), text);
-          renderBody();
-          restoreDraftToInput();
-          if (was.run && !was.away) flows.failed();
-          var field = !isCoarsePointer() && (body.querySelector('[data-fb="message"]') || msgInput);
-          if (field) field.focus();
-        }
-        if (was.run) switchTab('chat');
-        if (shellStore.get().activeTab === 'chat') put(); else goCurrent({ noIntro: true, then: put });
-      }
-      var hands = {
-        words: function () { return (config.tickets || {}).words || {}; },
-        speaks: speaks,
-        t: t,
-        forms: forms,
-        identity: identity,
-        read: function (then) {
-          var one = early;
-          early = null;
-          if (!one) ask(null, then); else if (one.said) then(one.said[0], one.said[1]); else one.then = then;
-        },
-        send: ask,
-        note: note,
-        off: function () { off = true; },
-        shown: function () { if (at && !entering && !body.contains(host('page'))) renderBody(); },
-        back: function () { if (!page.back()) leave(); },
-        message: function (given) { if (at) instead(given); },
-        open: function (cid) {
-          var closed = me.closed(cid);
-          reads = lands = cid;
-          pastCid = closed ? cid : null;
-          openConversation(cid, { past: closed });
-        },
-        made: function (ticket, details, opened) {
-          var cid = ticket.conversation_id;
-          transport.sent(true);
-          Util.activeHint(true);
-          chatUI.contactGiven(details);
-          moved(opened);
-          chatUI.fallbackValues(Object.assign({ ticket: null }, opened.source === 'offline' || opened.away ? { message: '' } : null));
-          // In the chat's own place, that place is the ticket's thread now: what is said of it has the page.
-          if (opened.away && at) { from = chatFrom; at.land = true; switchTab('tickets'); }
-          if (opened.run) flows.over(opened.run, 'ticket');
-          pastCid = null;
-          if (onScreen(cid)) chatUI.loadConversationHistory(cid, repaintChat); else openConversation(cid, { behind: true });
-          loadConversations();
-        },
-        keep: function (cid, text, opened) {
-          moved(opened);
-          waits[cid] = text;
-          chatUI.fallbackValues({ message: '', ticket: null });
-          if (onScreen(cid)) chatUI.loadConversationHistory(cid, repaintChat);
-        },
-      };
-
-      // ─── The ways in ───
-      var TICKET = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">' +
-        '<path d="M4 6h16v4a2 2 0 0 0 0 4v4H4v-4a2 2 0 0 0 0-4zM14 6v12" stroke-dasharray="none"/></svg>';
-      /** The button of one place: the list when they have a ticket, else the form. */
-      function door(name, mine, press) {
-        var el = host(name);
-        if (!el.firstChild) {
-          el.innerHTML = '<button type="button" class="gs-ticket-way">' + TICKET + '<span></span></button>';
-        }
-        var b = el.firstChild;
-        b.setAttribute('data-ticket-way', mine ? 'mine' : 'create');
-        b.lastChild.textContent = word(mine ? 'mine' : 'create');
-        b.onclick = press || function () { (mine ? list : open)({ source: name }); };
-        return el;
-      }
-
-      // In the chat's menu (createMenuItems): a new one, except in a ticket's own thread, and theirs once there is one.
-      (ctx.menuItems = ctx.menuItems || []).push(function () {
-        if (!cfg()) return null;
-        var items = [];
-        if (!me.bar(chatStore.get().conversationId)) items.push({ id: 'ticket', order: 50, icon: TICKET, label: word('create'), run: function () { open({ source: 'chat' }); } });
-        if (has) items.push({ id: 'tickets', order: 55, icon: TICKET, label: word('mine'), run: function () { list({ source: 'list' }); } });
-        return items;
-      });
-
-      shellStore.subscribe(function (s) {
-        if (s.activeTab !== 'chat') { reads = lands = null; plain = false; }
-        if (s.isOpen && !wasOpen && at && page) page.again();
-        wasOpen = !!s.isOpen;
-      });
-
-      var me = {
-        // What a menu of the widget needs for its entry: on(), word('mine') and
-        // list({ source: 'list' }) (docs/visitor-widget/P5.md §7.2).
-        on: function () { return !!cfg(); },
-        word: word,
-        open: open,
-        list: list,
-        /** The ticket the thread `cid` is, with its state now; null when it is none. */
-        bar: function (cid) { return cfg() && known[cid] ? Object.assign({}, known[cid].ticket, { state: stateOf(cid) }) : null; },
-        /** It is a ticket that was closed: nothing is written in it any more. */
-        closed: function (cid) { return !!known[cid] && known[cid].ticket.state === 'closed'; },
-        /** `cid`'s history is in, with the ticket it is; what waited for that thread goes to its composer, unless it is in it. */
-        loaded: function (cid, ticket) {
-          var text = waits[cid];
-          function flat(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
-          delete waits[cid];
-          if (ticket) note([Object.assign({}, ticket)]);
-          if (me.closed(cid)) unsent(cid);
-          if (!text || said().some(function (m) { return m.sender === 'visitor' && flat(m.body) === flat(text); })) return;
-          addDraft(cid, text);
-          restoreDraftToInput();
-        },
-        /** How the server says a conversation stands (the thread list, /poll, its end): open or pending, who wrote last says more. */
-        told: function (cid, status) {
-          if (!known[cid] || !status) return;
-          var was = stateOf(cid), last = onScreen(cid) && said().pop(), over = /^(resolved|closed)$/;
-          var state = over.test(status) ? status : !over.test(was) ? was : last && last.sender === 'visitor' ? 'waiting_for_team' : 'waiting_for_you';
-          if (state === was) return;
-          keep(cid, Object.assign({}, known[cid].ticket, { state: state }));
-          if (onScreen(cid)) Promise.resolve().then(function () { if (state === 'closed') unsent(cid); repaintChat(); });
-        },
-        /**
-         * The server took nothing: `sent.conversationId` was closed while that
-         * message was on its way. Its words are in the follow-up, at once when
-         * the visitor has that thread before them.
-         */
-        ended: function (sent, ticket) {
-          var cid = sent.conversationId, here = onScreen(cid);
-          if (ticket) note([ticket]);
-          if (here) unsent(cid, sent.clientMessageId); else addDraft(cid, sent.text);
-          if (here && shellStore.get().isOpen && shellStore.get().activeTab === 'chat') open({ source: 'chat', followUp: cid, lead: function () { return word('closedHint'); } });
-        },
-        /** Something came in: their list, when it is on screen, is read again a moment later (in a closed panel, once it is open). */
-        again: function () {
-          if (!at || timer) return;
-          timer = setTimeout(function () { timer = null; if (at && page && wasOpen) page.again(); }, 3000);
-        },
-        /** At the end of home. */
-        home: function () {
-          var scroller = body && body.querySelector('.wy-home-scroll');
-          if (!cfg()) { drop('home'); return; }
-          if (!scroller || scroller.closest('.wy-skeleton')) return;
-          var el = door('home', has);
-          var after = langUi && langUi.node.parentNode === scroller ? langUi.node : null;
-          if (el.parentNode !== scroller || el.nextSibling !== after) scroller.insertBefore(el, after);
-        },
-        /** Under the leave-a-message form, whose last row is in `parent`; what was typed there goes along. */
-        beside: function (parent) {
-          if (!cfg()) { drop('offline'); return; }
-          parent.appendChild(door('offline', false, function () {
-            if (!plain) { open({ source: 'offline', said: chatUI.fallbackValues() }); return; }
-            plain = false;
-            renderBody();
-          }));
-        },
-        /** The workspace prefers a ticket to a message left, and the visitor did not ask for that one. */
-        prefers: function () { return !plain && !!cfg() && cfg().mode === 'prefer'; },
-        /** Where the leave-a-message form belongs: the ticket form, for a workspace that prefers it; false = that form. */
-        away: function () {
-          if (!me.prefers()) return false;
-          if (!at || !at.away) {
-            var run = flows.run();
-            if (ctx.__quotaDraft) chatUI.fallbackValues({ message: ctx.__quotaDraft });
-            ctx.__quotaDraft = '';
-            enter({
-              source: run ? 'flow' : 'offline', form: true, away: true, said: chatUI.fallbackValues(), run: run,
-              department: (run && flows.department()) || ctx.departments.getSelectedId(),
-              // The sentence that form begins with.
-              lead: function () {
-                return ctx.__quotaFull === true || (config.availability || {}).quota_full === true ? t('quotaFullIntro')
-                  : offlineMessageOf(config) || presenceStore.get().introLabel || t('fallbackIntro');
-              },
-            });
-          }
-          paint();
-          return true;
-        },
-        /** The tab `tickets`. */
-        page: function () {
-          if (!cfg()) { switchTab('home'); return; }
-          if (!at) enter({ source: 'list', land: true });
-          paint();
-        },
-        /** After each paint: whether the page is still up, and what stands in the chat. */
-        stand: function () {
-          if (!painted) at = null;
-          painted = false;
-          var cid = chatStore.get().conversationId;
-          var zone = cfg() && inputBar && chatFrame && chatFrame.parentNode === body && !threadWaits() && inputBar.parentNode;
-          var ticket = zone && me.bar(cid);
-          if (ticket && !mod && !barAsked) { barAsked = true; withModule(function (m) { if (m) repaintChat(); }); }
-          var lines = chatFrame && chatFrame.querySelector('.wy-chat-scroll-host');
-          if (!ticket || !mod || !lines) drop('bar');
-          else {
-            var view = { screen: 'bar', ticket: ticket };
-            if (bar) bar.set({ view: view });
-            else {
-              bar = mod.create(Object.assign({ view: view, on: { follow: function (id) { open({ source: 'chat', followUp: id }); } } }, speaks()));
-              host('bar').appendChild(bar.node);
-            }
-            if (lines.previousSibling !== host('bar')) lines.parentNode.insertBefore(host('bar'), lines);
-            // Opened from their page, which had the focus and is gone (never out of the composer or the site).
-            if (String(lands) === String(cid)) {
-              lands = null;
-              if (!shadowRoot.activeElement && (!document.activeElement || document.activeElement === document.body)) bar.focus();
-            }
-          }
-          // Beside a composer of theirs, or the offline message alone; never beside a form, a step or a ticket.
-          var state = zone && !ticket && !isPastChat() && !flows.asks() && deriveChatTabState().name;
-          var alone = state === ENTRY_FLOW_STATE.OFFLINE_NOTICE;
-          if (!state || (!alone && (inputBar.style.display === 'none' || contextualNeedsPrechat()))) { drop('chat'); return; }
-          var el = alone ? door('chat', false, function () { open({ source: 'offline' }); }) : door('chat', has);
-          if (zone.firstChild !== el) zone.insertBefore(el, zone.firstChild);
-        },
-        /** "Back" of the page and of a thread opened from it. */
-        returns: function () {
-          var tab = shellStore.get().activeTab;
-          if (tab === 'tickets') { if (page) hands.back(); else leave(); return true; }
-          if (tab !== 'chat' || !reads || !onScreen(reads)) return false;
-          go({ source: 'list', row: reads }, from);
-          return true;
-        },
-        language: function () {
-          off = false;
-          early = null;
-          if (!config.tickets) { at = null; if (shellStore.get().activeTab === 'tickets') switchTab('home'); return; }
-          if (bar) bar.set(speaks());
-          if (page) page.language();
-        },
-      };
-      return me;
-    }
-    tickets = ctx.tickets = createTickets();
-
-    // ─── The chat's menu and the visitor's other tabs (docs/visitor-widget/P6.md §6, §7) ───
-    createMenuItems(ctx, [shellStore, chatStore, conversationsStore, identityStore, attachmentStore, uiPrefsStore, callSurfaceStore]);
-    function callHere() { return /^(connecting|connected|reconnecting)$/.test(callSurfaceStore.get().phase); }
-    /** The visitor's messages of the thread on screen that stand at one of `states`. */
-    function ownAt(states) {
-      return (chatStore.get().messages || []).some(function (m) { return m.sender === 'visitor' && states.test(m.status || ''); });
-    }
-    /** The conversation the visitor ended: what they had not sent goes, its closed line and its rating come, the other tabs hear of it. */
-    function chatEnded(cid) {
-      setPendingQuote(null);
-      finishRecording(false);
-      resetAttachment();
-      hideThinkingIndicator();
-      setDraftFor(cid, '');
-      restoreDraftToInput();
-      chatChanged(cid);
-      ctx.tabs.tell({ v: 1, t: 'changed', cid: String(cid) });
-    }
-    /** `cid` is not as this tab last read it (begun, ended or rated, here or in another tab): it, its rating and the list are read again. */
-    function chatChanged(cid) {
-      if (String(chatStore.get().conversationId) === String(cid)) {
-        chatUI.loadConversationHistory(cid, renderBody, isPastChat());
-        ctx.rating.again(cid);
-      }
-      (function list() {
-        if (conversationsStore.get().loading) { setTimeout(list, 500); return; }
-        loadConversations(function () { if (shellStore.get().activeTab !== 'chat') renderBody(); });
-      })();
-    }
-    /** Another tab read `cid` up to `at` (the server's time of its newest line there, 0: not known): its replies are not new here either, also those this tab has yet to hear of. */
-    function readElsewhere(cid, at) {
-      readTo[cid] = Math.max(readTo[cid] || 0, at);
-      delete readOwed[cid];
-      delete listedAt[cid];
-      if (convMeta[cid]) convMeta[cid].unreadReplies = 0;
-      conversationsStore.set({ items: convItems().map(function (c) { return String(c.id) === cid ? Object.assign({}, c, { unreadCount: 0 }) : c; }) });
-      var per = Object.assign({}, notifyStore.get().perConversation);
-      if (!per[cid]) return;
-      delete per[cid];
-      notifyStore.set({ perConversation: per, totalUnread: Object.keys(per).reduce(function (sum, id) { return sum + per[id]; }, 0) });
-    }
-    function speaks() { return Object.assign({ dates: localeTag(true) }, chatUI.forms.speaks()); }
-    ctx.tabs = createTabs({
-      ctx: ctx,
-      speaks: speaks,
-      say: say,
-      note: function (text) { var ui = ctx.controls.ui(); if (ui) ui.note(text); else say(text); },
-      /** This tab, for the window that is to take its place: the current conversation (never a past one) and what is typed. */
-      here: function () {
-        var cid = ownCid();
-        return {
-          loaded: !!conversationsStore.get().loaded,
-          cid: cid ? String(cid) : null,
-          knows: function (id) { return !!convItem(id); },
-          text: msgInput && !isPastChat() ? msgInput.value : '',
-          call: callHere(),
-          busy: callHere() || recordingActive || attachmentStore.get().status === 'uploading',
-          holds: attachmentStore.get().status !== 'idle' || !!pendingQuote,
-        };
-      },
-      hush: function () { notify.stopRingtone('other_tab', true); },
-      heard: function (m) {
-        if (m.t === 'read') readElsewhere(m.cid, m.at);
-        else if (m.t === 'changed') chatChanged(m.cid);
-        else if (m.t === 'sound') uiPrefsStore.set({ soundEnabled: m.on });
-      },
-      /** What was typed in the page this window came from, or in the window that is gone. */
-      draft: function (cid, text) { setDraftFor(cid || DRAFT_PENDING_KEY, text); restoreDraftToInput(); },
-      /** In the window: the current conversation, whatever view it opened on. */
-      show: function () { instance.setTab('chat'); },
-      /** The window has it all now: the panel goes from the page, and the typed `text` it took along. */
-      hide: function (text) {
-        if (text && msgInput && msgInput.value === text) { msgInput.value = ''; syncDraftFromInput(); restoreDraftToInput(); }
-        var has = ctx.tabs.here();
-        if (has.busy || has.holds) return; // (begun, or picked, while the window was starting: it stays in sight)
-        instance.close();
-        if (shell && typeof shell.onOpenState === 'function') { try { shell.onOpenState(); } catch (_) { /* its own */ } }
-      },
+    // The call center's calls in the chat, and a screen shown in a call
+    // (`config.calls`, docs/visitor-widget/P7.md §7): runtime-part-calls.js.
+    // Without it a call is what it always was, and nothing offers one.
+    corePart(ctx, 'calls', 'd04c', function () { return config.calls; }, calls, function (mod) {
+      return mod.create(
+        Util, lazyPart, ctx, config, shell, shellDiv, body, chatFrame, chatMessagesHost, chatQ, core,
+        shellStore, callSurfaceStore, chatUI, renderBody, isPastChat, callHost, setCallMinimized, focusFirstInPanel,
+        closePanelFromWithin
+      );
     });
-    /** The conversation in `s` has ended: it closes with its closed line, unless the server's list, newer than that, has it live again (reopened, with nothing written since). */
-    function threadEnded(s) {
-      var line = ctx.rating.last(s);
-      var c = line && convItem(s.conversationId);
-      return !!line && !(liveConv(c) && Date.parse(metaOf(c).updatedAt) > line.serverAt);
-    }
-    ctx.controls = createControls({
-      ctx: ctx, t: t, say: say, speaks: speaks,
-      panel: panel,
-      header: chatQ('[data-chat-header]'),
-      own: !!(Presentation.features && Presentation.features.chatMenu),
-      /** The conversation on screen: `past` is history, `ended` closed, `wrote`: the visitor has, in it, `any`: anybody has. */
-      thread: function () {
-        var s = chatStore.get();
-        var cid = chatUI.isForcingNewConversation() ? null : s.conversationId;
-        return { cid: cid ? String(cid) : null, past: isPastChat(), ended: threadEnded(s), wrote: ownAt(/^(?!sending$|failed$)/), any: !!(s.messages || []).length };
-      },
-      /** What is on its way, and has to arrive before the conversation can end. */
-      pending: function () { return attachmentStore.get().status === 'uploading' ? 'upload' : ownAt(/^sending$/) ? 'sending' : ''; },
-      /** Something typed, quoted, attached, recorded or not gone yet: an end deletes it. */
-      unsaved: function () {
-        return !!(msgInput && msgInput.value.trim()) || !!pendingQuote || recordingActive || attachmentStore.get().status !== 'idle' || ownAt(/^failed$/);
-      },
-      hold: chatUI.holdUnsent,
-      release: function (gone) { chatUI.releaseUnsent(gone, renderBody); },
-      calls: function () { return callHere() || ctx.tabs.callElsewhere(); },
-      soundAllowed: !(config.features && config.features.notificationSound === false),
-      sound: function (on) {
-        if (typeof on === 'boolean') uiPrefsStore.set({ soundEnabled: on });
-        return !!uiPrefsStore.get().soundEnabled;
-      },
-      ended: chatEnded,
-      repaint: function () { if (shellStore.get().isOpen) renderBody(); },
-    });
-    // Their modules come with the visitor's first intent, a panel that opens;
-    // the tabs' also with something to share: a reply to be read, a call.
+
+    // The guided flows (`config.flows`, docs/visitor-widget/P3B.md §5.2):
+    // runtime-part-flows.js. For one asked for while it is on its way the chat
+    // opens at once, and it starts there then: the last one asked for, unless
+    // the visitor went elsewhere meanwhile. Where it does not come, `otherwise`
+    // is the way of who asked.
+    var flowAsked = null, flowSeen = {};
     shellStore.subscribe(function (s) {
-      if (s.isOpen) { ctx.controls.wake(); ctx.tabs.wake(); }
-      if (!s.isOpen || s.activeTab !== 'chat') ctx.controls.close();
+      if ((flowSeen.tab === 'chat' && s.activeTab !== 'chat') || (flowSeen.open && !s.isOpen)) flowAsked = null;
+      flowSeen = { tab: s.activeTab, open: s.isOpen };
     });
-    // Another thread: the menu and its question were about the one before.
-    var ctlCid = chatStore.get().conversationId;
-    chatStore.subscribe(function (s) {
-      if (String(s.conversationId) === String(ctlCid)) return;
-      ctlCid = s.conversationId;
-      ctx.controls.close();
+    /** The outline of `view` in the panel, whatever it showed before. */
+    function outline(view) {
+      __paintedSkeleton = true;
+      body.innerHTML = skeletonFor(view);
+    }
+    flows = ctx.flows = silent('shows leaves asks failed department turn ask away over hold returns', {
+      run: function () { return null; },
+      start: function (id, otherwise) {
+        if (!id || !chatEnabled || !flows.due || (config.flows.ids || []).indexOf(id) < 0) return false;
+        var mine = flowAsked = {}, left = 2, s = shellStore.get();
+        // Once the file is over and the chat it stands in is there.
+        function go() {
+          if (--left || flowAsked !== mine) return;
+          flowAsked = null;
+          if (flows.start(id)) return;
+          noIntroEpoch = -1;
+          otherwise();
+        }
+        flowSeen = { tab: s.activeTab, open: s.isOpen };
+        flows.later(go);
+        if (s.activeTab === 'chat' && !isPastChat()) { go(); renderBody(); }
+        else if (oneChat()) goCurrent({ noIntro: true, then: go });
+        else { startNewConversation(); go(); }
+        return true;
+      },
+      /** One is about to start in a chat with nothing in it yet. */
+      waits: function () { return !!flowAsked && !(chatStore.get().messages || []).length; },
+      resume: function (inChat) { if (flows.due) flows.later(function () { flows.resume(inChat); }); },
     });
-    notifyStore.subscribe(function (s) { if (s.totalUnread > 0) ctx.tabs.wake(); });
-    var callWas = false;
-    callSurfaceStore.subscribe(function () {
-      if (callHere() === callWas) return;
-      callWas = !callWas;
-      ctx.tabs.tell({ v: 1, t: 'call', on: callWas });
+    corePart(ctx, 'flows', '520c', function () { return config.flows; }, flows, function (mod) {
+      return mod.create(
+        Util, lazyPart, ConvEpoch, ctx, config, shadowRoot, t, say, chatEnabled, body, chatMessagesHost, core, shellStore,
+        identityStore, chatStore, presenceStore, transport, identity, chatUI, kbUI, renderBody, switchTab, goCurrent, oneChat,
+        isPastChat, startNewConversation, giveDepartment, contextualNeedsPrechat, clearSmartSurface,
+        notifySmartInteractionChange, currentDraftKey, getDraftFor, setDraftFor, restoreDraftToInput
+      );
+    });
+
+    // A visitor's tickets (`config.tickets`, docs/visitor-widget/P5.md §7.2):
+    // runtime-part-tickets.js. What a history says of them meanwhile is kept,
+    // and a form that is to be a ticket's waits.
+    function forTickets(name) {
+      return function (a, b) { if (tickets.due) tickets.later(function () { tickets[name](a, b); }); };
+    }
+    tickets = ctx.tickets = silent('ended again home beside stand returns', {
+      word: function () { return ''; },
+      closed: function () { return false; },
+      page: function () { if (tickets.due) renderLoading('home'); else switchTab('home'); },
+      open: forTickets('open'),
+      list: forTickets('list'),
+      loaded: forTickets('loaded'),
+      told: forTickets('told'),
+      prefers: function () { return !!tickets.due && config.tickets.mode === 'prefer'; },
+      away: function () {
+        if (!tickets.prefers()) return false;
+        outline('prechat');
+        return true;
+      },
+    });
+    corePart(ctx, 'tickets', 'bcfa', function () { return config.tickets; }, tickets, function (mod) {
+      return mod.create(
+        Util, lazyPart, offlineMessageOf, Presentation, ctx, config, shadowRoot, t, chatEnabled, body, chatFrame, inputBar,
+        msgInput, core, lang, flows, shellStore, chatStore, presenceStore, transport, identity, chatUI, renderBody, repaintChat,
+        skeletonFor, switchTab, goCurrent, openConversation, loadConversations, threadWaits, isPastChat, deriveChatTabState,
+        contextualNeedsPrechat, currentDraftKey, getDraftFor, setDraftFor, restoreDraftToInput, localeTag, isCoarsePointer
+      );
+    });
+
+    // The visitor's own choice from an earlier visit, before anything rings (a
+    // template with a menu of its own reads it in runtime-late.js).
+    if ((config.controls || {}).menu && !(Presentation.features || {}).chatMenu) {
+      try { if (window.localStorage.getItem('gs:sound:' + ctx.workspaceId) === '0') uiPrefsStore.set({ soundEnabled: false }); } catch (_) {}
+    }
+    // The chat's menu and the visitor's other tabs (`config.controls`,
+    // docs/visitor-widget/P6.md §6, §7): runtime-part-controls.js, which gives
+    // `ctx.controls`, `ctx.tabs` and the menu's items (`ctx.menuNow`). A
+    // rating's own look is waited for; without it, every tab is by itself.
+    ctx.tabs = silent('wake here language tell seen quiet callElsewhere there', {
+      chime: function (id, play) { play(); },
+      ring: function (id, play) { play(); },
+    });
+    ctx.controls = silent('wake ui close', {
+      language: function () { controls.language(); },
+      scale: function () { return controls.due && (config.controls || {}).rating ? false : null; },
+    });
+    var controls = corePart(ctx, 'controls', 'bfaf', function () { return config.controls || config.tickets || (config.calls && (Presentation.features || {}).chatMenu); }, silent('threadEnded', {}), function (mod) {
+      return mod.create(
+        Util, lazyPart, plainAsset, systemRowText, Presentation, ctx, config, shell, t, say, panel, chatQ, msgInput, core,
+        shellStore, chatStore, conversationsStore, identityStore, attachmentStore, uiPrefsStore, callSurfaceStore, notifyStore,
+        chatUI, notify, renderBody, loadConversations, isPastChat, ownCid, convItems, convItem, liveConv, metaOf, localeTag,
+        DRAFT_PENDING_KEY, setDraftFor, syncDraftFromInput, restoreDraftToInput, setPendingQuote, resetAttachment,
+        finishRecording, hideThinkingIndicator
+      );
     });
 
     // ─── The place in the queue (`modules.queue`: the option `queuePlace` of
@@ -15537,7 +13043,7 @@
     shellStore.subscribe(function (s) {
       var opened = s.isOpen && !kbSawOpen;
       kbSawOpen = !!s.isOpen;
-      if (!s.isOpen) stopCardVideo();
+      if (!s.isOpen) home.stop();
       syncQueue();
       if (!opened || (s.activeTab !== 'home' && s.activeTab !== 'help')) return;
       kbUI.again();
@@ -15697,7 +13203,7 @@
       renderBodyInner();
       if (flowBack) flowBack();
       if (tickets) tickets.stand();
-      if (callActions) callActions.place();
+      calls.place();
       ext('body');
       ctx.markTopics();
       syncQueue();
@@ -15738,7 +13244,7 @@
       var tab = shellStore.get().activeTab;
       syncViewChrome(tab);
       // Another view: home's video stops, and home paints anew on the way back.
-      if (tab !== 'home') { stopCardVideo(); cardsHeld = false; }
+      if (tab !== 'home') home.left();
       // A renderer with features paints its skeleton until runtime-ext.js is
       // in (or its short wait is over): one paint with them, not a flip.
       if (extWait) { extHeld = true; renderLoading(); return; }
@@ -15843,6 +13349,7 @@
         // The current one, first shown: it stays current a while after it ends.
         holdShown();
 
+        if (flows.waits()) { outline('chat'); return; }
         // A guided flow under way has the tab: its steps stand in the thread
         // (flows.hold puts them there), with the composer under it. A form
         // it needs first, or ends in, is drawn as anywhere else, below.
@@ -16058,7 +13565,7 @@
       if (changed && shellStore.get().activeTab === 'chat') renderBody();
       if (allIncoming.length) countIncoming(allIncoming);
       // A row under the closed line (a call invitation): the conversation may be live again, which its status says.
-      if (changed && ctx.config.controls && ctx.config.controls.end && !closedRow(chatStore.get().messages.slice(-1)[0]) && threadEnded(chatStore.get())) loadConversations();
+      if (changed && ctx.config.controls && ctx.config.controls.end && !closedRow(chatStore.get().messages.slice(-1)[0]) && controls.threadEnded(chatStore.get())) loadConversations();
     });
 
     // Per conversation, the newest message in the thread list's last unread
@@ -16778,7 +14285,7 @@
         // engine would have set. This goes through the real store, so the
         // real renderCallSurface + real CSS do the work.
         callSurface: function (patch) { callSurfaceStore.set(patch); },
-        language: ctx.language,
+        get language() { return ctx.language; },
       } : undefined,
       refreshIdentity: function () { identity.fetchMe(function () { renderBody(); }); },
       /** Single source of truth for panel visibility. */
@@ -16814,8 +14321,8 @@
         // eats half the panel before the visitor has decided to type.
         setTimeout(function () {
           // (Nor from the language selector the visitor went to meanwhile: with its list open, that closes it.)
-          var onLang = langUi && shadowRoot && langUi.node.contains(shadowRoot.activeElement);
-          if (!shellStore.get().isOpen || langListOpen() || onLang || inFlow() || visitorIsIn()) return;
+          var onLang = lang.focused();
+          if (!shellStore.get().isOpen || lang.listOpen() || onLang || inFlow() || visitorIsIn()) return;
           var wantsComposer = msgInput
             && !msgInput.disabled
             && !isCoarsePointer()
@@ -16876,7 +14383,10 @@
         }
       },
       /** A guided flow (a smart rule's action); one that cannot be started is the way into the chat. */
-      startFlow: function (id) { if (!flows.start(id)) this.setTab('chat'); },
+      startFlow: function (id) {
+        var chat = this.setTab.bind(this, 'chat');
+        if (!flows.start(id, chat)) chat();
+      },
       /**
        * Smart Engagement — render a panel-bound proactive surface.
        * `surface` = { id, mode, title, body, ctaLabel, dismissible, onCta, onDismiss }

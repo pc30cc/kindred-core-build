@@ -163,7 +163,7 @@ export class ControlsSite extends LanguageSite {
         ...(controls.export ? { printStyleUrl: this.url('runtime-print.css') } : {}),
       },
       modules: {
-        ...(config.modules as Row), menu: this.url('runtime-menu.js'),
+        ...(config.modules as Row), menu: this.url('runtime-menu.js'), ...this.parts({ controls: true }),
         ...(controls.window ? { window: this.url('runtime-window.js') } : {}), ...(controls.export ? { print: this.url('runtime-print.js') } : {}),
       },
       ...this.options.config,

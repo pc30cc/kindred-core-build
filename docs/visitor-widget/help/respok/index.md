@@ -4,7 +4,7 @@ locale: en
 title: What you can do with your chat widget
 category: Chat widget
 slug: chat-widget-features
-excerpt: All articles about the chat widget on one page, from cards and quick topics to forms, guided flows, languages and shopping in the chat.
+excerpt: All articles about the chat widget on one page, from cards and quick topics to forms, tickets, chat tools, languages and shopping in the chat.
 ---
 
 Each article says what the feature does, where to find it and how to set it up. Which features you have depends on your plan. To see them, open **Billing**, press **Change plan** or **Choose a plan**, and open **See all features** on a plan.
@@ -21,10 +21,26 @@ Each article says what the feature does, where to find it and how to set it up. 
 - [Show visitors how soon you usually reply](reply-time.md)
 - [Show visitors their place in the queue](queue-place.md)
 
-## Forms and guided flows
+## Forms, guided flows and tickets
 
 - [Your own fields and forms in the chat](forms.md)
 - [Guided flows in the chat widget](guided-flows.md)
+- [Let visitors open a ticket in your widget](tickets.md)
+
+## During and after a chat
+
+- [A menu in the chat for your visitors](chat-menu.md)
+- [Open the chat in a separate window](separate-window.md)
+- [Let visitors end the chat themselves](end-chat.md)
+- [Let visitors save their chat as a PDF](save-as-pdf.md)
+- [Choose how visitors rate a chat](rating-looks.md)
+- [Send visitors the transcript by email](transcript-by-email.md)
+- [Remind visitors by email to rate a chat](rating-reminder.md)
+
+## Calls
+
+- [Calls and callback requests from the chat](calls-from-chat.md)
+- [Share a screen in a call with a visitor](screen-sharing.md)
 
 ## Your online store
 

@@ -401,7 +401,7 @@ Patches: `/tmp/claude-0/s/325894114513/scratchpad/qa/patches/`; they applied cle
   css 1,566, call `runtime.js` 156, call `runtime.css` 105, panel css 385. The first open has a cap (t2-intl: 634
   left). Logic goes to Core; nothing in `runtime-ext.js`. **Core itself has no cap and is not counted in the first
   open's:** it grew from 68,002 to 88,349 bytes by P4, although `WIDGET_TEMPLATE_RULES.md`
-  says of it "never put feature code there". An open point: `EVIDENCE.md` §2.3 and §3.9, 2.
+  says of it "never put feature code there". An open point: `EVIDENCE.md` §2.3 and §3.9.
 
 ## 11. The foundation (done with this document)
 

@@ -8,8 +8,13 @@
       "widget_home_cards", "widget_quick_topics", "widget_booking_page", "widget_help_search", "widget_reply_estimate", "widget_queue_place",
       "advanced_forms", "visitor_flows",
       "widget_product_cards", "widget_cart", "widget_coupons",
+      "widget_tickets",
       "widget_visitor_languages", "content_translation", "ai_message_translation", "ai_multilingual_answers", "visitor_mail_languages",
-      "widget_attachments", "ai_assistant", "commerce", "commerce_catalog"
+      "widget_call_actions", "call_screen_share",
+      "widget_chat_menu", "widget_chat_window", "widget_end_chat", "widget_chat_export", "widget_rating_styles",
+      "widget_transcript_email", "widget_rating_reminder",
+      "widget_attachments", "ai_assistant", "commerce", "commerce_catalog",
+      "voice_video", "voice", "video", "call_center", "call_callbacks"
     ],
     "visitor_languages": { "enabled": ["en", "tr", "fa"], "preview": ["de", "es", "fr", "ar"], "fallback": "en" },
     "visitor_mail_languages": true
@@ -245,7 +250,21 @@
     ],
     "shop_cards_enabled": true,
     "shop_cart_enabled": true,
-    "shop_coupons_enabled": true
+    "shop_coupons_enabled": true,
+    "ticket_mode": "both",
+    "ticket_form": {
+      "title": "",
+      "intro": "If it is about an order, write its number in the description.",
+      "done": "We have your ticket. You will read our answer right here, in your tickets.",
+      "fields": { "subject": "required", "department": "optional", "name": "optional", "email": "required", "phone": "hidden", "attachment": "optional" }
+    },
+    "chat_menu_enabled": true,
+    "chat_window_enabled": true,
+    "end_chat_enabled": true,
+    "chat_export_enabled": true,
+    "rating_style": "stars",
+    "call_actions_enabled": true,
+    "call_screen_share_enabled": true
   },
   "coupons": [
     { "code": "FREEPOST", "title": "Free delivery by post", "terms": "Once per customer.", "success": "Enter it at checkout, in the discount code field.", "store_origin": null, "starts_at": null, "ends_at": null, "enabled": true },

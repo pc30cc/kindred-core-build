@@ -7,7 +7,7 @@ Admin turns it on, with or without these files.
 
 | Set | Files | For |
 | --- | --- | --- |
-| A sample store | `webyar.json` (Persian), `respok.json` (English) | A workspace made for a demonstration: everything of P1 to P4 at once (part 1) |
+| A sample store | `webyar.json` (Persian), `respok.json` (English) | A workspace made for a demonstration: everything of P1 to P7 at once (part 1) |
 | The platform's own widget | `config.json`, `webyar-fa/`, `respok-en/` | The widget on webyar.ai and the one on respok.app (part 2) |
 
 ## 1. The sample stores
@@ -28,22 +28,25 @@ file stands for the thing made under that key in an earlier step.
 
 | Step | In the file | Where, and what to know |
 | --- | --- | --- |
-| 1 | `super_admin.plan_switches` | Super Admin → **Plans** («پلن‌ها») → **Create plan** («ساخت پلن»). Turn on **Hidden from users** («پنهان از کاربران»), the sixteen switches of **New widget and chat features** («امکانات جدید ویجت و گفتگو»), and the four they lean on: **Widget File Attachments**, **AI Assistant**, **Commerce Integrations** and **Commerce — Product Catalog**. Then **Assign** («اختصاص پلن»): the demonstration workspace gets this plan |
+| 1 | `super_admin.plan_switches` | Super Admin → **Plans** («پلن‌ها») → **Create plan** («ساخت پلن»). Turn on **Hidden from users** («پنهان از کاربران»), the twenty-four switches of **New widget and chat features** («امکانات جدید ویجت و گفتگو») that the section shows, and the nine they lean on: **Widget File Attachments**, **AI Assistant**, **Commerce Integrations**, **Commerce — Product Catalog**, **Voice & Video**, **Voice Calls**, **Video Calls**, **Call Center** and **Call Callbacks**. Leave **Max Concurrent Calls** and **Call Minutes / Month** other than zero. Then **Assign** («اختصاص پلن»): the demonstration workspace gets this plan. The file also names `widget_transcript_email` and `widget_rating_reminder`: the section does not show them while the platform sends visitors no mail, and until then they give nothing |
 | | `super_admin.template` | Super Admin → **Widget Settings → Widget templates** («تنظیمات ویجت ← قالب‌های ویجت»): the template is **Enabled**. Leave the default as it is: every workspace that never chose wears it |
 | | `super_admin.visitor_languages` | Same tab, **Visitor languages** («زبان‌های بازدیدکننده»): `enabled` is **Published**, `preview` is **Preview** (only the Super Admin sees it), `fallback` is **Language when nothing else decides**. On WebYar this publishes English beside Persian; for a Persian-only demonstration leave it out, and everything else works |
 | | `super_admin.visitor_mail_languages` | Same tab, **Mail visitors in their widget's language** («ایمیل بازدیدکننده به زبان ویجت او باشد») |
+| | nothing in the file | Super Admin → **Call Center → Features** («مرکز تماس ← قابلیت‌ها»): **Screen share** («اشتراک صفحه»). It is off until the Super Admin turns it on, and without it no call shows a screen, whatever the plan and the workspace say |
 | 2 | `departments` | **Settings → Team & Departments → New department** («دپارتمان جدید»). Put somebody who receives chats in each: visitors are not shown an empty department, and a flow that names one cannot be published |
 | 3 | `article_category`, `articles` | **Knowledge Base** («پایگاه دانش»): the category, then **New article** for each, with the file's slug, because cards and flows name it. `content` is what the editor saves, as HTML. Publish them, and choose no author if the demonstration should name nobody |
 | | `ai_agent` | **AI Agent → Personality & behavior** («دستیار هوشمند ← شخصیت و رفتار»): **Answer until an operator joins** |
 | 4 | `prechat`, `forms` | **Widget → Pre-chat** («ویجت ← فرم پیش از گفتگو»): name and email are asked but not required, **Only after handoff to an operator**; then **Add fields** for `prechat` and `offline`, and **New form** for the other two |
 | 5 | `flows` | **Widget → Guided flows → New flow → Empty flow** («گفتگوی مرحله‌ای ← گفتگوی تازه ← گفتگوی خالی»), the steps in the file's order, then **Publish** |
-| 6 | `settings` | **Widget → Appearance**, **Behavior**, **Availability** and **Shopping**. They save by themselves. `locale` with `widget_language: auto` means: choose the brand's language once under **Widget language**, then **Automatic** again. Otherwise a visitor whose browser asks for none of the published languages reads English |
+| 6 | `settings` | **Widget → Appearance**, **Behavior**, **Availability**, **Shopping**, **Tickets** («تیکت») and **Chat tools** («ابزارهای گفتگو»). They save by themselves. `locale` with `widget_language: auto` means: choose the brand's language once under **Widget language**, then **Automatic** again. Otherwise a visitor whose browser asks for none of the published languages reads English |
+| | `call_actions_enabled`, `call_screen_share_enabled` | **Widget → Behavior → Calls and screen sharing** («ویجت ← رفتار ← تماس و اشتراک صفحه»): both switches. The same card is in **Call Center → Settings** |
 | 7 | `coupons` | **Widget → Shopping → New discount code** («کد تخفیف تازه»), in the file's order: the AI assistant shows the newest one |
 | | `ai_answer_languages` | **AI Agent → Personality & behavior → Languages the assistant answers in** («زبان‌های پاسخ دستیار»): on, all published languages |
 
 Last, switch the widget on (**Active**, «فعال», at the top of the Widget page)
 and put its code (**Widget → Install**) on a test page of the workspace's own
-website. On WebYar the owner's phone number has to be confirmed first.
+website. For the calls, the code of the call widget (**Call Center → Install**)
+goes on the same page. On WebYar the owner's phone number has to be confirmed first.
 
 ### Reading the file
 
@@ -59,6 +62,11 @@ website. On WebYar the owner's phone number has to be confirmed first.
 | `prechat_timing: after_handoff` | **Only after handoff to an operator** |
 | `offline_mode: capture_message` | **Capture a message**, in **Availability** |
 | `csat`, `queuePlace`, `askExamples` | **Rating after a chat**, **Place in the queue**, **Example questions** |
+| `ticket_mode: both` | **Beside the chat** («کنار گفتگو»), in **Tickets** |
+| `ticket_form`: `intro`, `done`, `fields` | **Text above the fields**, **Text after sending**, **What the form asks**; an empty `title` is the widget's own “Create a ticket” («ثبت تیکت») |
+| `chat_menu_enabled`, `chat_window_enabled`, `end_chat_enabled`, `chat_export_enabled` | **Chat menu**, **Chat in a separate window**, **“End chat” button**, **Print or save as PDF**, in **Chat tools** |
+| `rating_style: stars` | **Look of the rating**: **Stars** («ستاره»). The Simple template shows faces by itself, so the choice can be seen |
+| `call_actions_enabled`, `call_screen_share_enabled` | **Calls from the chat**, **Screen sharing in calls**, in **Behavior** |
 | the ids of steps, choices and fields | nothing: the panel makes its own |
 
 ### What a visitor does not see yet
@@ -76,7 +84,8 @@ website. On WebYar the owner's phone number has to be confirmed first.
 - **A booking page.** No address is given, so the topic shows its second label
   and starts a conversation with the first department. The form for such a
   request is sent by an operator. With a test page in **Booking link**
-  («لینک رزرو وقت») the topic shows its first label.
+  («لینک رزرو وقت») the topic shows its first label. It shows it too where the
+  call widget on the page offers a callback, and then opens the callback form.
 - **Translations.** The store's own texts are in one language. In another
   published language the widget's words change and these texts stay, until they
   are translated in **Widget → Translations**.
@@ -84,9 +93,21 @@ website. On WebYar the owner's phone number has to be confirmed first.
   assistant's own welcome instead.
 - **The search over the help list.** Its switch is for the Familiar template;
   the template used here always has its own.
-- **Tickets, calls and the window of its own** (P5 to P7).
-- **Faults that are still open** (`../EVIDENCE.md` §3.9; look at the list again
-  on the day). None of them shows in a demonstration.
+- **What a chat tool cannot do at that moment.** The window of its own is not
+  offered on a phone. **Print or save as PDF** needs a conversation with a
+  message, and **End chat** one that the visitor wrote in. The language is in
+  the menu while the visitor has more than one to choose from.
+- **An answer of the AI assistant to a ticket.** A ticket goes to the team, so
+  somebody has to answer it in the Inbox.
+- **The transcript and the rating reminder by e-mail.** The platform sends
+  visitors no such mail, and the panel shows neither switch.
+- **Calls from the chat.** The chat uses the call widget of the same page, so
+  without that widget nothing of a call is offered. While nobody in the team can
+  take a call, only a callback is.
+- **A shared screen.** It needs a call that is on and is not recorded, and a
+  browser that can share a screen; most phones cannot.
+- **Whatever `../EVIDENCE.md` §3.9 lists as open on the day.** Nothing on it
+  today shows in a demonstration.
 
 ### The proof
 

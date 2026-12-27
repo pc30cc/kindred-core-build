@@ -7,7 +7,7 @@ slug: translate-widget-content
 excerpt: Show your welcome message, topics, cards, forms, flows and help articles in several languages. Write the translations yourself or let the AI draft them.
 ---
 
-Texts that you wrote yourself can be shown in every language your widget offers: the welcome message, topics, home screen cards, forms, guided flows, discount codes, department names, the assistant's fixed and automatic messages and suggested questions, the call widget's texts and your help articles. You write the translations, or the AI drafts them and you check them.
+Texts that you wrote yourself can be shown in every language your widget offers: the welcome message, topics, home screen cards, forms, the ticket form, guided flows, discount codes, department names, the assistant's fixed and automatic messages and suggested questions, the call widget's texts and your help articles. You write the translations, or the AI drafts them and you check them.
 
 ## Where it is
 

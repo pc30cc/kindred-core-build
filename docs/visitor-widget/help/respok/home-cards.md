@@ -25,7 +25,7 @@ The first screen of your widget can end with up to four cards of your own. A car
 
 ## What visitors see
 
-The cards stand at the end of the home screen, in your order, in every template. A video plays only when the visitor presses play. The contact card starts a conversation. While your team is away, visitors leave a message there instead.
+The cards stand at the end of the home screen, in your order, in every template. A video plays only when the visitor presses play. The contact card starts a conversation. While your team is away, visitors leave a message there instead, or open a ticket when you let tickets come first.
 
 ## Limits
 

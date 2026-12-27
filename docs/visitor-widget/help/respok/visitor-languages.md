@@ -26,7 +26,7 @@ Do you want one language for everyone? Choose that language instead of Automatic
 
 ## What visitors see
 
-The widget's own words, such as buttons and notices, in their language. Arabic, Hebrew, Persian and Urdu are written from right to left. With two languages or more there is a language button at the end of the home screen. Changing the language does not end the conversation.
+The widget's own words, such as buttons and notices, in their language. Arabic, Hebrew, Persian and Urdu are written from right to left. With two languages or more there is a language button at the end of the home screen. With **Chat menu** on in **Widget → Chat tools**, the language is in the menu of the chat too. Changing the language does not end the conversation.
 
 Texts that you wrote yourself, such as the welcome message, topics and articles, stay as you wrote them until you translate them.
 

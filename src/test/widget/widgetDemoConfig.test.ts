@@ -15,14 +15,18 @@ import { parseAnswerLanguages } from '../../../shared/aiAnswerLanguages';
 import { CHAT_TEMPLATE_TOPIC_CONTACT, chatTemplateOptionKeys, cleanTemplateOptionsInput, visitorTopics } from '../../../shared/chatTemplateCatalog';
 import { kbArticleSlug } from '../../../shared/kbArticleSlug';
 import { BUILT_IN_VISITOR_LANGUAGES, parseVisitorLanguagePolicy } from '../../../shared/visitorLanguages';
+import { VISITOR_EMAIL_FEATURES_ENABLED } from '../../../shared/visitorEmail';
+import { cleanTicketForm, readTicketForm, ticketMode } from '../../../shared/visitorTickets';
 import { VISITOR_WIDGET_PLAN_KEYS } from '../../../shared/visitorWidgetPlanKeys';
 import { parseBookingUrl } from '../../../shared/widgetBooking';
 import { applyFlowAct, cleanFlowDocument, flowArticleSlugs, flowChoices, flowStart, flowStep, validateFlow, type FlowAct, type FlowDocument, type FlowPlace, type FlowWorld } from '../../../shared/widgetFlows';
+import { CONTROL_COLUMNS, CONTROL_MAIL_COLUMNS, controlParts, publicRatingStyle } from '../../../shared/widgetControls';
 import { cleanFormDocument, publicForm } from '../../../shared/widgetForms';
 import { cleanHomeCardsInput, homeCardSlugs, publicHomeCards } from '../../../shared/widgetHomeCards';
 import { cleanCouponInput, couponState, shopParts } from '../../../shared/widgetShop';
 import { EDITION_CHAT_WIDGET_TEMPLATES } from '../../../shared/widgetTemplates';
 import { draftProblems } from '../../features/widgetForms/formDraft';
+import { callParts } from '../../../shared/callScreenShare';
 import { AI_NAMES, DEMO_SHOPS, demoShop, demoShopSource, withIds, type DemoIds } from './demoShops';
 
 const WS = '11111111-1111-4111-8111-111111111111';
@@ -43,7 +47,7 @@ describe.each(DEMO_SHOPS)('the demonstration shop of %s', (name) => {
     expect(shop.about).toMatch(/never a customer's default/);
     const known = new Set<string>(CAPABILITY_REGISTRY.map((f) => f.key));
     expect(shop.super_admin.plan_switches.filter((key) => !known.has(key))).toEqual([]);
-    expect(new Set(shop.super_admin.plan_switches)).toEqual(new Set([...VISITOR_WIDGET_PLAN_KEYS, 'widget_attachments', 'ai_assistant', 'commerce', 'commerce_catalog']));
+    expect(new Set(shop.super_admin.plan_switches)).toEqual(new Set([...VISITOR_WIDGET_PLAN_KEYS, 'widget_attachments', 'ai_assistant', 'commerce', 'commerce_catalog', 'voice_video', 'voice', 'video', 'call_center', 'call_callbacks']));
   });
 
   it('publishes hand-written languages only, and the rest stays a preview', () => {
@@ -61,6 +65,34 @@ describe.each(DEMO_SHOPS)('the demonstration shop of %s', (name) => {
     expect(cleanTemplateOptionsInput(settings.widget_template_options, chatTemplateOptionKeys(id))).toEqual({ ok: true, value: settings.widget_template_options });
     expect(parseBookingUrl(settings.booking_url)).toEqual({ ok: true, url: null });
     expect(shopParts(Object.fromEntries(VISITOR_WIDGET_PLAN_KEYS.map((key) => [key, true])), settings)).toEqual({ products: true, cart: true, coupons: true });
+  });
+
+  it('offers tickets beside the chat, with a form the server takes as it is', () => {
+    const planned = Object.fromEntries(VISITOR_WIDGET_PLAN_KEYS.map((key) => [key, true]));
+    expect(cleanTicketForm(settings.ticket_form)).toEqual({ ok: true, value: settings.ticket_form });
+    expect(readTicketForm(settings.ticket_form)).toEqual(settings.ticket_form);
+    expect(ticketMode(planned, settings)).toBe('both');
+    expect(ticketMode({ ...planned, widget_tickets: false }, settings)).toBe('off');
+    // The form asks for a file and a department, and both are there to give.
+    expect(settings.attachments_enabled).toBe(true);
+    expect(Object.keys(shop.departments).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('has every chat tool a visitor can use today, a rating look that is not the template\'s own, and no mail', () => {
+    const planned = Object.fromEntries(VISITOR_WIDGET_PLAN_KEYS.map((key) => [key, true]));
+    const parts = controlParts(planned, settings, VISITOR_EMAIL_FEATURES_ENABLED);
+    expect(parts).toEqual({ menu: true, window: true, end: true, export: true, transcript: false, reminder: false, rating: 'stars' });
+    expect(publicRatingStyle(parts, settings.widget_template_id)).toBe('stars');
+    expect(settings.widget_template_options.csat).toBe(true);
+    // A save that turns a mail on is refused while the platform sends visitors none: the file names neither.
+    expect(CONTROL_COLUMNS.filter((column) => !(column in settings))).toEqual(CONTROL_MAIL_COLUMNS);
+  });
+
+  it('offers calls in the chat and a shown screen, the second only with the Super Admin\'s own switch', () => {
+    const planned = Object.fromEntries(VISITOR_WIDGET_PLAN_KEYS.map((key) => [key, true]));
+    expect(callParts(planned, settings, true)).toEqual({ actions: true, share: true });
+    expect(callParts(planned, settings, false)).toEqual({ actions: true, share: false });
+    expect(callParts({}, settings, true)).toEqual({ actions: false, share: false });
   });
 
   it('every topic keeps its promise, or says something else that is true', () => {
@@ -195,7 +227,8 @@ function everyEnd(doc: FlowDocument, world: FlowWorld): string[] {
 
 /** The texts of a file a person reads: every string but ids, codes and what only the code reads. */
 function visitorWords(value: unknown, key = ''): string[] {
-  if (typeof value === 'string') return /^(?:label|help|placeholder|title|intro|text|body|name|excerpt|content|terms|success|fallback|brand_name|welcome_message|askExamples|fa|en)$/.test(key) && value ? [value] : [];
+  if (typeof value === 'string') return /^(?:label|help|placeholder|title|intro|text|body|name|excerpt|content|terms|success|done|fallback|brand_name|welcome_message|askExamples|fa|en)$/.test(key) && value ? [value] : [];
   if (Array.isArray(value)) return value.flatMap((v) => visitorWords(v, key));
-  return value && typeof value === 'object' ? Object.entries(value).flatMap(([k, v]) => visitorWords(v, k)) : [];
+  // The ticket form's `fields` is a map of states (`name: 'optional'`), not of words.
+  return value && typeof value === 'object' ? Object.entries(value).flatMap(([k, v]) => (k === 'fields' && !Array.isArray(v) ? [] : visitorWords(v, k))) : [];
 }

@@ -40,7 +40,7 @@ export const chatControlsEn = {
     language: 'Language',
   },
   rating: {
-    title: 'Rating after a chat',
+    title: 'Stars, faces or numbers',
     description: 'Visitors rate a chat that has ended with this look. Every look has five steps, so your reports stay the same.',
     label: 'Look of the rating',
     looks: { auto: 'Your template’s own', stars: 'Stars', faces: 'Faces', numbers: 'Numbers' },
@@ -86,7 +86,7 @@ export const chatControlsFa: typeof chatControlsEn = {
     language: 'زبان',
   },
   rating: {
-    title: 'امتیاز بعد از گفتگو',
+    title: 'ستاره، چهره یا عدد',
     description: 'بازدیدکننده با همین شکل به گفتگویی که تمام شده امتیاز می‌دهد. همه‌ی شکل‌ها پنج درجه دارند؛ پس گزارش‌های شما عوض نمی‌شود.',
     label: 'شکل امتیازدهی',
     looks: { auto: 'شکل خود قالب', stars: 'ستاره', faces: 'چهره', numbers: 'عدد' },
@@ -132,7 +132,7 @@ export const chatControlsTr: typeof chatControlsEn = {
     language: 'Dil',
   },
   rating: {
-    title: 'Sohbet sonrası puanlama',
+    title: 'Yıldız, yüz veya sayı',
     description: 'Ziyaretçiler biten bir sohbeti bu görünümle puanlar. Her görünümde beş basamak vardır, bu yüzden raporlarınız değişmez.',
     label: 'Puanlamanın görünümü',
     looks: { auto: 'Şablonun kendi görünümü', stars: 'Yıldız', faces: 'Yüz', numbers: 'Sayı' },

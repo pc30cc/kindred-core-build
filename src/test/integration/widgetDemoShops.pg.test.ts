@@ -126,6 +126,8 @@ suite('the demonstration shops, entered by hand (real PostgreSQL)', () => {
       const saved = await superAdmin('put', '/api/admin/visitor-languages', shop.super_admin.visitor_languages as unknown as Row);
       expect(saved).toMatchObject({ edition: shop.edition, ...shop.super_admin.visitor_languages });
       await superAdmin('put', '/api/admin/visitor-languages/mail', { enabled: shop.super_admin.visitor_mail_languages });
+      // The platform's own switch for a shown screen: off as it ships (Super Admin → Call Center → Features).
+      await q(`UPDATE public.platform_call_center_settings SET screen_share_enabled = true`);
       forget(ws);
 
       // 2. The departments, each with somebody who receives chats.
@@ -175,7 +177,7 @@ suite('the demonstration shops, entered by hand (real PostgreSQL)', () => {
     it('a visitor gets all of it, in every published language', async () => {
       const { enabled, preview } = shop.super_admin.visitor_languages;
       for (const language of enabled) {
-        const config = await visitor(language).config() as Row & { language: Row; templateOptions: { topics: Row[] }; homeCards: Row[]; flows: Row; forms: Row; shop: Row; aiAgent: Row };
+        const config = await visitor(language).config() as Row & { language: Row; templateOptions: { topics: Row[] }; homeCards: Row[]; flows: Row; forms: Row; shop: Row; tickets: Row; controls: Row; calls: Row; aiAgent: Row };
         expect([config.locale, config.templateId]).toEqual([language, shop.settings.widget_template_id]);
         expect((config.language.options as Row[]).map((o) => o.id).sort()).toEqual([...enabled].sort());
         expect(JSON.stringify(config.language)).not.toContain(`"${preview![0]}"`);
@@ -186,6 +188,11 @@ suite('the demonstration shops, entered by hand (real PostgreSQL)', () => {
         expect(new Set(config.flows.ids as string[])).toEqual(new Set(Object.values(ids.flow)));
         expect(config.forms).toMatchObject({ prechat: { id: ids.form.prechat }, offline: { id: ids.form.offline } });
         expect(config.shop).toMatchObject({ products: true, cart: true, coupons: true });
+        expect(config.tickets).toMatchObject({ mode: 'both' });
+        // No mail to a visitor while the platform sends none.
+        expect(config.controls).toMatchObject({ menu: true, window: true, end: true, export: true, rating: 'stars' });
+        expect(config.controls).not.toHaveProperty('transcript');
+        expect(config.calls).toMatchObject({ actions: true, share: true });
         expect(config.brandName).toBe(shop.settings.brand_name);
         // No history yet: no promise about the time.
         expect(config).not.toHaveProperty('replyEstimate');
@@ -230,7 +237,7 @@ suite('the demonstration shops, entered by hand (real PostgreSQL)', () => {
       const before = await seen();
       await switches(false);
       const without = await seen();
-      for (const part of ['homeCards', 'forms', 'flows', 'shop', 'replyEstimate']) expect(without, part).not.toHaveProperty(part);
+      for (const part of ['homeCards', 'forms', 'flows', 'shop', 'tickets', 'controls', 'calls', 'replyEstimate']) expect(without, part).not.toHaveProperty(part);
       // This template always had topics that start a chat: they stay, with their second labels.
       const { topics } = shop.settings.widget_template_options;
       expect(without.templateOptions).toMatchObject({ topics: topics.map(({ icon, fallback }) => ({ icon, label: fallback })) });

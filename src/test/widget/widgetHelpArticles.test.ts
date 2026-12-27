@@ -39,6 +39,7 @@ const BRANDS = [
 /** The screens the articles are about, by the names of their texts: a name found anywhere else would prove nothing. */
 const SCREENS = [
   'nav', 'billing', 'widgetPage', 'widgetCatalog', 'homeCards', 'replyEstimate', 'widgetForms', 'widgetFlows', 'widgetShop',
+  'widgetTickets', 'chatControls', 'widgetCalls',
   'visitorLanguages', 'contentTranslation', 'messageTranslation', 'aiAgent', 'plugins',
 ] as const;
 
@@ -91,8 +92,13 @@ describe.each(BRANDS)('the help articles of $brand', ({ brand, other, locale, me
     const common = [...texts(SCREENS), ...opencart.filter((text) => woocommerce.includes(`"${text}"`)).map(plain)];
     const more: Record<string, string[]> = {
       'visitor-languages.md': texts(['callCenter']),
+      'calls-from-chat.md': texts(['callCenter']),
+      'screen-sharing.md': texts(['callCenter', 'callShare']),
+      // What the team does with it, in the Inbox.
+      'tickets.md': texts(['inbox']),
+      'end-chat.md': texts(['inbox']),
       'super-admin-plan-switches.md': [
-        ...texts(['admin']),
+        ...texts(['admin', 'callCenter']),
         ...CAPABILITY_REGISTRY.flatMap((c) => [capabilityLabel(c.key, locale, c.label), capabilityGroupLabel(c.group, locale)]).map(plain),
       ],
     };

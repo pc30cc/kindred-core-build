@@ -4,7 +4,7 @@ locale: en
 title: A button that opens your booking page
 category: Chat widget
 slug: widget-booking-page
-excerpt: Let visitors book a time with you from the chat widget. The button opens your own booking page, or starts a conversation while you have none.
+excerpt: Let visitors book a time with you from the chat widget. The button opens your own booking page, or asks for a callback or a chat while you have none.
 ---
 
 One of your quick topics can open the page where people book a time with you. The widget has no calendar of its own: it opens the page you already use.
@@ -17,13 +17,13 @@ One of your quick topics can open the page where people book a time with you. Th
 
 1. Add a topic, for example “Book a call”, and choose **Books a time**.
 2. Write the address of your booking page in **Booking link**, below the topics. It starts with `https://`.
-3. No booking page? Leave the link empty. If you have departments, choose the one that gets these conversations, or **No particular department** for the whole team.
+3. No booking page? Leave the link empty. With **Calls from the chat** on in **Widget → Behavior** and callback requests offered, the button then asks for a callback. See “Calls and callback requests from the chat”. Otherwise it starts a conversation: if you have departments, choose the one that gets these conversations, or **No particular department** for the whole team.
 4. Write a second label for the time without a link, such as “Ask for a time”.
 5. Check the **Live preview**. Changes save by themselves.
 
 ## What visitors see
 
-With a link, your booking page opens in a new tab and nothing is sent to the chat. Without a link, the button shows its second label and starts a conversation with the department you chose, or with your team.
+With a link, your booking page opens in a new tab and nothing is sent to the chat. Without a link, and with callback requests offered, the button keeps its first label and opens the callback form of your call center. Without either, the button shows its second label and starts a conversation with the department you chose, or with your team.
 
 ## Limits
 

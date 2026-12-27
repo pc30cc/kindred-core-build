@@ -39,6 +39,7 @@ Your team reads the answers under **Form answers**, beside the conversation and 
 - Up to 15 fields in a form, and up to 20 forms for the chat.
 - Passwords, card details and national ID numbers cannot be asked for.
 - A department is asked only while at least two of your departments have somebody who receives chats. A file cannot be asked for in the pre-chat form, and in the other forms only while **File sharing** is on in **Widget → Behavior**.
+- When you let tickets come first while your team is away, the ticket form opens instead of the leave-a-message form. Its fields are set in **Widget → Tickets**. See “Let visitors open a ticket in your widget”.
 - The phone apps show the answers but cannot send a form.
 
 ## Common questions

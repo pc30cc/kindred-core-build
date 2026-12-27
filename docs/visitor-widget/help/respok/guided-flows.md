@@ -16,7 +16,7 @@ A guided flow asks a visitor simple questions with buttons and leads them to an 
 ## Step by step
 
 1. Press **New flow** and choose **Returns**, **Technical support** or **Empty flow**. The first two are examples that you change to fit your work. Nobody sees a new flow yet.
-2. Under **Steps**, press **Add a step** and choose its kind: **Message**, **Choices**, **Cards**, **Form**, **Department**, **AI assistant**, **Hand over to the team** or **Finish**.
+2. Under **Steps**, press **Add a step** and choose its kind: **Message**, **Choices**, **Cards**, **Form**, **Department**, **AI assistant**, **Ticket**, **Hand over to the team** or **Finish**.
 3. For each choice, set where it goes: another step, the team, a page or a help article.
 4. Try the flow in the **Preview**. Nothing is sent or saved there.
 5. Correct what the list above the steps names, then press **Publish**.
@@ -31,9 +31,10 @@ Your team sees one line in the conversation with what was chosen, and each step 
 ## Limits
 
 - Up to 20 flows, with up to 60 steps each. A flow never starts by itself.
-- While nobody is available, **Hand over to the team** opens your leave-a-message form.
+- While nobody is available, **Hand over to the team** opens your leave-a-message form, or your ticket form when tickets come first while the team is away.
 - After a form is sent, the conversation goes on with a person, not with the AI assistant.
 - The **Form** step needs one of your **Forms for the chat**, and the plan's forms with it.
+- The **Ticket** step opens your ticket form. While tickets are off, or when the visitor has an open one, it leads to the team. See “Let visitors open a ticket in your widget”.
 - A department needs somebody in it who receives chats. A flow that names an empty one cannot be published.
 
 ## Common questions

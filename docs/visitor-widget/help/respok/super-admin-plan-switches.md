@@ -7,7 +7,7 @@ slug: plan-widget-features
 excerpt: For Super Admins. Each new feature of the chat widget has its own switch in every plan, and all of them are off until you turn them on.
 ---
 
-Each new feature of the chat widget is a switch of its own in each plan. All sixteen are off until you turn them on. No price or limit of a plan changes with them.
+Each new feature of the chat widget is a switch of its own in each plan. All twenty-six are off until you turn them on. Two of them, for emails to visitors, are not in the list while the platform sends visitors no such emails. No price or limit of a plan changes with them.
 
 ## Where it is
 
@@ -35,10 +35,26 @@ Workspaces of the plan can use them from their next page load, and so can their 
 - **Estimated Reply Time**
 - **Place in the Queue**: the **Classic** template shows it even without this switch.
 
-### Forms and flows
+### Forms, flows and tickets
 
 - **Widget Forms**: a file field also needs **Widget File Attachments**.
-- **Guided Conversation Flows**: a form step needs **Widget Forms**, and an AI step needs **AI Assistant**. Something must start a flow: a topic, a contact card or a smart action.
+- **Guided Conversation Flows**: a form step needs **Widget Forms**, and an AI step needs **AI Assistant**. A ticket step needs **Visitor Tickets**. Something must start a flow: a topic, a contact card or a smart action.
+- **Visitor Tickets**: needs the chat itself, the module **Chat**.
+
+### During and after a chat
+
+- **Chat Menu**: the **Classic** and **Simple** templates have a menu even without this switch. For the language in the menu the plan also needs **Widget in Several Languages**.
+- **Chat in a Separate Window**
+- **"End Chat" Button**
+- **Print or Save the Chat**
+- **Look of the Rating**: without it visitors rate with the template's own look.
+- **Chat Transcript by E-mail**: for emails to visitors, not in the list now.
+- **Rating Reminder by E-mail**: for emails to visitors, not in the list now. It needs **AI Assistant**.
+
+### Calls
+
+- **Calls from the Chat**: needs the module **Call Center**, and the call center's widget on the same page of the site.
+- **Screen Sharing in Calls**: needs the module **Voice & Video**. It works only while **Screen share** is on in **Super Admin → Call Center → Features**.
 
 ### Online store
 
@@ -66,7 +82,7 @@ English, Persian and Turkish were written by hand. The other 17 languages are ma
 
 ## What workspaces do themselves
 
-Most features need something from the workspace too: a card, a topic, a form or a switch of its own. The help search, the languages of the widget and the language of the reply email need nothing.
+Most features need something from the workspace too: a card, a topic, a form or a switch of its own. Tickets have theirs in **Widget → Tickets**, the menu, the window, the end of a chat, the PDF and the rating in **Widget → Chat tools**, calls and screen sharing in **Widget → Behavior**. The help search, the languages of the widget and the language of the reply email need nothing.
 
 ## Limits
 

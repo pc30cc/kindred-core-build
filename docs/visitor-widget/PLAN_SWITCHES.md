@@ -6,6 +6,9 @@ the list, and the rule for every later phase (§4).
 - **Where:** Super Admin → Plans → the plan → «امکانات جدید ویجت و گفتگو» ("New widget and chat features"). One section, one
   switch and one line of explanation each.
 - **State:** all twenty-six are off, on no plan, and no migration names one. No price, limit, plan or existing key changed.
+- **Shown:** the plan editor lists twenty-four. The other two, `widget_transcript_email` and `widget_rating_reminder`, are e-mails to
+  visitors, which the platform does not send (`VISITOR_EMAIL_FEATURES_ENABLED` in `shared/visitorEmail.ts` is false): neither the
+  Super Admin nor a workspace sees a switch for them, and the server refuses to turn them on (403 `visitor_email_disabled`).
 - **The list in code:** `shared/visitorWidgetPlanKeys.ts`. Its guard, with an on/off test of the server per key and
   edition: `src/test/plans/visitorWidgetPlanKeys.test.ts` (one place per key; where a key is asked in more places, each
   refusal is in the test of its route). The real panel and widget: `e2e/planSwitchesFullStack.spec.ts`.
@@ -60,6 +63,9 @@ language and still answer in German. Content in several languages works without 
 | `consent_required` text of the call widget, the pre-chat privacy line, `__gs('consent')` | existed before; the consent question itself was dropped (decision 12) |
 | The menu of t1 and t2, the past chats and the sound in it; an unknown item of it no longer mails a transcript (P6) | there before; a repair |
 | File, date and phone fields, the agreement field, form answers in the Inbox and in an export (P3A) | parts of `advanced_forms`; a stored answer is always readable |
+| "Ended by the visitor" in the Inbox, on the contact's page, in the overview and in the operators' report (P6) | only a chat ended with `widget_end_chat` has it; it stays readable after the switch is off |
+| A ticket's badge, its card and its lines in the Inbox (P5) | parts of `widget_tickets`; a ticket that is there is always readable |
+| The thread stays at its newest message when it loses room; the "new messages" number in the visitor's digits; a page left before its first message was answered opens that conversation again (P5) | repairs, for everyone |
 | "Wait for visitor consent before tracking" held by the server for smart events, AI reminders and live presence too (P3A) | a setting from before this work, now kept everywhere |
 | A price the store hides stays in the store: it is not sent, so neither a card nor the AI can say it (P4, with WooCommerce plugin 1.3.0) | a repair |
 
@@ -101,6 +107,8 @@ language and still answer in German. Content in several languages works without 
 
 ## 5. Turning them on
 
-After the deploy nothing is on. The Super Admin opens a plan, turns on what it should have, saves; workspaces of that plan
-have it at their next page load. The way back is the same switch. `scripts/plan-home-cards.mts` still turns home cards alone
+First the migrations: a key turned on before its columns exist changes nothing, and saving its setting answers 409
+(`ROLLOUT.md` §4; for tickets 452, for the chat tools 453). After the deploy nothing is on. The Super Admin opens a plan, turns on what it should have, saves; workspaces of that plan
+have it at their next page load, once the workspace has turned on what has a switch of its own (tickets in Widget → Tickets, the
+chat tools and the look of the rating in Widget → Chat tools). The way back is the same switch. `scripts/plan-home-cards.mts` still turns home cards alone
 on for every paid plan (a dry run unless `--apply`).

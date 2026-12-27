@@ -276,9 +276,9 @@ describe('the visitor\'s heart', () => {
   });
 });
 
-// runtime-ext.js `autofocus`: a control of the panel the visitor is on keeps
-// the focus from Core's late composer focus; one Core focused itself, or one
-// left focused when the panel closed, is not the visitor's choice.
+// A control of the panel the visitor is on keeps the focus from Core's late
+// composer focus (lateFocus.test.ts); one Core focused itself, or one left
+// focused when the panel closed, is not the visitor's choice.
 describe('Core\'s late composer focus', () => {
   for (const renderer of ['t1', 't2'] as const) {
     it(`${renderer}: a control Core parked the focus on (the line not up yet at the open) gives way to the composer`, async () => {

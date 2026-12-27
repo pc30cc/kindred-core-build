@@ -22,7 +22,7 @@ import { toast } from '@/lib/toast';
 import { toPersianDigits } from '@/lib/persian-digits';
 import { cn } from '@/lib/utils';
 import { AiAgentApiError } from '@/lib/ai-agent/client';
-import { contentTakenByAi, contentTextLength, type ContentTextView, type ContentTranslationStatus } from '../../../shared/contentTranslation';
+import { contentFallsBackWhenOutdated, contentTakenByAi, contentTextLength, type ContentTextView, type ContentTranslationStatus } from '../../../shared/contentTranslation';
 import { articleTranslationPath, contentErrorWords, fieldName, languageName, ROW_BUTTON, storedWords, WARNING_NOTE } from './words';
 
 const STATUS_STYLE: Record<ContentTranslationStatus, string> = {
@@ -81,6 +81,9 @@ export function TextRow({ text, language, typed, onType, actions, allowed, canPu
   const tooLong = length > text.max;
   const row = text.id ? { id: text.id, revision: text.revision } : null;
   const outdated = draft ? draft.outdated : published?.outdated === true;
+  /** Why visitors read the original although this is published. */
+  const original = published && !published.served
+    ? t(contentFallsBackWhenOutdated(text.kind, text.field) ? 'contentTranslation.page.outdatedOriginal' : 'contentTranslation.page.outdatedFacts') : null;
   /** The text's language is the workspace's, which is only the likely one: a person who knows better still writes here. */
   const [writes, setWrites] = useState(false);
   /** Without asking for it anew. */
@@ -199,13 +202,14 @@ export function TextRow({ text, language, typed, onType, actions, allowed, canPu
             </p>
           )}
           {allowed && !readOnly && !dirty && status === 'draft_generated' && !tooLong && <p className="text-[11.5px] text-muted-foreground">{t('contentTranslation.page.aiDraft')}</p>}
-          {!readOnly && outdated && (
+          {!readOnly && (outdated || original) && (
             <p className={cn('text-[11.5px]', WARNING_NOTE)} data-outdated-note>
-              {allowed && t('contentTranslation.page.stillRightHint')}{' '}
-              {published && (published.served ? !draft && t('contentTranslation.page.outdatedServed') : t('contentTranslation.page.outdatedOriginal'))}
+              {allowed && outdated && t('contentTranslation.page.stillRightHint')}{' '}
+              {/* What visitors read of a page, its other parts decide too. */}
+              {original ?? (published && !draft && !wholeItem && t('contentTranslation.page.outdatedServed'))}
             </p>
           )}
-          {!readOnly && draft && published?.text && (
+          {!readOnly && draft && published?.text && !original && (
             <div className="space-y-1" data-live>
               <p className="text-[11px] text-muted-foreground">{t('contentTranslation.page.liveNow')}</p>
               <p className={block} {...attributes} data-latin-digits="">{published.text}</p>

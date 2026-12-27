@@ -242,6 +242,16 @@ describe('choosing', () => {
     expect(site.ops('add')).toEqual([]);
   });
 
+  it('a value the store has none of says so, and cannot be picked', async () => {
+    const site = new ShopSite();
+    site.store.products[0].options[1].values[1].available = false;
+    const h = await shown(site, [message('m1', ['101'])]);
+    await press(h, '101', 'add');
+    const sizes = [...card(h, '101').querySelectorAll('select')[1].options];
+    expect(sizes.map((o) => o.disabled)).toEqual([false, false, true, false]);
+    expect(text(sizes[2])).toBe(W.notAvailable.replace('{name}', '42'));
+  });
+
   it('what is missing is said on its field, which gets the focus', async () => {
     const site = new ShopSite();
     const h = await shown(site, [message('m1', ['101'])]);

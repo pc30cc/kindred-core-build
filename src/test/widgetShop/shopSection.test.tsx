@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { WidgetShopSection } from '@/features/widgetShop/WidgetShopSection';
-import { CART_SINCE, cardProblem, cartState } from '@/features/widgetShop/cartStores';
+import { CART_SINCE, cardProblem, cartState, PRICE_SINCE, priceWait } from '@/features/widgetShop/cartStores';
 import { widgetShopEn as W, widgetShopFa, widgetShopTr } from '@/i18n/widgetShop';
 import type { WidgetSettings } from '@/types/models';
 import type { ShopParts } from '../../../shared/widgetShop';
@@ -90,6 +90,32 @@ describe('the stores', () => {
     expect(says('gone').textContent).toContain(W.stores.problems.trouble);
   });
 
+  it.each([['with the cart in the plan', true], ['with the cards alone in the plan', false]])('a WooCommerce card has no price until its plugin can tell of hidden ones: said at the switch and at the store, %s', async (_plan, cart) => {
+    const planned = { products: true, cart, coupons: false };
+    const said = (words: string) => words.replace('{{version}}', PRICE_SINCE);
+    const old = { connector_version: '1.2.7', capabilities: [] as string[] };
+    const shown = async (...stores: Parameters<typeof aStore>[0][]) => {
+      server.connections = stores.map((store, i) => aStore({ id: `s${i}`, ...store }));
+      const view = show(section(row({ shop_cards_enabled: true }), planned));
+      await waitFor(() => expect(document.querySelectorAll('[data-shop-store]')).toHaveLength(stores.length));
+      const at = { switch: part('products')!.textContent!, stores: Array.from(document.querySelectorAll('[data-shop-store]')).map((el) => el.textContent!) };
+      view.unmount();
+      return at;
+    };
+    const update = await shown({ provider_type: 'opencart', connector_version: '1.1.4', latest_version: '1.1.4', capabilities: [] }, old);
+    expect(update.switch).toContain(said(W.stores.price.update));
+    expect(update.stores[1]).toContain(said(W.stores.price.update));
+    // An OpenCart store tells it of every version.
+    expect(update.stores[0]).not.toContain('price');
+    const soon = await shown({ ...old, latest_version: '1.2.7' });
+    expect(soon.switch).toContain(said(W.stores.price.not_released));
+    expect(soon.stores[0]).toContain(said(W.stores.price.not_released));
+    for (const store of [{}, { ...old, permissions: { products: true, prices: false } }, { ...old, paused: true }, { ...old, permissions: { products: false } }]) {
+      const none = await shown(store);
+      expect(none.switch + none.stores[0]).not.toContain('no price');
+    }
+  });
+
   it('without one it leads to the plugins', async () => {
     show(section());
     const link = await screen.findByRole('link', { name: W.stores.connect });
@@ -102,6 +128,9 @@ describe('the stores', () => {
     expect(cartState(aStore({ connector_version: null, capabilities: null }))).toBe('off_in_plugin');
     expect(cartState(aStore({ connector_version: '1.10.0', capabilities: [] }))).toBe('off_in_plugin');
     expect(cartState(aStore({ connector_version: '1.2.9', latest_version: null, capabilities: [] }))).toBe('not_released');
+    expect(priceWait(aStore({ connector_version: '1.2.9', latest_version: null }))).toBe('not_released');
+    expect(priceWait(aStore({ connector_version: '1.2.9', latest_version: '1.10.0' }))).toBe('update');
+    expect(priceWait(aStore({ connector_version: null }))).toBeNull();
   });
 
   it('the first versions with a cart are not later than the plugins in this repository', () => {
@@ -110,6 +139,8 @@ describe('the stores', () => {
     const cart = /VERSION = '([\d.]+)'/.exec(readFileSync('plugins/webyar-opencart/core/Protocol.php', 'utf8'))![1];
     expect(at(woo)).toBeGreaterThanOrEqual(at(CART_SINCE.woocommerce));
     expect(at(cart)).toBeGreaterThanOrEqual(at(CART_SINCE.opencart));
+    expect(at(woo)).toBeGreaterThanOrEqual(at(PRICE_SINCE));
+    expect(readFileSync('plugins/webyar-woocommerce/src/Commerce/ProductReader.php', 'utf8')).toContain("'priceHidden'");
   });
 });
 

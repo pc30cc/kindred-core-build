@@ -31,6 +31,7 @@ import {
   User,
   RotateCcw,
   FileText,
+  ClipboardList,
 } from 'lucide-react';
 import {
   DropdownMenu,
@@ -52,6 +53,7 @@ import { useComposerDraft } from '@/hooks/useComposerDraft';
 import { useInboxListRealtime } from '@/hooks/useInboxListRealtime';
 import { useInboxRealtime } from '@/hooks/useInboxRealtime';
 import { useKeepScrollOnPrepend } from '@/hooks/useKeepScrollOnPrepend';
+import { useAutoGrow } from '@/hooks/useAutoGrow';
 import { useKeepThreadSeen } from '@/features/notifications/keepThreadSeen';
 import { ReplyNotDelivered } from '@/features/plugins/ReplyNotDelivered';
 import { isReplyUndelivered } from '@/features/plugins/replyDelivery';
@@ -82,6 +84,15 @@ import { REQUESTER_KIND, type RequesterCardMeta } from '@/components/inbox/reque
 import { MessageReactionChips } from '@/components/inbox/MessageReactions';
 import type { MessageReaction } from '@/hooks/useConversations';
 import { isReadByVisitor } from '@/lib/inboxSeen';
+import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
+import { resolveChannelKey } from '@/components/inbox/ChannelBadge';
+import { REFUSED_TOAST } from '@/features/plugins/useReplyRefused';
+import { FormAnswersCard } from '@/features/widgetForms/FormAnswersCard';
+import { SendFormMenu } from '@/features/widgetForms/SendFormMenu';
+import { formErrorWords, isFormError } from '@/features/widgetForms/words';
+import { useFormSubmissions } from '@/hooks/useWidgetForms';
+import type { WidgetForm } from '@/lib/widget-forms-api';
+import { FORM_ANSWERS_KIND } from '../../shared/widgetForms';
 
 /** One attachment as `MessageAttachmentView` needs it. */
 interface TimelineAttachment {
@@ -208,7 +219,7 @@ export default function MobileConversationPage() {
       setPreviewUrl(null);
     };
   }, [previewFile]);
-  const { takeReply } = useReplyBox(composer, conversationId);
+  const { takeReply, tell } = useReplyBox(composer, conversationId);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -217,6 +228,7 @@ export default function MobileConversationPage() {
   const stickToBottom = useRef(true);
   const fileRef = useRef<HTMLInputElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
+  useAutoGrow(textRef, draft);
   const recorder = useVoiceRecorder();
 
 
@@ -279,7 +291,8 @@ export default function MobileConversationPage() {
   /**
    * Images/videos have no height until they decode, so a thread ending with
    * media used to stop short of the last message. Observing the content box
-   * re-pins the view every time it grows while the operator is at the bottom.
+   * re-pins the view every time it grows while the operator is at the bottom;
+   * so does a view that gets shorter, as the message box grows.
    */
   useEffect(() => {
     const content = contentRef.current;
@@ -288,6 +301,7 @@ export default function MobileConversationPage() {
       if (stickToBottom.current) scrollToEnd();
     });
     ro.observe(content);
+    if (scrollerRef.current) ro.observe(scrollerRef.current);
     return () => ro.disconnect();
   }, []);
 
@@ -364,6 +378,33 @@ export default function MobileConversationPage() {
       })
       .catch(() => null);
     if (sent?.attachment_unavailable) toast.error(t('inbox.attachNotSent'));
+  };
+
+  // The workspace's forms (docs/visitor-widget/P3A.md), by the desktop inbox's
+  // rule: only the website's chat has them. What was answered before the chat
+  // is in no message, and its visitor may be no contact yet: the menu has it.
+  const website = !!conversation && resolveChannelKey(conversation.metadata) === 'widget';
+  const { submissions: formAnswers, refetch: rereadFormAnswers } = useFormSubmissions(workspace?.id, website && conversationId ? { conversationId } : null);
+  /** The conversation whose answers are open. */
+  const [answersOf, setAnswersOf] = useState<string | null>(null);
+  const formAnswersToken = messages?.filter((m) => (m.metadata as { kind?: string } | null)?.kind === FORM_ANSWERS_KIND).map((m) => m.id).join();
+  useEffect(() => {
+    if (website && formAnswersToken) void rereadFormAnswers();
+  }, [website, formAnswersToken, rereadFormAnswers]);
+
+  /** One of them, to the visitor. What stands in the box stays there. */
+  const sendForm = async (form: WidgetForm, clientMessageId: string): Promise<boolean> => {
+    if (!workspace?.id || !conversationId || sendMessage.isPending) return false;
+    const to = { name: name || t('inbox.visitor'), channel: conversation?.metadata?.channel };
+    return sendMessage
+      .mutateAsync({
+        workspaceId: workspace.id, conversationId, body: '', formId: form.id, clientMessageId,
+        onFailed: (error) => {
+          if (isFormError(error)) toast.error(t('widgetForms.send.failed'), { description: formErrorWords(t, error), ...REFUSED_TOAST });
+          else tell(error, to, []);
+        },
+      })
+      .then(() => true, () => false);
   };
 
   const insertEmoji = (emoji: string) => {
@@ -455,6 +496,11 @@ export default function MobileConversationPage() {
                 onClick={() => navigate(`/${slug}/contacts/${conversation.contacts.id}`)}
               >
                 <User className="me-2 h-4 w-4" /> {t('nav.profile')}
+              </DropdownMenuItem>
+            )}
+            {formAnswers.length > 0 && (
+              <DropdownMenuItem onClick={() => setAnswersOf(conversationId ?? null)}>
+                <ClipboardList className="me-2 h-4 w-4" /> {t('widgetForms.answers.title')}
               </DropdownMenuItem>
             )}
             {conversationId && (
@@ -570,9 +616,9 @@ export default function MobileConversationPage() {
                     <FileOnTheWay metadata={m.metadata} since={m.created_at} t={displayT} />
                     <MissingFiles files={m.missing_files} t={displayT} locale={locale} dir={dir as 'ltr' | 'rtl'} />
                     {body && (
-                      <TranslatedBubble message={said} inbound={inbound} other={otherTexts.has(m.id)} onToggle={() => otherTexts.toggle(m.id)}>
-                        {(text, written) => (
-                          <p {...written} data-latin-digits="" className="whitespace-pre-wrap text-[15px] leading-relaxed [overflow-wrap:anywhere]">
+                      <TranslatedBubble message={said} inbound={inbound} both={otherTexts.both} other={otherTexts.has(m.id)} onToggle={() => otherTexts.toggle(m.id)}>
+                        {(text, written, below) => (
+                          <p {...written} data-latin-digits="" className={cn('whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere]', below ? 'text-[13px]' : 'text-[15px]')}>
                             <MessageText text={text} />
                           </p>
                         )}
@@ -737,6 +783,16 @@ export default function MobileConversationPage() {
                 <Paperclip className="h-[22px] w-[22px]" />
               </button>
             )}
+            {/* A form goes alone: words in the box take its room. */}
+            {website && operatorAnswers && conversationId && (
+              <SendFormMenu
+                workspaceId={workspace?.id}
+                conversationId={conversationId}
+                disabled={sendMessage.isPending}
+                onSend={sendForm}
+                className={cn('h-11 rounded-full active:scale-90 [&>svg]:h-[21px] [&>svg]:w-[21px]', draft && 'hidden')}
+              />
+            )}
 
             {/* Everything else lives INSIDE the message field. */}
             <div className="flex min-h-[44px] min-w-0 flex-1 items-end gap-0.5 rounded-[22px] bg-muted/70 px-1.5 py-1 focus-within:bg-muted">
@@ -804,6 +860,18 @@ export default function MobileConversationPage() {
 
         {emojiOpen && canUseEmoji && !recorder.recording && <MobileEmojiPicker onPick={insertEmoji} />}
       </div>
+
+      <Sheet open={!!conversationId && answersOf === conversationId && formAnswers.length > 0} onOpenChange={() => setAnswersOf(null)}>
+        <SheetContent
+          side="bottom" dir={dir} aria-describedby={undefined}
+          // From its top: the first thing to press is a file further down.
+          onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).focus(); }}
+          className="outline-none max-h-[85dvh] overflow-y-auto rounded-t-[20px] border-0 p-4 pb-[calc(16px+env(safe-area-inset-bottom))]"
+        >
+          <SheetTitle className="pe-10 text-start text-[17px]">{t('widgetForms.answers.title')}</SheetTitle>
+          {conversationId && <FormAnswersCard workspaceId={workspace?.id} conversationId={conversationId} className="border-0 bg-transparent p-0 pt-3 [&>h3]:hidden [&_dd]:text-[15px]/snug [&_dt]:text-[13px] [&_p]:text-[14px]/snug [&_time]:text-[12px]" />}
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }

@@ -1,8 +1,8 @@
 /**
  * The words of a message in a translated conversation: what the operator
- * reads, where it came from, and the other text a click away
- * (docs/visitor-widget/P2B.md §9.2). It draws nothing of its own around a
- * message that has no translation.
+ * reads, where it came from, and the other text under it, or a click away for
+ * those who want one at a time (docs/visitor-widget/P2B.md §9.2). It draws
+ * nothing of its own around a message that has no translation.
  */
 import type { ReactNode } from 'react';
 import { Languages, Loader2 } from 'lucide-react';
@@ -10,7 +10,7 @@ import { useTranslation } from '@/i18n';
 import type { InboundTranslation } from '@/hooks/useInboundTranslations';
 import { isolateBidi } from '@/lib/bidi';
 import { cn } from '@/lib/utils';
-import { sentTranslation, shownText, type TextAttributes, type TranslatedMessage } from './bubbleText';
+import { sentTranslation, shownText, textBelow, type TextAttributes, type TranslatedMessage } from './bubbleText';
 import { languageLabel, translationErrorWords } from './words';
 
 interface Props {
@@ -19,25 +19,33 @@ interface Props {
   /** Its other text is asked for (useOtherTexts). */
   other: boolean;
   onToggle: () => void;
-  /** The page's own way of drawing a message's text (its links, its quote). */
-  children: (text: string, attributes: TextAttributes) => ReactNode;
+  /** Both at once (useOtherTexts): the operator's language, and the other one under it. */
+  both: boolean;
+  /** The page's own way of drawing a message's text (its links, its quote); `below`: the small one under the first. */
+  children: (text: string, attributes: TextAttributes, below: boolean) => ReactNode;
 }
 
 const NOTE = 'mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-snug text-muted-foreground';
 /** The mark and its words, never one without the other on a line. */
 const SAID = 'inline-flex min-w-0 items-center gap-1.5';
 const LINK = 'font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded';
+/** The other text: under the line that says what it is, smaller and quieter than the one that is read. */
+const BELOW = 'mt-0.5 text-[12.5px] leading-[1.6] text-muted-foreground';
 
-export function TranslatedBubble({ message, inbound, other, onToggle, children }: Props) {
+export function TranslatedBubble({ message, inbound, other, onToggle, both, children }: Props) {
   const { t, dir, locale } = useTranslation();
-  const { text, ...attributes } = shownText(message, inbound, other);
-  const words = children(text, attributes);
+  const { text, ...attributes } = shownText(message, inbound, other, both);
+  const words = children(text, attributes, false);
   const sent = sentTranslation(message);
   const said = (tag: string | null) => isolateBidi(languageLabel(tag, locale));
+  const second = both ? textBelow(message, inbound) : null;
+  const under = second && (
+    <div data-translation-below="" className={BELOW}>{children(second.text, { dir: second.dir, lang: second.lang }, true)}</div>
+  );
 
   if (sent) {
     return (
-      <div data-translation="bubble" data-translation-state="sent" data-translation-original={other || undefined}>
+      <div data-translation="bubble" data-translation-state="sent" data-translation-original={(!both && other) || undefined}>
         {words}
         <div dir={dir} className={NOTE}>
           <span className={SAID}>
@@ -47,27 +55,33 @@ export function TranslatedBubble({ message, inbound, other, onToggle, children }
               {sent.corrected && <>&nbsp;· <span>{t('messageTranslation.bubble.corrected')}</span></>}
             </span>
           </span>
-          <button type="button" className={LINK} aria-pressed={other} onClick={onToggle}>
-            {t(other ? 'messageTranslation.bubble.showSent' : 'messageTranslation.bubble.showWritten')}
-          </button>
+          {!both && (
+            <button type="button" className={LINK} aria-pressed={other} onClick={onToggle}>
+              {t(other ? 'messageTranslation.bubble.showSent' : 'messageTranslation.bubble.showWritten')}
+            </button>
+          )}
         </div>
+        {under}
       </div>
     );
   }
   if (inbound.state === 'ready' && inbound.view) {
     const from = inbound.view.source_language;
     return (
-      <div data-translation="bubble" data-translation-state="ready" data-translation-original={other || undefined}>
+      <div data-translation="bubble" data-translation-state="ready" data-translation-original={(!both && other) || undefined}>
         {words}
         <div dir={dir} className={NOTE}>
           <span className={SAID}>
             <Languages className="h-3 w-3 shrink-0" aria-hidden />
             <span>{from ? t('messageTranslation.bubble.from', { language: said(from) }) : t('messageTranslation.bubble.fromUnknown')}</span>
           </span>
-          <button type="button" className={LINK} aria-pressed={other} onClick={onToggle}>
-            {t(other ? 'messageTranslation.bubble.showTranslation' : 'messageTranslation.bubble.showOriginal')}
-          </button>
+          {!both && (
+            <button type="button" className={LINK} aria-pressed={other} onClick={onToggle}>
+              {t(other ? 'messageTranslation.bubble.showTranslation' : 'messageTranslation.bubble.showOriginal')}
+            </button>
+          )}
         </div>
+        {under}
       </div>
     );
   }

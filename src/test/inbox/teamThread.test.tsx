@@ -110,6 +110,20 @@ it('a list or a thread that could not be read says so, never that it is empty', 
   await waitFor(() => expect(shown()).toHaveLength(PAGE));
 });
 
+it('the message box is as tall as the draft in it', () => {
+  // jsdom has no layout: 20px for each line.
+  Object.defineProperty(HTMLTextAreaElement.prototype, 'scrollHeight', { configurable: true, get(this: HTMLTextAreaElement) { return this.value.split('\n').length * 20; } });
+  try {
+    const box = container.querySelector('textarea')!;
+    fireEvent.change(box, { target: { value: 'one\ntwo\nthree' } });
+    expect(box.style.height).toBe('60px');
+    fireEvent.change(box, { target: { value: '' } });
+    expect(box.style.height).toBe('20px');
+  } finally {
+    delete (HTMLTextAreaElement.prototype as { scrollHeight?: number }).scrollHeight;
+  }
+});
+
 describe('a phone, which shows the list or the thread', () => {
   /** One pane: the window is narrower than a list beside a thread. */
   const openFrom = (peerId: string, answerList: () => Promise<Response>) => {

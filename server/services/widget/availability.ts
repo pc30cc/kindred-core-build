@@ -406,8 +406,8 @@ async function snapshotFor(
   };
   for (const kind of ['online', 'offline'] as const) {
     if (localeLabels[kind]) continue;
-    const original = originalWords(Object.fromEntries(Object.entries(labelsSrc ?? {}).map(([id, l]) => [id, l?.[kind]])));
-    const translated = input.texts?.find('widget_text', '', `label_${kind}`, original);
+    const translated = input.texts?.find('widget_text', '', `label_${kind}`,
+      originalWords(input.texts, Object.fromEntries(Object.entries(labelsSrc ?? {}).map(([id, l]) => [id, l?.[kind]]))));
     if (translated) localeLabels[kind] = translated;
   }
   const packWords = visitorPackWords(locale, 'server');
@@ -425,7 +425,7 @@ async function snapshotFor(
   };
 
   const offlineMessage = pickLocalized(localizedMsgSrc, locale,
-    input.texts?.find('widget_text', '', 'offline', originalWords(localizedMsgSrc, legacyOfflineMsg)) ?? legacyOfflineMsg);
+    input.texts?.find('widget_text', '', 'offline', originalWords(input.texts, localizedMsgSrc, legacyOfflineMsg)) ?? legacyOfflineMsg);
 
   const bh = settings?.business_hours ?? null;
   const enabled = !!bh?.enabled;

@@ -599,6 +599,33 @@ for (const v of T1_VARIANTS) {
     });
   });
 
+  test(`${v.templateId}: on a narrow phone a long message's reply and copy stand inside the panel, on both sides`, async () => {
+    test.setTimeout(120_000);
+    await onStates(v, ['mobile-chat-operator'], async (page) => {
+      const long = v.locale === 'fa' ? 'بسته امروز صبح از انبار بیرون رفت و پنجشنبه بین ساعت نه تا دوازده به دست‌تان می‌رسد.' : 'The parcel left our warehouse this morning and will be with you on Thursday between nine and twelve.';
+      const input = page.locator('[data-msg-input]');
+      await input.fill(long);
+      await input.press('Enter');
+      // Sent (Core paints the line again once the server has it).
+      await expect(page.locator('[data-chat-messages] .msg-row.visitor').last().locator('.msg-ticks:not(.is-sending)')).toBeAttached();
+      for (const width of [320, 360, 375]) {
+        await page.setViewportSize({ width, height: 640 });
+        for (const side of ['visitor', 'operator']) {
+          const bubble = page.locator(`[data-chat-messages] .msg.${side}`).last();
+          await expect(async () => {
+            await bubble.tap({ position: { x: 20, y: 14 }, timeout: 3_000 });
+            // The operator's line in this state is a short one: as long as the visitor's here.
+            expect(await bubble.evaluate((b, words) => {
+              b.querySelector('.msg-text')!.textContent = words;
+              const g = b.closest('.msg-line')!.querySelector(':scope > .msg-actions')!, r = g.getBoundingClientRect();
+              return { shown: g.matches('.is-on > *, :hover > *'), inside: r.left >= 0 && r.right <= innerWidth };
+            }, long, { timeout: 3_000 }), `${side}, ${width}px`).toEqual({ shown: true, inside: true });
+          }).toPass({ timeout: 15_000 });
+        }
+      }
+    });
+  });
+
   test(`${v.templateId}: on a phone a tap on a link in a bubble leaves its line's actions hidden, so iOS opens it on that tap`, async () => {
     test.setTimeout(120_000);
     await onStates(v, ['mobile-chat-operator'], (page) => linkKeepsActionsHidden(page, v.locale !== 'fa'));

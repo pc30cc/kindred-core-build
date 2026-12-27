@@ -29,6 +29,7 @@ Up to five cards under one answer, with a “View product” button. Price and s
 - Cards come with answers of the AI assistant. An operator cannot send one.
 - Only WooCommerce and OpenCart. WHMCS has no cards.
 - The cards of a WooCommerce store show the price with version 1.3.0 or newer of our plugin. With an older one, visitors see the price on the product's page.
+- When your OpenCart store has several languages, the product's name comes in the visitor's. Otherwise it is in the store's own.
 
 ## Common questions
 

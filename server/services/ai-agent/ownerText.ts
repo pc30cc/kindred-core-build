@@ -15,6 +15,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import type { AgentSettings } from './settings.js';
+import { originalOf } from '../contentTranslation/originals.js';
 import { RULED_LANGUAGES } from '../../../shared/answerLanguage.js';
 import { DEFAULT_AI_FALLBACK_MESSAGE } from '../../../shared/systemMessages.js';
 import { resolveVisitorLanguage } from '../../../shared/visitorLanguages.js';
@@ -23,6 +24,9 @@ export type OwnerAiField = 'intro' | 'handoff' | 'handoff_prechat' | 'fallback';
 
 export type OwnerAiSettings = Pick<AgentSettings, 'workspace_id'> & Partial<Pick<AgentSettings,
   'intro_message' | 'intro_message_localized' | 'handoff_message_localized' | 'handoff_prechat_message_localized' | 'fallback_message'>>;
+
+/** How many of the workspace's Q&A questions the widget offers under the greeting (routes/widget.ts, qna-suggestions). */
+export const SUGGESTED_QUESTIONS = 10;
 
 /** A visitor language the AI's hand-written rules and lines do not know. */
 export function beyondRules(locale: string | null | undefined): boolean {
@@ -69,13 +73,13 @@ export async function publishedAiText(
   const id = resolveVisitorLanguage(language);
   if (!id) return null;
   const { map, single } = wordsOf(settings, field);
-  if (ownWords(map, id)) return null;
-  const original = single ?? written(Object.values((map ?? {}) as Record<string, unknown>).find((v) => written(v)));
-  if (!original) return null;
+  if (ownWords(map, id) || !originalOf(map, [], single)) return null;
   try {
     // Read only here: an ordinary turn has nothing to do with content translation.
     const { contentTextsFor } = await import('../contentTranslation/resolve.js');
-    return written((await contentTextsFor(config, settings.workspace_id, id)).find('ai_text', '', field, original));
+    const texts = await contentTextsFor(config, settings.workspace_id, id);
+    // Made from the words the editor shows as the original (contentTranslation/kinds/aiAssistant.ts).
+    return written(texts.find('ai_text', '', field, originalOf(map, [texts.own], single)?.source));
   } catch (err) {
     console.warn('[ai-agent] owner text translation unreadable:', err instanceof Error ? err.message : String(err));
     return null;

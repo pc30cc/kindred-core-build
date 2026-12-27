@@ -19,6 +19,8 @@
 #                 installed), the upgrade check and the self-update check. Results land in $WYOC/sp/*.json.
 #   run.sh down   stop every process started by `up` and delete $WYOC.
 #
+# `run.sh up respok`, then `run.sh test respok`: the same with RESPOK's package.
+#
 # Nothing listens on anything but 127.0.0.1; nothing here ever talks to a
 # real shop or to a Web Yar deployment. Needs: git, php >= 8.1 (mysqli, curl,
 # gd, zip, mbstring), mariadb-server, python3 + requests, node with the
@@ -31,7 +33,29 @@ WYOC=/tmp/wyoc
 SP=$WYOC/sp
 SOCK=$WYOC/my.sock
 HERE=$(cd "$(dirname "$0")" && pwd)
-REPO=$(cd "$HERE/../../../.." && pwd)
+REPO=${OC_REPO:-$(cd "$HERE/../../../.." && pwd)}
+EDITION=${2:-webyar}
+[ "$EDITION" = webyar ] || [ "$EDITION" = respok ] || { echo "no such package: $EDITION (webyar or respok)" >&2; exit 2; }
+
+# RESPOK's package has names of its own (routes, tables, constants, headers), so
+# its run is core/ and this folder rewritten by the rule that makes the package.
+if [ "$EDITION" = respok ] && [ -z "${OC_REPO:-}" ] && [ "${1:-}" != down ]; then
+  AS=$WYOC/respok/plugins/respok-opencart
+  node --input-type=module - "$HERE/../.." "$AS" "$REPO/scripts/build/pluginEdition.mjs" <<'JS'
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+const [from, to, rule] = process.argv.slice(2);
+const { respokName, respokText } = await import(rule);
+for (const dir of ['core', 'tests/integration']) {
+  mkdirSync(`${to}/${dir}`, { recursive: true });
+  for (const { name } of readdirSync(`${from}/${dir}`, { withFileTypes: true }).filter((entry) => entry.isFile())) {
+    const file = `${from}/${dir}/${name}`;
+    writeFileSync(`${to}/${dir}/${respokName(name)}`, respokText(readFileSync(file, 'utf8')), { mode: statSync(file).mode });
+  }
+}
+JS
+  ln -sfn "$REPO/node_modules" "$WYOC/respok/node_modules"
+  OC_REPO=$REPO exec "$AS/tests/integration/run.sh" "$@"
+fi
 
 # name major version storefront-port second-store-port
 SITES=(
@@ -155,7 +179,7 @@ test_all() {
     local r=ok
     (cd "$REPO" && OPENCART_E2E_BASE="http://127.0.0.1:$p0/" OPENCART_E2E_BASE1="http://127.0.0.1:$p1/" OPENCART_E2E_VERSION="$ver" \
       OPENCART_E2E_SECRET0="$(secret "$major" 0)" OPENCART_E2E_SECRET1="$(secret "$major" 1)" \
-      OPENCART_E2E_SLOW_BASE="http://127.0.0.1:$SLOW_PORT/" OPENCART_E2E_REPORT="$SP/final-e2e-$name.json" \
+      OPENCART_E2E_SLOW_BASE="http://127.0.0.1:$SLOW_PORT/" OPENCART_E2E_REPORT="$SP/final-e2e-$name.json" OPENCART_E2E_CODE=webyar \
       node node_modules/vitest/vitest.mjs run src/test/commerce/opencartLive.e2e.test.ts >"$SP/e2e-$name.log" 2>&1) || { r=FAILED; status=1; }
     echo "$ver ts end-to-end: $r $(grep -E 'Tests ' "$SP/e2e-$name.log" | tr -s ' ') (log: $SP/e2e-$name.log)"
 
@@ -205,5 +229,5 @@ case "${1:-}" in
   up) up ;;
   test) test_all ;;
   down) down ;;
-  *) echo "usage: $0 up|test|down" >&2; exit 2 ;;
+  *) echo "usage: $0 up|test|down [webyar|respok]" >&2; exit 2 ;;
 esac

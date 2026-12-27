@@ -166,12 +166,14 @@ export const widgetFlowsEn = {
   },
   starts: {
     title: 'Where it starts',
-    none: 'Nothing starts this flow yet. Let a quick topic, a contact card or a smart action start it.',
+    none: 'Nothing starts this flow yet. Let a quick topic, a contact card, a smart action or a suggested question start it.',
     topic: 'Quick topic “{{name}}”',
     home_card: 'Home card “{{name}}”',
     smart_rule: 'Smart action “{{name}}”',
+    question: 'Suggested question “{{name}}”',
     toAppearance: 'Topics and home cards',
     toSmart: 'Smart actions',
+    toQuestions: 'Q&A',
   },
   select: {
     label: 'Guided flow',
@@ -184,6 +186,9 @@ export const widgetFlowsEn = {
     notLiveTopic: 'This flow is not live, so the button reads “{{label}}” and starts a conversation with your team.',
     locked: 'Your plan does not include guided flows, so visitors start an ordinary conversation here.',
     empty: 'Make a guided flow first, in the “Guided flows” tab.',
+    question: 'Pressed in the widget, this question starts the flow. The AI and your other channels keep answering with the text above.',
+    noneQuestion: 'No flow: the question is sent',
+    notLiveQuestion: 'This flow is not live, so the question itself is sent for now.',
   },
   conflict: {
     title: 'Someone else saved this flow while you were editing it.',
@@ -476,12 +481,14 @@ export const widgetFlowsFa: WidgetFlowsWords = {
   },
   starts: {
     title: 'از کجا شروع می‌شود',
-    none: 'هنوز چیزی این گفتگو را شروع نمی‌کند. آن را به یک دکمه‌ی موضوع، یک کارت تماس یا یک اقدام هوشمند وصل کنید.',
+    none: 'هنوز چیزی این گفتگو را شروع نمی‌کند. آن را به یک دکمه‌ی موضوع، یک کارت تماس، یک اقدام هوشمند یا یک پرسش پیشنهادی وصل کنید.',
     topic: 'دکمه‌ی موضوع «{{name}}»',
     home_card: 'کارت صفحه‌ی اول «{{name}}»',
     smart_rule: 'اقدام هوشمند «{{name}}»',
+    question: 'پرسش پیشنهادی «{{name}}»',
     toAppearance: 'موضوع‌ها و کارت‌های صفحه‌ی اول',
     toSmart: 'اقدام‌های هوشمند',
+    toQuestions: 'پرسش و پاسخ',
   },
   select: {
     label: 'گفتگوی مرحله‌ای',
@@ -494,6 +501,9 @@ export const widgetFlowsFa: WidgetFlowsWords = {
     notLiveTopic: 'این گفتگو فعال نیست؛ فعلاً روی دکمه «{{label}}» نوشته می‌شود و گفتگو با تیم شما شروع می‌شود.',
     locked: 'پلن شما گفتگوی مرحله‌ای ندارد؛ اینجا گفتگوی معمولی شروع می‌شود.',
     empty: 'اول در زبانه‌ی «گفتگوی مرحله‌ای» یک گفتگو بسازید.',
+    question: 'وقتی بازدیدکننده این پرسش را در ویجت بزند، این گفتگو شروع می‌شود. هوش مصنوعی و کانال‌های دیگر مثل قبل با متن بالا جواب می‌دهند.',
+    noneQuestion: 'هیچ‌کدام؛ خود پرسش فرستاده شود',
+    notLiveQuestion: 'این گفتگو فعال نیست؛ فعلاً خود پرسش فرستاده می‌شود.',
   },
   conflict: {
     title: 'وقتی مشغول ویرایش بودید، شخص دیگری این گفتگو را ذخیره کرد.',
@@ -784,12 +794,14 @@ export const widgetFlowsTr: WidgetFlowsWords = {
   },
   starts: {
     title: 'Nereden başlar',
-    none: 'Bu akışı henüz hiçbir şey başlatmıyor. Bir konu düğmesine, iletişim kartına veya akıllı eyleme bağlayın.',
+    none: 'Bu akışı henüz hiçbir şey başlatmıyor. Bir konu düğmesine, iletişim kartına, akıllı eyleme veya önerilen soruya bağlayın.',
     topic: 'Konu düğmesi “{{name}}”',
     home_card: 'Ana sayfa kartı “{{name}}”',
     smart_rule: 'Akıllı eylem “{{name}}”',
+    question: 'Önerilen soru “{{name}}”',
     toAppearance: 'Konular ve ana sayfa kartları',
     toSmart: 'Akıllı eylemler',
+    toQuestions: 'Soru-yanıt',
   },
   select: {
     label: 'Adım adım akış',
@@ -802,6 +814,9 @@ export const widgetFlowsTr: WidgetFlowsWords = {
     notLiveTopic: 'Bu akış yayında değil; düğmede “{{label}}” yazar ve ekibinizle sohbet başlatır.',
     locked: 'Planınız adım adım akışları içermiyor; burada normal sohbet başlar.',
     empty: 'Önce “Adım adım akışlar” sekmesinde bir akış hazırlayın.',
+    question: 'Ziyaretçi widget’ta bu soruya basınca bu akış başlar. Yapay zekâ ve diğer kanallarınız yukarıdaki metinle yanıt vermeye devam eder.',
+    noneQuestion: 'Akış yok: soru gönderilir',
+    notLiveQuestion: 'Bu akış yayında değil; şimdilik sorunun kendisi gönderilir.',
   },
   conflict: {
     title: 'Siz düzenlerken başka biri bu akışı kaydetti.',

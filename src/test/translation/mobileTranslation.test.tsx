@@ -69,6 +69,7 @@ beforeEach(() => {
   server.reset();
   server.settings['c-1'] = settingsOf();
   clearComposerDrafts();
+  localStorage.clear();
   vi.stubGlobal('fetch', server.fetch);
   Element.prototype.scrollTo = (() => undefined) as never;
 });
@@ -99,6 +100,22 @@ it('reads the visitor in the operator’s language, and sends a reply only after
   expect(box().value).toBe('Yolda.');
   await tap('Send translation');
   expect(net.sends[1].args).toEqual(net.sends[0].args);
+});
+
+it('shows the operator’s language with the other text small under it, in both ways, and one at a time for who chose it', async () => {
+  net.messages!.push({
+    id: 'm2', body: 'Unterwegs.', sender_type: 'agent', sender_id: 'me', created_at: '2026-10-25T09:01:00Z', metadata: {}, translation: outboundView('Yolda.'),
+  });
+  await open();
+  await screen.findByText('[tr] m1');
+  const bubbles = () => [...document.querySelectorAll('[data-translation="bubble"]')].map((one) => [...one.querySelectorAll('p')].map((p) => [p.textContent, p.lang, /text-\[(\d+)px\]/.exec(p.className)![1]]));
+  expect(bubbles()).toEqual([
+    [['[tr] m1', 'tr', '15'], ['Wo ist meine Bestellung?', 'de', '13']],
+    [['Yolda.', 'tr', '15'], ['Unterwegs.', 'de', '13']],
+  ]);
+  fireEvent.keyDown(screen.getByRole('button', { name: /Language you read: Turkish/ }), { key: 'Enter' });
+  fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: say('messageTranslation.bar.bothTexts') }));
+  await waitFor(() => expect(bubbles()).toEqual([[['[tr] m1', 'tr', '15']], [['Unterwegs.', 'de', '15']]]));
 });
 
 it('a failed translation sends nothing by itself', async () => {

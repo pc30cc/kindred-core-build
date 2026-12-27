@@ -97,7 +97,9 @@ Every route: `permission_callback` requires a valid signed request (never
 response shape (never a raw WooCommerce object dump), and per-route rate
 limiting. `products/resolve` and `products/availability` accept **arrays**
 of ids so a 5-product live-revalidation batch is one HTTP round trip, not
-five.
+five. `products/resolve` also takes an optional `language` (`de`, `pt-BR`;
+1.3.0): in a shop with a multilingual plugin the titles and the product pages
+come back in it, everything else as without it.
 
 ## Direct connectors (OpenCart)
 

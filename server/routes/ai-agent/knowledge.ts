@@ -40,6 +40,9 @@ import { resolveKbArticleQuota, isKbQuotaDenied, kbArticleLimitReached } from '.
 import { insertWithinPlanLimit } from '../../services/billing/planLimitedInsert.js';
 import { kbSearchText } from '../../services/knowledge-base/widgetSearch.js';
 import { kbFoldPattern } from '../../services/knowledge-base/widgetSuggest.js';
+import { isMissingColumnError } from '../../lib/missingColumn.js';
+import { questionFlowRefused } from '../../services/widget/flows/questions.js';
+import { FLOWS_MIGRATION_REQUIRED } from '../../../shared/widgetFlows.js';
 
 export const knowledgeRouter: Router = express.Router();
 
@@ -120,12 +123,16 @@ async function findQnaByQuestion(
   return { id: hit?.id ?? null, error: null };
 }
 
+/** The guided flow the question starts in the widget (450c); '' and null are none. */
+const qnaFlowSchema = z.union([z.literal('').transform(() => null), z.string().uuid().transform((id) => id.toLowerCase())]).nullable();
+
 const qnaSchema = z.object({
   workspaceId: z.string().uuid(),
   question: z.string().min(1).max(500),
   answer: z.string().min(1).max(4000),
   locale: z.string().max(10).default('en'),
   enabled: z.boolean().default(true),
+  flow_id: qnaFlowSchema.optional(),
 });
 
 knowledgeRouter.post('/qna', async (req: Request, res: Response) => {
@@ -155,6 +162,8 @@ knowledgeRouter.post('/qna', async (req: Request, res: Response) => {
   if (dup.id) {
     return res.status(409).json({ error: 'duplicate_qna', existing_id: dup.id });
   }
+  const refused = await questionFlowRefused(config, workspaceId, row.flow_id ?? null);
+  if (refused) return res.status(refused.status).json(refused.body);
   const { data, error } = await sb
     .from('ai_agent_qna')
     .insert({
@@ -163,9 +172,11 @@ knowledgeRouter.post('/qna', async (req: Request, res: Response) => {
       answer: trimmedAnswer,
       locale: trimmedLocale,
       enabled: row.enabled,
+      ...(row.flow_id ? { flow_id: row.flow_id } : {}),
     })
     .select('*')
     .single();
+  if (isMissingColumnError(error, ['flow_id'])) return res.status(409).json(FLOWS_MIGRATION_REQUIRED);
   if (error) return res.status(500).json({ error: error.message });
   // Best-effort knowledge index sync.
   syncKnowledgeSource(config, { workspaceId, sourceType: 'qna', sourceId: data.id }).catch(() => {});
@@ -197,6 +208,13 @@ knowledgeRouter.patch('/qna/:id', async (req: Request, res: Response) => {
   if ('question' in patch && (!patch.question || !String(patch.question).trim())) {
     return res.status(400).json({ error: 'question_required' });
   }
+  if ('flow_id' in req.body) {
+    const flow = qnaFlowSchema.safeParse((req.body as Record<string, unknown>).flow_id);
+    if (!flow.success) return res.status(400).json({ error: 'invalid_params' });
+    const refused = await questionFlowRefused(config, existing.workspace_id, flow.data, existing.id);
+    if (refused) return res.status(refused.status).json(refused.body);
+    patch.flow_id = flow.data;
+  }
   // Duplicate-protection: if question or locale is changing, dedupe against
   // sibling rows in same (workspace_id, locale) using normalized form.
   if ('question' in patch || 'locale' in patch) {
@@ -211,6 +229,7 @@ knowledgeRouter.patch('/qna/:id', async (req: Request, res: Response) => {
     if (dup.id) return res.status(409).json({ error: 'duplicate_qna', existing_id: dup.id });
   }
   const { data, error } = await sb.from('ai_agent_qna').update(patch).eq('id', req.params.id).select('*').single();
+  if (isMissingColumnError(error, ['flow_id'])) return res.status(409).json(FLOWS_MIGRATION_REQUIRED);
   if (error) return res.status(500).json({ error: error.message });
   // syncKnowledgeSource already deactivates chunks when enabled=false (passes
   // empty chunks → indexer marks all as deleted) and re-indexes on enabled=true.

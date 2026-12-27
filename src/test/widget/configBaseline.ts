@@ -52,13 +52,16 @@ export const COLUMNS_AT_DEFAULT: Record<string, unknown> = {
   rating_style: 'auto',
 };
 
+/** The guided flow of tablesInUse(), and what starts it. */
+export const FLOW_IN_USE = '33333333-3333-4333-8333-333333333333';
+
 /**
  * Every plan capability added since the base commit, and a row that uses
  * them: refused, the answer is the recorded one too (a downgrade).
  */
 export const NEW_CAPABILITIES: readonly string[] = VISITOR_WIDGET_PLAN_KEYS;
 export const ROW_IN_USE: Record<string, unknown> = {
-  home_cards: [{ id: 'c1', type: 'contact', title: { en: 'Talk to us', fa: 'با ما گفتگو کنید' } }],
+  home_cards: [{ id: 'c1', type: 'contact', title: { en: 'Talk to us', fa: 'با ما گفتگو کنید' }, flow_id: FLOW_IN_USE }],
   reply_time_estimate_enabled: true,
   widget_language: 'de',
   widget_languages: ['de', 'en'],
@@ -84,6 +87,31 @@ export const optionsInUse = (templateId: string): Record<string, unknown> => ({
     topics: [{ label: 'Orders', icon: 'box' }, { label: 'Ask', icon: 'help', kind: 'ai' }, { label: 'Visit', icon: 'clock', kind: 'link', booking: true }],
   } : {}),
 });
+
+/**
+ * What the workspace made with them in tables of their own: a form for each
+ * place, a live flow, a coupon and published translations, one of them in the
+ * edition's own languages too, which a plan without translations answers in.
+ * A phase that adds such a table puts it here.
+ */
+export function tablesInUse(workspaceId: string): Record<string, Array<Record<string, unknown>>> {
+  const made = { workspace_id: workspaceId, created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z' };
+  const text = (language: string, kind: string, item_id: string, field: string, published_text: string) => ({
+    ...made, id: `${language}-${kind}-${item_id}-${field}`, kind, item_id, field, language, published_text, published_source_hash: 'a'.repeat(64), draft_text: null,
+  });
+  return {
+    widget_forms: ['prechat', 'offline', 'chat'].map((placement) => ({
+      ...made, id: `form-${placement}`, placement, name: 'Order', enabled: true, revision: 1,
+      document: { title: '', intro: '', fields: [{ id: 'orderno1', type: 'short_text', label: 'Order number', state: 'required' }] },
+    })),
+    widget_flows: [{ ...made, id: FLOW_IN_USE, name: 'Returns', status: 'live', draft: { v: 1, start: '', steps: [] }, draft_version: 1, live_revision: 1 }],
+    workspace_coupons: [{ ...made, id: '11111111-1111-4111-8111-111111111111', title: 'Ten', terms: '', code: 'TEN', success_message: '', enabled: true, version: 1, starts_at: null, ends_at: null, connection_id: null }],
+    workspace_content_translations: [
+      ...['de', 'fa', 'tr'].map((language) => text(language, 'widget_text', '', 'label_online', `Online (${language})`)),
+      text('de', 'home_card', 'c1', 'title', 'Schreiben Sie uns'), text('de', 'widget_form', 'form-prechat.orderno1', 'label', 'Bestellnummer'),
+    ],
+  };
+}
 
 export type ConfigBody = Record<string, unknown>;
 

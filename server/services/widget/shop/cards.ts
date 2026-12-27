@@ -4,10 +4,10 @@
  *
  * The store is asked as nobody in particular: what a card says is what any
  * visitor may read there, never a customer's own price. What was read is kept
- * a minute per product; what the workspace lets visitors read is decided for
- * every answer from the connection as it is now, so a permission taken away,
- * a pause or a disconnect counts at once. What may not be read is left out of
- * the answer, never sent and hidden.
+ * a minute per product and language; what the workspace lets visitors read is
+ * decided for every answer from the connection as it is now, so a permission
+ * taken away, a pause or a disconnect counts at once. What may not be read is
+ * left out of the answer, never sent and hidden.
  */
 import type { ServerConfig } from '../../../config.js';
 import { checkEntitlementFromDB } from '../../../middleware/featureGating.js';
@@ -155,14 +155,15 @@ function directFacts(product: DirectProductDetail, storeOrigin: string): Product
 }
 
 const FRESH_MS = 60_000;
-/** Per product of a connection; null = the store has no such product to show. Names and prices anyone may read there, nothing of a visitor. */
+/** Per product of a connection, in one language; null = the store has no such product to show. Names and prices anyone may read there, nothing of a visitor. */
 const cache = new BoundedTtlCache<{ facts: ProductFacts | null }>(2_000, 4 * 1024 * 1024, 8 * 1024);
 
 const UNAVAILABLE = new Set<CommerceErrorCode>(['commerce_live_unavailable', 'commerce_timeout', 'commerce_invalid_response', 'rate_limited']);
 
-async function readFacts(config: ServerConfig, workspaceId: string, { connection }: ShopStore, ids: string[], conversationId: string | null): Promise<Map<string, ProductFacts>> {
-  // Another installation, store or key is another store's answer.
-  const prefix = [connection.id, connection.installation_id, connection.external_store_id ?? '', connection.approved_origin, connection.rotated_at ?? ''].join('|');
+/** `language`: a visitor language's id; null leaves the names to the store's own language. */
+async function readFacts(config: ServerConfig, workspaceId: string, { connection }: ShopStore, ids: string[], language: string | null, conversationId: string | null): Promise<Map<string, ProductFacts>> {
+  // Another installation, store or key is another store's answer; in another language the names differ.
+  const prefix = [connection.id, connection.installation_id, connection.external_store_id ?? '', connection.approved_origin, connection.rotated_at ?? '', language ?? ''].join('|');
   const out = new Map<string, ProductFacts>();
   const missing = ids.filter((id) => {
     const hit = cache.get(`${prefix}|${id}`);
@@ -176,8 +177,8 @@ async function readFacts(config: ServerConfig, workspaceId: string, { connection
     }, async (connector, ctx) => {
       const origin = connection.approved_origin;
       const products: Array<[string, ProductFacts]> = isDirectConnector(connector)
-        ? (await connector.getProductDetails(ctx, missing, {})).products.map((p) => [p.externalId, directFacts(p, origin)])
-        : (await connector.getProducts(ctx, missing)).map((p) => [p.externalId, wooFacts(p, origin)]);
+        ? (await connector.getProductDetails(ctx, missing, { language })).products.map((p) => [p.externalId, directFacts(p, origin)])
+        : (await connector.getProducts(ctx, missing, { language })).map((p) => [p.externalId, wooFacts(p, origin)]);
       return new Map(products);
     }));
     for (const id of missing) {
@@ -201,8 +202,9 @@ export async function shopProductCards(
   config: ServerConfig, workspaceId: string, store: ShopStore, ids: readonly string[], opts: { locale: string | null | undefined; conversationId?: string | null },
 ): Promise<ShopProductCard[]> {
   const wanted = [...new Set(ids)].filter((id) => SHOP_PRODUCT_ID.test(id)).slice(0, SHOP_LIMITS.products);
-  const facts = await readFacts(config, workspaceId, store, wanted, opts.conversationId ?? null);
-  const locale = visitorLanguage(opts.locale)?.id ?? 'en';
+  const language = visitorLanguage(opts.locale)?.id ?? null;
+  const facts = await readFacts(config, workspaceId, store, wanted, language, opts.conversationId ?? null);
+  const locale = language ?? 'en';
   const written = (a: Amount | null): ShopPrice | null => {
     const text = a && (a.formatted ?? shopPriceText(a.amount, a.currency, locale));
     return a && text ? { amount: a.amount, currency: a.currency, text } : null;

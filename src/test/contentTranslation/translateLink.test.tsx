@@ -3,7 +3,7 @@ import { cleanup, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TranslateLink } from '@/features/contentTranslation/TranslateLink';
 import { contentServer } from './fakeServer';
-import { show } from './harness';
+import { plansRead, show } from './harness';
 
 vi.mock('@/hooks/useWorkspace', () => ({ useCurrentWorkspace: () => ({ id: 'ws-1' }), useWorkspacePath: () => (path: string) => `/acme${path}` }));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -31,12 +31,26 @@ describe('TranslateLink', () => {
     show(contentServer(structuredClone(TEXTS), { allowed: false }), <TranslateLink />);
     await waitFor(() => expect(link('all')).not.toBeNull());
     expect(link('all')!.getAttribute('aria-label')).toBe('Translations: not in your plan');
+    expect(link('all')!.querySelector('.lucide-lock')).not.toBeNull();
+  });
+
+  it('with no plan on sale that has them: only where translations are stored, and without a lock', async () => {
+    const server = contentServer(structuredClone(TEXTS), { allowed: false, onSale: false });
+    server.write({ kind: 'topic', item_id: 't1', field: 'label' }, 'de', { live: 'Versand', liveOf: 'h:Delivery' });
+    show(server, <><TranslateLink /><TranslateLink kind="topic" /><TranslateLink kind="widget_text" /></>);
+    await plansRead(server);
+    expect(link('widget_text')).toBeNull();
+    for (const kind of ['all', 'topic']) {
+      expect(link(kind)!.getAttribute('aria-label')).toBeNull();
+      expect(link(kind)!.querySelector('.lucide-lock')).toBeNull();
+    }
   });
 
   it.each([
     ['one language', contentServer(TEXTS, { languages: ['en'] }), undefined],
     ['a server before the migration', contentServer(TEXTS, { ready: false }), undefined],
     ['texts this person may not edit', contentServer(TEXTS), 'kb_article' as const],
+    ['no plan has translations, and none is stored', contentServer(TEXTS, { allowed: false, onSale: false }), undefined],
   ])('is not there: %s', async (_why, server, kind) => {
     show(server, <TranslateLink kind={kind} />);
     await waitFor(() => expect(server.fetch).toHaveBeenCalled());

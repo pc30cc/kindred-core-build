@@ -39,6 +39,8 @@ export interface WidgetFlowsList {
   planned: boolean;
   limit: number;
   flows: FlowSummary[];
+  /** The questions of the AI's Q&A that start one; absent when none does. */
+  questions?: Array<{ flow_id: string; question: string }>;
 }
 
 export interface FlowRevision { revision: number; created_at: string; by: string | null; steps: number; live: boolean }
@@ -80,8 +82,8 @@ const refused = (code: string, status: number) => new AiAgentApiError({ message:
 
 export const widgetFlowsApi = {
   list: async (workspaceId: string, signal?: AbortSignal): Promise<WidgetFlowsList> => {
-    const { available, planned, limit, flows } = await jsonFetch<WidgetFlowsList>(base(workspaceId), { signal });
-    return { available: available === true, planned: planned === true, limit: Number(limit) || FLOW_LIMITS.flows, flows: flows ?? [] };
+    const { available, planned, limit, flows, questions } = await jsonFetch<WidgetFlowsList>(base(workspaceId), { signal });
+    return { available: available === true, planned: planned === true, limit: Number(limit) || FLOW_LIMITS.flows, flows: flows ?? [], ...(questions ? { questions } : {}) };
   },
   read: (workspaceId: string, id: string, signal?: AbortSignal) => answered(workspaceId, jsonFetch(one(workspaceId, id), { signal })),
   create: (workspaceId: string, flow: { name: string; draft?: FlowDocument }) => answered(workspaceId, send('POST', base(workspaceId), flow)),

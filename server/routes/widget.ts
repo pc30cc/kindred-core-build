@@ -4649,6 +4649,8 @@ widgetRouter.post('/call-queue/:entryId/cancel', widgetRateLimit('message'), asy
 // ═══════════════════════════════════════════════════════════════════
 import { visitorAiLocale } from '../services/ai-agent/visitorAiLocale.js';
 import { maybeSendIntro, resolveIntroGreeting, storeIntroBeforeFirstMessage, type IntroGreeting } from '../services/ai-agent/intro.js';
+import { SUGGESTED_QUESTIONS } from '../services/ai-agent/ownerText.js';
+import { questionFlows } from '../services/widget/flows/questions.js';
 import { isMissingColumnError } from '../lib/missingColumn.js';
 
 widgetRouter.post('/ai-agent/intro', widgetRateLimit('message'), async (req: Request, res: Response) => {
@@ -4738,7 +4740,7 @@ widgetRouter.get('/ai-agent/qna-suggestions', widgetRateLimit('default'), async 
   }).safeParse(req.query);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_params' });
 
-  const limit = parsed.data.limit || 10;
+  const limit = parsed.data.limit || SUGGESTED_QUESTIONS;
 
   try {
     const locale = parsed.data.locale
@@ -4772,8 +4774,14 @@ widgetRouter.get('/ai-agent/qna-suggestions', widgetRateLimit('default'), async 
         .limit(limit);
       data = fallback.data || [];
     }
+    // The words the visitor reads are the words a press sends (runtime.js wireQnaChips).
+    const texts = data?.length ? await visitorContentTexts(config, workspaceId, parsed.data.locale) : null;
+    // (One that starts a guided flow is sent only where that flow cannot be started.)
+    const flows = await questionFlows(config, workspaceId, (data || []).map((q) => q.id));
     return res.json({
-      questions: (data || []).map((q) => ({ id: q.id, question: q.question })),
+      questions: (data || []).map((q) => ({
+        id: q.id, question: texts?.find('ai_question', q.id, 'question', q.question) ?? q.question, ...(flows.has(q.id) ? { flow_id: flows.get(q.id) } : {}),
+      })),
     });
   } catch (err) {
     console.warn('[widget/qna-suggestions] failed:', err?.message);

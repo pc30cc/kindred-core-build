@@ -49,7 +49,7 @@ export type RendererFactory = (base: BaseRenderer, env: Dict) => Renderer;
 interface PresentationModule { id?: string; create: (env: Dict) => Renderer; prepare?: () => Promise<void> }
 
 export interface RuntimeInstance {
-  open: () => boolean;
+  open: (quiet?: boolean) => boolean;
   close: () => boolean;
   isOpen: () => boolean;
   setTab: (key: string, articleSlug?: string) => void;

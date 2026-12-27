@@ -21,7 +21,11 @@ vi.mock('../../../../server/services/ai-billing/runContext.js', async (o) => (aw
 vi.mock('../../../../server/services/ai-agent/settings.js', async (o) => (await import('./answerMocks')).settings(w, o as never));
 vi.mock('../../../../server/services/platformRegion.js', async (o) => (await import('./answerMocks')).region(w, o as never));
 vi.mock('../../../../server/middleware/featureGating.js', async (o) => (await import('./answerMocks')).plan(w, o as never));
-vi.mock('../../../../server/services/widget/configSnapshot.js', async (o) => (await import('./answerMocks')).published(w, o as never));
+vi.mock('../../../../server/services/widget/configSnapshot.js', async (o) => {
+  const mocked = await (await import('./answerMocks')).published(w, o as never);
+  return { ...mocked, visitorLanguagePolicyOf: mocked.editionVisitorLanguagePolicy }; // the workspace's plan has every language
+});
+vi.mock('../../../../server/services/widget/manifest.js', async (o) => ({ ...(await o<object>()), visitorLanguageAssets: () => ({ runtime: 'r.js', pack: 'p.js' }) }));
 vi.mock('../../../../server/services/ai-agent/platformGuards.js', () => ({ isAutoAnswerAllowedForWorkspace: async () => ({ allowed: true }) }));
 vi.mock('../../../../server/services/realtime/publish.js', async (o) => ({ ...(await o<object>()), publishOperatorEvent: async () => ({ ok: true }), publishConversationEvent: async () => ({ ok: true }) }));
 const WS = '11111111-1111-4111-8111-111111111111';
@@ -143,6 +147,23 @@ describe('the suggested questions', () => {
     expect(await chips('fr')).toEqual(['q-tr']);
     world({ multilingual_answers: false });
     expect(await chips('de')).toEqual(['q-tr']);
+  });
+
+  it.each([true, false])('are read in the visitor\'s language once their translation is published (answers in every language: %s)', async (multilingual_answers) => {
+    const words = async (locale: string) => ((await request(app).get(`/api/widget/ai-agent/qna-suggestions?workspace_id=${WS}&locale=${locale}`).expect(200)).body.questions as Array<{ question: string }>).map((q) => q.question);
+    const french = { workspace_id: WS, kind: 'ai_question', item_id: 'q-tr', field: 'question', language: 'fr', published_text: 'Quand arrive mon colis ?', published_source_hash: sourceHash('Kargo ne zaman gelir?') };
+    world({ multilingual_answers }, { workspace_content_translations: [french] });
+    expect(await words('fr')).toEqual(['Quand arrive mon colis ?']);
+    // Spanish has none: the owner's words.
+    expect(await words('es')).toEqual(['Kargo ne zaman gelir?']);
+    // Nor has a language the widget no longer offers, or a plan without translations.
+    w.published = ['en', 'tr'];
+    __resetContentTextsForTests();
+    expect(await words('fr')).toEqual(['Kargo ne zaman gelir?']);
+    w.published = [];
+    w.plan = { without: ['content_translation'] };
+    __resetContentTextsForTests();
+    expect(await words('fr')).toEqual(['Kargo ne zaman gelir?']);
   });
 });
 

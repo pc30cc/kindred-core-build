@@ -13,7 +13,7 @@ import { db, fakeClient } from './fakeDb';
 import { startTestServer } from './callWidgetHttp';
 
 process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'test-service-role-key';
-const state = vi.hoisted(() => ({ edition: 'international' as 'iran' | 'international' | null, shipped: new Set<string>() }));
+const state = vi.hoisted(() => ({ edition: 'international' as 'iran' | 'international' | null, shipped: new Set<string>(), planned: true }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => fakeClient }));
 vi.mock('../../../server/supabase.js', () => ({
   getServiceClient: () => ({ ...fakeClient, rpc: async (fn: string) => (fn === 'get_workspace_role' ? { data: 'owner', error: null } : fakeClient.rpc(fn)) }),
@@ -37,6 +37,15 @@ vi.mock('../../../server/lib/workspaceAuth.js', async (orig) => ({
   requirePlatformAdmin: async () => ({ userId: 'u1' }),
 }));
 vi.mock('../../../server/middleware/adminBypass.js', () => ({ isGlobalAdmin: async () => true }));
+// The plan has everything; the visitor languages while `planned`.
+vi.mock('../../../server/middleware/featureGating.js', async (orig) => {
+  const real = await orig<typeof import('../../../server/middleware/featureGating.js')>();
+  return {
+    ...real,
+    checkEntitlementFromDB: async (...args: Parameters<typeof real.checkEntitlementFromDB>) =>
+      (args[3] === 'widget_visitor_languages' && !state.planned ? { allowed: false, plan: 'pro', reason: 'feature_not_in_plan' } : real.checkEntitlementFromDB(...args)),
+  };
+});
 
 const WS = '22222222-2222-4222-8222-222222222222';
 const ORIGIN = 'https://shop.example';
@@ -76,6 +85,7 @@ const savePlatform = (body: object) => { fresh(); return panel.put<Record<string
 
 beforeEach(() => {
   state.edition = 'international';
+  state.planned = true;
   state.shipped = new Set(['de', 'ar']);
   db.platform_call_center_settings = [{
     singleton: true, call_center_enabled: true, voice_calls_enabled: true, video_calls_enabled: true, callback_requests_enabled: true,
@@ -158,6 +168,29 @@ describe('a workspace\'s save', () => {
     expect((await saveWorkspace({ widget_default_locale: 'tr' })).status).toBe(200);
     expect((await saveWorkspace({ widget_default_locale: 'ar' })).status).toBe(503);
     expect(db.call_center_settings[0].widget_default_locale).toBe('tr');
+  });
+});
+
+describe('a plan with everything but the visitor languages', () => {
+  const read = async () => { fresh(); return (await panel.get<Record<string, unknown>>(`/api/call-center/settings?workspaceId=${WS}`)).body; };
+  const refused = { status: 403, body: { error: 'plan_upgrade_required', denied: ['widget_visitor_languages'] } };
+
+  it('is offered no pack and says why, and takes no new one', async () => {
+    expect(await read()).toMatchObject({ pack_languages: [{ id: 'de' }, { id: 'ar' }], pack_languages_locked: false });
+    state.planned = false;
+    expect(await read()).toMatchObject({ pack_languages: [], pack_languages_locked: true });
+    for (const body of [{ widget_enabled_locales: ['en', 'de'] }, { widget_default_locale: 'de' }]) expect(await saveWorkspace(body)).toMatchObject(refused);
+    expect(db.call_center_settings[0]).toMatchObject({ widget_default_locale: null, widget_enabled_locales: null });
+  });
+
+  it('keeps a stored one: sent back it is taken, another beside it is refused, and it can be taken out', async () => {
+    state.planned = false;
+    Object.assign(db.call_center_settings[0], { widget_default_locale: 'de', widget_enabled_locales: ['de', 'en'] });
+    expect((await saveWorkspace({ widget_default_locale: 'de', widget_enabled_locales: ['de', 'en'], display_name: 'New' })).status).toBe(200);
+    expect(await saveWorkspace({ widget_enabled_locales: ['de', 'en', 'ar'] })).toMatchObject(refused);
+    expect(db.call_center_settings[0]).toMatchObject({ widget_default_locale: 'de', widget_enabled_locales: ['de', 'en'] });
+    expect((await saveWorkspace({ widget_default_locale: 'en', widget_enabled_locales: ['en'] })).status).toBe(200);
+    expect(db.call_center_settings[0]).toMatchObject({ widget_default_locale: 'en', widget_enabled_locales: ['en'] });
   });
 });
 

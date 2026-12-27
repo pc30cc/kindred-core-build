@@ -30,6 +30,7 @@ import {
 } from '@/features/contacts/utils';
 import { ContactPrivacyActions } from '@/components/privacy/ContactPrivacyActions';
 import { ContactEditDialog, type ContactEditValues } from '@/features/contacts/ContactEditDialog';
+import { FormAnswersCard } from '@/features/widgetForms/FormAnswersCard';
 
 import { ReadPending } from '@/components/common/ReadPending';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
@@ -466,6 +467,8 @@ export default function ContactDetailPage() {
                       )}
                     </CardContent>
                   </Card>
+                  {/* What they filled in is the Inbox's to read, as their chats are. */}
+                  {mayReadChats && !roleLoading && <FormAnswersCard workspaceId={contact.workspace_id} contactId={contact.id} className="mt-4" />}
                 </TabsContent>
 
                 <TabsContent value="conversations" className="mt-4">

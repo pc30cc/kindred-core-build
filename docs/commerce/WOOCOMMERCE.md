@@ -197,12 +197,23 @@ protocol both stores speak is `docs/visitor-widget/P4.md` §5, its answers
   is final, and an `add` that arrives late with it is refused.
 - **Never.** No order, coupon, other line or address is touched.
 
-Tested on a real WordPress and WooCommerce on loopback, both editions; what
-was added is read back from WooCommerce's own cart in a request of its own:
+A card in the chat is named in the visitor's language where a multilingual
+plugin says which product is the translation (`ProductReader::in_language`,
+WPML's public hook `wpml_object_id`): its title and its page. The price and
+the stock stay those of the product the assistant named.
+
+These rules are unit-tested on a shop in memory (`tests/unit/StoreCartTest.php`,
+`CartEndpointTest.php`, `ProductLanguageTest.php`: `composer install &&
+vendor/bin/phpunit`), on PHP 7.4 and 8.3 with every push that touches the
+plugin (`.github/workflows/store-plugins.yml`).
+
+Tested as well on a real WordPress and WooCommerce on loopback, with either
+edition's package (`EDITION=respok` before the command is RESPOK's); what was
+added is read back from WooCommerce's own cart in a request of its own:
 
 ```
 plugins/webyar-woocommerce/tests/integration/run.sh up     # MariaDB + WordPress + WooCommerce, built package
-plugins/webyar-woocommerce/tests/integration/run.sh test   # cart_checks.py (95 checks)
+plugins/webyar-woocommerce/tests/integration/run.sh test   # cart_checks.py (96 checks)
 plugins/webyar-woocommerce/tests/integration/run.sh browser  # the shipped widget in the shop's pages (e2e/shopRealStore.spec.ts)
 plugins/webyar-woocommerce/tests/integration/run.sh down   # stop everything, delete its folder
 ```

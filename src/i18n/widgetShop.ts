@@ -41,6 +41,10 @@ export const widgetShopEn = {
       update: 'Cards are ready. The cart needs version {{version}} or newer of the plugin on your store.',
       not_released: 'Cards are ready and open the product’s page. The cart needs version {{version}} of our plugin, which is not out yet.',
     },
+    price: {
+      update: 'WooCommerce cards show no price until the plugin on your store is version {{version}} or newer.',
+      not_released: 'WooCommerce cards show no price for now. It comes with version {{version}} of our plugin, which is not out yet.',
+    },
     fact: {
       label: 'Add to cart in the chat',
       ready: 'Ready',
@@ -190,6 +194,10 @@ export const widgetShopFa: typeof widgetShopEn = {
       update: 'کارت محصول آماده است. سبد خرید به نسخهٔ {{version}} یا تازه‌تر افزونه روی فروشگاه نیاز دارد.',
       not_released: 'کارت محصول آماده است و صفحهٔ محصول را باز می‌کند. سبد خرید به نسخهٔ {{version}} افزونهٔ ما نیاز دارد که هنوز منتشر نشده است.',
     },
+    price: {
+      update: 'تا وقتی افزونهٔ روی فروشگاه به نسخهٔ {{version}} یا تازه‌تر نرسد، کارت محصولات ووکامرس قیمت نشان نمی‌دهد.',
+      not_released: 'کارت محصولات ووکامرس فعلاً قیمت نشان نمی‌دهد. قیمت با نسخهٔ {{version}} افزونهٔ ما می‌آید که هنوز منتشر نشده است.',
+    },
     fact: {
       label: 'افزودن به سبد در گفتگو',
       ready: 'آماده',
@@ -338,6 +346,10 @@ export const widgetShopTr: typeof widgetShopEn = {
       off_in_plugin: 'Kartlar hazır. Sepet için mağazanızdaki eklentide anahtarını açın, sonra mağaza sayfasında “{{check}}” düğmesine basın.',
       update: 'Kartlar hazır. Sepet için mağazanızdaki eklentinin {{version}} veya daha yeni bir sürümü gerekir.',
       not_released: 'Kartlar hazır ve ürünün sayfasını açar. Sepet için eklentimizin {{version}} sürümü gerekir; bu sürüm henüz yayınlanmadı.',
+    },
+    price: {
+      update: 'Mağazanızdaki eklenti {{version}} veya daha yeni bir sürüm olana kadar WooCommerce kartlarında fiyat görünmez.',
+      not_released: 'WooCommerce kartlarında şimdilik fiyat görünmez. Fiyat, eklentimizin henüz yayınlanmamış olan {{version}} sürümüyle gelecek.',
     },
     fact: {
       label: 'Sohbetten sepete ekleme',

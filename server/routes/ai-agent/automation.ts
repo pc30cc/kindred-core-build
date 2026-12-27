@@ -22,7 +22,7 @@ import {
   ALLOWED_TRIGGERS, ALLOWED_CONDITION_TYPES, ALLOWED_ACTION_TYPES,
 } from '../../services/ai-agent/workflows/validate.js';
 import { pickTranslated } from '../../services/ai-agent/runtime/triggerRuntime.js';
-import { stepsToStore } from '../../services/ai-agent/runtime/workflowSteps.js';
+import { stepsToStore, stepsWithIds } from '../../services/ai-agent/runtime/workflowSteps.js';
 import { DEFAULT_INTERNAL_TOOLS } from '../../services/ai-agent/overview.js';
 import { isEmptyOrPublicToolAddress, isPublicToolAddress } from '../../services/ai-agent/toolAddress.js';
 import { authorizeMember, isOwnerOrAdmin, requireWorkspace } from './shared.js';
@@ -409,7 +409,8 @@ automationRouter.get('/workflows', async (req: Request, res: Response) => {
     .eq('workspace_id', workspaceId)
     .order('updated_at', { ascending: false });
   if (error) return res.status(500).json({ error: error.message });
-  return res.json({ items: data || [] });
+  // A text stored without an id gets here the one its translations know it by, and the editor sends it back.
+  return res.json({ items: (data || []).map((w) => (Array.isArray(w.steps_json) ? { ...w, steps_json: stepsWithIds(w.steps_json) } : w)) });
 });
 
 const workflowCreateSchema = z.object({

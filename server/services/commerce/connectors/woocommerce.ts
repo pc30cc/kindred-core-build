@@ -312,9 +312,10 @@ export class WooCommerceConnector implements CommerceConnector {
     };
   }
 
-  async getProducts(ctx: CommerceConnectorContext, ids: string[]): Promise<CommerceProduct[]> {
+  /** `language`: the name of a shop with a multilingual plugin, from our plugin's 1.3.0 on; an older one does not read it. */
+  async getProducts(ctx: CommerceConnectorContext, ids: string[], opts: { language?: string | null } = {}): Promise<CommerceProduct[]> {
     const bounded = ids.slice(0, MAX_PRODUCTS_PER_CALL);
-    const data = await this.call(ctx, 'POST', '/products/resolve', { ids: bounded });
+    const data = await this.call(ctx, 'POST', '/products/resolve', { ids: bounded, ...(opts.language ? { language: opts.language } : {}) });
     return wireList(data?.products, bounded.length)
       .map(normalizeWooCommerceProduct)
       .filter((p): p is CommerceProduct => !!p);

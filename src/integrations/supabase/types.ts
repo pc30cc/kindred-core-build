@@ -609,6 +609,7 @@ export type Database = {
           answer: string
           created_at: string
           enabled: boolean
+          flow_id: string | null
           id: string
           locale: string
           question: string
@@ -619,6 +620,7 @@ export type Database = {
           answer: string
           created_at?: string
           enabled?: boolean
+          flow_id?: string | null
           id?: string
           locale?: string
           question: string
@@ -629,6 +631,7 @@ export type Database = {
           answer?: string
           created_at?: string
           enabled?: boolean
+          flow_id?: string | null
           id?: string
           locale?: string
           question?: string

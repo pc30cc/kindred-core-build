@@ -49,23 +49,51 @@ describe('the list', () => {
     expect(server.forms).toEqual([]);
   });
 
-  it('without the plan: what was saved can be read and deleted, and nothing added or changed', async () => {
+  it('without the plan: what was saved can be read, turned off and deleted, and nothing added or changed', async () => {
     server.plan = false;
     server.forms = [aForm()];
     await open();
-    expect(q('[data-plan-read-only="advanced_forms"]')).not.toBeNull();
+    await waitFor(() => expect(q('[data-plan-read-only="advanced_forms"] a')!.getAttribute('href')).toBe('/shop/billing'));
+    expect(q('.lucide-lock')).not.toBeNull();
     expect(q('[data-new-form]')).toBeNull();
     expect(q('[data-forms="prechat"]')).toBeNull();
-    expect(screen.queryByRole('switch')).toBeNull();
     await click(screen.getByRole('button', { name: /^View “/ }));
     expect(order()).toEqual(['Order number', 'Bought on']);
     expect(label(0).disabled).toBe(true);
     expect(q('[data-form-save]')).toBeNull();
     expect(q('[data-add-field]')).toBeNull();
     await click(q('[data-form-close]'));
+    const toggle = screen.getByRole<HTMLButtonElement>('switch');
+    await click(toggle);
+    await waitFor(() => expect(server.forms[0].enabled).toBe(false));
+    // On again only with the plan.
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
+    expect(toggle.disabled).toBe(true);
+    expect(toasts).toEqual([]);
     await click(screen.getByRole('button', { name: /^Delete “/ }));
     await click(screen.getByRole('button', { name: W.remove.confirm }));
     await waitFor(() => expect(server.forms).toEqual([]));
+  });
+
+  it('with no plan on sale that has it: a plain note above what was saved, no lock and no way to the plans; with nothing saved, nothing', async () => {
+    Object.assign(server, { plan: false, onSale: false, forms: [aForm()] });
+    const plansRead = async () => {
+      await waitFor(() => expect(sent('GET', '/api/plans')).toHaveLength(1));
+      await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    };
+    const view = show(<WidgetFormsSection workspaceId={WS} language="en" />);
+    await plansRead();
+    expect(q('[data-plan-not-sold]')!.textContent).toContain('is not included in your plan');
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(q('.lucide-lock')).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>('switch').disabled).toBe(false);
+    expect(screen.getByRole('button', { name: /^View “/ })).toBeTruthy();
+    view.unmount();
+    Object.assign(server, { forms: [], requests: [] });
+    show(<WidgetFormsSection workspaceId={WS} language="en" />);
+    await plansRead();
+    await waitFor(() => expect(document.body.textContent).toBe(''));
+    expect(q('[data-widget-forms]')).toBeNull();
   });
 
   it('before the database has its tables it says so, and a failed read can be tried again', async () => {

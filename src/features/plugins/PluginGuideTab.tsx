@@ -13,7 +13,10 @@ import {
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Panel, SectionHeading, type Tone } from '@/features/calls/callCenterUi';
+import { usePlanAccess } from '@/hooks/useEntitlements';
+import { useKeysOnSale } from '@/hooks/useKeysOnSale';
 import { useTranslation } from '@/i18n';
+import { SHOP_PLAN_KEYS } from '@/lib/widgetTabs';
 import { ErrorState } from '@/pages/app/billing/shared';
 import { GuideList, GuideText } from './GuideText';
 import { usePluginGuide } from './guides';
@@ -21,8 +24,9 @@ import { useGuideParams } from './guides/params';
 import type { GuideNote } from './guides/types';
 import { SetupSteps } from './SetupGuide';
 
-export function PluginGuideTab({ pluginId, showSteps }: {
+export function PluginGuideTab({ pluginId, workspaceId, showSteps }: {
   pluginId: string;
+  workspaceId: string;
   /** The steps are not on screen in the set-up section. */
   showSteps: boolean;
 }) {
@@ -68,7 +72,7 @@ export function PluginGuideTab({ pluginId, showSteps }: {
         </Fragment>
       )}
 
-      <Points icon={ShoppingBag} title={t('plugins.guide.shopInChat')} items={guide.shopInChat} />
+      {guide.shopInChat && <ShopInChat workspaceId={workspaceId} items={guide.shopInChat} />}
       <Points icon={Info} tone="info" title={t('plugins.guide.limits')} items={guide.limits} />
       <Points icon={EyeOff} tone="neutral" title={t('plugins.guide.hideChat')} items={guide.hideChat} />
       <Points icon={RefreshCw} title={t('plugins.guide.update')} items={guide.update} />
@@ -103,6 +107,15 @@ function Points({ icon, title, tone, items = [] }: { icon: Icon; title: string; 
       <GuideList items={items} />
     </Section>
   );
+}
+
+/** Told only where a part of it can be had: in this workspace's plan, or in one on sale. */
+function ShopInChat({ workspaceId, items }: { workspaceId: string; items: readonly string[] }) {
+  const { t } = useTranslation();
+  const plan = usePlanAccess(workspaceId);
+  const onSale = useKeysOnSale(SHOP_PLAN_KEYS);
+  if (!onSale.length && !SHOP_PLAN_KEYS.some((key) => plan.feature(key))) return null;
+  return <Points icon={ShoppingBag} title={t('plugins.guide.shopInChat')} items={items} />;
 }
 
 function Questions({ icon, title, tone, notes }: { icon: Icon; title: string; tone?: Tone; notes: readonly GuideNote[] }) {

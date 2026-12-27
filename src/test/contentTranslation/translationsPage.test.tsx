@@ -9,7 +9,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import TranslationsPage from '@/pages/app/TranslationsPage';
 import { answerWith, hasUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 import { contentServer, type Original } from './fakeServer';
-import { actionsOf, card, press, show } from './harness';
+import { actionsOf, card, plansRead, press, show } from './harness';
 
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 vi.mock('@/lib/toast', () => ({ toast: toasts }));
@@ -143,6 +143,28 @@ describe('a text, by hand', () => {
     fireEvent.click(press(welcome, 'still-right'));
     await waitFor(() => expect(badge(welcome)).toBe('published'));
     expect(server.sent('PUT /texts')).toEqual([expect.objectContaining({ text: 'Willkommen!', source_hash: 'h:Welcome!', publish: true })]);
+  });
+
+  it('says that visitors read the original where a number in it is another one by now, until the translation is published again', async () => {
+    const server = contentServer([{ ...TEXTS[0], source: 'Free delivery from $75' }, { ...TEXTS[1], source: 'Write to us, we answer' }]);
+    server.write(WELCOME, 'de', { live: 'Kostenlose Lieferung ab 50 $', liveOf: 'h:Free delivery from $50' });
+    server.write({ ...WELCOME, field: 'placeholder' }, 'de', { live: 'Schreiben Sie uns', liveOf: 'h:Write to us' });
+    show(server, <TranslationsPage />);
+    await ready();
+    const note = (key: string) => card(key).querySelector('[data-outdated-note]')?.textContent ?? '';
+    expect(note(welcome)).toContain('A number, price, date, code or link here is not the original’s, so visitors read the original until you publish this again.');
+    expect(note(welcome)).not.toContain('Visitors still read');
+    expect(note('widget_text//placeholder')).toContain('Visitors still read this translation.');
+
+    // A draft that waits: what is published is still not what visitors read now.
+    type(welcome, 'Kostenlose Lieferung ab 75 $');
+    fireEvent.click(press(welcome, 'save'));
+    await waitFor(() => expect(badge(welcome)).toBe('draft_reviewed'));
+    expect(card(welcome).querySelector('[data-live]')).toBeNull();
+    expect(note(welcome)).toContain('visitors read the original');
+    fireEvent.click(press(welcome, 'publish'));
+    await waitFor(() => expect(badge(welcome)).toBe('published'));
+    expect(note(welcome)).toBe('');
   });
 
   it('shows a text that is in the language already, and one with own words there, without a field', async () => {
@@ -294,7 +316,7 @@ describe('what a workspace sees instead', () => {
     const server = contentServer(texts(), { allowed: false, ai: false });
     server.write(WELCOME, 'de', { live: 'Willkommen!', liveOf: 'h:Welcome!', draft: 'Hallo!', state: 'generated', draftOf: 'h:Welcome!' });
     show(server, <TranslationsPage />);
-    expect(within(await state('locked')).getByRole('link', { name: 'See plans' }).getAttribute('href')).toBe('/acme/billing');
+    expect((await within(await state('locked')).findByRole('link', { name: 'See plans' })).getAttribute('href')).toBe('/acme/billing');
     await ready();
     expect(box(welcome).readOnly).toBe(true);
     expect(actionsOf(welcome)).toEqual(['discard', 'unpublish']);
@@ -302,6 +324,25 @@ describe('what a workspace sees instead', () => {
     fireEvent.click(press(welcome, 'unpublish'));
     fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Take back' }));
     await waitFor(() => expect(server.view(WELCOME, 'de').published).toBeNull());
+  });
+
+  it('with no plan on sale that has it: the same view with a plain note and no way to the plans; with nothing stored, one sentence', async () => {
+    const server = contentServer(texts(), { allowed: false, ai: false, onSale: false });
+    server.write(WELCOME, 'de', { live: 'Willkommen!', liveOf: 'h:Welcome!' });
+    show(server, <TranslationsPage />);
+    await plansRead(server);
+    const page = await state('locked');
+    expect(page.querySelector('[data-translations-locked="not-sold"]')!.textContent).toContain('is not part of your plan');
+    expect(page.querySelector('a[href$="/billing"]')).toBeNull();
+    expect(page.querySelector('.lucide-lock')).toBeNull();
+    await ready();
+    expect(actionsOf(welcome)).toEqual(['unpublish']);
+    cleanup();
+    const empty = contentServer(texts(), { allowed: false, onSale: false });
+    show(empty, <TranslationsPage />);
+    await plansRead(empty);
+    expect((await state('locked')).textContent).toBe('Content in several languages is not part of your plan');
+    expect(empty.calls.some((c) => c.path.startsWith('/texts'))).toBe(false);
   });
 
   it('without the AI: a sentence, and everything by hand', async () => {

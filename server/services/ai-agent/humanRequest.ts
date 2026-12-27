@@ -29,6 +29,7 @@
  * Deterministic, no LLM, no IO.
  */
 import { lowerCaseText } from '../../lib/lowerCase.js';
+import { asciiDigits } from '../../../shared/asciiDigits.js';
 import { cutText } from '../../../shared/cutText.js';
 import { personRequest } from '../../../shared/aiHumanRequestPhrases.js';
 import type { TurnUnderstanding } from '../../../shared/answerLanguage.js';
@@ -69,12 +70,11 @@ export const NO_HUMAN_REQUEST: HumanRequestSignal = {
  * patterns below know the joined form only.
  */
 export function normalizeForIntent(text: string): string {
-  return lowerCaseText(text)
+  return asciiDigits(lowerCaseText(text))
     .replace(/\u200c/g, ' ')
     .replace(/[\u064B-\u0652]/g, '')
     .replace(/ي/g, 'ی')
     .replace(/ك/g, 'ک')
-    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()

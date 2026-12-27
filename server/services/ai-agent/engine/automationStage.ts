@@ -23,6 +23,7 @@ import {
 import { evaluateMessageTriggers, type TriggerEvaluationResult } from '../runtime/triggerRuntime.js';
 import { evaluateWorkflows, buildWorkflowMetadata, triggerMatchesEvent } from '../runtime/workflowRuntime.js';
 import { executeRuntimeActions } from '../runtime/actionExecutor.js';
+import { automationTexts } from '../runtime/automationTexts.js';
 import { executeMatchedWorkflows, buildExecutedWorkflowMetadata } from '../runtime/workflowExecutor.js';
 import type { RuntimeAction, RuntimeEvaluationContext } from '../runtime/types.js';
 import { isFirstVisitorTurn, readVisitorContactEmail } from '../conversationState.js';
@@ -61,7 +62,7 @@ export async function runAutomationStage(
   // found a request for a person that these words alone may not show.
   const said = {
     visitorText: textForRules(question, multilingual),
-    ...(multilingual ? { askedForPerson: humanRequest.explicit } : {}),
+    ...(multilingual ? { askedForPerson: humanRequest.explicit, languageRead: true } : {}),
   };
   let { routingMeta, triggerMeta, workflowMeta } = ctxStage;
 
@@ -113,6 +114,7 @@ export async function runAutomationStage(
   const prechat = /"(?:visitor_email_exists|has_email)"/.test(conditions)
     ? await readVisitorContactEmail(config, { workspaceId, conversationId }).catch(() => null)
     : null;
+  const texts = await automationTexts(config, workspaceId, runtimeCfg, locale);
   // Build a shared evaluation context once.
   const buildEvalCtx = (extra?: Pick<RuntimeEvaluationContext, 'answerStrategy'>): RuntimeEvaluationContext => ({
     workspaceId,
@@ -130,6 +132,7 @@ export async function runAutomationStage(
     conversationState: state,
     currentPageUrl: pre.pageContext?.currentPageUrl ?? null,
     prechat,
+    texts,
     answerStrategy: extra?.answerStrategy ?? null,
     now: Date.now(),
   });

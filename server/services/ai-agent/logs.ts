@@ -193,6 +193,18 @@ function runListMetadata(metadata: Record<string, unknown> | null): Record<strin
   return kept;
 }
 
+/** With what the automations of the run left out (engine/contextStage.ts): two small lists, never the metadata itself. */
+const PAGED_RUN_COLUMNS = `${RUN_LIST_COLUMNS},trigger_skips:metadata->message_triggers->skipped,workflow_skips:metadata->workflows->skippedActions`;
+
+type Skipped = { name?: string | null; workflow_name?: string | null; reason?: string | null } | null;
+
+/** The run with the names of the automations whose message was not sent, because it is not in the visitor's language. */
+function pagedRun({ trigger_skips, workflow_skips, ...run }: Record<string, unknown>): Record<string, unknown> {
+  const skipped = [trigger_skips, workflow_skips].flatMap((list) => (Array.isArray(list) ? list as Skipped[] : []));
+  const names = skipped.flatMap((s) => (s?.reason === 'language_mismatch' ? s.name || s.workflow_name || [] : []));
+  return names.length ? { ...run, unsent_for_language: [...new Set(names)] } : run;
+}
+
 const RUN_FILTER_STATUSES: Record<string, string[]> = {
   answered: ['replied'],
   suggested: ['suggested'],
@@ -221,7 +233,7 @@ export async function listRunsPaged(
   const matching = (head: boolean) => {
     let q = sb
       .from('ai_agent_runs')
-      .select(RUN_LIST_COLUMNS, { count: 'exact', head })
+      .select(PAGED_RUN_COLUMNS, { count: 'exact', head })
       .eq('workspace_id', workspaceId);
     if (statuses) q = q.in('status', statuses);
     if (search) {
@@ -238,7 +250,7 @@ export async function listRunsPaged(
   if (error) throw new Error(error.message);
   const total = count ?? 0;
   return {
-    runs: data || [],
+    runs: ((data || []) as unknown as Array<Record<string, unknown>>).map(pagedRun),
     page,
     pageSize,
     total,

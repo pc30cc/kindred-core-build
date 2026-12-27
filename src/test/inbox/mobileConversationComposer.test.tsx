@@ -216,3 +216,33 @@ describe('what did not go through', () => {
     expect(document.querySelector('[data-reply-undelivered]')!.textContent).toBe('inbox.notDeliveredLineplugins.errors.provider_refused.title. plugins.errors.provider_refused.body');
   });
 });
+
+describe('a long draft', () => {
+  afterEach(() => {
+    delete (HTMLTextAreaElement.prototype as { scrollHeight?: number }).scrollHeight;
+    vi.unstubAllGlobals();
+  });
+
+  it('makes the message box taller, and the thread above it stays at its end', async () => {
+    // jsdom has no layout: 20px for each line.
+    Object.defineProperty(HTMLTextAreaElement.prototype, 'scrollHeight', { configurable: true, get(this: HTMLTextAreaElement) { return this.value.split('\n').length * 20; } });
+    const watched = new Map<Element, () => void>();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private cb: () => void) {}
+      observe(el: Element) { watched.set(el, this.cb); }
+      disconnect() { /* gone with the page */ }
+    });
+    const scrolled = vi.fn();
+    Element.prototype.scrollTo = scrolled as never;
+    open();
+    await screen.findByText('Mina');
+    type('one\ntwo\nthree');
+    expect(box().style.height).toBe('60px');
+
+    const thread = [...watched.keys()].find((el) => el.matches('.overflow-y-auto'))!;
+    await act(async () => { await new Promise((r) => setTimeout(r, 100)); });
+    scrolled.mockClear();
+    act(() => watched.get(thread)!());
+    expect(scrolled).toHaveBeenCalledTimes(1);
+  });
+});

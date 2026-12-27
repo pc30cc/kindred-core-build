@@ -3,7 +3,8 @@
  * §12): every screen of the handoff's boards, on a desktop and on phones of
  * 390 and 320 px, of both editions' designs, in all twenty languages, from the
  * files a build ships. Its words come from the language's one file, in its
- * direction, and no button, label or title is cut off. WIDGET_MATRIX=full
+ * direction, no button, label or title is cut off, and in the languages of
+ * another script nothing but names is left in Latin letters. WIDGET_MATRIX=full
  * (harness/layoutMatrix.ts) adds a tablet and the camera's screens.
  * SHOTS_DIR=<folder> keeps the pictures of a few languages.
  */
@@ -16,6 +17,7 @@ import { inCall, live, minimise, openCallSession, type CallSession } from './har
 import { atOnce, buildWidgets, cutWords, wordsOf, type LanguageBuild } from './harness/languageWidget';
 import { CALL_DESKTOP_WIDTHS, CALL_PHONE_WIDTHS, FULL_MATRIX, faultLine, recordFit, type Fault } from './harness/layoutMatrix';
 import { FAKE_MEDIA_ARGS, resolveChromium } from './harness/widgetHarness';
+import { callNames, leftoverWords } from './harness/leftoverWords';
 
 test.use({ launchOptions: { executablePath: resolveChromium(), args: [...FAKE_MEDIA_ARGS, '--autoplay-policy=no-user-gesture-required'] } });
 
@@ -59,6 +61,7 @@ for (const brand of BRANDS) {
     test.setTimeout(600_000);
     const cut: Fault[] = [];
     const wrong: string[] = [];
+    const left = new Set<string>();
     const { dist } = buildFor(brand);
     await atOnce(VISITOR_LANGUAGE_IDS, async (id) => {
       const own = Object.values(wordsOf(id, 'call'));
@@ -70,6 +73,7 @@ for (const brand of BRANDS) {
           if ((await root.getAttribute('lang')) !== id || (await root.getAttribute('dir')) !== visitorLanguage(id)!.dir) wrong.push(`${id} ${state.id}: lang/dir`);
           const said = await root.evaluate((el) => (el as HTMLElement).innerText);
           if (state.live.open && !own.some((w) => w.length > 1 && said.includes(w))) wrong.push(`${id} ${state.id}: none of its words`);
+          for (const word of await leftoverWords(page, id, callNames(brand, [id, 'en', 'fa', 'de']), HOST)) left.add(word);
           cut.push(...await faultsAt(page, brand, id, state.id, state.live.open ? '.ccw-panel' : '.ccw-root', state.live.mobile ? CALL_PHONE_WIDTHS : CALL_DESKTOP_WIDTHS,
             async (width) => { if (shots) await page.screenshot({ path: path.join(shots, `call-${brand}--${id}--${state.id}--${width}.png`) }); }));
         },
@@ -86,6 +90,7 @@ for (const brand of BRANDS) {
     expect(wrong).toEqual([]);
     recordFit(`call ${brand}`, cut);
     expect(cut.map(faultLine)).toEqual([]);
+    expect([...left]).toEqual([]);
   });
 }
 

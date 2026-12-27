@@ -96,7 +96,7 @@ const guide: PluginGuide = {
     'Mağaza bağlı kalır; sohbeti istediğiniz zaman yeniden gösterebilirsiniz.',
   ],
   shopInChat: [
-    'Ürün kartları: **Widget → Alışveriş** bölümünde açın. Asistan bir ürününüzün adını andığında resmi, fiyatı ve stok durumu yanıtın altında, sayfasının bağlantısıyla gösterilir.',
+    'Ürün kartları: **Widget → Alışveriş** bölümünde açın. Asistan bir ürününüzün adını andığında resmi, fiyatı ve stok durumu yanıtın altında, sayfasının bağlantısıyla gösterilir. Fiyat için eklentinin 1.3.0 veya daha yeni bir sürümü gerekir; daha eskisinde kartta fiyat olmaz.',
     'Sepete ekleme: bunu da **Widget → Alışveriş** bölümünde açın. Sonra WordPress’te **{{label}}** sayfasını açın, **Let visitors add products to their cart from the chat** kutusunu işaretleyip **Save** düğmesine basın. Son olarak bu sayfada **Bağlantıyı kontrol et** düğmesine basın. Eklentinin 1.3.0 veya daha yeni bir sürümü gerekir.',
     'Ziyaretçi seçenekleri belirler ve onaylar; fiyat ve stok o anda mağazanıza sorulur. Ürün, ziyaretçinin kendi sepetine girer. Asistan kendiliğinden bir şey eklemez; sipariş ve ödeme her zamanki gibi mağazanızda yapılır.',
     'Seçeneklerinden fazlasını isteyen bir ürün, örneğin bir metin veya dosya, kendi sayfasında sipariş edilir. Kartı o sayfayı açar.',

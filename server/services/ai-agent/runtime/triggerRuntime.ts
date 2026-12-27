@@ -17,8 +17,9 @@
 import type { MessageTrigger } from '../runtimeConfig.js';
 import type { RuntimeEvaluationContext, RuntimeAction } from './types.js';
 import { readRuntimeFlags } from './conversationState.js';
-import { textMatchesLocale } from '../../platformRegion.js';
 import { pageAddressContains } from '../../../lib/pageAddress.js';
+import { originalOf, type MapOriginal } from '../../contentTranslation/originals.js';
+import { automaticMessage, type AutomaticText } from './automationTexts.js';
 
 export type TriggerEventType =
   | 'after_prechat'
@@ -130,6 +131,14 @@ export function pickTranslated(
   return first || null;
 }
 
+/** The one text of a trigger, as the translations name it. */
+export const TRIGGER_FIELD = 'message';
+
+/** What a trigger says when nothing fits the visitor better: what its translations are made from. */
+export function triggerOriginal(payload: Parameters<typeof pickTranslated>[0]): MapOriginal | null {
+  return originalOf(payload?.translations, ['en'], pickTranslated({ ...payload, translations: undefined }, undefined));
+}
+
 export function evaluateMessageTriggers(
   ctx: RuntimeEvaluationContext,
   eventType: TriggerEventType,
@@ -177,29 +186,21 @@ export function evaluateMessageTriggers(
 
     switch (trig.action_type) {
       case 'send_message': {
-        const body = pickTranslated(payload, ctx.responseLanguage);
-        if (!body) {
+        const text: AutomaticText = { kind: 'ai_trigger', itemId: trig.id, field: TRIGGER_FIELD, original: triggerOriginal(payload) };
+        const said = automaticMessage(ctx, text, pickTranslated(payload, ctx.responseLanguage));
+        // No text at all, or one an English, Persian or Turkish visitor would
+        // get in another language's script (e.g. a trigger typed only in
+        // Turkish firing as-is on a Persian response): nothing is sent.
+        if ('reason' in said) {
           const sk: RuntimeAction = {
             type: 'skip', source: 'message_trigger', sourceId: trig.id, sourceName: trig.name,
-            reason: 'send_message', executed: false, skippedReason: 'empty_message',
+            reason: 'send_message', executed: false, skippedReason: said.reason,
           };
           out.actions.push(sk); out.skipped.push(sk);
+          if (said.reason === 'language_mismatch') console.log('[ai-agent.runtime.trigger] skipped_language_mismatch', { id: trig.id, responseLanguage: ctx.responseLanguage });
           break;
         }
-        // Content authored in one language only (no per-locale translations
-        // set up) must never leak verbatim to a visitor expecting a
-        // different language — e.g. a trigger typed only in Turkish firing
-        // as-is on a Persian response. Same script-based heuristic already
-        // used to keep the AI intro from leaking the wrong language.
-        if (!textMatchesLocale(body, ctx.responseLanguage)) {
-          const sk: RuntimeAction = {
-            type: 'skip', source: 'message_trigger', sourceId: trig.id, sourceName: trig.name,
-            reason: 'send_message', executed: false, skippedReason: 'language_mismatch',
-          };
-          out.actions.push(sk); out.skipped.push(sk);
-          console.log('[ai-agent.runtime.trigger] skipped_language_mismatch', { id: trig.id, responseLanguage: ctx.responseLanguage });
-          break;
-        }
+        const { body } = said;
         const continueAi = payload.continue_ai === true;
         const a: RuntimeAction = {
           type: 'reply_template', source: 'message_trigger',

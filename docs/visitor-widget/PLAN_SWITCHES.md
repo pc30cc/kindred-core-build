@@ -6,9 +6,9 @@ the list, and the rule for every later phase (§4).
 - **Where:** Super Admin → Plans → the plan → «امکانات جدید ویجت و گفتگو» ("New widget and chat features"). One section, one
   switch and one line of explanation each.
 - **State:** all twenty-four are off, on no plan, and no migration names one. No price, limit, plan or existing key changed.
-- **The list in code:** `shared/visitorWidgetPlanKeys.ts`. Its guard, with an on/off test of the server per key:
-  `src/test/plans/visitorWidgetPlanKeys.test.ts` (one place per key; six refusals of actions are in no test yet:
-  `EVIDENCE.md` §3.9, 10). The real panel and widget: `e2e/planSwitchesFullStack.spec.ts`.
+- **The list in code:** `shared/visitorWidgetPlanKeys.ts`. Its guard, with an on/off test of the server per key and
+  edition: `src/test/plans/visitorWidgetPlanKeys.test.ts` (one place per key; where a key is asked in more places, each
+  refusal is in the test of its route). The real panel and widget: `e2e/planSwitchesFullStack.spec.ts`.
 
 ## 1. The switches
 
@@ -71,17 +71,16 @@ language and still answer in German. Content in several languages works without 
   sent or answered and a translation answer 503, not "upgrade".
 - **Saving:** 403 `plan_upgrade_required` with the key in `denied`, only when the save turns the thing **on** or adds to it. Sending the
   stored value again, a list with items taken off, turning it off and removing it are always accepted, so no other setting of the page is
-  ever stuck. One exception today: without the plan a form can be deleted but not turned off (`EVIDENCE.md` §3.9, 11). Topics are
-  compared with what the page shows, the Super Admin's defaults under the workspace's own.
+  ever stuck. Topics are compared with what the page shows, the Super Admin's defaults under the workspace's own.
 - **In use:** a reply translated before the plan lost `ai_message_translation` can no longer be corrected or sent (403
   `feature_not_available`); one that went out is still answered for, and the operator's own words are an ordinary message.
 - **Kept:** nothing stored is deleted (texts in a language the plan no longer has wait, as those of a language back in preview do). Turned on again, it is back as it was.
 - **Panel:** the Widget page names what the plan does not have and another plan **on sale** has, in one card with one link to the plans
   (`LockedWidgetFeatures`); with no such plan that card says nothing, nor of what the worn template does by itself
-  (`templateHasWithoutKey`: the help search of t1 and t2, the queue place of t1). The forms card, the translations and the assistant's languages do
-  not follow this yet and offer an upgrade no plan sells (`EVIDENCE.md` §3.9, 1). A stored setting stays visible, read-only, and can be
-  turned off; of several home cards, one alone too. A plan that could not be read is never called one without the feature: nothing is
-  locked, and the server answers the save.
+  (`templateHasWithoutKey`: the help search of t1 and t2, the queue place of t1). The rest of the panel keeps the same rule: an offer, a lock or a
+  locked link only while `useKeysOnSale` finds a plan with the key; with none, what is stored stands under one plain sentence, and where
+  nothing is stored nothing is said. A stored setting stays visible, read-only, and can be turned off; of several home cards, one alone
+  too. A plan that could not be read is never called one without the feature: nothing is locked, and the server answers the save.
 - **At once:** saving a plan drops the entitlement, widget and AI caches; a visitor's open page follows at its next load.
 
 ## 4. The rule for every later phase
@@ -93,6 +92,7 @@ language and still answer in German. Content in several languages works without 
    No migration names it and no plan gets it.
 3. It is the feature's only key. Never put a new part under another feature's key, a code constant or a hidden flag.
 4. The server decides: the visitor's answer leaves it out, its routes refuse it, and the save refuses only turning it on.
+   The panel offers it, or shows a lock, only after `useKeysOnSale`.
 5. Add its line to `ENFORCED` in the guard test (it does not compile without one), its columns to `COLUMNS_AT_DEFAULT` and an example to
    `ROW_IN_USE`, its row to §1 or, without a key, its reason to §2.
 6. Never change a price, a plan, a limit or an existing key to make room for it.

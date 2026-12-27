@@ -4,7 +4,8 @@
  *
  *   · every language in every template, on a 320 px phone and a tablet (every
  *     width with WIDGET_MATRIX=full, harness/layoutMatrix.ts): the page speaks
- *     it, and no button, label, tab or heading is cut off;
+ *     it, no button, label, tab or heading is cut off, and in the languages of
+ *     another script nothing on it is left in Latin letters but names;
  *   · a first paint in a language brings that language's one file and no other,
  *     and Persian, Arabic and Urdu each read in their own faces;
  *   · the visitor's choice: at once, in the thread they are in, without losing
@@ -22,6 +23,7 @@ import { atOnce, buildWidgets, cutWords, DEMO_FLOW, DEMO_FORM, DEMO_SHOP, demoTh
 import { CHAT_TEMPLATES as TEMPLATES, CHAT_WIDTHS, faultLine, recordFit, type Fault } from './harness/layoutMatrix';
 import { resolveChromium } from './harness/widgetHarness';
 import { TicketServer } from '../src/test/widget/tickets/ticketServer';
+import { leftoverWords } from './harness/leftoverWords';
 
 test.use({ launchOptions: { executablePath: resolveChromium() } });
 const WAIT = 10_000;
@@ -60,8 +62,6 @@ const settled = (page: Page) => page.waitForTimeout(250);
  * never a word of a language.
  */
 const OWN_TEXT = /^(Thank you|Nilufar|Article \d|About it|Sara|Orders|Delivery)$/;
-/** And one hint the design ends with an ellipsis, in every language alike: t1's long search hint while the team is away (the field's name says it whole). */
-const DESIGNED = (view: string, what: string) => view === 'away-home' && what === 'input.kb-search placeholder';
 /** The screen at each width of the matrix in turn, on the one page; back at the first when done. */
 async function atEachWidth(page: Page, look: (width: number) => Promise<void>): Promise<void> {
   const to = async (width: number) => {
@@ -81,6 +81,7 @@ for (const template of TEMPLATES) {
   test(`${template}: twenty languages at ${CHAT_WIDTHS.join(', ')} px, no word of a control cut off`, async ({ browser }) => {
     test.setTimeout(CHAT_WIDTHS.length * 240_000);
     const cut: Fault[] = [];
+    const left = new Set<string>();
     await atOnce(VISITOR_LANGUAGE_IDS, async (id) => {
       const { dir, name } = visitorLanguage(id)!;
       const offered = [id, ...VISITOR_LANGUAGE_IDS.filter((x) => x !== id)];
@@ -88,9 +89,10 @@ for (const template of TEMPLATES) {
         await atEachWidth(s.page, async (width) => {
           await shot(s.page, `${template}--${id}--${view}--${width}`);
           if (view === 'languages') await expect(s.page.locator('gs-widget .gs-lang-list')).toBeVisible();
-          cut.push(...(await cutWords(s.page, view)).filter((c) => !OWN_TEXT.test(c.text) && !DESIGNED(view, c.what))
+          cut.push(...(await cutWords(s.page, view)).filter((c) => !OWN_TEXT.test(c.text))
             .map(({ text, over, what }) => ({ lang: id, where: `${view} · ${width}`, text, over, what })));
         });
+        for (const word of await leftoverWords(s.page, id, s.told)) left.add(word);
         expect(s.errors, `${template} ${id} ${view}`).toEqual([]);
         expect(s.foreign, `${template} ${id} ${view}`).toEqual([]);
       };
@@ -127,21 +129,25 @@ for (const template of TEMPLATES) {
       await look(s, 'rating');
       await close(s);
 
-      // Back in the conversation they left, as the next page opens it.
-      const back = await site(browser, { template, offered, conversations: [row('c1')], threads: { c1: demoThread() } }, PHONE, 'c1');
+      // Back in the conversation they left, as the next page opens it, with their place in the queue.
+      const back = await site(browser, { template, offered, home: true, conversations: [row('c1')], threads: { c1: demoThread() } }, PHONE, 'c1');
       await back.visit();
       await back.open();
       await expect(back.page.locator('gs-widget [data-msg-input]')).toBeVisible();
+      const place = template.startsWith('t1') ? wordsOf(id, 't1x').routingInQueue : word(id, 'queuePlaceWait');
+      for (const said of [/12|۱۲/, ...place.split(/\{\w+\}/).map((part) => part.trim()).filter(Boolean)]) await expect(panel(back.page)).toContainText(said);
       await look(back, 'back');
       await close(back);
 
-      // Someone new: the questions before a first message.
+      // Someone new, told of an answer within minutes: the questions before a first message.
       const form = await site(browser, {
-        template, offered, forms: true,
+        template, offered, forms: true, config: { replyEstimate: { minutes: 10 } },
         identity: { identity_state: 'anonymous', contact: null, prechat: { ask_name: true, require_name: true, ask_email: true, require_email: true, ask_phone: true, require_phone: false, timing: 'always' } },
       });
       await form.visit();
       await form.open();
+      await expect(form.page.locator('gs-widget .home-root:not(.wy-skeleton)')).toContainText(/10|۱۰/);
+      await look(form, 'home-pace');
       await form.inst('i.__test.startNew()');
       await form.page.locator('gs-widget [data-prechat-submit]:visible').waitFor();
       // The workspace's own fields stand in it (docs/visitor-widget/P3A.md §5), and say what is missing.
@@ -172,10 +178,14 @@ for (const template of TEMPLATES) {
       await close(asked);
 
       // A guided flow: six of twelve choices, every one of them, cards, and what is said when another tab had moved on.
-      const guided = await site(browser, { template, offered, flows: true });
+      // Home before it, with all a workspace may put there, and an answer in about an hour.
+      const guided = await site(browser, { template, offered, flows: true, home: true, config: { replyEstimate: { minutes: 60 } } });
       await guided.visit();
       await guided.open();
-      await guided.page.locator('gs-widget .home-root:not(.wy-skeleton)').waitFor();
+      await guided.page.locator('gs-widget .home-root:not(.wy-skeleton) [data-topic]').first().waitFor();
+      await expect(guided.page.locator('gs-widget .wy-hc')).toHaveCount(4);
+      await expect(guided.page.locator('gs-widget .home-root')).toContainText(word(id, 'homeReplyEstimateHour'));
+      await look(guided, 'home-own');
       await guided.inst(`i.startFlow('${DEMO_FLOW}'); i.__test.setConnectionState('online')`);
       const choice = guided.page.locator('gs-widget [data-flow-current] [data-flow-choice]:visible');
       await expect(choice).toHaveCount(6);
@@ -244,9 +254,17 @@ for (const template of TEMPLATES) {
       await look(ticketed, 'ticket-form');
       await close(ticketed);
 
+      // Whether anybody is there could not be told.
+      const unknown = await site(browser, { template, offered, availability: { unknown: true } });
+      await unknown.visit();
+      await unknown.open();
+      await expect(unknown.page.locator('gs-widget .home-root:not(.wy-skeleton)')).toContainText(word(id, 'homeReplyUnknown'));
+      await look(unknown, 'home-unknown');
+      await close(unknown);
+
       // The team away: a message to leave.
-      const config = { availability: { state: 'offline', offlineMode: 'capture_message', offline_mode: 'capture_message', liveChatEnabled: true, next_open_at: new Date(Date.now() + 15 * 3600_000).toISOString() } };
-      const away = await site(browser, { template, offered, config });
+      const closed: SiteOptions = { template, offered, config: { availability: { state: 'offline', offlineMode: 'capture_message', offline_mode: 'capture_message', liveChatEnabled: true, next_open_at: new Date(Date.now() + 15 * 3600_000).toISOString() } } };
+      const away = await site(browser, closed);
       await away.visit();
       await away.open();
       await away.page.locator('gs-widget .home-root:not(.wy-skeleton)').waitFor();
@@ -256,7 +274,7 @@ for (const template of TEMPLATES) {
       await close(away);
 
       // The same for a workspace that prefers a ticket: its form, and under it the way to that message.
-      const prefers = await site(browser, { template, offered, config, tickets: { server: Object.assign(new TicketServer(), { words: wordsOf(id, 'ticket') }), mode: 'prefer' } });
+      const prefers = await site(browser, { ...closed, tickets: { server: Object.assign(new TicketServer(), { words: wordsOf(id, 'ticket') }), mode: 'prefer' } });
       await prefers.visit();
       await prefers.open();
       await prefers.page.locator('gs-widget .home-root:not(.wy-skeleton)').waitFor();
@@ -264,9 +282,21 @@ for (const template of TEMPLATES) {
       await prefers.page.locator('gs-widget [data-ticket-do="message"]').waitFor();
       await look(prefers, 'ticket-away');
       await close(prefers);
+
+      // The same asked for before the file that draws it in the thread is there: the form.
+      const early = await site(browser, closed);
+      const late = early.hold('runtime-late');
+      await early.visit();
+      await early.open();
+      await early.inst('i.__test.startNew()');
+      await early.page.locator('gs-widget [data-fb="message"]').waitFor();
+      await look(early, 'away-form');
+      late.release();
+      await close(early);
     });
     recordFit(template, cut);
     expect(cut.map(faultLine)).toEqual([]);
+    expect([...left]).toEqual([]);
   });
 }
 

@@ -11,6 +11,7 @@
  *
  * Deterministic by design: no LLM call is made to rewrite queries.
  */
+import { ANY_DIGIT } from '../../../shared/asciiDigits.js';
 import type { ServerConfig } from '../../config.js';
 import { detectTopics, expandQuery, type TopicKey } from './queryExpansion.js';
 import { loadConversationContext, type ContextTurn } from './conversationContext.js';
@@ -106,7 +107,7 @@ const ELLIPSIS_PATTERNS: RegExp[] = [
 ];
 
 /** Bare numeric constraint continuation: "10 agents?", "30 days?", "۳۰ روز؟" */
-const NUMERIC_FRAGMENT = /^\s*[\d۰-۹٠-٩]+\s*[\p{L}]+[\s?؟.!]*$/u;
+const NUMERIC_FRAGMENT = new RegExp(`^\\s*[${ANY_DIGIT}]+\\s*[\\p{L}]+[\\s?؟.!]*$`, 'u');
 
 export function isReferentialFollowUp(message: string): boolean {
   const m = (message || '').trim();

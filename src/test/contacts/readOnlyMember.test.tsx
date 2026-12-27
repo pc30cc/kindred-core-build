@@ -4,11 +4,12 @@
  * them. Every other role sees the pages as before.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { PlanLockedError } from '@/lib/contacts-api';
 
 const h = vi.hoisted(() => ({
   role: 'viewer' as string | undefined,
+  roleLoading: false,
   contacts: [] as Array<Record<string, unknown>>,
   contactError: null as unknown,
   conversationsOf: vi.fn(),
@@ -30,7 +31,7 @@ vi.mock('@/hooks/useWorkspace', () => ({
 }));
 vi.mock('@/hooks/useWorkspaceRole', async (original) => ({
   ...(await original<typeof import('@/hooks/useWorkspaceRole')>()),
-  useWorkspaceRole: () => ({ data: h.role }),
+  useWorkspaceRole: () => ({ data: h.role, isLoading: h.roleLoading }),
 }));
 vi.mock('@/hooks/useEntitlements', () => ({ usePlanAccess: () => ({ feature: () => true }) }));
 vi.mock('@/hooks/use-toast', () => ({ toast: vi.fn() }));
@@ -44,6 +45,7 @@ vi.mock('@/hooks/useVisitorNetwork', async (importOriginal) => ({
 vi.mock('@/hooks/useContactIp', () => ({ useContactIp: () => ({ data: undefined }) }));
 vi.mock('@/hooks/usePrivacyJobs', () => ({ useCreatePrivacyJob: () => ({}), usePrivacyJobs: () => ({ data: undefined }) }));
 vi.mock('@/features/contacts/ContactImportWizard', () => ({ ContactImportWizard: () => null }));
+vi.mock('@/features/widgetForms/FormAnswersCard', () => ({ FormAnswersCard: (p: { workspaceId: string; contactId: string }) => <div data-testid="answers">{`${p.workspaceId}/${p.contactId}`}</div> }));
 vi.mock('@/hooks/useContacts', () => ({
   useContacts: () => ({ data: h.contacts, isLoading: false }),
   useCreateContact: () => ({ mutateAsync: vi.fn() }),
@@ -69,6 +71,7 @@ import CannedResponsesPage from '@/pages/app/settings/CannedResponsesPage';
 
 beforeEach(() => {
   h.role = 'viewer';
+  h.roleLoading = false;
   h.contactError = null;
   h.conversationsOf.mockClear();
   h.contacts = [{ id: 'c-1', workspace_id: 'ws-1', name: 'Ada', email: 'ada@example.com', tags: [], metadata: {}, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', locked: false }];
@@ -118,6 +121,8 @@ describe('the contact page', () => {
     expect(screen.queryByText('contacts.tabChats')).toBeNull();
     expect(h.conversationsOf).toHaveBeenCalled();
     expect(h.conversationsOf.mock.calls.every(([id]) => id === undefined)).toBe(true);
+    // Nor of what the visitor filled in.
+    expect(screen.queryByTestId('answers')).toBeNull();
     // Where the contact comes from is still said, as in the list.
     expect(screen.getAllByText('contacts.sourceChat').length).toBeGreaterThan(0);
   });
@@ -127,6 +132,16 @@ describe('the contact page', () => {
     render(<ContactDetailPage />);
     expect(screen.getByRole('tab', { name: 'contacts.tabChats' })).toBeTruthy();
     expect(h.conversationsOf).toHaveBeenCalledWith('c-1');
+  });
+
+  it('and what the visitor filled in, once the role is known', () => {
+    Object.assign(h, { role: undefined, roleLoading: true });
+    render(<ContactDetailPage />);
+    expect(screen.queryByTestId('answers')).toBeNull();
+    cleanup();
+    Object.assign(h, { role: 'agent', roleLoading: false });
+    render(<ContactDetailPage />);
+    expect(screen.getByTestId('answers').textContent).toBe('ws-1/c-1');
   });
 
   it.each([['viewer', 'inbox.noNotes'], ['agent', 'contacts.notesEmpty']])('asks only who may edit for a note: %s', (role, text) => {

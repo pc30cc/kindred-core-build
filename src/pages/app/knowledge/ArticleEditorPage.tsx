@@ -22,8 +22,11 @@ import {
 } from 'lucide-react';
 import { askFirst, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 import { useContentTranslationsOverview } from '@/hooks/useContentTranslations';
+import { useKeysOnSale } from '@/hooks/useKeysOnSale';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import ArticleTranslationTab from '@/features/contentTranslation/ArticleTranslationTab';
+import { hasTranslations } from '@/features/contentTranslation/words';
+import { CONTENT_TRANSLATION_KEY } from '../../../../shared/contentTranslation';
 
 /** Article content is HTML (see RichTextEditor's header comment) — SEO
  * checks read tag/text signals accordingly, not markdown syntax. */
@@ -166,10 +169,13 @@ export default function ArticleEditorPage() {
   const saved = useUnsavedChanges(changed);
 
   // The article in the widget's other languages: its own tab, where the widget offers any.
+  // With translations on no plan that can be had, only where the help center has some.
   const [params, setParams] = useSearchParams();
   const { data: overview } = useContentTranslationsOverview(may.manage ? workspace?.id : undefined, { staleTime: 60_000 });
+  const onSale = useKeysOnSale(overview?.ready && !overview.allowed ? [CONTENT_TRANSLATION_KEY] : []).length > 0;
   const own = isNew ? form.locale : existing?.locale;
-  const languages = overview?.ready && !locked ? overview.languages.filter((language) => language !== own) : [];
+  const languages = overview?.ready && !locked && (overview.allowed || onSale || hasTranslations(overview.kinds.filter((kind) => kind.id === 'kb_article')))
+    ? overview.languages.filter((language) => language !== own) : [];
   const tab = languages.length && params.get('tab') === 'translations' ? 'translations' : 'article';
   const asked = params.get('language') ?? '';
   const show = (next: { tab?: string; language?: string }) => setParams((now) => {

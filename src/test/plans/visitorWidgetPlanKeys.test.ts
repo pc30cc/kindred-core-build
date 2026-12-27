@@ -68,9 +68,13 @@ app.use('/api/widget-forms', widgetFormsRouter);
 app.use('/api/content-translations', contentTranslationsRouter);
 app.use('/api/ai-agent', translationRouter, answerLanguagesRouter);
 
+/** Whose platform it is: WebYar's or RESPOK's. */
+const EDITIONS = ['iran', 'international'] as const;
+const brand: { edition: (typeof EDITIONS)[number] } = { edition: 'international' };
+
 /** Everything is set up, by the workspace and by the Super Admin; the plan has every key but `without`. */
 function world(without: VisitorWidgetPlanKey | null, row: Row = {}, templateId = 'default') {
-  const tables = widgetScenarioTables({ edition: 'international', ai: true, smart: false });
+  const tables = widgetScenarioTables({ edition: brand.edition, ai: true, smart: false });
   Object.assign(tables.widget_settings[0], {
     widget_template_id: templateId,
     widget_template_options: {
@@ -90,7 +94,7 @@ function world(without: VisitorWidgetPlanKey | null, row: Row = {}, templateId =
     rating_style: 'numbers',
   }, row);
   tables.widget_edition_settings = [{
-    edition: 'international',
+    edition: brand.edition,
     chat_templates: { items: { default: { enabled: true }, intl: { enabled: true } } },
     visitor_languages: { enabled: ['en', 'fa', 'tr', 'de'], fallback: null },
     visitor_mail_languages: true,
@@ -107,7 +111,7 @@ function world(without: VisitorWidgetPlanKey | null, row: Row = {}, templateId =
   }];
   tables.conversations = [{ id: CHAT, workspace_id: WS, status: 'open', contact_id: null, metadata: {} }];
   Object.assign(tables.ai_agent_settings[0], { multilingual_answers: false, answer_languages: null });
-  tables.email_templates = [{ edition: 'international', slug: 'visitor_reply_notice', locale: 'de', workspace_id: null, is_active: true }];
+  tables.email_templates = [{ edition: brand.edition, slug: 'visitor_reply_notice', locale: 'de', workspace_id: null, is_active: true }];
   holder.db = createFakeDb(tables, {
     rpc: (fn, args) => (fn === 'check_workspace_entitlement' && unread.on
       ? { data: null, error: { message: 'no answer' } }
@@ -126,7 +130,7 @@ const unread = { on: false };
 interface Body extends Row { templateOptions?: { topics?: unknown[]; queuePlace?: boolean }; shop?: { products: boolean; cart: boolean; coupons: boolean }; tickets?: { mode: string }; controls?: PublicControls }
 async function configOf(): Promise<Body> {
   const req = { query: {}, headers: { origin: SHOP_ORIGIN }, protocol: 'https', get: () => 'api.test', socket: { remoteAddress: '127.0.0.1' } };
-  const out = await snapshotMod.resolveWidgetConfigBody(CONFIG, req as never, WS, { edition: 'international', quotaFull: null });
+  const out = await snapshotMod.resolveWidgetConfigBody(CONFIG, req as never, WS, { edition: brand.edition, quotaFull: null });
   expect(out.status).toBe(200);
   return out.body as Body;
 }
@@ -228,7 +232,7 @@ const ENFORCED: Record<Exclude<VisitorWidgetPlanKey, VisitorMailPlanKey>, Enforc
 };
 const MAIL_KEYS: readonly string[] = VISITOR_MAIL_PLAN_KEYS;
 
-beforeEach(() => { unread.on = false; world(null); });
+beforeEach(() => { unread.on = false; brand.edition = 'international'; world(null); });
 afterAll(() => { vi.restoreAllMocks(); });
 
 describe('the plan switches of the visitor-widget work', () => {
@@ -264,12 +268,15 @@ describe('the plan switches of the visitor-widget work', () => {
 
   describe.each(Object.keys(ENFORCED) as Array<keyof typeof ENFORCED>)('%s is held by the server', (key) => {
     const { works, turnOn } = ENFORCED[key];
-    it('there with the key, absent without it', async () => {
+    it.each(EDITIONS)('there with the key, absent without it (%s)', async (edition) => {
+      brand.edition = edition;
+      world(null);
       expect(await works(), 'with it').toBe(true);
       world(key);
       expect(await works(), 'without it').toBe(false);
     });
-    if (turnOn) it('turning it on is refused without the key, and nothing is written', async () => {
+    if (turnOn) it.each(EDITIONS)('turning it on is refused without the key, and nothing is written (%s)', async (edition) => {
+      brand.edition = edition;
       world(null, turnOn.from);
       const allowed = await turnOn.ask();
       expect(allowed.status, JSON.stringify(allowed.body)).not.toBe(403);

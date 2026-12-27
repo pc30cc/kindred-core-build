@@ -33,7 +33,7 @@ owner are in Persian.
 | P5 Tickets | built, integrated and reviewed locally (7 faults, all fixed), not deployed | "Visitor widget P5" | "P5: visitor tickets" below; `docs/visitor-widget/P5.md` |
 | P6 Menu, window, PDF, close | built, integrated and reviewed locally (7 findings, all fixed), joined to P5, not deployed | "Visitor widget P6" | `docs/visitor-widget/P6.md` |
 | P7 Calls, screen share | not started | | |
-| P8 Integration, handoff | not started | | |
+| P8 Integration, handoff | documents, demo and help written; the faults found in P1 to P4 repaired locally; the merge with P5 to P7 is to come | | "P8: repairs of P1 to P4" below; `docs/visitor-widget/EVIDENCE.md`, `ROLLOUT.md` |
 
 ## Decisions on the audits of the owner's message (P2C, P2D, P2E)
 
@@ -494,9 +494,9 @@ published.
 After the last fix, on a still tree: both typechecks clean; the whole unit suite 31,021 passed, 0 failed, 2,400 not run (they want a
 database); 88 pg files 1,020 passed; the hermetic browser specs of both widgets 244 passed, 44 not run; every full-stack spec 98 passed,
 none skipped. Two faults of the specs themselves were fixed on the way: their ports are now below 32768 (an outgoing connection could hold
-one), and the file-chooser listener is there from the page's start (the form spec then passed 8 of 8 runs). Still red outside the
-gate: OpenCart's `run.sh` ends FAIL on `opencartLive.e2e` "a workspace with ONE store" (pins 4 reads, counts 3); to be compared with the
-base commit in P8.
+one), and the file-chooser listener is there from the page's start (the form spec then passed 8 of 8 runs). Red then, outside the
+gate: `opencartLive.e2e` "a workspace with ONE store". The test was wrong, not the code (red at the base commit too); since the repairs
+of 2026-12-27 it pins what is read and written and passes on the three real versions.
 
 Sizes (gzip / budget): `runtime-shop.js` 5,515 / 9,000 and its sheet 1,176 / 2,000; ext 7,599 / 8,000; late 10,597 / 12,000. No budget
 was raised, no renderer changed.
@@ -574,3 +574,33 @@ Twenty-four switches (`visitor_flows` is P3B's, the three of the shop P4's, `wid
 `widget_reply_time_text` or no plan key. All off, on no plan, no migration. What
 each does, what has none and why, and the rule for P4 to P8:
 `docs/visitor-widget/PLAN_SWITCHES.md`.
+
+### P8: repairs of P1 to P4 (2026-12-27)
+
+Independent reads of P1 to P4 found faults that this work could repair itself; five lanes repaired them and one integration put them
+together. What was wrong and which test holds each repair: `docs/visitor-widget/EVIDENCE.md` §3.9. One migration came with it,
+`450c_qna_question_starts_a_flow.sql` (a column, no data; on WebYar by hand before the merge, after 450b). No plan key, budget or price was
+added or raised, `/api/widget/config` with everything off is the text of before, and all of it stays off until its switch.
+
+| Run (2026-12-27, the repaired tree) | Result |
+| --- | --- |
+| Three typechecks (app, server, node); eslint on every touched and new file | clean (3 warnings, none new in kind) |
+| Unit suites of the touched areas, 1,299 files | 21,313 passed, 22 not run (17 want a real OpenCart); one was red over a scratch file of the run itself and passed once that was gone |
+| 58 database files on a real PostgreSQL | 750 passed |
+| The plugins' own suites | WooCommerce 248 tests, OpenCart 319 checks |
+| Browser specs of both widgets, the API mocked | 480 passed, 58 not run (43 run in the full stack, 15 are the call screens' matrix, run on demand) |
+| Every end-to-end spec of the area, both brands | 132 passed; the content spec again after its new check, 12 passed |
+| Twenty languages at five widths, both widgets | 10 passed, no word cut off, nothing left in English |
+
+A review of these repairs the same day found six more, all repaired: the comparison of a changed original read an article of unclosed
+tags for minutes in a public read (now one pass, and over 200,000 characters it counts as changed); a Persian automation without a
+translation went to visitors who read no Persian and kept the AI silent (now held back, the AI answers); links with Korean or Japanese
+in them were cut; a changed short code and two swapped prices went unseen; five repairs had no test of their own; t1's English search
+hint was missing from the owner's list (`ROLLOUT.md` §9). After them: three typechecks and eslint clean; 1,299 unit files, 21,340
+passed, 22 not run; 58 database files, 751 passed; the plugins' suites as above; eight end-to-end specs on both brands, 102 passed and
+one that read the database a moment before the message was written, whose check now waits for it.
+
+Open: the core runtime has no size limit (the owner's number, `ROLLOUT.md` decision ۱۴). Found by the integration's own pictures and
+repaired: the Save button of the Q&A's edit form ran past its card on a 320 px phone. Left as they are: in t1 the header's second line is
+cut with an ellipsis on a 320 px phone while the conversation menu stands beside it, and the phone inbox's empty box shows the first
+words of its hint.

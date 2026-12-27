@@ -199,6 +199,17 @@ describe('read out and used by keyboard', () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
+  it('the Enter that ends a word of an input method sends nothing, from any line (Safari marks it by the code 229 alone)', () => {
+    const onSubmit = vi.fn();
+    mount([field({ id: 'a', type: 'short_text' }), field({ id: 'e', type: 'email' }), field({ id: 'p', type: 'phone' }), field({ id: 'd', type: 'date' })], { onSubmit });
+    const lines = all('input');
+    expect(lines).toHaveLength(5);
+    for (const how of [{ isComposing: true }, { keyCode: 229 }, {}]) {
+      for (const el of lines) el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...how }));
+      expect(onSubmit).toHaveBeenCalledTimes('isComposing' in how || 'keyCode' in how ? 0 : lines.length);
+    }
+  });
+
   it('an agreement starts empty, and its page opens beside, without the opener', () => {
     const ui = mount([field({ id: 'news', type: 'agreement', label: 'Send me news', purpose: 'marketing', url: 'https://shop.test/terms' })]);
     expect(all('input[type="checkbox"]')[0].checked).toBe(false);

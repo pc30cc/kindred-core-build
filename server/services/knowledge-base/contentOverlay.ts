@@ -17,6 +17,7 @@ import { NO_CONTENT_TEXTS, publishedItemTexts, type ContentTexts } from '../cont
 import { contentDbError, ContentSchemaMissingError } from '../contentTranslation/store.js';
 import { resolveWidgetCapability } from '../widget/entitlements.js';
 import { sanitizeKbArticleHtml } from './articleHtml.js';
+import { kbSearchTerms } from './foldedSearch.js';
 import type { KbLock } from './locks.js';
 import { publicArticles } from './publicArticles.js';
 
@@ -48,8 +49,9 @@ function textsOf(
  * The articles with their title and summary in `language` (and their text,
  * cleaned as an original's is, with `content`); `locale` is then that
  * language. An article is all in one language: without a translated title, or
- * text, it stays as it was written; a summary written after the translation
- * was published is left out until it is translated too. Rows need `id` and `locale`.
+ * text, or with a part that states another price or date by now, it stays as it
+ * was written; a summary written after the translation was published is left out
+ * until it is translated too. Rows need `id` and `locale`.
  */
 export async function translatedArticles<T extends ArticleParts>(
   config: ServerConfig, workspaceId: string, language: string | null, rows: readonly T[], opts: { content?: boolean } = {},
@@ -59,7 +61,7 @@ export async function translatedArticles<T extends ArticleParts>(
   return rows.map((row) => {
     const title = texts.find('kb_article', row.id ?? '', 'title', row.title);
     const content = opts.content ? texts.find('kb_article', row.id ?? '', 'content', row.content) : null;
-    if (title === null || (opts.content && row.content && content === null)) return row;
+    if (title === null || (opts.content && row.content && content === null) || texts.outOfDate('kb_article', row.id ?? '', 'excerpt', row.excerpt)) return row;
     return {
       ...row, title,
       ...(row.excerpt ? { excerpt: texts.find('kb_article', row.id ?? '', 'excerpt', row.excerpt) } : {}),
@@ -77,7 +79,7 @@ export async function translatedCategories<T extends CategoryParts>(
   if (texts === NO_CONTENT_TEXTS) return rows as T[];
   return rows.map((row) => {
     const name = texts.find('kb_category', row.id ?? '', 'name', row.name);
-    if (name === null) return row;
+    if (name === null || texts.outOfDate('kb_category', row.id ?? '', 'description', row.description)) return row;
     return { ...row, name, ...(row.description ? { description: texts.find('kb_category', row.id ?? '', 'description', row.description) } : {}) };
   });
 }
@@ -101,7 +103,7 @@ export async function translatedMatches<Row extends { id?: string; locale?: stri
   try {
     const { data, error } = await getServiceClient(config)
       .rpc('content_translation_kb_search', {
-        _workspace_id: workspaceId, _language: language, _terms: terms, _with_content: opts.content, _widget_only: !!opts.widgetOnly,
+        _workspace_id: workspaceId, _language: language, _terms: kbSearchTerms(terms), _with_content: opts.content, _widget_only: !!opts.widgetOnly,
       })
       .limit(limit);
     if (error) throw contentDbError('searching translations', error);

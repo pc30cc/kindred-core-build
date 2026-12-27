@@ -73,7 +73,10 @@ final class ProductController {
 	}
 
 	public static function resolve_schema(): array {
-		return array( 'ids' => array( 'type' => 'array', 'required' => true ) );
+		return array(
+			'ids'      => array( 'type' => 'array', 'required' => true ),
+			'language' => array( 'type' => array( 'string', 'null' ), 'required' => false ),
+		);
 	}
 
 	public static function availability_schema(): array {
@@ -155,11 +158,12 @@ final class ProductController {
 
 	public function resolve( \WP_REST_Request $request ): \WP_REST_Response {
 		$ids = array_slice( (array) $request->get_param( 'ids' ), 0, self::MAX_LIMIT );
+		$language = $request->get_param( 'language' );
 		$products = array();
 		foreach ( $ids as $id ) {
 			$product = wc_get_product( (int) $id );
 			if ( $product instanceof \WC_Product && ProductReader::is_public( $product ) ) {
-				$products[] = ProductReader::to_canonical( $product );
+				$products[] = ProductReader::in_language( ProductReader::to_canonical( $product ), $product, is_string( $language ) ? $language : '' );
 			}
 		}
 		return new \WP_REST_Response( array( 'products' => $products ), 200 );

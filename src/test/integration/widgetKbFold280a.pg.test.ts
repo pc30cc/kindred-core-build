@@ -21,6 +21,9 @@
  *         plain ILIKE, as before, never an error;
  *     F6  the panel's Q&A list, which no function folds, finds what the
  *         fold finds by a pattern on the text as it stands (kbFoldPattern);
+ *     F7  full-width and Devanagari digits, which the database's fold
+ *         leaves, are found from every keyboard, and find every other;
+ *     F8  instant answers read Chinese and Japanese by pairs of characters;
  *   V-29 (kb.ts)
  *     C1  /categories lists the first 50 articles, every category with the
  *         count of ALL its published articles, and the total;
@@ -146,12 +149,12 @@ suite('the widget help center: every article, whatever the keyboard (real Postgr
   describe('V-30: one fold on both sides', () => {
     it('F6 the Q&A list folds what is typed and what is stored', async () => {
       const texts: Record<string, string> = {
-        fee: 'هزینهٔ ارسال چقدر است؟ برای پیگیری می‌توانید با ۲۱۵ تماس بگیرید', return: 'İade koşulları: ÇOK kolay (30 gün) [a^b] "x\\y"', arabic: 'كتاب الشحن ٣٠ يوم',
+        fee: 'هزینهٔ ارسال چقدر است؟ برای پیگیری می‌توانید با ۲۱۵ تماس بگیرید', return: 'İade koşulları: ÇOK kolay (30 gün) [a^b] "x\\y"', arabic: 'كتاب الشحن ٣٠ يوم', japanese: '代表電話は２１５番です',
       };
       for (const [question, answer] of Object.entries(texts)) {
         await q(`INSERT INTO public.ai_agent_qna (workspace_id, question, answer, locale) VALUES ($1, $2, $3, 'fa')`, [ws, question, answer]);
       }
-      for (const typed of ['پيگيري', 'هزینه ارسال', 'میتوانید', 'می\u200cتوانید', '215', '٢١٥', 'iade', 'İADE', 'çok KOLAY', '(30 GÜN) [a^b] "x\\y"', 'کتاب', '۳۰', 'x*', '.*', '%', 'هزینه‌ها']) {
+      for (const typed of ['پيگيري', 'هزینه ارسال', 'میتوانید', 'می\u200cتوانید', '215', '٢١٥', '２１５', '२१५', 'iade', 'İADE', 'çok KOLAY', '(30 GÜN) [a^b] "x\\y"', 'کتاب', '۳۰', 'x*', '.*', '%', 'هزینه‌ها']) {
         const res = await request(app).get('/ai/qna').query({ workspaceId: ws, q: typed });
         const folded = Object.keys(texts).filter((key) => kbFold(texts[key]).includes(kbFold(typed)));
         expect([typed, res.status, (res.body.items as Row[]).map((r) => r.question).sort()]).toEqual([typed, 200, folded.sort()]);
@@ -213,6 +216,40 @@ suite('the widget help center: every article, whatever the keyboard (real Postgr
       expect(await page('پيگيري سفارش')).toEqual(['track']);
       expect(await page('كد تخفيف')).toEqual(['discount', 'hidden']);
       expect(await page('شرایط مرجوعی')).toEqual(['arabic-typed']);
+    });
+
+    describe('what other languages write', () => {
+      const added = ['ja-year', 'hi-days', 'plain-year', 'zh-returns', 'zh-signup', 'ja-returns'];
+      beforeAll(async () => {
+        await article(ws, 'ja-year', '２０２９年のカレンダー', '', '<p>２０３０年の予定</p>');
+        await article(ws, 'hi-days', '२१ दिन में वापसी', '', '<p>-</p>');
+        await article(ws, 'plain-year', 'Catalogue 2031', '', '<p>-</p>');
+        await article(ws, 'zh-returns', '退货政策', '', '<p>-</p>');
+        await article(ws, 'zh-signup', '如何注册', '', '<p>-</p>');
+        await article(ws, 'ja-returns', '返品・交換について', '', '<p>-</p>');
+      });
+      afterAll(async () => { await q('DELETE FROM public.knowledge_base_articles WHERE workspace_id = $1 AND slug = ANY ($2)', [ws, added]); });
+
+      it('F7 a number is found in the digits of any keyboard, whichever way the article writes it', async () => {
+        for (const [typed, slug] of [
+          ['2029', 'ja-year'], ['２０２９', 'ja-year'], ['۲۰۲۹', 'ja-year'], ['२०२९', 'ja-year'],
+          ['21', 'hi-days'], ['२१', 'hi-days'], ['２１', 'hi-days'],
+          ['2031', 'plain-year'], ['２０３１', 'plain-year'], ['٢٠٣١', 'plain-year'], ['२०३१', 'plain-year'],
+        ]) {
+          expect([typed, slugs((await words(typed)).body.results)]).toEqual([typed, [slug]]);
+          expect([typed, slugs((await phrase(typed)).body.results)]).toEqual([typed, [slug]]);
+          expect([typed, slugs((await suggest(typed)).body.results)]).toEqual([typed, [slug]]);
+        }
+        // In the text as well (the help search), and marked as it stands there.
+        expect(slugs((await words('2030')).body.results)).toEqual(['ja-year']);
+        expect((await words('2029')).body.results[0].matches).toEqual(['2029', '２０２９']);
+      });
+
+      it('F8 a draft without spaces finds the article about it, not the one that shares the words of asking', async () => {
+        expect(slugs((await suggest('如何退货？')).body.results)).toEqual(['zh-returns']);
+        expect(slugs((await suggest('商品を返品したい')).body.results)).toEqual(['ja-returns']);
+        expect(slugs((await suggest('你好')).body.results)).toEqual([]);
+      });
     });
 
     it('F5 without 280a: the plain ILIKE, as before, never an error', async () => {

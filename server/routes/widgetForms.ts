@@ -4,7 +4,7 @@
  *
  *   GET    /api/widget-forms/:workspaceId               { available, forms }   any member
  *   POST   /api/widget-forms/:workspaceId               201 { form }           owner, admin
- *   PUT    /api/widget-forms/:workspaceId/:id           { form }               owner, admin
+ *   PUT    /api/widget-forms/:workspaceId/:id           { form }               owner, admin; turning it off without the plan too
  *   DELETE /api/widget-forms/:workspaceId/:id           { ok }                 owner, admin; without the plan too
  *   GET    /api/widget-forms/:workspaceId/submissions   { submissions }        who may use the Inbox
  *
@@ -83,6 +83,9 @@ function documentOf(res: Response, input: unknown, placement: FormPlacement): Fo
   return null;
 }
 
+/** The change says "off" and nothing else: accepted without the plan, as deleting is. */
+const turnsOff = ({ enabled, name, document }: z.infer<typeof updateBody>): boolean => enabled === false && name === undefined && document === undefined;
+
 type Writer = NonNullable<Awaited<ReturnType<typeof writer>>>;
 /** The audit row, and the widgets that show the form. */
 async function saved(by: Writer, action: string, form: WidgetForm, before: WidgetForm | null): Promise<void> {
@@ -135,10 +138,10 @@ widgetFormsRouter.post('/:workspaceId', async (req, res) => {
 });
 
 widgetFormsRouter.put('/:workspaceId/:id', async (req, res) => {
-  const by = await writer(req, res);
+  const parsed = updateBody.safeParse(req.body);
+  const by = await writer(req, res, !(parsed.success && turnsOff(parsed.data)));
   if (!by) return;
   if (!uuid.safeParse(req.params.id).success) return res.status(404).json(NOT_FOUND);
-  const parsed = updateBody.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ ...INVALID, ...(parsed.error.issues[0]?.path[0] === 'name' ? { at: 'name' } : {}) });
   const { sb, workspaceId } = by;
   const change = parsed.data;

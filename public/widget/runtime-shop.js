@@ -98,9 +98,9 @@
   }
   /** What was typed as a number, in any of the digits a keyboard here writes. */
   function number(text) {
-    var plain = String(text).trim().replace(/[\u0660-\u0669\u06f0-\u06f9\u0966-\u096f]/g, function (d) {
+    var plain = String(text).trim().replace(/[\u0660-\u0669\u06f0-\u06f9\u0966-\u096f\uff10-\uff19]/g, function (d) {
       var c = d.charCodeAt(0);
-      return String(c - (c < 0x6f0 ? 0x660 : c < 0x966 ? 0x6f0 : 0x966));
+      return String(c - (c < 0x6f0 ? 0x660 : c < 0x966 ? 0x6f0 : c < 0xff10 ? 0x966 : 0xff10));
     });
     return /^\d{1,4}$/.test(plain) ? Number(plain) : NaN;
   }

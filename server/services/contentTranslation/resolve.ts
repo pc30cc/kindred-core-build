@@ -22,39 +22,48 @@ import type { ServerConfig } from '../../config.js';
 import { onInvalidate } from '../../lib/cacheBus.js';
 import { MemoCache } from '../../lib/memoCache.js';
 import { canonicalWorkspaceId } from '../../lib/workspaceId.js';
+import { getServiceClient } from '../../supabase.js';
 import { CONTENT_KINDS, CONTENT_TRANSLATION_KEY, contentFallsBackWhenOutdated } from '../../../shared/contentTranslation.js';
 import { visitorLanguage } from '../../../shared/visitorLanguages.js';
 import { resolveWidgetCapability } from '../widget/entitlements.js';
+import { factsChanged } from './facts.js';
 import { sourceHash } from './hash.js';
-import { ContentSchemaMissingError, readPublishedLanguages, readPublishedTexts, type PublishedText } from './store.js';
+import { ContentSchemaMissingError, HTML_FIELD, readPublishedLanguages, readPublishedTexts, type PublishedText } from './store.js';
 
 export interface ContentTexts {
   /** A registry id (shared/visitorLanguages.ts); '' in NO_CONTENT_TEXTS. */
   readonly language: string;
-  /** The published translation, or null: the original is what is read. An empty original has none. */
+  /** The workspace's own language, or null: of a text it wrote in several, the one the translations are made from (originals.ts). */
+  readonly own: string | null;
+  /** The published translation, or null: the original is what is read. An empty original has none, nor has one its translation is outOfDate() for. */
   find(kind: string, itemId: string, field: string, original: string | null | undefined): string | null;
+  /** There is a published translation, but the original states another number, price, date, link or code since (facts.ts), or is of a kind that no old words may stand for. */
+  outOfDate(kind: string, itemId: string, field: string, original: string | null | undefined): boolean;
   /** The original with its translation in place; what is empty stays as it is. */
   text<T extends string | null | undefined>(kind: string, itemId: string, field: string, original: T): T | string;
 }
 
 export const NO_CONTENT_TEXTS: ContentTexts = Object.freeze({
   language: '',
+  own: null,
   find: () => null,
+  outOfDate: () => false,
   text: <T extends string | null | undefined>(_kind: string, _itemId: string, _field: string, original: T) => original,
 });
 
 const keyOf = (kind: string, itemId: string, field: string): string => `${kind}\u0000${itemId}\u0000${field}`;
 
-export function contentTextsOf(language: string, rows: readonly PublishedText[]): ContentTexts {
+export function contentTextsOf(language: string, rows: readonly PublishedText[], own: string | null = null): ContentTexts {
   if (!rows.length) return NO_CONTENT_TEXTS;
   const byKey = new Map(rows.map((r) => [keyOf(r.kind, r.item_id, r.field), r]));
-  const find: ContentTexts['find'] = (kind, itemId, field, original) => {
-    if (!original) return null;
+  const outOfDate: ContentTexts['outOfDate'] = (kind, itemId, field, original) => {
     const row = byKey.get(keyOf(kind, itemId, field));
-    if (!row) return null;
-    return contentFallsBackWhenOutdated(kind, field) && row.published_source_hash !== sourceHash(original) ? null : row.published_text;
+    return !!row && !!original && row.published_source_hash !== sourceHash(original)
+      && (contentFallsBackWhenOutdated(kind, field) || factsChanged(original, row.published_text, language, { html: field === HTML_FIELD }));
   };
-  return { language, find, text: (kind, itemId, field, original) => find(kind, itemId, field, original) ?? original };
+  const find: ContentTexts['find'] = (kind, itemId, field, original) =>
+    (original && !outOfDate(kind, itemId, field, original) ? byKey.get(keyOf(kind, itemId, field))?.published_text ?? null : null);
+  return { language, own, find, outOfDate, text: (kind, itemId, field, original) => find(kind, itemId, field, original) ?? original };
 }
 
 const SNAPSHOT_KINDS = CONTENT_KINDS.filter((k) => k.served === 'snapshot').map((k) => k.id);
@@ -81,13 +90,20 @@ function reportOnce(err: unknown): void {
   console.warn('[content-translation] originals are served, translations unreadable:', err instanceof Error ? err.message : String(err));
 }
 
+/** As the editor reads it (kinds/chatWidget.ts workspaceLanguage). */
+async function ownLanguage(config: ServerConfig, workspaceId: string): Promise<string | null> {
+  const { data, error } = await getServiceClient(config).from('widget_settings').select('locale').eq('workspace_id', workspaceId).maybeSingle();
+  if (error) throw new Error(`reading the widget's language: ${error.message}`);
+  return visitorLanguage((data as { locale?: string | null } | null)?.locale)?.id ?? null;
+}
+
 async function load(config: ServerConfig, workspaceId: string, language: string): Promise<Loaded> {
   let failed = false;
   try {
     const allowed = await resolveWidgetCapability(config, workspaceId, CONTENT_TRANSLATION_KEY, () => { failed = true; });
     if (!allowed) return { workspaceId, texts: NO_CONTENT_TEXTS, failed };
     const rows = await readPublishedTexts(config, { workspaceId, language, kinds: SNAPSHOT_KINDS });
-    return { workspaceId, texts: contentTextsOf(language, rows), failed: false };
+    return { workspaceId, texts: contentTextsOf(language, rows, rows.length ? await ownLanguage(config, workspaceId) : null), failed: false };
   } catch (err) {
     reportOnce(err);
     return { workspaceId, texts: NO_CONTENT_TEXTS, failed: true };

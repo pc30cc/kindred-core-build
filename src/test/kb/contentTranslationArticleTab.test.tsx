@@ -9,6 +9,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { factsChanged } from '../../../server/services/contentTranslation/facts';
 import type { ContentTextView } from '../../../shared/contentTranslation';
 
 const h = vi.hoisted(() => ({ may: { manage: true, publish: true, sources: true }, locale: 'en' }));
@@ -48,6 +49,8 @@ let rows: Map<string, Row>;
 let hashes: Record<Field, string>;
 let overview: Record<string, unknown>;
 let article: Record<string, unknown>;
+/** Some plan that can be bought has translations. */
+let onSale: boolean;
 let requests: Array<{ method: string; path: string; body: Record<string, unknown> }>;
 const at = (language: string, field: string) => `${language}/${field}`;
 
@@ -61,7 +64,7 @@ function view(language: string, field: Field): ContentTextView {
     label: { key: `contentTranslation.fields.${LABELS[field]}` }, screen: 'knowledge-base/articles/a-1', source: original[field], source_hash: hashes[field], source_language: 'en',
     own: null, status, id: row?.id ?? null, revision: row?.revision ?? 0,
     draft: row?.draft ? { text: row.draft.text, state: row.draft.state, origin: 'manual', outdated: outdated(row.draft.hash), too_long: false } : null,
-    published: row?.published ? { text: row.published.text, origin: 'manual', at: '2026-12-26T10:00:00Z', outdated: outdated(row.published.hash), served: true } : null,
+    published: row?.published ? { text: row.published.text, origin: 'manual', at: '2026-12-26T10:00:00Z', outdated: outdated(row.published.hash), served: !outdated(row.published.hash) || !factsChanged(original[field], row.published.text, language) } : null,
   } as ContentTextView;
 }
 const draft = (language: string, field: Field, text: string, state: 'generated' | 'reviewed', hash = hashes[field]) =>
@@ -74,6 +77,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 function serve(url: string, init: RequestInit = {}): Response {
   const { pathname, searchParams } = new URL(url, 'https://panel.test');
   if (pathname.startsWith('/api/knowledge-base')) return json({ article, articles: [article] });
+  if (pathname === '/api/plans') return json({ plans: [{ entitlements: { content_translation: onSale } }] });
   const path = pathname.replace('/api/content-translations/ws-1', '') || '/';
   const method = init.method ?? 'GET';
   const body = init.body ? JSON.parse(String(init.body)) : {};
@@ -113,6 +117,7 @@ beforeEach(() => {
   rows = new Map();
   hashes = { title: 't1', excerpt: 'e1', content: 'c1' };
   requests = [];
+  onSale = true;
   overview = { ready: true, allowed: true, ai: true, languages: ['en', 'de', 'ar'], source_language: 'en', kinds: [{ id: 'kb_article', group: 'help', can_publish: true, total: 3, counts: {} }] };
   article = { id: 'a-1', title: original.title, slug: 'refunds', content: original.content, excerpt: original.excerpt, locale: 'en', status: 'published', updated_at: 'v1', locked: false };
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => serve(url, init)));
@@ -168,6 +173,7 @@ describe('where the tab is', () => {
     ['the article is over the plan’s limit', () => { article.locked = true; }],
     ['the person may not write articles', () => { h.may = { manage: false, publish: false, sources: false }; }],
     ['the overview cannot be read', () => { overview = { error: 'x' }; }],
+    ['no plan has translations and none is stored', () => { overview.allowed = false; onSale = false; }],
   ])('nowhere while %s: the editor as it was', async (_name, given) => {
     given();
     open();
@@ -261,6 +267,28 @@ describe('writing a translation', () => {
     expect(requests.at(-1)!.body).toEqual({ rows: [{ id: 'de/content', revision: 2 }] });
   });
 
+  it('an original with another number in it: visitors read the whole original, and the part it is in says why', async () => {
+    const before = original.content;
+    original.content = '<h2>Steps</h2><p>Write to us within 14 days</p>';
+    try {
+      live('de', 'title', 'Erstattungen');
+      live('de', 'excerpt', 'Alt', 'e0');
+      live('de', 'content', '<p>Schreiben Sie uns innerhalb von 30 Tagen</p>', 'c0');
+      open();
+      await ready();
+      expect(part('content').textContent).toContain('A number, price, date, code or link here is not the original’s');
+      // The summary changed in its words only: its translation is right, but not read while the text is not.
+      expect(part('excerpt').textContent).toContain('The original changed after this was translated.');
+      for (const field of FIELDS) expect(part(field).textContent, field).not.toContain('Visitors still read this translation.');
+      live('de', 'content', '<p>Schreiben Sie uns innerhalb von 14 Tagen</p>', 'c0');
+      await act(async () => { await client.invalidateQueries(); });
+      await waitFor(() => expect(part('content').textContent).toContain('Visitors still read this translation.'));
+      expect(part('excerpt').textContent).toContain('Visitors still read this translation.');
+    } finally {
+      original.content = before;
+    }
+  });
+
   it('a text somebody else changed: what was typed stays, theirs is shown, and the next save goes over it knowingly', async () => {
     draft('de', 'title', 'Meins', 'reviewed');
     open();
@@ -349,7 +377,7 @@ describe('taking back, deleting and the AI', () => {
     draft('de', 'excerpt', 'Entwurf', 'reviewed');
     open();
     await ready();
-    expect(document.querySelector('[data-translations-locked]')).toBeTruthy();
+    expect((await screen.findByRole('link', { name: 'See plans' })).closest('[data-translations-locked]')!.getAttribute('data-translations-locked')).toBe('on-sale');
     expect(document.querySelector('[data-article-translations] textarea')).toBeNull();
     expect(part('title').querySelector('[data-translation]')!.textContent).toBe('Erstattungen');
     for (const what of ['save', 'publish', 'review', 'ai', 'still-right']) expect(action(what), what).toBeNull();
@@ -357,6 +385,20 @@ describe('taking back, deleting and the AI', () => {
     await act(async () => { fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete drafts' })); });
     await waitFor(() => expect(status('excerpt')).toBe('missing'));
     expect(requests.map((r) => r.method)).toEqual(['DELETE']);
+    expect(action('unpublish')).toBeTruthy();
+  });
+
+  it('with no plan on sale that has it: what is stored under a plain note, with no lock and no way to the plans', async () => {
+    onSale = false;
+    Object.assign(overview, { allowed: false, ai: false, kinds: [{ id: 'kb_article', group: 'help', can_publish: true, total: 3, counts: { de: { published: 1, missing: 2 } } }] });
+    live('de', 'title', 'Erstattungen');
+    open();
+    await ready();
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+    const note = document.querySelector('[data-translations-locked="not-sold"]')!;
+    expect(note.textContent).toContain('is not part of your plan');
+    expect(note.querySelector('a, .lucide-lock')).toBeNull();
+    expect(part('title').querySelector('[data-translation]')!.textContent).toBe('Erstattungen');
     expect(action('unpublish')).toBeTruthy();
   });
 

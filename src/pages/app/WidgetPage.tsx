@@ -766,6 +766,8 @@ function WidgetPageContent() {
     const cap = TAB_CAPABILITY[v];
     return !cap || capAllowed(cap);
   };
+  // A lock says that another plan has it: none on a tab whose keys no plan on sale has.
+  const tabLocked = (v: string): boolean => !tabAllowed(v) && (v !== 'flows' || flowsOnSale) && (v !== 'shop' || shopOnSale);
   const ownPreview = tab === 'smart' || tab === 'flows' || tab === 'tickets';
   /** A tab's content, read-only with the upgrade notice when the plan does not include it. */
   const planTab = (v: string, children: ReactNode) => (
@@ -840,7 +842,7 @@ function WidgetPageContent() {
               >
                 <Icon className="h-4 w-4 shrink-0" />
                 <span>{t(`widgetPage.tabs.${v}` as Parameters<typeof t>[0])}</span>
-                {!tabAllowed(v) && (
+                {tabLocked(v) && (
                   <Lock className="h-3 w-3 shrink-0 opacity-70" aria-label={t('plan.locked.upgradeHint')} />
                 )}
               </TabsTrigger>

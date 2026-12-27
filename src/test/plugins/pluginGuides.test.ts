@@ -19,7 +19,7 @@ import { GUIDE_PLUGIN_IDS, type GuidePluginId, type GuideSlot, type PluginGuide 
 import en from '@/i18n/locales/en';
 import fa from '@/i18n/locales/fa';
 import tr from '@/i18n/locales/tr';
-import { CART_SINCE, hasCards } from '@/features/widgetShop/cartStores';
+import { CART_SINCE, hasCards, PRICE_SINCE } from '@/features/widgetShop/cartStores';
 import { IRAN_BRAND_PATTERNS } from '../../../scripts/build/brandAudit.mjs';
 
 const PANEL = { en, fa, tr } as const;
@@ -146,6 +146,8 @@ function quotes(id: GuidePluginId, lang: Lang, names: readonly string[]) {
 
 describe.each(LANGS)('names on the screen, in %s', (lang) => {
   const { nav, plugins, commerceAuthorize } = PANEL[lang];
+  /** A version as a text in this language writes it. */
+  const written = (version: string) => (lang === 'fa' ? version.replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]).replace(/\./g, '٫') : version);
 
   it.each(['gmail', 'yahoomail'] as const)('%s quotes the panel', (id) => {
     quotes(id, lang, [plugins.state.active, plugins.mailbox.reconnect, nav.emailInbox]);
@@ -166,8 +168,12 @@ describe.each(LANGS)('names on the screen, in %s', (lang) => {
     const says = guides[id][lang].shopInChat!.join('\n');
     expect(says).toContain(`**${nav.widget} ${lang === 'fa' ? '←' : '→'} ${PANEL[lang].widgetPage.tabs.shop}**`);
     expect(says).toContain(`**${plugins.stores.actions.check}**`);
-    const version = lang === 'fa' ? CART_SINCE[id].replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]).replace(/\./g, '٫') : CART_SINCE[id];
-    expect(says).toContain(version);
+    expect(says).toContain(written(CART_SINCE[id]));
+  });
+
+  it('woocommerce says which version of the plugin gives its cards a price; opencart’s have one with every version', () => {
+    expect(guides.woocommerce[lang].shopInChat![0]).toContain(written(PRICE_SINCE));
+    expect(guides.opencart[lang].shopInChat![0]).not.toMatch(/[\d۰-۹]/);
   });
 
   it('woocommerce quotes our WordPress plugin', () => {

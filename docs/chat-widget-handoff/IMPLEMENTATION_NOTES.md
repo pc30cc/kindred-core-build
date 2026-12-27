@@ -85,7 +85,7 @@ paint:
   direction's loader and server parts (`lg-thread` / `lg-open`, the Open button and lockup);
 - after round 5 (2026-10-18): the inbox's unassign posts the visitor's queue row at once (`routeQueueReturn`), help
   searches with a control character or a Turkish «İ» find what they should, Core's late composer focus no longer takes
-  the focus from a control the visitor is on (the hook `autofocus`), `default`'s sr-only presence label is written
+  the focus from a control the visitor is on (`visitorIsIn()` in Core, for every template), `default`'s sr-only presence label is written
   (approved), t1's header draws the workspace with its lead's face while no operator holds a conversation that went
   through the pre-chat (feature `prechatHeader`), every system message reads in the reader's language (Where things
   are), and the owner's seven points on the chat screen (below).

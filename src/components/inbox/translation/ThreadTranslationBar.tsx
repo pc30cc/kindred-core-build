@@ -3,7 +3,7 @@
  * is off (it says what translation uses before it is turned on), and a line
  * with both languages while it is on (docs/visitor-widget/P2B.md §9.1).
  */
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ArrowLeftRight, ChevronDown, Languages, Loader2 } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import type { ThreadTranslation } from '@/hooks/useThreadTranslation';
@@ -16,9 +16,11 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator,
+  DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { VISITOR_LANGUAGES, visitorLanguage } from '../../../../shared/visitorLanguages';
+import { useBothTexts } from './bothTexts';
 import { languageLabel, translationErrorWords } from './words';
 
 type Props = {
@@ -102,6 +104,7 @@ const AUTOMATIC = '';
 export function ThreadTranslationBar({ translation, className }: Props & { className?: string }) {
   const { t, dir, locale } = useTranslation();
   const [saving, setSaving] = useState(false);
+  const { both, showBoth } = useBothTexts();
   const { settings, gate, stopped } = translation;
 
   const line = cn('shrink-0 border-b border-border/50 bg-primary/5 px-3 py-1.5 text-[12px] text-foreground', className);
@@ -156,7 +159,9 @@ export function ThreadTranslationBar({ translation, className }: Props & { class
           first={t('messageTranslation.bar.panelLanguage')}
           disabled={saving}
           onChange={(id) => { void change(() => translation.setReadingLanguage(id)); }}
-        />
+        >
+          <DropdownMenuCheckboxItem checked={both} onCheckedChange={showBoth}>{t('messageTranslation.bar.bothTexts')}</DropdownMenuCheckboxItem>
+        </LanguageMenu>
         {saving && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-hidden />}
         <button
           type="button"
@@ -180,10 +185,12 @@ export function ThreadTranslationBar({ translation, className }: Props & { class
   );
 }
 
-function LanguageMenu({ label, title, hint, shown, value, first, disabled, onChange }: {
+function LanguageMenu({ label, title, hint, shown, value, first, disabled, onChange, children }: {
   label: string;
   title: string;
   hint?: string;
+  /** What else is chosen here, above the languages. */
+  children?: ReactNode;
   /** The language in use now; null while it is not known. */
   shown: string | null;
   /** The one chosen; AUTOMATIC for the first row. */
@@ -214,6 +221,7 @@ function LanguageMenu({ label, title, hint, shown, value, first, disabled, onCha
           {hint && <span className="block font-normal text-muted-foreground">{hint}</span>}
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        {children && <>{children}<DropdownMenuSeparator /></>}
         <DropdownMenuRadioGroup value={value} onValueChange={(id) => { if (id !== value) onChange(id || null); }}>
           <DropdownMenuRadioItem value={AUTOMATIC}>{first}</DropdownMenuRadioItem>
           {VISITOR_LANGUAGES.map((language) => (

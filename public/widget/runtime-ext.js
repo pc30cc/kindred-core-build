@@ -1056,14 +1056,6 @@
       },
       conv: mapConversation,
 
-      // Core's late composer focus (after the identity answer, after an
-      // open) leaves a control of the panel the visitor is already on; not
-      // `core`, the one Core focused itself (or found focused at the open).
-      autofocus: function (core) {
-        var a = shadowRoot.activeElement;
-        return !!a && a !== core && a !== msgInput && a !== panel && panel.contains(a);
-      },
-
       // ── the thread ──
       chip: function (question) {
         if (!feat('emptyQna')) return false;

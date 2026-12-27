@@ -20,6 +20,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { asciiDigits } from '../../../shared/asciiDigits.js';
 import { applyKbUnlockedFilter, type KbLock } from './locks.js';
 
 export interface KbFoldedSearchOptions {
@@ -27,6 +28,21 @@ export interface KbFoldedSearchOptions {
   content: boolean;
   /** Only articles shown in the widget (`visible_in_widget`, instant answers). */
   widgetOnly?: boolean;
+}
+
+/**
+ * The terms as the database is asked for them. Its fold reads Persian and
+ * Arabic-Indic digits as ASCII, and leaves the full-width and the Devanagari
+ * ones as they are: a term with a number in it is looked for as typed and in each
+ * of these, so «２０２６年» and "2026" find each other.
+ */
+export function kbSearchTerms(terms: string[]): string[] {
+  return [...new Set(terms.flatMap((term) => {
+    const ascii = asciiDigits(term);
+    if (!/\d/.test(ascii)) return [term];
+    const written = [0xff10, 0x0966].map((zero) => ascii.replace(/\d/g, (d) => String.fromCharCode(zero + Number(d))));
+    return [/[\u0966-\u096f\uff10-\uff19]/.test(term) ? ascii : term, ...written];
+  }))];
 }
 
 /** The database has no kb_search_folded yet (before migration 280a). */
@@ -56,7 +72,7 @@ export async function kbFoldedSearch<Row = Record<string, unknown>>(
     const query = getServiceClient(config)
       .rpc('kb_search_folded', {
         p_workspace_id: workspaceId,
-        p_terms: terms,
+        p_terms: kbSearchTerms(terms),
         p_with_content: opts.content,
         p_widget_only: !!opts.widgetOnly,
       })

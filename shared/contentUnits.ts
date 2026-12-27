@@ -94,7 +94,13 @@ function tokensOf(html: string): Token[] {
   // Looked for from here on only, and not again once there is none: a page of code has thousands. (Lower-casing the
   // text would move the places: a Turkish «İ» becomes two characters.)
   const unclosed = new Set<string>();
+  // Behind the last ">" no tag ends: the rest is text, and is not searched for one from each "<" in it.
+  const lastEnd = html.lastIndexOf('>');
   for (let hit = pattern.exec(html); hit; hit = pattern.exec(html)) {
+    if (hit.index > lastEnd) {
+      tokens.push({ kind: 'text', raw: html.slice(hit.index), heading: false });
+      break;
+    }
     let raw = hit[0];
     const name = tagName(raw);
     if (!name) {
@@ -128,6 +134,25 @@ function decode(text: string): string {
   });
 }
 const encode = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** An article as it is read: its words with a line for each block, where its links lead, and its code. */
+export function readableHtml(html: string): { text: string; links: string[]; code: string[] } {
+  const links: string[] = [];
+  const code: string[] = [];
+  let text = '';
+  for (const { kind, raw } of tokensOf(html)) {
+    if (kind === 'text') text += decode(raw);
+    else if (OPAQUE.has(tagName(raw)) && !raw.startsWith('</')) {
+      code.push(decode(raw.replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim());
+      text += kind === 'block' ? '\n' : ' ';
+    } else {
+      const link = /^<a\s(?:[^>]*\s)?href="([^"]*)"/i.exec(raw)?.[1];
+      if (link) links.push(decode(link));
+      if (kind === 'block') text += '\n';
+    }
+  }
+  return { text, links, code };
+}
 
 /**
  * The tags of a piece of HTML by what they do to the page: its blocks in their

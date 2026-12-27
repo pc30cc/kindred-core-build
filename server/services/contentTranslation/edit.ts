@@ -17,6 +17,7 @@ import { recordAudit } from '../auditLog.js';
 import { sanitizeKbArticleHtml } from '../knowledge-base/articleHtml.js';
 import { resolveWidgetCapability, type WIDGET_CAPABILITY_KEYS } from '../widget/entitlements.js';
 import { contentTranslationPlan, mayEditKind, mayPublishKind, type ContentRights } from './access.js';
+import { factsChanged } from './facts.js';
 import { labelItemId, sourceHash } from './hash.js';
 import { contentLanguages } from './languages.js';
 import { chatTemplateOptions } from './kinds/chatWidget.js';
@@ -92,6 +93,9 @@ export function textView(
 ): ContentTextView {
   const hash = hashOf(text);
   const outdated = row?.published_source_hash !== hash;
+  // As visitors get it (resolve.ts). A list has no article's text: there this is not known, and not said.
+  const facts = () => typeof text.source === 'string' && typeof row?.published_text === 'string'
+    && factsChanged(text.source, row.published_text, language, { html: text.format === 'html' });
   return {
     kind: kind.id, item_id: text.itemId, field: text.field, format: text.format, max: contentTranslationMax(text.format, text.max),
     label: text.label, screen: kind.screen(text.itemId, text.field), source: text.source, source_hash: hash,
@@ -103,7 +107,7 @@ export function textView(
     } : null,
     published: row && row.published_source_hash ? {
       text: row.published_text ?? null, origin: row.published_origin!, at: row.published_at!, outdated,
-      served: !(outdated && contentFallsBackWhenOutdated(kind.id, text.field)),
+      served: !(outdated && (contentFallsBackWhenOutdated(kind.id, text.field) || facts())),
     } : null,
   };
 }

@@ -1,7 +1,8 @@
 /**
  * The parts of a message no translation may touch: links, e-mail addresses,
- * code, placeholders, file names, order ids, coupons, prices and numbers
- * (docs/visitor-widget/P2B.md, "Protected text").
+ * code, placeholders, file names and paths, order ids, coupons, names written
+ * with a capital inside, prices and numbers (docs/visitor-widget/P2B.md,
+ * "Protected text").
  *
  * They are taken out before the text goes to a model and put back after it.
  * Each is a mark, `⟦1⟧`, or `⟦2|19,99 €⟧` when the model needs to see the
@@ -20,8 +21,19 @@ export interface ProtectedText {
   parts: string[];
 }
 
-const FILE_TYPES = 'pdf|docx?|xlsx?|pptx?|csv|txt|rtf|odt|zip|rar|7z|gz|tar|png|jpe?g|gif|webp|svg|heic|bmp|psd|mp[34]|mov|avi|mkv|wav|ogg|json|xml|ya?ml|html?|css|jsx?|tsx?|php|py|sql|log|apk|ipa|exe|dmg|msi|iso';
-const CURRENCY = '(?:[€$£¥₺₽₹₴₩₪﷼₿]|(?:USD|USDT|EUR|GBP|TRY|TL|IRR|IRT|AED|SAR|RUB|UAH|PLN|INR|PKR|IDR|JPY|CNY|KRW|ILS|BRL|CHF|CAD|AUD)(?![\\p{L}\\p{N}]))';
+const FILE_TYPES = 'pdf|docx?|xlsx?|pptx?|csv|txt|rtf|odt|zip|rar|7z|gz|tar|png|jpe?g|gif|webp|svg|heic|bmp|psd|mp[34]|mov|avi|mkv|wav|ogg|json|xml|ya?ml|html?|css|jsx?|tsx?|php|py|sql|log|apk|ipa|exe|dmg|msi|iso'
+  + '|conf|cnf|cfg|env|scss|sh|cmd|ps1|mjs|cjs|jsp|aspx|kt|toml|md|pem|crt|cer|csr|p12|pfx|ics|vcf|eml|epub|mobi|ttf|otf|woff2?|eot|ico|tiff?|avif|webm|flac|aac|m4[av]|srt|vtt|eps|indd|deb|rpm|pkg|aab|sqlite|plist|tmp';
+/** Types that are a word somewhere ("Hallo.Bin ich hier richtig?"): only at the end of a path. */
+const PATH_TYPES = `${FILE_TYPES}|bin|go|key|lock|ini|less|sass|bak|bat|vue|java|swift|[ch]|cpp|cs|rb|pl|lua|db|mo|po|tpl|twig|map|jar|dat`;
+/** Letters of the scripts that have capitals: a code or a number goes on with one. In Japanese the next word begins right after it. */
+const CASED = '\\p{Script=Latin}\\p{Script=Cyrillic}\\p{Script=Greek}';
+const END = `(?![${CASED}\\p{N}])`;
+/** The letters of a file's name: a script without spaces does not show where one begins. */
+const NAME = `${CASED}\\p{Script=Arabic}\\p{Script=Hebrew}\\p{Script=Devanagari}\\p{Script=Hangul}\\p{M}\\p{N}`;
+/** A link ends at a space, a quotation mark, or the punctuation of a script without spaces. */
+const IN_LINK = '[^\\s<>"«»⟦⟧、。，！？；：（）「」『』《》【】]';
+const STEP = '[A-Za-z0-9_@+.-]{1,80}';
+const CURRENCY = `(?:[€$£¥₺₽₹₴₩₪﷼₿]|(?:USD|USDT|EUR|GBP|TRY|TL|IRR|IRT|AED|SAR|RUB|UAH|PLN|INR|PKR|IDR|JPY|CNY|KRW|ILS|BRL|CHF|CAD|AUD)${END})`;
 const DIGIT = '\\p{Nd}';
 const NUMBER = `[+-]?${DIGIT}(?:[\\p{Nd}.,٬٫'’:/-]{0,40}${DIGIT})?`;
 const CODE_WORD = '(?:code|coupon|promo|voucher|gutschein|gutscheincode|rabattcode|kod|kodu|kupon|cupón|cupom|codice|código|کد|کوپن|كود|كوبون|код|промокод|kode)';
@@ -42,9 +54,9 @@ interface Rule {
   pattern: RegExp;
   /** The value goes inside the mark. */
   show?: boolean;
-  /** May only start where no letter, digit or underscore is right before it. */
+  /** May only start where no word goes on: see mayBegin(). */
   border?: boolean;
-  kind?: 'quote' | 'link' | 'domain' | 'coupon' | 'id' | 'caps' | 'word';
+  kind?: 'quote' | 'link' | 'domain' | 'path' | 'coupon' | 'id' | 'count' | 'caps' | 'word';
 }
 
 const RULES: readonly Rule[] = [
@@ -55,38 +67,68 @@ const RULES: readonly Rule[] = [
   { pattern: /```[\s\S]{1,4000}?```/uy },
   { pattern: /`[^`\n]{1,400}`/uy },
   { pattern: /\{\{[^{}\n]{1,80}\}\}|\$\{[^{}\n]{1,80}\}|\{[\p{L}_][\p{L}\p{N}_.-]{0,60}\}/uy },
-  { pattern: /(?:https?|ftp|mailto|tel):[^\s<>"«»⟦⟧]{1,2000}/iuy, border: true, kind: 'link' },
-  { pattern: /[\p{L}\p{N}._%+-]{1,64}@[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{N}-]{1,63}){1,5}/uy, border: true },
-  { pattern: new RegExp(`[\\p{L}\\p{N}_()-][\\p{L}\\p{N}_().-]{0,120}\\.(?:${FILE_TYPES})(?![\\p{L}\\p{N}])`, 'iuy'), border: true },
-  { pattern: /(?:[a-z0-9-]{1,63}\.){1,5}[a-z]{2,24}(?:\/[^\s<>"«»⟦⟧]{0,2000})?/iuy, border: true, kind: 'domain' },
+  { pattern: new RegExp(`(?:https?|ftp|mailto|tel):${IN_LINK}{1,2000}`, 'iuy'), border: true, kind: 'link' },
+  { pattern: new RegExp(`[${CASED}\\p{N}._%+-]{1,64}@[${CASED}\\p{N}-]{1,63}(?:\\.[${CASED}\\p{N}-]{1,63}){1,5}`, 'uy'), border: true },
+  // A call: getUser(), $cart->total(), items.push().
+  { pattern: /[A-Za-z_$][A-Za-z0-9_$]{0,60}(?:(?:\.|->|::)[A-Za-z_$][A-Za-z0-9_$]{0,60}){0,8}\(\)/uy, border: true },
+  // Paths: C:\xampp\htdocs, ~/site, ./build.sh, /etc/nginx/nginx.conf.
+  { pattern: /(?:[A-Za-z]:\\|\\\\)[^\s<>"|?*⟦⟧]{1,300}/uy, border: true, kind: 'path' },
+  { pattern: new RegExp(`(?:~|\\.{1,2})/${STEP}(?:/${STEP}){0,15}/?|/${STEP}(?:/${STEP}){1,15}/?`, 'uy'), border: true, kind: 'path' },
+  // Files named by what they are: .htaccess, .env.local, php.ini, "a .pdf".
+  { pattern: new RegExp(`\\.(?:ht(?:access|passwd)|env(?:\\.[a-z]{2,12}){0,2}|git(?:ignore|attributes|modules)|npmrc|nvmrc|editorconfig|eslintrc|prettierrc|babelrc|dockerignore|bashrc|bash_profile|zshrc|ssh|well-known|${FILE_TYPES})${END}|(?:(?:php|my)\\.ini|(?:composer|yarn)\\.lock)${END}`, 'uy'), border: true },
+  { pattern: new RegExp(`[${NAME}_()-][${NAME}_().-]{0,120}\\.(?:${FILE_TYPES})${END}(?!/)`, 'iuy'), border: true },
+  { pattern: new RegExp(`(?:[a-z0-9-]{1,63}\\.){1,5}[a-z]{2,24}(?:/${IN_LINK}{0,2000})?`, 'iuy'), border: true, kind: 'domain' },
+  // wp-content/plugins/shop, src/app/main.go: not "und/oder".
+  { pattern: new RegExp(`(?:${STEP}/){1,12}${STEP}\\.(?:${PATH_TYPES})${END}|(?:wp-(?:content|includes|admin)|public_html|htdocs|node_modules|src)(?:/${STEP}){1,12}/?`, 'uy'), border: true, kind: 'path' },
   { pattern: /@[A-Za-z0-9_.]{2,40}/uy, border: true },
   // "Code: SUMMER", "kodunuz: 25off": the word before says what it is.
-  { pattern: new RegExp(`(${CODE_WORD}\\p{L}{0,10}(?:\\s{0,3}[:=]\\s{0,3}|\\s{1,3})["'«“„]?)([A-Z0-9][A-Z0-9_-]{2,30})(?![\\p{L}\\p{N}])`, 'iuy'), border: true, kind: 'coupon' },
+  { pattern: new RegExp(`(${CODE_WORD}\\p{L}{0,10}(?:\\s{0,3}[:=]\\s{0,3}|\\s{1,3})["'«“„]?)([A-Z0-9][A-Z0-9_-]{2,30})${END}`, 'iuy'), border: true, kind: 'coupon' },
+  // «کد یلدا۱۴۰۴»: a word and a number in one, right after the word for a code.
+  { pattern: /((?:کد|کوپن|كود|كوبون)(?:\s(?:تخفیف|هدیه|الخصم|خصم))?(?:\s{0,3}[:=]\s{0,3}|\s{1,3})[«“"]?)(\p{Script=Arabic}{2,20}\p{Nd}{1,8})(?![\p{L}\p{N}])/uy, border: true, kind: 'coupon' },
   // Order ids: #1024, #A-1024, № 12.
-  { pattern: /[#№]\s?[\p{L}\p{N}][\p{L}\p{N}_/-]{0,60}/uy, border: true },
-  // Codes and ids with a digit in them: 7F3K9A, 1Z999AA10123456784, 25OFF, 2026-ABC, 10GB, 7f3k9a.
-  { pattern: /[\p{Lu}0-9]{2,60}(?:[_-][\p{Lu}0-9]{1,40}){0,8}(?![\p{L}\p{N}])/uy, border: true, show: true, kind: 'id' },
-  { pattern: /[0-9][A-Za-z0-9]{0,60}(?:[_/-][A-Za-z0-9]{1,40}){0,8}(?![\p{L}\p{N}])/uy, border: true, show: true, kind: 'id' },
+  { pattern: new RegExp(`[#№]\\s?(?:[${CASED}\\p{N}][${CASED}\\p{N}_/-]{0,60}|\\p{L}[\\p{L}\\p{M}\\p{N}_/-]{0,60})`, 'uy'), border: true },
+  // Codes and ids with a digit in them: 7F3K9A, 1Z999AA10123456784, 25OFF, 2026-ABC, 10GB, 7f3k9a; kış25 and лето25.
+  { pattern: new RegExp(`[\\p{Lu}0-9]{2,60}(?:[_-][\\p{Lu}0-9]{1,40}){0,8}${END}`, 'uy'), border: true, show: true, kind: 'id' },
+  { pattern: new RegExp(`[0-9][A-Za-z0-9]{0,60}(?:[_/-][A-Za-z0-9]{1,40}){0,8}${END}`, 'uy'), border: true, show: true, kind: 'id' },
+  { pattern: new RegExp(`(?=[A-Za-z]{0,30}[^\\x00-\\x7f])[${CASED}]{1,30}[0-9][${CASED}0-9]{0,30}${END}`, 'uy'), border: true, show: true },
   // Phone numbers, then prices and numbers.
-  { pattern: /\+?\p{Nd}{1,4}(?:[\s().-]{1,2}\p{Nd}{2,8}){2,5}(?![\p{L}\p{N}])/uy, border: true, show: true },
+  { pattern: new RegExp(`\\+?\\p{Nd}{1,4}(?:[\\s().-]{1,2}\\p{Nd}{2,8}){2,5}${END}`, 'uy'), border: true, show: true },
   { pattern: new RegExp(`${CURRENCY}\\s?${NUMBER}`, 'uy'), border: true, show: true },
   { pattern: new RegExp(`${NUMBER}\\s?(?:(?:k|K|M|mn|bn|Mio\\.?|Mrd\\.?)\\s?)?(?:${CURRENCY}|%|٪)`, 'uy'), border: true, show: true },
-  { pattern: new RegExp(`${NUMBER}${UNIT}(?![\\p{L}\\p{N}])`, 'iuy'), border: true, show: true },
+  { pattern: new RegExp(`${NUMBER}${UNIT}${END}`, 'iuy'), border: true, show: true },
   // "1200Euro", "3rd", "20gün": the number stays, the word after it is translated.
-  { pattern: new RegExp(`${NUMBER}(?=\\p{L})`, 'uy'), border: true, show: true },
+  { pattern: new RegExp(`${NUMBER}(?=\\p{L})`, 'uy'), border: true, show: true, kind: 'count' },
   { pattern: new RegExp(`${NUMBER}(?![\\p{L}\\p{N}])`, 'uy'), border: true, show: true },
   // SPRING-SALE anywhere, SUMMER where the message is about codes. After the prices: "USD 20" begins with a word.
-  { pattern: /\p{Lu}{2,30}(?:[_-]\p{Lu}{2,30}){0,6}(?![\p{L}\p{N}])/uy, border: true, show: true, kind: 'caps' },
-  // Identifiers that begin with a letter: iPhone15, Order-2291, snake_case.
+  { pattern: new RegExp(`\\p{Lu}{2,30}(?:[_-]\\p{Lu}{2,30}){0,6}${END}`, 'uy'), border: true, show: true, kind: 'caps' },
+  // Identifiers that begin with a letter: iPhone15, Order-2291, snake_case; and names such as WordPress.
   { pattern: /[A-Za-z][A-Za-z0-9]{0,30}(?:[_/-][A-Za-z0-9]{1,30}){0,8}/uy, border: true, kind: 'word' },
 ];
 
-const WORD_CHAR = /[\p{L}\p{N}_]/u;
-const COUPON = /^(?:[A-Z][A-Z0-9_-]*|(?=[^A-Za-z]*[A-Za-z])(?=[^0-9]*[0-9])[A-Za-z0-9_-]+)$/;
+const GOES_ON = new RegExp(`[${CASED}\\p{N}_]`, 'u');
+const LETTER = /\p{L}/u;
+
+/** Whether a part may begin at `i`: not inside a word, but right after a Persian or a Japanese one ("コードsummer10を"). */
+function mayBegin(text: string, i: number): boolean {
+  if (i === 0) return true;
+  const before = charBefore(text, i);
+  if (GOES_ON.test(before)) return false;
+  const char = String.fromCodePoint(text.codePointAt(i)!);
+  return !LETTER.test(before) || !LETTER.test(char) || GOES_ON.test(char);
+}
+const COUPON = /^(?:[A-Z][A-Z0-9_-]*|(?=[^A-Za-z]*[A-Za-z])(?=[^0-9]*[0-9])[A-Za-z0-9_-]+|\p{Script=Arabic}+\p{Nd}+)$/u;
 
 /** Whether a Latin word is an identifier: it has a digit or an underscore. "e-mail" and "and/or" are words. */
 function isIdentifier(word: string): boolean {
   return /[0-9_]/.test(word);
+}
+
+/**
+ * A name people write with a capital inside: WordPress, iPhone, userName. Not
+ * the German "KundInnen" and "MwSt", "eMail", or "hALLO".
+ */
+function isName(word: string): boolean {
+  return /[a-z][A-Z]/.test(word) && (word === 'LinkedIn' || !/^e[A-Z]|^MwSt|^[a-z][A-Z]{3,}$|[a-z]In(?:nen|$)/.test(word));
 }
 
 /**
@@ -107,15 +149,42 @@ function isCapsCode(word: string, aboutCodes: boolean): boolean {
   return aboutCodes && word.length >= 3 && !isLoud(word);
 }
 
-/** A sentence's last sign, or a bracket the link did not open, is not part of a link. */
+/** A Korean particle, or the copula, alone at the end; before it stands the link. */
+const KOREAN_PARTICLE = /^(?:[을를은는이가의에로과와도만]|에서|에게|으로|부터|까지|처럼|보다|이나|이고|에는|에서는|에서도|로는|입니다|이에요|예요)$/u;
+/** A Japanese one alone, or with the rest of a sentence that asks for something or says something. */
+const JAPANESE_PARTICLE = /^(?:を|は|が|に|で|へ|の|と|も|や|から|まで|より|には|では|にて|です)(?:$|[^A-Za-z0-9]*(?:ください|下さい|ます|ません|ました|です|でした|どうぞ|ましょう)$)|^を[^A-Za-z0-9]*(?:[てくる]|ご覧|確認|参照|クリック|タップ)$/u;
+
+/**
+ * The Japanese or Korean words written on to a link: a particle at its very end
+ * ("/a를"), or a particle and the rest of the sentence ("/aを見てください").
+ * Anything else is the address itself: "/2026년-이벤트/신청", "/wiki/Cの歴史".
+ */
+function writtenOn(link: string): number {
+  let from = link.length;
+  while (from > 0 && !/[\x21-\x7e]/.test(link[from - 1])) from -= 1;
+  const words = link.slice(from);
+  return from > 0 && (KOREAN_PARTICLE.test(words) || JAPANESE_PARTICLE.test(words)) ? words.length : 0;
+}
+
+/**
+ * A sentence's last sign, or a bracket the link did not open, is not part of a
+ * link; nor is the Japanese or Korean particle written on to it.
+ */
 function linkEnd(link: string): string {
-  let end = link;
-  for (;;) {
-    const cut = end.replace(/[.,;:!?؟،؛'’”…]$/u, '');
-    const closed = cut.endsWith(')') && cut.split(')').length > cut.split('(').length ? cut.slice(0, -1) : cut;
-    if (closed === end) return end;
-    end = closed;
+  const end = withoutLastSigns(link);
+  const words = writtenOn(end);
+  return words ? withoutLastSigns(end.slice(0, -words)) : end;
+}
+
+function withoutLastSigns(link: string): string {
+  let end = link.length;
+  let unopened = link.split(')').length - link.split('(').length;
+  for (; end > 0; end -= 1) {
+    if (/[.,;:!?؟،؛'’”…]/u.test(link[end - 1])) continue;
+    if (link[end - 1] !== ')' || unopened <= 0) break;
+    unopened -= 1;
   }
+  return link.slice(0, end);
 }
 
 /** `quotes`: lines that begin with ">" are somebody else's words, and stay as they are. */
@@ -131,9 +200,9 @@ export function protectText(source: string, { quotes = false }: { quotes?: boole
     out += show ? `⟦${parts.length}|${value}⟧` : `⟦${parts.length}⟧`;
   };
   next: while (i < source.length) {
-    const before = i > 0 && WORD_CHAR.test(charBefore(source, i));
+    const inside = !mayBegin(source, i);
     for (const rule of RULES) {
-      if (rule.border && before) continue;
+      if (rule.border && inside) continue;
       if (rule.kind === 'quote' && !(quotes && (i === 0 || source[i - 1] === '\n'))) continue;
       rule.pattern.lastIndex = i;
       const hit = rule.pattern.exec(source);
@@ -148,14 +217,22 @@ export function protectText(source: string, { quotes = false }: { quotes?: boole
       }
       if (rule.kind === 'id' && !isCode(value)) continue;
       if (rule.kind === 'caps' && (loud || !isCapsCode(value, aboutCodes))) continue;
+      // 12月 is December: a mark would keep the model from writing it.
+      if (rule.kind === 'count' && /[月월]/.test(source[i + value.length]) && /^\p{Nd}{1,2}$/u.test(value) && digitsValue(value) <= 12) continue;
       if (rule.kind === 'word') {
         if (!isIdentifier(value)) {
-          // An ordinary word: written whole, so that its middle is not read again.
-          out += value;
+          // Ordinary words are written whole, so that their middle is not read again.
+          const ends = !GOES_ON.test(source[i + value.length] ?? '');
+          for (const word of value.split(/([/-])/)) {
+            if (ends && isName(word)) mark(word, true);
+            else out += word;
+          }
           i += value.length;
           continue next;
         }
-      } else if (rule.kind === 'link' || rule.kind === 'domain') {
+      } else if (rule.kind === 'link' || rule.kind === 'domain' || rule.kind === 'path') {
+        // "49 € /Monat/Nutzer": a price, not a path.
+        if (rule.kind === 'path' && value.startsWith('/') && /[\p{Sc}\p{N}%)\]}]\s?$/u.test(source.slice(Math.max(0, i - 2), i))) continue;
         value = linkEnd(value);
         if (rule.kind === 'domain' && !isDomain(value)) continue;
       }

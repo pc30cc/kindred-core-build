@@ -163,7 +163,10 @@ How to read the Web Yar DB column for a guest product search: 4 SELECT,
   visitor and follow-up refs, and this visitor's link on the chosen store.
 - `conversations` ×1 SELECT and ×1 UPDATE: only when the listed ids changed.
   The follow-up refs are merged into `metadata` (a re-read, so a concurrent
-  writer of another metadata key is not overwritten).
+  writer of another metadata key is not overwritten). A database with
+  migration 057 merges them itself in one call of `patch_conversation_metadata`,
+  so such a turn is 3 SELECT, 1 INSERT and that call. This run's stand-in did
+  not have the function; the live test counts it since.
 - `commerce_tool_audit`: **one** multi-row INSERT per turn, whatever the
   number of calls (at most 8 rows).
 

@@ -1,12 +1,14 @@
 // @vitest-environment node
 /**
  * Saving a workflow, or switching it on, stores its message and question steps
- * under the names the runtime runs (runtime/workflowSteps.ts); renaming one or
- * switching it off changes no step.
+ * under the names the runtime runs (runtime/workflowSteps.ts), each with the id
+ * its translations are kept by; renaming one or switching it off changes no
+ * step.
  */
 import { beforeEach, expect, it, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
+import { labelItemId } from '../../../server/services/contentTranslation/hash.js';
 
 const STORED = [{ type: 'action', action: { type: 'send_ai_message', message: 'hello' } }];
 const h = vi.hoisted(() => ({ written: [] as Array<Record<string, unknown>> }));
@@ -37,7 +39,7 @@ app.use(express.json());
 app.use((req, _res, next) => { (req as unknown as { serverConfig: unknown }).serverConfig = {}; next(); });
 app.use(automationRouter);
 
-const RUNS = [{ type: 'action', action: { type: 'send_message', message: 'hello' } }];
+const RUNS = [{ id: labelItemId('hello'), type: 'action', action: { type: 'send_message', message: 'hello' } }];
 beforeEach(() => { h.written.length = 0; });
 
 it('a new one and an edited one', async () => {

@@ -85,8 +85,10 @@ export interface ContentKindInfo {
   readonly served: 'snapshot' | 'request';
   /**
    * A published translation whose original changed since: `serve` keeps it, with
-   * a mark for the owner; `original` gives visitors the original until it is
-   * published again (consent texts and flows, where an old text may be wrong).
+   * a mark for the owner, as long as the original still states the same numbers,
+   * prices, dates, codes and links (contentTranslation/facts.ts); `original` gives
+   * visitors the original until it is published again (consent texts and flows,
+   * where an old text may be wrong in its words too).
    */
   readonly whenOutdated?: 'serve' | 'original';
   /** Fields of a `serve` kind that are treated as `original`. */
@@ -114,6 +116,12 @@ export const CONTENT_KINDS = [
   { id: 'smart_rule', group: 'chat', permission: 'manage', served: 'snapshot', planKey: 'widget_smart_engagement' },
   /** handoff_prechat. */
   { id: 'ai_text', group: 'ai', permission: 'manage', served: 'snapshot' },
+  /** item = the message trigger's id; message. */
+  { id: 'ai_trigger', group: 'ai', permission: 'manage', served: 'snapshot' },
+  /** item = the workflow's id; `s.` + the step's id: its message or question. */
+  { id: 'ai_workflow', group: 'ai', permission: 'manage', served: 'snapshot' },
+  /** item = the Q&A pair's id; question: what a visitor is offered to ask, and sends. */
+  { id: 'ai_question', group: 'ai', permission: 'manage', served: 'snapshot' },
   /** item = the department's id; name. */
   { id: 'department', group: 'team', permission: 'manage', served: 'snapshot' },
   /** item = the field's id; label, placeholder, `o.` + contentOptionField(value). */
@@ -253,7 +261,7 @@ export function contentTakenByAi(status: ContentTranslationStatus, draftOrigin: 
  * purpose: every unit is then new.
  */
 export function contentUnitIdentity(unit: { format: ContentFormat; max: number | null; source: string | null; text: string }): string {
-  return JSON.stringify(['v1', unit.format, unit.max, unit.source, unit.text]);
+  return JSON.stringify(['v2', unit.format, unit.max, unit.source, unit.text]);
 }
 
 /**
@@ -321,7 +329,7 @@ export interface ContentTextView extends ContentTextKey {
   id: string | null;
   revision: number;
   draft: { text: string | null; state: 'generated' | 'reviewed'; origin: 'manual' | 'ai'; outdated: boolean; too_long: boolean } | null;
-  /** What visitors read now. `served` is false when an outdated text of its kind gives way to the original. */
+  /** What visitors read now. `served` is false when an outdated text gives way to the original: always in some kinds, in the others once a number, price, date, code or link changed (not known, and true, for an article's text in a list). */
   published: { text: string | null; origin: 'manual' | 'ai'; at: string; outdated: boolean; served: boolean } | null;
 }
 

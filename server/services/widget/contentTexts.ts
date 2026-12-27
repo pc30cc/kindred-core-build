@@ -14,9 +14,9 @@ import { originalOf } from '../contentTranslation/originals.js';
 import { NO_CONTENT_TEXTS, type ContentTexts } from '../contentTranslation/resolve.js';
 import { sanitizeSmartText, SMART_TEXT_MAX, type PublicSmartRule } from './smartEngagement.js';
 
-/** What a translation of a per-language text was made from, or '' (served whatever it says: only the call widget's consent is compared). */
-export function originalWords(map: unknown, legacy?: unknown): string {
-  return originalOf(map, [], legacy)?.source ?? '';
+/** What a translation of a per-language text was made from, as its editor chooses it (originals.ts), or ''. `also`: the language after the workspace's own. */
+export function originalWords(texts: Pick<ContentTexts, 'own'>, map: unknown, legacy?: unknown, also?: string): string {
+  return originalOf(map, [texts.own, also], legacy)?.source ?? '';
 }
 
 /**
@@ -49,7 +49,7 @@ export function contentTemplateOptions<T extends Pick<ChatTemplateOptions, 'topi
 export function contentCardWords(texts: ContentTexts, language: string): PublicHomeCardsInput['words'] {
   if (texts === NO_CONTENT_TEXTS) return undefined;
   return (cardId: string, field: string, own: HomeCardText) =>
-    (own as Record<string, string | undefined>)[language] || texts.find('home_card', cardId, field, originalWords(own));
+    (own as Record<string, string | undefined>)[language] || texts.find('home_card', cardId, field, originalWords(texts, own));
 }
 
 const RULE_FIELDS = [['title', 'title', 'label'], ['body', 'body', 'template'], ['cta_label', 'cta', 'label']] as const;
@@ -70,7 +70,7 @@ export function contentSmartRules(texts: ContentTexts, rules: PublicSmartRule[],
     let translated = false;
     for (const [key, field, format] of RULE_FIELDS) {
       if (own?.[key]) continue;
-      const original = originalWords(Object.fromEntries(Object.entries(locales).map(([id, l]) => [id, l[key]])));
+      const original = originalWords(texts, Object.fromEntries(Object.entries(locales).map(([id, l]) => [id, l[key]])), undefined, default_locale);
       const text = texts.find('smart_rule', rule.id, field, original);
       if (!text) continue;
       words[key] = sanitizeSmartText(text, contentTranslationMax(format, SMART_TEXT_MAX[key]));
@@ -85,6 +85,6 @@ export function contentHandoffPrechat(texts: ContentTexts, map: Record<string, s
   if (texts === NO_CONTENT_TEXTS) return map;
   const key = language.toLowerCase();
   if (map[key]?.trim() || map[key.split('-')[0]]?.trim()) return map;
-  const text = texts.find('ai_text', '', 'handoff_prechat', originalWords(map));
+  const text = texts.find('ai_text', '', 'handoff_prechat', originalWords(texts, map));
   return text ? { [key]: text } : map;
 }

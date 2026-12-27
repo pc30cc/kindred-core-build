@@ -48,9 +48,12 @@
   var MAX = { short_text: 200, long_text: 2000, email: 254, phone: 32 };
   var DAY = 864e5;
 
-  /** Persian and Arabic digits as the server stores them. */
+  /** A phone or a day as the server stores it, whatever keyboard typed it (Core's Util.asciiDigits). */
   function digits(text) {
-    return String(text).replace(/[۰-۹٠-٩]/g, function (c) { return String(c.charCodeAt(0) & 15); });
+    return String(text).replace(/[۰-۹٠-٩\u0966-\u096f\uff08\uff09\uff0b\uff0d\uff0e\uff10-\uff19\u2212\u30fc]/g, function (c) {
+      c = c.charCodeAt(0);
+      return c > 0xff00 ? String.fromCharCode(c - 0xfee0) : c > 0x2000 ? '-' : String((c > 0x960 ? c - 6 : c) & 15);
+    });
   }
   function make(tag, cls, text) {
     var node = document.createElement(tag);
@@ -169,18 +172,22 @@
     }
     function numeral(n) { try { return new Intl.NumberFormat(o.intl || o.locale).format(n); } catch (_) { return String(n); } }
 
+    /** Enter sends, as in any form (in a text area it is a new line), but not the one that ends a word of an input method (229: Safari's). */
+    function enterSends(el) {
+      el.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+        e.preventDefault();
+        submit();
+      });
+    }
+
     function textField(one, box, control) {
       var f = one.f, long = f.type === 'long_text';
       var el = make(long ? 'textarea' : 'input', 'gf-c');
       if (long) el.rows = 3;
       else {
         el.type = f.type === 'phone' ? 'tel' : f.type === 'email' ? 'email' : 'text';
-        // Enter sends, as in any form; in a text area it is a new line.
-        el.addEventListener('keydown', function (e) {
-          if (e.key !== 'Enter' || e.isComposing) return;
-          e.preventDefault();
-          submit();
-        });
+        enterSends(el);
       }
       el.dir = f.type === 'phone' || f.type === 'email' ? 'ltr' : 'auto';
       if (f.contact) el.autocomplete = f.type === 'phone' ? 'tel' : f.type === 'email' ? 'email' : 'name';
@@ -282,7 +289,7 @@
         el.type = 'text';
         el.inputMode = 'numeric';
         el.maxLength = name === 'day' ? 2 : 4;
-        el.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
+        enterSends(el);
         part(name, el);
       });
       var month = make('select');

@@ -28,8 +28,8 @@ vi.mock('../../../server/services/commerce/connectors/registry.js', async (origi
   return {
     ...(await original<object>()),
     resolveConnector: (provider: string) => (provider === 'woocommerce'
-      ? { providerType: 'woocommerce', async getProducts(_c: unknown, ids: string[]) { read('woo', ids); return ids.flatMap((id) => store.woo.get(id) ?? []); } }
-      : { providerType: 'opencart', searchStrategy: 'direct', async getProductDetails(_c: unknown, ids: string[]) { read('open', ids); return { products: ids.flatMap((id) => store.open.get(id) ?? []), notFound: [], context: null }; } }),
+      ? { providerType: 'woocommerce', async getProducts(_c: unknown, ids: string[], opts: { language?: string | null } = {}) { read('woo', ids); return ids.flatMap((id) => store.woo.get(`${id} ${opts.language}`) ?? store.woo.get(id) ?? []); } }
+      : { providerType: 'opencart', searchStrategy: 'direct', async getProductDetails(_c: unknown, ids: string[], opts: { language?: string | null }) { read('open', ids); return { products: ids.flatMap((id) => store.open.get(`${id} ${opts.language}`) ?? store.open.get(id) ?? []), notFound: [], context: null }; } }),
   };
 });
 
@@ -169,6 +169,21 @@ suite('shopping in the chat, by the routes (real PostgreSQL)', () => {
       // Asked again within a minute: the store is not.
       await ask(visit, chat, id);
       expect(store.reads).toEqual(['woo:11,12,99']);
+    });
+
+    it('name a product in the language the widget is read in, where the store has it', async () => {
+      const visit = as(randomUUID());
+      const chat = await chatOf(visit.id);
+      store.woo.set('11 de', woo('11', 'Nova 12 Kopfhörer'));
+      store.open.set('7 de', open('7', 'Kupferkessel'));
+      const kettle = { shop: { v: 1, products: { connection_id: conn.open.id, items: [{ id: '7', name: 'Copper Kettle' }] } } };
+      for (const [metadata, own, german] of [[naming(['11']), 'Nova 12 Headphones', 'Nova 12 Kopfhörer'], [kettle, 'Copper Kettle', 'Kupferkessel']] as const) {
+        const id = await message(chat, metadata);
+        const says = async (locale: string) => (await ask(visit, chat, id, { locale })).body.products.map((p: { name: string }) => p.name);
+        // The second visitor of each language is answered from what was read for the first.
+        for (const locale of ['de', 'en', 'de', 'en']) expect(await says(locale)).toEqual([locale === 'de' ? german : own]);
+      }
+      expect(store.reads).toEqual(['woo:11', 'woo:11', 'open:7', 'open:7']);
     });
 
     it('never tell a price or a stock the workspace keeps, not even from what was read before', async () => {

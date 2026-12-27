@@ -231,10 +231,9 @@ describe('default declares no feature and Core stays as it was', () => {
     expect(h.q('[data-home-action="track-order"]')).toBeNull();
   });
 
-  // runtime-ext.js's `autofocus` (t1/t2: a control of the panel the visitor
-  // is on keeps the focus) is nothing without the module: default's late
-  // composer focus is as it was.
-  it('Core\'s late composer focus (after the identity answer, after an open) still takes the composer', async () => {
+  // Core's own rule, no module's (lateFocus.test.ts has it with the clock):
+  // what the visitor went to meanwhile keeps the focus.
+  it('Core\'s late composer focus (after the identity answer, after an open) takes the composer, never from a control the visitor went to', async () => {
     const late: Array<() => void> = [];
     const realTimeout = globalThis.setTimeout;
     vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) => {
@@ -252,8 +251,12 @@ describe('default declares no feature and Core stays as it was', () => {
     await flush(10);
     expect(late).toHaveLength(2);
     expect(h.scripts.filter((u) => /runtime-ext/.test(u))).toEqual([]);
+    const back = h.q<HTMLButtonElement>('[data-chat-header] [data-view-back]')!;
     for (const fn of late) {
-      h.q<HTMLButtonElement>('[data-chat-header] [data-view-back]')!.focus();
+      back.focus();
+      fn();
+      expect(h.shadow.activeElement).toBe(back);
+      back.blur();
       fn();
       expect(h.shadow.activeElement).toBe(h.q('[data-msg-input]'));
     }

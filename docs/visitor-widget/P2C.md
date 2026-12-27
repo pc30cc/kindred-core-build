@@ -366,9 +366,10 @@ least 150 ms before a read, also on the way back to the first width.
 The full run writes `test-results/visitor-language-fit.json` (`{ at, print, chat, call, languages: { [id]: {
 words, cut } } }`, `print` = `widgetLayoutPrint()`, `words` = the review's `print`) as an artifact; the
 committed file is updated with `--fit` by whoever runs it last. `OWN_TEXT` grows by demo names, never by a
-language's word. No exemption for a language is left; one for every language alike is (§14: t1's long search hint while
-the team is away). The matrix draws no home card, topic, booking button, measured reply time or queue place, so "fits"
-in Super Admin does not speak of them: the measured time in Spanish is cut by 21 px at 320 px (`EVIDENCE.md` §3.9, 12).
+language's word, and no exemption is left. Since P8 it draws P1's parts too: a home card of each kind, topics (one that
+opens a page, as a booking link does), the reply time in minutes and in an hour, a team nobody can tell is there, and the
+place in the queue. In the ten languages of another script it also fails on words left in Latin letters, names apart, in
+both widgets (`e2e/harness/leftoverWords.ts`).
 
 ## 9. Quality (decision 9)
 
@@ -500,8 +501,9 @@ complete suite on a still tree.
 - **AI assistant languages:** its page used to send back a stored code the server now refuses (an old `ar`), and
   the whole save failed. It drops such a code with the owner's next change of the list; a language of the panel
   that the platform does not offer now is kept.
-- **One exemption is left in the matrix**, for every language alike: t1's long search hint while the team is away,
-  which the design shortens (the field's name says it whole).
+- t1's search hint while the team is away was longer than its field in English and most packs and was cut. Since P8 it
+  says less there ("Find an answer in Help", not the handoff's "Your answer may be in our help") and fits at 320 px in all twenty.
+  Every English t1 and t1-intl widget shows it, whatever is switched on: `ROLLOUT.md` §9 lists it for the owner.
 - Below 360 px the default template's header line may take two lines, clear of the close button; t2's help
   subtitle may take two when narrow. Both also in en, fa and tr.
 - A topic's row in the panel takes two lines on a phone: at 320 px its label field was 27 px wide.

@@ -625,6 +625,50 @@ describe('answers that come late', () => {
     expect(state()).toBe('ready');
   });
 
+  it('one for words changed and asked again is not taken for the new ones, and nothing goes with it', async () => {
+    const [first, second] = [held(), held()];
+    let asked = 0;
+    server.routes['POST /preview'] = () => (asked++ ? second : first).answer;
+    await start();
+    type('Merhaba');
+    await enter();
+    type('İyi günler');
+    await enter();
+    expect(previews().map((body) => body.text)).toEqual(['Merhaba', 'İyi günler']);
+    expect(state()).toBe('translating');
+    first.give({ body: { translation: outboundView('Merhaba') } });
+    await settle(10);
+    // Still asked for: the card shows nothing of the old one, and Enter sends nothing.
+    expect(state()).toBe('translating');
+    expect(card()!.textContent).not.toContain('[de] Merhaba');
+    await enter();
+    expect(net.sends).toHaveLength(0);
+    second.give({ body: { translation: outboundView('İyi günler') } });
+    await settle(10);
+    expect(correction().value).toBe('[de] İyi günler');
+    await enter();
+    expect(sent()).toMatchObject({ body: '[de] İyi günler' });
+    expect(net.sends).toHaveLength(1);
+  });
+
+  it('a failure that comes late says nothing about the newer reply', async () => {
+    const [first, second] = [held(), held()];
+    let asked = 0;
+    server.routes['POST /preview'] = () => (asked++ ? second : first).answer;
+    await start();
+    type('Merhaba');
+    await enter();
+    type('İyi günler');
+    await enter();
+    first.give(refusal(503, 'translation_unavailable'));
+    await settle(10);
+    expect(state()).toBe('translating');
+    second.give({ body: { translation: outboundView('İyi günler') } });
+    await settle(10);
+    expect(state()).toBe('ready');
+    expect(correction().value).toBe('[de] İyi günler');
+  });
+
   it('one for a session that ended reaches nobody', async () => {
     const answer = held();
     server.routes['POST /preview'] = () => answer.answer;
@@ -680,20 +724,57 @@ it('a colleague turns translation off with a preview open: it is said, and the w
   expect(net.sends).toHaveLength(0);
 });
 
-it('the thread reads in the operator’s language, and Copy takes what is on screen', async () => {
-  net.messages.A = [
-    { id: 'm1', body: 'Wo ist meine Bestellung?', sender_type: 'contact', created_at: '2026-10-25T09:00:00Z', metadata: {}, translation: viewOf({ text: 'Siparişim nerede?' }) },
-    { id: 'm2', body: 'Unterwegs.', sender_type: 'agent', sender_id: 'me', created_at: '2026-10-25T09:01:00Z', metadata: {}, translation: outboundView('Yolda.') },
-  ];
-  await start();
-  const log = within(screen.getByRole('log'));
-  expect(log.getByText('Siparişim nerede?')).toBeTruthy();
-  expect(log.queryByText('Wo ist meine Bestellung?')).toBeNull();
-  expect(log.getByText('Unterwegs.')).toBeTruthy();
-  fireEvent.click(log.getByRole('button', { name: 'Show what was written' }));
-  expect(log.getByText('Yolda.')).toBeTruthy();
-  fireEvent.click(log.getAllByRole('button', { name: say('inbox.copy') })[0]);
-  await waitFor(() => expect(copySpy).toHaveBeenCalledWith('Siparişim nerede?'));
-  // What is stored is not asked for again.
-  expect(server.of('POST /messages')).toEqual([]);
+describe('the thread reads in the operator’s language', () => {
+  afterEach(() => localStorage.clear());
+  beforeEach(() => {
+    net.messages.A = [
+      { id: 'm1', body: 'Wo ist meine Bestellung?', sender_type: 'contact', created_at: '2026-10-25T09:00:00Z', metadata: {}, translation: viewOf({ text: 'Siparişim nerede?' }) },
+      { id: 'm2', body: '> Anna: Wo ist …\n\nUnterwegs.', sender_type: 'agent', sender_id: 'me', created_at: '2026-10-25T09:01:00Z', metadata: {}, translation: outboundView('> Anna: Wo ist …\n\nYolda.') },
+    ];
+  });
+  const log = () => within(screen.getByRole('log'));
+  const bubbles = () => [...screen.getByRole('log').querySelectorAll('[data-translation="bubble"]')].map((one) => [...one.querySelectorAll('p')].map((p) => [p.textContent, p.dir, p.lang]));
+
+  it('with the other text under it, the visitor’s message and the reply alike; the quote of a reply once, and Copy takes the first', async () => {
+    await start();
+    expect(bubbles()).toEqual([
+      [['Siparişim nerede?', 'ltr', 'tr'], ['Wo ist meine Bestellung?', 'ltr', 'de']],
+      [['Yolda.', 'ltr', 'tr'], ['Unterwegs.', 'ltr', 'de']],
+    ]);
+    expect(log().getAllByText('Wo ist …')).toHaveLength(1);
+    expect(log().queryByRole('button', { name: /^Show/ })).toBeNull();
+    fireEvent.click(log().getAllByRole('button', { name: say('inbox.copy') })[0]);
+    await waitFor(() => expect(copySpy).toHaveBeenCalledWith('Siparişim nerede?'));
+    fireEvent.click(log().getAllByRole('button', { name: say('inbox.copy') })[1]);
+    await waitFor(() => expect(copySpy).toHaveBeenLastCalledWith(expect.stringContaining('Yolda.')));
+    // What is stored is not asked for again.
+    expect(server.of('POST /messages')).toEqual([]);
+  });
+
+  it('one at a time for who chose it: the other on a click, and Copy takes what is on screen', async () => {
+    localStorage.setItem('inbox.translatedTexts.me', 'one');
+    await start();
+    expect(bubbles()).toEqual([[['Siparişim nerede?', 'ltr', 'tr']], [['Unterwegs.', 'ltr', 'de']]]);
+    fireEvent.click(log().getByRole('button', { name: 'Show what was written' }));
+    fireEvent.click(log().getByRole('button', { name: 'Show original' }));
+    expect(bubbles()).toEqual([[['Wo ist meine Bestellung?', 'ltr', 'de']], [['Yolda.', 'ltr', 'tr']]]);
+    fireEvent.click(log().getAllByRole('button', { name: say('inbox.copy') })[0]);
+    await waitFor(() => expect(copySpy).toHaveBeenCalledWith('Wo ist meine Bestellung?'));
+    expect(server.of('POST /messages')).toEqual([]);
+  });
+
+  it('where nothing was translated a message is as it always was, whatever was chosen', async () => {
+    server.settings.A = settingsOf({ enabled: false });
+    net.messages.A = net.messages.A.map((message) => ({ ...message, translation: null }));
+    mount();
+    await open('A');
+    const drawn = () => screen.getByRole('log').innerHTML.replace(/radix-[^"]*/g, '');
+    const both = drawn();
+    expect(screen.getByRole('log').querySelector('[data-translation]')).toBeNull();
+    cleanup();
+    localStorage.setItem('inbox.translatedTexts.me', 'one');
+    mount();
+    await open('A');
+    expect(drawn()).toBe(both);
+  });
 });

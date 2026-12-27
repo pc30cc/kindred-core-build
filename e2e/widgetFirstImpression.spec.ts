@@ -34,7 +34,7 @@ const ROOT = process.cwd();
 const RUNTIME_FILE = path.join(ROOT, 'e2e/harness/.runtime.json');
 const DSN = (process.env.E2E_PG_SUPERUSER_DSN || 'postgres://app_test:app_test@127.0.0.1:5432/postgres')
   .replace(/\/[^/]*$/, `/${process.env.E2E_DB_NAME || 'gv_e2e_stack'}`);
-const PORT = 24132;
+const PORT = Number(process.env.E2E_FIRST_IMPRESSION_PORT || Number(process.env.E2E_PORT_BASE || 24120) + 12);
 const FILES = 'https://app.widget.test';
 const API = 'https://api.widget.test';
 const UPLOADS = 'https://files.widget.test';
@@ -43,7 +43,7 @@ const TYPES: Record<string, string> = { '.js': 'application/javascript', '.css':
 const PICTURE = readFileSync(path.join(ROOT, 'public/apple-touch-icon.png'));
 
 interface Runtime {
-  ports: { gateway: number };
+  ports: { gateway: number; proxy: number };
   superAdmin: { token: string };
   workspaceAdmin: { userId: string; token: string; workspaceId: string };
   serviceRoleKey: string;
@@ -75,7 +75,7 @@ test.describe('first impression (real stack)', () => {
   async function call(token: string, method: string, url: string, body?: unknown): Promise<Row> {
     const res = await fetch(`http://127.0.0.1:${PORT}${url}`, {
       method,
-      headers: { 'content-type': 'application/json', cookie: `gs_session=${token}`, origin: 'http://localhost:8080' },
+      headers: { 'content-type': 'application/json', cookie: `gs_session=${token}`, origin: `http://localhost:${rt.ports.proxy}` },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await res.text();
@@ -126,7 +126,7 @@ test.describe('first impression (real stack)', () => {
       cwd: ROOT,
       env: {
         ...process.env, PORT: String(PORT), SUPABASE_URL: `http://127.0.0.1:${rt.ports.gateway}`, SUPABASE_ANON_KEY: rt.anonKey,
-        SUPABASE_SERVICE_ROLE_KEY: rt.serviceRoleKey, CORS_ORIGINS: 'http://localhost:8080', SELF_HOST_BILLING_MODE: '', NODE_ENV: 'development',
+        SUPABASE_SERVICE_ROLE_KEY: rt.serviceRoleKey, CORS_ORIGINS: `http://localhost:${rt.ports.proxy}`, SELF_HOST_BILLING_MODE: '', NODE_ENV: 'development',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -351,7 +351,7 @@ test.describe('first impression (real stack)', () => {
         for (const id of [sales, support]) await owner('DELETE', `/api/workspace-departments/${ws.full}/${id}`);
         // Not an address a page can open: refused, and nothing changes.
         const refused = await fetch(`http://127.0.0.1:${PORT}/api/widget-settings/${ws.full}`, {
-          method: 'PATCH', headers: { 'content-type': 'application/json', cookie: `gs_session=${rt.workspaceAdmin.token}`, origin: 'http://localhost:8080' }, body: JSON.stringify({ booking_url: 'http://insecure.example.test/' }),
+          method: 'PATCH', headers: { 'content-type': 'application/json', cookie: `gs_session=${rt.workspaceAdmin.token}`, origin: `http://localhost:${rt.ports.proxy}` }, body: JSON.stringify({ booking_url: 'http://insecure.example.test/' }),
         });
         expect(refused.status).toBe(400);
         expect(JSON.stringify(await refused.json())).toContain('invalid_booking_url');

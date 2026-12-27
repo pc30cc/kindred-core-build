@@ -29,7 +29,7 @@ The assistant answers in the language they write in. Asked “Please answer in G
 - A message in another language uses a little more AI credit.
 - Asked for a language you did not choose, the assistant politely says that it cannot answer in it.
 - This setting is about answers. The language of the widget itself is set in **Widget → Appearance**.
-- Messages the assistant sends by itself (**AI Agent → Automation**, the tabs **Message triggers** and **Workflows**) are not translated. One you wrote in English is not sent to a visitor it answers in Persian. One in Persian or Arabic letters is sent to those visitors only.
+- Messages the assistant sends by itself (**AI Agent → Automation**, the tabs **Message triggers** and **Workflows**) are sent as you wrote them. Publish their translations on the **Translations** page and each visitor reads them in their own language. Without one, a visitor may read your original; one in Persian or Arabic letters is not sent to a visitor answered in English or Turkish, nor one in Latin letters to a visitor answered in Persian, and **AI Agent → Activity & reports** says so.
 
 ## Common questions
 

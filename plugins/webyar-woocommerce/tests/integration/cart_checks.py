@@ -15,6 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SITE = os.path.join(os.path.dirname(sys.argv[3]), 'site')
 SECRET, INST = 'test-secret-woo-aaaaaaaaaaaaaaaaaaaa', '11111111-1111-4111-8111-111111111111'
 URL = f'{BASE}/?wc-ajax={EDITION}_cart'
+BRAND = {'webyar': 'WebYar', 'respok': 'Respok'}[EDITION]  # the package's PHP namespace
 passed, failures = [], []
 
 
@@ -212,11 +213,14 @@ check('hidden price: in no answer, no header, not on the page', r.json() == {'ok
 
 # What the shop tells Web Yar of it, whoever's request it is told in: an administrator's save, a guest's visit.
 for who in (1, 0):
-    told = said(f"wp_set_current_user({who}); $r = '\\WebYar\\WooCommerce\\Commerce\\ProductReader'; echo wp_json_encode(array($r::to_canonical(wc_get_product({SHOP['members']})), $r::to_canonical(wc_get_product({SHOP['plain']})), $r::to_canonical(wc_get_product({SHOP['shoe']})), get_current_user_id()));") if EDITION == 'webyar' else None
-    if told:
-        lamp, plain, shoe, still = json.loads(told)
-        check(f'a hidden price does not leave the shop (user {who})', lamp['priceHidden'] is True and lamp['effectivePrice'] is None and not re.search('777|854', json.dumps(lamp)) and plain['priceHidden'] is False and plain['effectivePrice'] and still == who, told[:400])
-        check(f'the range is of all variations (user {who})', shoe['priceHidden'] is False and shoe['priceRange']['min'] == shoe['effectivePrice'] and float(shoe['priceRange']['max']['amountMinor']) >= max(float(o['effectivePrice']['amountMinor']) for o in shoe['variants']), shoe['priceRange'])
+    told = said(f"wp_set_current_user({who}); $r = '\\{BRAND}\\WooCommerce\\Commerce\\ProductReader'; echo wp_json_encode(array($r::to_canonical(wc_get_product({SHOP['members']})), $r::to_canonical(wc_get_product({SHOP['plain']})), $r::to_canonical(wc_get_product({SHOP['shoe']})), get_current_user_id()));")
+    lamp, plain, shoe, still = json.loads(told)
+    check(f'a hidden price does not leave the shop (user {who})', lamp['priceHidden'] is True and lamp['effectivePrice'] is None and not re.search('777|854', json.dumps(lamp)) and plain['priceHidden'] is False and plain['effectivePrice'] and still == who, told[:400])
+    check(f'the range is of all variations (user {who})', shoe['priceHidden'] is False and shoe['priceRange']['min'] == shoe['effectivePrice'] and float(shoe['priceRange']['max']['amountMinor']) >= max(float(o['effectivePrice']['amountMinor']) for o in shoe['variants']), shoe['priceRange'])
+
+# A card in the visitor's language: with a multilingual plugin (its hook is stood in for) the pen is the shoe in German.
+own, de, fr = json.loads(said(f"add_filter('wpml_object_id', static function ($id, $type, $original, $code) {{ return 'de' === $code ? {SHOP['plain']} : null; }}, 10, 4); $r = '\\{BRAND}\\WooCommerce\\Commerce\\ProductReader'; $p = wc_get_product({SHOP['shoe']}); $own = $r::to_canonical($p); echo wp_json_encode(array($own, $r::in_language($own, $p, 'de'), $r::in_language($own, $p, 'fr')));"))
+check('the name and the page are the translation\'s, everything else the product\'s that was asked for', de['title'] == 'Pen' and de['canonicalUrl'] not in ('', own['canonicalUrl']) and {**de, 'title': own['title'], 'canonicalUrl': own['canonicalUrl']} == own and fr == own, [own['title'], own['canonicalUrl'], de['title'], de['canonicalUrl']])
 
 # ─── Signed-in customers, their own price ───
 ali = Visitor('ali')

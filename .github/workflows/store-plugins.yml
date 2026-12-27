@@ -1,0 +1,92 @@
+# The unit suites of the WooCommerce plugin and the OpenCart extension, each on
+# the oldest PHP it says it runs on and on a current one. Their shops are in
+# memory. The runs on a real shop (plugins/*/tests/integration/run.sh) install
+# a whole WordPress or OpenCart with its database and stay by hand:
+# docs/visitor-widget/P4.md §5.6.
+name: Store plugins
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'plugins/webyar-woocommerce/**'
+      - 'plugins/webyar-opencart/**'
+      - '.github/workflows/store-plugins.yml'
+  pull_request:
+    paths:
+      - 'plugins/webyar-woocommerce/**'
+      - 'plugins/webyar-opencart/**'
+      - '.github/workflows/store-plugins.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-plugins-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  woocommerce:
+    name: WooCommerce plugin (PHP ${{ matrix.php }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['7.4', '8.3']
+    defaults:
+      run:
+        working-directory: plugins/webyar-woocommerce
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, openssl, sodium
+          tools: composer:v2
+          coverage: none
+
+      - name: Install PHPUnit
+        run: composer install --no-interaction --no-progress
+
+      - name: Unit tests
+        run: vendor/bin/phpunit
+
+  opencart:
+    name: OpenCart extension (PHP ${{ matrix.php }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.1', '8.3']
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: curl, mbstring, openssl, sodium, zip
+          coverage: none
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      # The suite reads the packages this source builds as an installed extension reads an update.
+      - name: Build the packages (unsigned)
+        run: node scripts/build-plugin-test-packages.mjs
+
+      - name: Unit tests
+        env:
+          PLUGIN_TEST_PACKAGES: ${{ github.workspace }}/.plugin-packages
+        run: php plugins/webyar-opencart/tests/unit/run.php

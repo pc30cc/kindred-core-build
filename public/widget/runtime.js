@@ -197,8 +197,9 @@
    * too: they go under the owner's in `config.words`, and never into
    * `config.ownWords`, which is what the renderer's `t` puts before Core's
    * (a template and Core name different sentences by the same key).
+   * `said`: the offline message stands on the surface already.
    */
-  function ownWords(config, locale) {
+  function ownWords(config, locale, said) {
     var own = ((config.availability || {}).labels || {}).own || {};
     var words = config.ownWords = {};
     var language = languageOf(locale);
@@ -218,7 +219,7 @@
     // Nothing known about the team: no "online" of ours, the owner's label stays.
     put(own.online || ((config.availability || {}).unknown && I18n.t(locale, 'homeReplyUnknown')), 'online on availOnline');
     put(own.offline, 'off away awayEmail availOffline');
-    put(offlineMessageOf(config), 'awayT');
+    if (!said) put(offlineMessageOf(config), 'awayT');
     config.words = words;
     if (language.words) {
       var registry = window.__gs_presentation_registry;
@@ -595,9 +596,17 @@
       if (!v) return false;
       return /^(?!\.)(?!.*\.\.)([A-Z0-9_'+\-\.]*)[A-Z0-9_+-]@([A-Z0-9][A-Z0-9\-]*\.)+[A-Z]{2,}$/i.test(String(v).trim());
     },
-    /** Persian and Arabic-Indic digits as ASCII (what a Persian keyboard types). */
+    /**
+     * A number in ASCII, whatever keyboard typed it: Persian, Arabic-Indic,
+     * Devanagari and full-width digits, and the signs a Japanese one writes
+     * between them (shared/asciiDigits.ts; runtime-form.js and runtime-late.js
+     * have their own).
+     */
     asciiDigits: function (v) {
-      return String(v == null ? '' : v).replace(/[۰-۹٠-٩]/g, function (c) { return String(c.charCodeAt(0) & 15); });
+      return String(v == null ? '' : v).replace(/[۰-۹٠-٩\u0966-\u096f\uff08\uff09\uff0b\uff0d\uff0e\uff10-\uff19\u2212\u30fc]/g, function (c) {
+        c = c.charCodeAt(0);
+        return c > 0xff00 ? String.fromCharCode(c - 0xfee0) : c > 0x2000 ? '-' : String((c > 0x960 ? c - 6 : c) & 15);
+      });
     },
     /** A UUID, on a page without https too (crypto.randomUUID needs it). */
     uuid: function () {
@@ -5617,7 +5626,9 @@
       for (var i = 0; i < chips.length; i++) {
         chips[i].addEventListener('click', function () {
           var question = this.getAttribute('data-qna-question');
-          if (!question || ext('chip', question)) return;
+          // One of the owner's may start a guided flow, as a topic does; it is asked where that cannot start.
+          var its = qnaState.questions.filter(function (q) { return q && q.flow_id && q.question === question; })[0];
+          if (!question || its && ctx.flows.start(its.flow_id) || ext('chip', question)) return;
           sendMessage(question, renderBody);
           // Chips only ever render while the AI still owns the thread (no
           // visitor message sent yet), so this is always the right moment.
@@ -7680,8 +7691,8 @@
         ? Object.assign({}, presence || {}, { introLabel: t('quotaFullIntro') })
         : offlineText ? Object.assign({}, presence || {}, { introLabel: ownText(offlineText, ctx.locale) }) : presence;
       // The form says the offline message itself, once: its away notice keeps
-      // the template's sentence.
-      ctx.config.words.awayT = '';
+      // the template's sentence, in the visitor's language.
+      ownWords(ctx.config, ctx.locale, true);
       var html = Presentation.contactFallbackHtml(
         identity,
         (identityStore.get().contact) || {},
@@ -11116,8 +11127,8 @@
 
     // What has the focus in the panel without the visitor having put it
     // there: Core's own park below, or what was focused when it opened (a
-    // panel closed with the launcher hidden keeps it). ext('autofocus')
-    // takes no such control for the visitor's.
+    // panel closed with the launcher hidden keeps it). visitorIsIn() takes
+    // no such control for the visitor's.
     var coreFocused = null;
     /** The visitor was in a flow, a ticket or a form before the opening panel gave its focus: it stays there (so does one in the chat's menu or its question, runtime-menu.js). */
     function inFlow() { var at = shadowRoot && shadowRoot.activeElement; return !!at && !!at.closest('[data-gs-flow], [data-gs-ticket], [data-gs-form], .gs-ctl'); }
@@ -11136,6 +11147,10 @@
       }
       try { panel.focus(); } catch (_) {}
     }
+    /** The visitor went to something in the panel meanwhile (a field, a card's button): Core's late focus leaves them there. */
+    function visitorIsIn() { var at = shadowRoot && shadowRoot.activeElement; return !!at && at !== coreFocused && at !== panel && panel.contains(at); }
+    // Opened without the visitor asking: the focus stays where they have it.
+    var openedQuietly = false;
 
     // The single close path used by the header chevron AND by Escape. It
     // routes through the launcher so the loader's open/closed bookkeeping
@@ -11219,6 +11234,13 @@
       else panel.removeAttribute('aria-modal');
     }
     try { window.addEventListener('resize', syncPanelModal); } catch (_) { /* no window */ }
+    // A key of an input method (Japanese, Chinese, Korean) is no key of ours:
+    // Enter ends a word, Escape gives it up, the arrows go through its list.
+    // Kept from every handler of the panel, the modules' too. (Safari marks
+    // the Enter that ends a word by its code only.)
+    panel.addEventListener('keydown', function (e) {
+      if (e.isComposing || e.keyCode === 229) e.stopImmediatePropagation();
+    }, true);
     // Tab and Shift+Tab go round the panel's own controls.
     panel.addEventListener('keydown', function (e) {
       if (e.key !== 'Tab' || !panelIsFullScreen()) return;
@@ -16223,7 +16245,7 @@
         // Only into an open panel: a runtime booted silently (a reply on the
         // way, a Smart Engagement rule) never takes the host page's focus.
         if (msgInput) setTimeout(function () {
-          if (shellStore.get().isOpen && transportStore.get().connectionState === 'online' && !inFlow() && !ext('autofocus', coreFocused)) msgInput.focus();
+          if (shellStore.get().isOpen && !openedQuietly && transportStore.get().connectionState === 'online' && !inFlow() && !visitorIsIn()) { coreFocused = msgInput; msgInput.focus(); }
         }, 200);
       }
     });
@@ -16444,7 +16466,8 @@
         // Restore preserved draft on reopen (in-memory only)
         if (shellStore.get().activeTab === 'chat') restoreDraftToInput();
         coreFocused = shadowRoot && shadowRoot.activeElement;
-        if (quiet === true) return true;
+        openedQuietly = quiet === true;
+        if (openedQuietly) return true;
         // Focus has to LAND somewhere inside the panel, otherwise a keyboard
         // visitor is still on the launcher (or worse, on the host page) with
         // no way to reach the widget, and Escape has nothing to close.
@@ -16455,7 +16478,7 @@
         setTimeout(function () {
           // (Nor from the language selector the visitor went to meanwhile: with its list open, that closes it.)
           var onLang = langUi && shadowRoot && langUi.node.contains(shadowRoot.activeElement);
-          if (!shellStore.get().isOpen || langListOpen() || onLang || inFlow() || ext('autofocus', coreFocused)) return;
+          if (!shellStore.get().isOpen || langListOpen() || onLang || inFlow() || visitorIsIn()) return;
           var wantsComposer = msgInput
             && !msgInput.disabled
             && !isCoarsePointer()

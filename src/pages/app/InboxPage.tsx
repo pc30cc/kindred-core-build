@@ -133,6 +133,7 @@ import { useLinkedConversation } from '@/hooks/useLinkedConversation';
 import { useLeftConversation } from '@/hooks/useLeftConversation';
 import { usePhoneThreadHistory } from '@/hooks/usePhoneThreadHistory';
 import { useStickToBottom } from '@/hooks/useStickToBottom';
+import { useAutoGrow } from '@/hooks/useAutoGrow';
 import { useKeepScrollOnPrepend } from '@/hooks/useKeepScrollOnPrepend';
 import { usePanelTheme } from '@/themes/usePanelTheme';
 import { isArtFamilyTheme } from '../../../shared/panelThemes';
@@ -950,6 +951,7 @@ export default function InboxPage() {
 
   // Picker state.
   const messageInputRef = useRef<HTMLTextAreaElement | null>(null);
+  useAutoGrow(messageInputRef, message);
   const pickerRef = useRef<CannedPickerHandle | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerSlash, setPickerSlash] = useState(false);
@@ -2879,8 +2881,8 @@ export default function InboxPage() {
 
                         <MissingFiles files={msg.missing_files} t={t} locale={locale} dir={dir as 'ltr' | 'rtl'} />
 
-                        <TranslatedBubble message={msg} inbound={inbound} other={other} onToggle={() => otherTexts.toggle(msg.id)}>
-                        {(raw: string, written: TextAttributes) => {
+                        <TranslatedBubble message={msg} inbound={inbound} both={otherTexts.both} other={other} onToggle={() => otherTexts.toggle(msg.id)}>
+                        {(raw: string, written: TextAttributes, below: boolean) => {
                           // Quoted replies arrive as leading "> author: text" lines.
                           const lines = raw.split('\n');
                           const quoteLines: string[] = [];
@@ -2896,7 +2898,7 @@ export default function InboxPage() {
                             // interface only (I-04), so an order code «A1234»
                             // stays copyable.
                             return raw ? (
-                              <p {...written} data-latin-digits="" className={cn((msg as { attachment?: unknown }).attachment ? 'mt-2' : '', 'whitespace-pre-wrap [overflow-wrap:anywhere]')}><MessageText text={raw} /></p>
+                              <p {...written} data-latin-digits="" className={cn((msg as { attachment?: unknown }).attachment && !below ? 'mt-2' : '', 'whitespace-pre-wrap [overflow-wrap:anywhere]')}><MessageText text={raw} /></p>
                             ) : null;
                           }
                           const qText = quoteLines.join('\n').trim();
@@ -2950,7 +2952,7 @@ export default function InboxPage() {
                           <CornerUpLeft className="w-3.5 h-3.5" />
                         </button>
                         <button
-                          onClick={() => { void copyWithToast(shownText(msg, inbound, other).text, t('inbox.copied'), t('common.copyFailed')); }}
+                          onClick={() => { void copyWithToast(shownText(msg, inbound, other, otherTexts.both).text, t('inbox.copied'), t('common.copyFailed')); }}
                           className="text-muted-foreground hover:text-foreground p-1 rounded hover:bg-muted/60"
                           aria-label={t('inbox.copy') || 'Copy message'}
                           title={t('inbox.copy') || 'Copy message'}

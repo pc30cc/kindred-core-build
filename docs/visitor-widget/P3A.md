@@ -17,7 +17,7 @@ is unchanged (`configBaseline`, `formsConfig.test.ts`).
 | Brief | How it is met |
 |---|---|
 | pre-chat, offline and in-chat forms | `placement` `prechat`, `offline` (one each), `chat` (up to 20) |
-| short/long text, email, phone, department, date, radio, dropdown, multi-select, checkbox, consent (the field type `agreement`), contact preference, attachments | the 13 `FORM_FIELD_TYPES`. An attachment only in `offline` and `chat`, one per form: before a chat there is no thread to hold a file |
+| short/long text, email, phone, department, date, radio, dropdown, multi-select, checkbox, consent (the field type `agreement`), contact preference, attachments | the 13 `FORM_FIELD_TYPES`. An attachment only in `offline` and `chat`, one per form: before a chat there is no thread to hold a file (for the owner to decide, §9) |
 | required / optional / hidden | `state`. A hidden field is never in `PublicForm`, so it cannot be required |
 | validation on both sides | `readFormAnswers` (done) on the server; the module checks the same rules before a request |
 | accessible errors | §5.3 |
@@ -25,7 +25,7 @@ is unchanged (`configBaseline`, `formsConfig.test.ts`).
 | editing allowed answers | `editable` per field of a `chat` form, for 24 hours, §4.5 |
 | localization | the workspace's words through P2D (`widget_form`); the platform's through §6 |
 | save mapping | `saveTo`: name, email, phone, department (`formSaves`, done), §4.4 |
-| operator visibility | the message in the thread, and `FormAnswersCard` in the Inbox and the contact panel, §7 |
+| operator visibility | the message in the thread, and `FormAnswersCard` in the Inbox, the contact panel and the contact's own page, on the phone's screens too, §7 |
 | mandatory platform fields stay locked | name, email, phone and the privacy line of today's forms keep their settings, policy and checks (`shared/prechatPolicy.ts`); a workspace's form only comes after them |
 | structured answers, explicit retention | `widget_form_submissions`; policy row, 730 days, **disabled**; no text promises automatic deletion |
 | no passwords, card data, sensitive data | `sensitiveKind`: the editor and the API refuse a label or hint asking for a password, card data or a national id; a title, introduction or help text that names one is only warned about in the editor (it may say "never write yours") |
@@ -90,7 +90,7 @@ plan has no pre-chat form. A language switch replaces `forms` with the rest of t
 ### 4.2 Panel: `/api/widget-forms`
 
 `server/routes/widgetForms.ts`. Writes: owner and admin; reads: any member. A 403 `plan_upgrade_required` for
-writes without the plan (a delete is always allowed); 409 `forms_migration_required`.
+writes without the plan (turning a form off and deleting it are always allowed); 409 `forms_migration_required`.
 
 | Route | Request | Answer |
 |---|---|---|
@@ -248,7 +248,7 @@ its full stop in a Persian widget while its line starts where the widget's do.
 
 ### 5.2 Fields
 
-Email, phone and digits: `inputmode`, `autocomplete` for `contact` fields; Persian and Arabic digits are normalised on
+Email, phone and digits: `inputmode`, `autocomplete` for `contact` fields; Persian, Arabic, Devanagari and full-width digits are normalised on
 both sides. Date: day, month and year controls in the language's calendar, Jalali in Persian only, with
 `Intl` (no date library), joined to ISO by the module; an impossible day is `dateInvalid`, never moved. Radio and
 multi-select are native inputs in a `fieldset`; dropdown is a native `select`. Agreement: a native checkbox, empty,
@@ -296,9 +296,9 @@ answers. A form whose required file fails cannot be sent, and says so.
 | Widget → Pre-chat form | card **Extra fields** under today's settings (locked built-in fields shown above it, read-only), a second one for the leave-a-message form |
 | the same tab | **Forms for the chat**: list, add, edit, on/off, delete with confirmation |
 | editor | `FormEditor`: list of fields, add by type, up/down buttons (keyboard) and drag, state, options, save-to, range, purpose, "visitor may change it"; live preview by the shipped module. Errors of `cleanFormDocument` at the field, before the request; `sensitive_field` says why. Unsaved changes warn; `form_conflict` offers the other version |
-| without the plan | the existing locked card; saved forms readable, deletable |
-| Inbox composer | **Send a form** (only in a widget conversation, with the plan and a chat form that is on), a menu of names |
-| Inbox and contact panel | `FormAnswersCard`: form, time, each label and answer in the operator's language (`formAnswerText`; Persian dates Jalali), changed mark, file link through today's attachment view; pre-chat answers too |
+| without the plan | the existing locked card while a plan on sale has it, else a plain sentence; saved forms can be read, turned off and deleted. None saved and no such plan: nothing |
+| Inbox composer, and the phone's | **Send a form** (only in a widget conversation, with the plan and a chat form that is on), a menu of names. On the phone's screen (`MobileConversationPage`) only where the operator answers, not the AI, and it gives its place to the words while there are any in the box |
+| Inbox, contact panel, the contact's own page | `FormAnswersCard`: form, time, each label and answer in the operator's language (`formAnswerText`; Persian dates Jalali), changed mark, file link through today's attachment view; pre-chat answers too. For who may use the Inbox. The phone's thread has it behind **Form answers** in the header's menu, there once something was answered |
 
 Loading, empty, failed and saving states for each. The before-450 answer shows "being updated, try again shortly".
 
@@ -329,17 +329,21 @@ Loading, empty, failed and saving states for each. The before-450 answer shows "
 - **P3B**: `window.__gs_mod_form` draws and checks any `PublicForm`; `forms.place()` in `runtime.js` is its one host
   (loading, draft, upload, 8 s limit). The one check of both sides is `readFormAnswers` in `shared/widgetForms.ts`.
 - **Limits**: a file of a first try whose answer was lost has to
-  be attached again after a correction (`file_missing`), and both submissions are kept; the 17 machine-made language packs are unreviewed; the full contact page has no answers card; the phone
-  layout of the web panel and the native apps cannot send a form (they show the text); the widget's live preview does
-  not draw own fields; retention rows are seeded disabled, so nothing is deleted by age.
+  be attached again after a correction (`file_missing`), and both submissions are kept; the 17 machine-made language packs are unreviewed; the
+  native apps cannot send a form (they show the text); the widget's live preview does not draw own fields; retention
+  rows are seeded disabled, so nothing is deleted by age.
+- **For the owner to decide: a file field before the chat.** The pre-chat form cannot ask for a file; the
+  leave-a-message form and a form in the chat can. A visitor's file belongs to a message of a conversation, and before
+  the chat there is neither: files of people who never start one would need a place, a limit and a clean-up of their
+  own. Not built.
 
 ## 10. Settings, tests, rollout
 
 | What | Where |
 |---|---|
 | own fields, forms for the chat | Widget → Pre-chat form: "Extra fields in the pre-chat form", "Extra fields in the leave-a-message form", "Forms for the chat" (owner, admin) |
-| send one | Inbox, a widget conversation, "Send a form" in the composer |
-| the answers | the thread, and "Form answers" in the Inbox and the contact panel |
+| send one | Inbox, a widget conversation, "Send a form" in the composer, on the phone's screen too |
+| the answers | the thread, and "Form answers" in the Inbox, the contact panel and the contact's own page |
 | who has forms | Super Admin → Plans → the plan → "New widget and chat features", `advanced_forms` "Widget Forms", off on every plan |
 
 Tests: `src/test/widget/{widgetForms,formsConfig,trackPrivacy}.test.ts`,

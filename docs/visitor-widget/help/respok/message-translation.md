@@ -17,7 +17,7 @@ A visitor writes in German and you answer in English, and each of you reads the 
 
 1. Press **Translate**. A window explains that each translation uses your workspace's AI credit. Press **Turn on**. It is then on for everyone who answers in this conversation.
 2. In the line above the messages, check the visitor's language and choose the language beside **You read**. Your own choice applies to all your chats.
-3. Read the visitor's messages in your language. **Show original** brings back what they wrote.
+3. Read the visitor's messages in your language. What they wrote themselves stands under it, smaller. For one text at a time, open the menu beside **You read** and turn off **Show original and translation together**; **Show original** then brings back what they wrote.
 4. Write your reply in your own language and press **Preview** or Enter. The translation appears above the message box. Nothing is sent yet.
 5. Correct the translation if you need to, then press **Send translation**. To send your own words instead, press **Send original**.
 6. **Turn off** ends the translation of this conversation.
@@ -40,4 +40,4 @@ Ordinary messages in their own language. Nothing in the widget says that a reply
 
 **Does correcting a translation cost anything?** No. Only the AI's translations use credit.
 
-**Is the original kept?** Yes. The visitor's words are never changed, and under your own message you can see what you wrote.
+**Is the original kept?** Yes. The visitor's words are never changed. Your own replies show both texts too: what you wrote, and under it what the visitor reads.

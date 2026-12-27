@@ -4,7 +4,9 @@
  * its team sends into a chat (docs/visitor-widget/P3A.md §7).
  *
  * It stands beside PrechatSection, not in it: the plan's `advanced_forms`
- * decides here, and what was saved stays readable and deletable without it.
+ * decides here, and what was saved stays readable, can be turned off and
+ * deleted without it. With nothing saved and no plan on sale that has it,
+ * there is nothing to say.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ClipboardList, Eye, Info, MessageSquareOff, MessageSquareText, Pencil, Plus, Trash2, type LucideIcon } from 'lucide-react';
@@ -13,6 +15,7 @@ import { isolateBidi } from '@/lib/bidi';
 import { toast } from '@/hooks/use-toast';
 import { usePlanAccess } from '@/hooks/useEntitlements';
 import { useInboxDepartments } from '@/hooks/useInboxDepartments';
+import { useKeysOnSale } from '@/hooks/useKeysOnSale';
 import { useWidgetPrechatSettings } from '@/hooks/useWidgetIdentity';
 import { useWidgetPlatformPublicSettings } from '@/hooks/useWidgetPlatformSettings';
 import { useWidgetSettings } from '@/hooks/useWidgetSettings';
@@ -47,6 +50,7 @@ export function WidgetFormsSection({ workspaceId, language }: { workspaceId: str
   const { data: settings } = useWidgetSettings(workspaceId);
   const { data: teams } = useInboxDepartments(workspaceId);
   const departments = useMemo(() => (teams ?? []).map(({ id, name }) => ({ id, label: name })), [teams]);
+  const onSale = useKeysOnSale([ADVANCED_FORMS_KEY]).length > 0;
   const editor = useEditorTarget();
   const [asking, setAsking] = useState<WidgetForm | null>(null);
 
@@ -77,6 +81,7 @@ export function WidgetFormsSection({ workspaceId, language }: { workspaceId: str
   }
 
   const { available: allowed, forms } = read.data;
+  if (!allowed && !onSale && !forms.length) return null;
   const failed = (err: unknown) => toast({ title: w('errors.title'), description: formErrorWords(t, err), variant: 'destructive' });
   const chat = forms.filter((form) => form.placement === 'chat');
   // Without the plan, only what is there: nothing can be added.
@@ -96,12 +101,10 @@ export function WidgetFormsSection({ workspaceId, language }: { workspaceId: str
         </div>
         {allowed && <TranslateLink kind="widget_form" item={form.id} />}
         <div className="flex items-center gap-1">
-          {allowed && (
-            <Switch
-              className="me-2" checked={form.enabled} disabled={toggling} aria-label={w('list.on', { name })}
-              onCheckedChange={(enabled) => save.mutate({ update: form, enabled }, { onError: failed })}
-            />
-          )}
+          <Switch
+            className="me-2" checked={form.enabled} disabled={toggling || (!allowed && !form.enabled)} aria-label={w('list.on', { name })}
+            onCheckedChange={(enabled) => save.mutate({ update: form, enabled }, { onError: failed })}
+          />
           <Button type="button" variant="outline" size="sm" className="h-11 sm:h-8" aria-label={w(allowed ? 'list.editNamed' : 'list.viewNamed', { name })} onClick={() => editor.show(form.placement, form)}>
             {allowed ? <Pencil className="me-1 h-3.5 w-3.5" aria-hidden /> : <Eye className="me-1 h-3.5 w-3.5" aria-hidden />}{w(allowed ? 'list.edit' : 'list.view')}
           </Button>

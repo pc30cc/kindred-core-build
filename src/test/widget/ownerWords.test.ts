@@ -10,6 +10,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { boot, flush, resetWindow, win, type BootOptions, type Dict, type Harness } from './coreFeaturesHarness';
+import { VISITOR_LANGUAGES } from '../../../shared/visitorLanguages';
+import { chatPackOf, type VisitorLanguagePackFile } from '../../../shared/visitorLanguagePack';
+import { chatPackScript, readPack } from '../../../scripts/build/widgetLocales.mjs';
 
 const RENDERERS = ['default', 't1', 't2'] as const;
 type Name = (typeof RENDERERS)[number];
@@ -125,6 +128,30 @@ describe('the owner\'s own offline message', () => {
     // And the words are whole again after the form.
     expect((h.env().config as { words: Dict }).words.awayT).toBe(BACK);
   });
+
+  // The language's file brings the template's sentence: the form's title is
+  // that one, never English, with the owner's message said under it, and as
+  // well when the month's chats are used up (t2 draws it with the team online).
+  it.each(['t1', 't2'] as const)('%s: over the form stands the sentence of the visitor\'s language, in every pack', async (renderer) => {
+    const packs = VISITOR_LANGUAGES.filter((l) => !['en', 'fa', 'tr'].includes(l.id));
+    expect(packs).toHaveLength(17);
+    for (const { id, dir, intl } of packs) {
+      const pack = readPack(id) as VisitorLanguagePackFile;
+      for (const full of [false, true]) {
+        resetWindow();
+        new Function(chatPackScript(id, chatPackOf(pack, { dir, intl }))).call(window);
+        const h = start(renderer, full && renderer === 't2' ? 'online' : 'offline', true,
+          { locale: id, language: { id, dir, intl }, availability: full ? { quota_full: true } : {} }, { conversations: [], history: {}, late: 'fail' });
+        await flush(12);
+        h.runtime.setTab('chat');
+        await flush(12);
+        expect(h.q('[data-fb="message"]')).toBeTruthy();
+        const title = h.q(renderer === 't1' ? '.ban b' : '.away > span:last-child')!;
+        expect(`${id}: ${title.firstChild!.textContent}`).toBe(`${id}: ${pack[renderer].awayT}`);
+        expect(count(text(h), full ? pack.core.quotaFullIntro : BACK)).toBe(1);
+      }
+    }
+  }, 60_000);
 });
 
 describe('what the owner wrote reads by its own first letter', () => {

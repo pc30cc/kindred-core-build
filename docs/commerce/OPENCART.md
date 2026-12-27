@@ -624,7 +624,7 @@ succeeds only when the store is `connected`, else it names the state below
 
 | What | Where | Real or stand-in |
 |---|---|---|
-| 68 plugin scenarios (signature, replay, skew, forged; visibility; specials/tiers/options/stock/tax/currency; price hiding; reviews; identity lifecycle: logout, expiry, switch, disabled, cross-store; ownership tampering; custom status; tracking absent; returns; merchant toggles; multi-store) | `plugins/webyar-opencart/tests/integration/scenarios.py` | **Real** OpenCart 4.1.0.4, 4.1.0.0, 3.0.5.1, MariaDB 10.11, PHP 8.4 — all 68 pass on each |
+| 70 plugin scenarios (signature, replay, skew, forged; visibility; specials/tiers/options/stock/tax/currency; price hiding; reviews; identity lifecycle: logout, expiry, switch, disabled, cross-store; ownership tampering; custom status; tracking absent; returns; merchant toggles; multi-store) | `plugins/webyar-opencart/tests/integration/scenarios.py` | **Real** OpenCart 4.1.0.4, 4.1.0.0, 3.0.5.1, MariaDB 10.11, PHP 8.4 — all 70 pass on each |
 | Admin: form token, forged token, https rules, widget once per page / never in admin / off switch, 0 extension queries per page view, disconnect one store, credential encrypted | `admin_checks.py` | **Real** installs — 16/16 on each |
 | The chat's cart: guest and signed in, options, price, stock, replay, double click, tabs, an answer cut before and after the write, login / logout / another customer, other store, switched off in the middle. Read back from OpenCart's own cart table and cart page | `cart_checks.py` (faults are database triggers) | **Real** installs — 104 on 4.1.0.4, 103 on 4.1.0.0, 102 on 3.0.5.1 |
 | The shipped chat widget in the shop's own pages: options, the cart read back, a double click, the shop's own cart shown again, a lost answer and a reload in the middle | `e2e/shopRealStore.spec.ts`, run by `run.sh test` | **Real** installs, real Chromium; Web Yar's API stood in for, the authorization signed by the server's own code |
@@ -638,9 +638,13 @@ succeeds only when the store is `connected`, else it names the state below
 | PHP core (signing vector shared with TS, crypto, identity, widget) | `plugins/webyar-opencart/tests/unit/run.php` | Unit, no framework |
 | Signed calls against the store's own settings and version (reviews turned off in OpenCart, an OpenCart upgrade) | `plugins/webyar-opencart/tests/unit/api.php`, run by `run.php` | The real endpoint on a stand-in store database |
 | The cart's authorization (vector shared with the server), its door, keys and price probe | `plugins/webyar-opencart/tests/unit/cart.php`, run by `run.php` | Unit, stand-in database |
+| The cart's rules: a key replayed, another session's price or token, a changed price, options, stock, a hidden price, two tabs, an addition that breaks, the read-back before "added" | `plugins/webyar-opencart/tests/unit/cart-shop.php`, run by `run.php` | Unit, a shop in memory as 3.0 and as 4.1 |
 | The 3.0 and 4.1 controllers themselves (uninstall, store addresses, widget switch, page snippet) | `plugins/webyar-opencart/tests/unit/wrappers.php`, run by `run.php` | The real controllers on a stand-in shop (`opencart.php`), a loopback Web Yar |
 
-Reproduce everything above on one machine (loopback only, fictitious data):
+The unit suite runs on PHP 8.1 and 8.3 with every push that touches the
+extension (`.github/workflows/store-plugins.yml`). Reproduce everything above
+on one machine (loopback only, fictitious data; `up respok` and `test respok`
+are the same with RESPOK's package):
 
 ```
 plugins/webyar-opencart/tests/integration/run.sh up     # MariaDB + OpenCart 4.1.0.4 / 3.0.5.1 / 4.1.0.0, two stores each

@@ -319,7 +319,7 @@ A save is audited (`ai_answer_languages_updated`: enabled, ids), drops the setti
 publishes `widget:<ws>`. The raw columns are not in `GET /settings` and `PUT /settings` refuses them (`.strict()`, as now).
 
 `AnswerLanguagesSection.tsx` on the AI Behavior page beside `ModelChoiceSection`, states from `answerLanguagesAccess`: hidden (nothing beyond
-today's published: WebYar's default) / locked (names no language) / view / edit. Switch; "All published languages" or
+today's published: WebYar's default) / locked (names no language; with the key on no plan on sale only a stored "on" is shown, plainly) / view / edit. Switch; "All published languages" or
 a checkbox each, with own name and English name and `dir`; today's are "Always on"; the line "A message in another language uses a little more AI
 credit"; pinned (`workspace_default`): "Every answer is in …, whatever is chosen here"; a link to the workspace's AI texts on the translations
 page when that plan key is there. i18n `aiAgent.answerLanguages.*` in en, fa, tr. Saves on its own button, keeps a draft, says an error in words.

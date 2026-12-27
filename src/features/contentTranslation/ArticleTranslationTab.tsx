@@ -9,9 +9,8 @@
  * typed and shows what is stored now.
  */
 import { useId, useState, type ReactNode } from 'react';
-import { Loader2, Lock, Send, Sparkles } from 'lucide-react';
+import { Loader2, Send, Sparkles } from 'lucide-react';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
 import RichTextEditor from '@/components/app/knowledge/RichTextEditor';
 import { SkeletonForm } from '@/components/common/Skeletons';
 import { LoadFailed } from '@/components/inbox/LoadFailed';
@@ -25,7 +24,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { askFirst, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 import { contentErrorCode, movedSince, seenOf, useContentTranslationActions } from '@/hooks/useContentTranslations';
-import { useWorkspacePath } from '@/hooks/useWorkspace';
 import { useTranslation } from '@/i18n';
 import { AiAgentApiError } from '@/lib/ai-agent/client';
 import { contentTranslationsApi, contentTranslationsKey } from '@/lib/content-translations-api';
@@ -36,6 +34,7 @@ import { cn } from '@/lib/utils';
 import { contentTakenByAi, contentTextLength, type ContentTextKey, type ContentTextView, type ContentTranslationStatus } from '../../../shared/contentTranslation';
 import { AiTranslateDialog } from './AiTranslateDialog';
 import { StatusBadge, type TextEdit } from './TextRow';
+import { TranslationsLocked } from './TranslationsLocked';
 import { contentErrorWords, fieldName, languageName, ROW_BUTTON, storedWords, WARNING_NOTE } from './words';
 
 const KIND = 'kb_article';
@@ -71,7 +70,6 @@ export interface ArticleTranslationTabProps {
 export default function ArticleTranslationTab(props: ArticleTranslationTabProps) {
   const { workspaceId, articleId, published, languages, language, onLanguage, allowed } = props;
   const { t, locale } = useTranslation();
-  const wsPath = useWorkspacePath();
   const queryOf = (one: string) => ({
     queryKey: [...contentTranslationsKey(workspaceId), 'article', articleId, one],
     queryFn: ({ signal }: { signal: AbortSignal }) => contentTranslationsApi.texts(workspaceId, { kind: KIND, language: one, item: articleId }, signal).then((page) => page.texts),
@@ -84,18 +82,7 @@ export default function ArticleTranslationTab(props: ArticleTranslationTabProps)
   return (
     <div className="space-y-4" data-article-translations={language}>
       <p className="text-xs leading-relaxed text-muted-foreground">{t('contentTranslationHelp.intro')}</p>
-      {!allowed && (
-        <div className="flex flex-col gap-3 rounded-lg border border-primary/30 bg-primary/5 p-4 sm:flex-row sm:items-center" data-translations-locked>
-          <div className="flex min-w-0 flex-1 items-start gap-3">
-            <Lock className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
-            <div className="min-w-0 space-y-1">
-              <p className="text-sm font-medium">{t('contentTranslation.page.lockedTitle')}</p>
-              <p className="text-xs leading-relaxed text-muted-foreground">{t('contentTranslation.page.lockedBody')}</p>
-            </div>
-          </div>
-          <Button asChild size="sm" className={cn(ROW_BUTTON, 'shrink-0')}><Link to={wsPath('/billing')}>{t('contentTranslation.page.lockedAction')}</Link></Button>
-        </div>
-      )}
+      {!allowed && <TranslationsLocked />}
       {allowed && !published && <p className={cn('text-xs', WARNING_NOTE)}>{t('contentTranslationHelp.notPublished')}</p>}
 
       <div className="max-w-sm space-y-1.5">
@@ -154,6 +141,8 @@ function Parts({ workspaceId, language, allowed, ai, canPublish, texts, queryKey
   const generated = texts.filter((text) => text.status === 'draft_generated');
   const drafts = texts.filter((text) => text.draft);
   const live = texts.filter((text) => text.published);
+  /** One part states another price or date than the article by now: visitors read all of the original. */
+  const original = live.some((text) => !text.published!.served);
   const ready = texts.filter((text) => text.status === 'draft_reviewed');
   const wrong = texts.some((text) => (isDirty(text) && !wordsOf(text).trim()) || tooLong(text));
   /** With what is typed, every part would have a current text. */
@@ -276,9 +265,12 @@ function Parts({ workspaceId, language, allowed, ai, canPublish, texts, queryKey
                 {allowed && html && NOT_IN_EDITOR.test(storedWords(text)) && note(t('contentTranslationHelp.losesParts'), WARNING_NOTE)}
                 {allowed && tooLong(text) && note(html ? t('contentTranslationHelp.tooLong') : t('contentTranslation.page.tooLong', { max: text.max }), 'text-destructive')}
                 {allowed && text.status === 'draft_generated' && !isDirty(text) && note(t('contentTranslation.page.aiDraft'))}
-                {text.status === 'outdated' && note(
-                  [allowed && t('contentTranslation.page.stillRightHint'), text.published && !text.draft && t('contentTranslation.page.outdatedServed')].filter(Boolean).join(' '), WARNING_NOTE)}
-                {text.draft && text.published?.text && (
+                {text.status === 'outdated' && note([
+                  allowed && t('contentTranslation.page.stillRightHint'),
+                  text.published && !original && !text.draft && t('contentTranslation.page.outdatedServed'),
+                ].filter(Boolean).join(' '), WARNING_NOTE)}
+                {text.published && !text.published.served && note(t('contentTranslation.page.outdatedFacts'), WARNING_NOTE)}
+                {text.draft && text.published?.text && !original && (
                   <details className="text-[11.5px]" data-live>
                     <summary className="cursor-pointer py-1 text-muted-foreground">{t('contentTranslation.page.liveNow')}</summary>
                     {shownText(text, text.published.text, attributes, {})}

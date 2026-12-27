@@ -74,9 +74,10 @@ export type PlanPayload = Record<string, unknown>;
 // via direct supabase.from()/rpc() calls.
 // ═══════════════════════════════════════════════════════════
 
-export function usePlans() {
+export function usePlans({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ['plans'],
+    enabled,
     queryFn: async () => {
       const { plans } = await plansFetch<{ plans: PlanRow[] }>('/api/plans');
       return plans ?? [];

@@ -257,9 +257,10 @@
 /* Home header — symmetric 20px padding, 12px avatar gutter (design source). */
 .wy-head-home { padding: 20px; gap: 12px; justify-content: space-between; }
 /* With a measured reply time (`replyEstimate`): its longer line keeps clear of
-   the close button, on two lines at most. */
+   the close button, on two lines at most (a longer language's on as many as it takes). */
 .wy-head-home.has-pace { padding-inline-end: 60px; }
 .wy-head-home.has-pace .wy-head-sub { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.wy-head-home.has-pace .wy-head-sub:not(:lang(en), :lang(fa), :lang(tr)) { -webkit-line-clamp: none; }
 .wy-head-home .wy-head-text { gap: 4px; }
 .wy-head-home .wy-head-title { font-size: 17px; font-weight: 700; line-height: 1.1; }
 /* Chat header — design box: 16px padding, panel surface, no bottom rule.

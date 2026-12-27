@@ -1,6 +1,7 @@
 /**
- * The flow something starts: a topic, a home card, a smart action. One that
- * is not live stays chosen and says what visitors get meanwhile.
+ * The flow something starts: a topic, a home card, a smart action, a question
+ * of the AI's Q&A. One that is not live stays chosen and says what visitors
+ * get meanwhile.
  */
 import { useId } from 'react';
 import { useTranslation } from '@/i18n';
@@ -15,8 +16,8 @@ export function FlowSelect({ offer, value, disabled, optional, error, notLive, c
   /** '' = none chosen. */
   value: string;
   disabled?: boolean;
-  /** "No flow" is a choice: a conversation starts. */
-  optional?: boolean;
+  /** "No flow" is a choice: a conversation starts, or what this says. */
+  optional?: boolean | string;
   error?: string | null;
   /** What visitors get while the chosen one is not live, where it is more than an ordinary conversation. */
   notLive?: string;
@@ -37,7 +38,7 @@ export function FlowSelect({ offer, value, disabled, optional, error, notLive, c
       <Select value={value || (optional ? 'none' : '')} disabled={disabled || !flows} onValueChange={(next) => { if (next) onPick(next === 'none' ? '' : next); }}>
         <SelectTrigger id={id} className="h-11 text-xs sm:h-9" aria-invalid={!!error || undefined} aria-describedby={error || note ? `${id}-says` : undefined}><SelectValue placeholder={w('pick')} /></SelectTrigger>
         <SelectContent>
-          {optional && <SelectItem value="none">{w('none')}</SelectItem>}
+          {optional && <SelectItem value="none">{optional === true ? w('none') : optional}</SelectItem>}
           {(planned ? flows ?? [] : chosen ? [chosen] : []).map((flow) => (
             <SelectItem key={flow.id} value={flow.id}><span dir="auto">{flow.status === 'live' ? flow.name : w(flow.status, { name: flow.name })}</span></SelectItem>
           ))}

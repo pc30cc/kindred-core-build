@@ -15,6 +15,8 @@ export const F1 = '11111111-1111-4111-8111-111111111111';
 
 export interface FakeServer {
   plan: boolean;
+  /** Some plan that can be bought has the forms. */
+  onSale: boolean;
   migrated: boolean;
   forms: WidgetForm[];
   submissions: FormSubmission[];
@@ -52,7 +54,9 @@ function serve(url: string, init?: RequestInit): Response {
     const form = server.forms.find((f) => f.id === id);
     if (method !== 'POST' && !form) return json({ error: 'form_not_found' }, 404);
     if (method === 'DELETE') { server.forms = server.forms.filter((f) => f !== form); return json({ ok: true }); }
-    if (!server.plan) return json({ error: 'plan_upgrade_required' }, 403);
+    // Turning one off is the one change accepted without the plan.
+    const turnsOff = method === 'PUT' && body!.enabled === false && !('name' in body!) && !('document' in body!);
+    if (!server.plan && !turnsOff) return json({ error: 'plan_upgrade_required' }, 403);
     const placement = (form?.placement ?? body!.placement) as FormPlacement;
     if (form && body!.expected_revision !== form.revision) return json({ error: 'form_conflict', form }, 409);
     let document = form?.document as FormDocument;
@@ -71,6 +75,7 @@ function serve(url: string, init?: RequestInit): Response {
   }
   if (url.endsWith('/platform/public')) return json({ settings: { id: 'p', prechat_name_policy: 'default_on', prechat_email_policy: 'force_on', prechat_phone_policy: 'force_off' } });
   if (url.endsWith(`/${WS}/prechat`)) return json({ settings: server.prechat });
+  if (url.endsWith('/api/plans')) return json({ plans: [{ entitlements: { advanced_forms: server.onSale } }] });
   if (url.includes('/effective')) {
     const on = { value: true };
     return json({ modules: {}, channels: {}, limits: {}, features: { widget_prechat_form: on, widget_attachments: on, widget_appearance: on, advanced_forms: { value: server.plan } } });
@@ -89,7 +94,7 @@ export function fakeServer() {
     Element.prototype.scrollIntoView ??= () => undefined;
     Element.prototype.hasPointerCapture ??= () => false;
     Object.assign(server, {
-      plan: true, migrated: true, forms: [], submissions: [], departments: [], visitorLanguages: null, refuse: null, requests: [],
+      plan: true, onSale: true, migrated: true, forms: [], submissions: [], departments: [], visitorLanguages: null, refuse: null, requests: [],
       prechat: { workspace_id: WS, ask_name: true, ask_email: true, ask_phone: false, require_name: false, require_email: true, prechat_timing: 'always' },
       settings: { workspace_id: WS, primary_color: '#0B7D6C', attachments_enabled: false, locale: 'en' },
     } satisfies FakeServer);

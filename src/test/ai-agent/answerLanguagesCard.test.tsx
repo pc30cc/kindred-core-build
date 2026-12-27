@@ -31,9 +31,12 @@ const server = {
   saves: [] as Record<string, unknown>[],
   answer: null as { status: number; body: unknown } | null,
   reads: 0,
+  /** Some plan that can be bought has them. */
+  onSale: true,
   fetch: vi.fn(async (input: string, init?: RequestInit) => {
     const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
     if (String(input).includes('/api/content-translations/')) return reply(200, { ready: true, ai: true, source_language: 'en', ...server.contents });
+    if (String(input).endsWith('/api/plans')) return reply(200, { plans: [{ entitlements: { ai_multilingual_answers: server.onSale } }] });
     if (!String(input).includes('/api/ai-agent/answer-languages')) return reply(404, {});
     if (init?.method !== 'PUT') { server.reads += 1; return reply(200, server.view); }
     const body = JSON.parse(String(init.body)) as { enabled: boolean; languages?: string[] | null };
@@ -69,7 +72,7 @@ const saveButton = () => screen.getByRole('button', { name: words.save });
 
 beforeEach(() => {
   Object.assign(role, { now: 'owner', loading: false });
-  Object.assign(server, { saves: [], answer: null, reads: 0 });
+  Object.assign(server, { saves: [], answer: null, reads: 0, onSale: true });
   Object.assign(server.contents, { allowed: true, languages: ['en', 'de'] });
   server.view = {
     ready: true, available: true, offered: true, enabled: false, chosen: null, published: ['en', 'tr', 'de', 'ar', 'ja'].map(row), always: ['en', 'tr'], effective: ['en', 'tr'], pinned: null,
@@ -95,9 +98,34 @@ describe('who sees what', () => {
     Object.assign(server.view, { available: false, published: [], effective: [], chosen: null });
     show();
     const region = await card();
-    expect(within(region).getByText(en.billing.plans.feat.ai_multilingual_answers)).toBeInTheDocument();
+    expect(await within(region).findByText(en.billing.plans.feat.ai_multilingual_answers)).toBeInTheDocument();
     expect(within(region).getByRole('link', { name: words.upgrade })).toHaveAttribute('href', '/acme/billing');
     expect(within(region).queryByRole('switch')).toBeNull();
+    expect(region.textContent).not.toMatch(/German|Deutsch|Arabic|English|Turkish/);
+  });
+
+  it('with no plan on sale that has it: not there; one that is stored as on is shown with a plain note, no lock and no way to the plans', async () => {
+    server.onSale = false;
+    server.contents.allowed = false;
+    Object.assign(server.view, { available: false, published: [], effective: [], chosen: null });
+    const plansRead = async () => {
+      await waitFor(() => expect(server.fetch.mock.calls.some(([url]) => String(url).endsWith('/api/plans'))).toBe(true));
+      await new Promise((done) => { setTimeout(done, 20); });
+    };
+    show();
+    await plansRead();
+    expect(screen.queryByRole('region')).toBeNull();
+    cleanup();
+    server.fetch.mockClear();
+    server.view.enabled = true;
+    show();
+    await plansRead();
+    const region = await card();
+    expect(region).toHaveTextContent(words.locked);
+    expect(within(region).getByRole('switch', { name: words.switch })).toBeChecked();
+    expect(within(region).getByRole('switch')).toBeDisabled();
+    expect(within(region).queryByRole('link')).toBeNull();
+    expect(region.querySelector('.lucide-lock')).toBeNull();
     expect(region.textContent).not.toMatch(/German|Deutsch|Arabic|English|Turkish/);
   });
 

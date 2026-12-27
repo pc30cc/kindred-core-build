@@ -109,7 +109,8 @@ describe('the list', () => {
     server.plan = false;
     server.flows = [live()];
     await open();
-    expect(q('[data-plan-read-only="visitor_flows"]')).not.toBeNull();
+    await waitFor(() => expect(q('[data-plan-read-only="visitor_flows"] a')!.getAttribute('href')).toBe('/shop/billing'));
+    expect(q('.lucide-lock')).not.toBeNull();
     expect(q('[data-new-flow]')).toBeNull();
     expect(row().queryByRole('button', { name: /^Duplicate/ })).toBeNull();
     await edit();
@@ -125,6 +126,18 @@ describe('the list', () => {
     await click(row().getByRole('button', { name: /^Delete “/ }));
     await click(screen.getByRole('button', { name: W.remove.confirm }));
     await waitFor(() => expect(server.flows).toEqual([]));
+  });
+
+  it('with no plan on sale that has it: a plain note above what is stored, no lock and no way to the plans', async () => {
+    Object.assign(server, { plan: false, onSale: false, flows: [live()] });
+    await open();
+    await waitFor(() => expect(sent('GET', '/api/plans')).toHaveLength(1));
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(q('[data-plan-not-sold]')!.textContent).toContain('is not included in your plan');
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(q('.lucide-lock')).toBeNull();
+    expect(row().getByRole('button', { name: /^View “/ })).toBeTruthy();
+    expect(row().getByRole('button', { name: /^Pause “/ })).toBeTruthy();
   });
 
   it('before the database has its tables it says so; a failed read can be tried again; twenty is the most', async () => {

@@ -356,6 +356,8 @@ export interface CommerceConnector {
   getProducts(
     ctx: CommerceConnectorContext,
     ids: string[],
+    /** Their names in this language where the store has them; amounts and stock never differ. */
+    opts?: { language?: string | null },
   ): Promise<CommerceProduct[]>;
 
   getAvailability(

@@ -30,7 +30,7 @@ import { API, buildWidgets, FILES, SITE, type LanguageBuild } from './harness/la
 const ROOT = process.cwd();
 const DSN = (process.env.E2E_PG_SUPERUSER_DSN || 'postgres://app_test:app_test@127.0.0.1:5432/postgres')
   .replace(/\/[^/]*$/, `/${process.env.E2E_DB_NAME || 'gv_e2e_stack'}`);
-const PORT = Number(process.env.E2E_PLAN_SWITCHES_PORT || 24173);
+const PORT = Number(process.env.E2E_PLAN_SWITCHES_PORT || 24193);
 const MANIFEST_PORT = PORT + 1;
 const TYPES: Record<string, string> = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
 const SLUG = 'plan-switches-e2e';
@@ -59,6 +59,7 @@ for (const side of [
   const [plan, onSale, ws] = [randomUUID(), randomUUID(), randomUUID()];
   const planName = 'Growth e2e';
   let flow = '';
+  let form = '';
   const COUPON = 'E2E-WELCOME';
 
   let rt: Runtime;
@@ -166,6 +167,9 @@ for (const side of [
     } })).flow as Row;
     flow = String(made.id);
     await call('POST', `/api/widget-flows/${ws}/${flow}/publish`, { expected_version: made.draft_version });
+    form = String(((await call('POST', `/api/widget-forms/${ws}`, {
+      placement: 'offline', name: 'Order e2e', document: { title: '', intro: '', fields: [{ id: 'orderno1', type: 'short_text', label: side.guided, state: 'required' }] },
+    })).form as Row).id);
     const saved = await settings({
       enabled: true, brand_name: 'Shop', chat_enabled: true, widget_language: 'auto', reply_time_estimate_enabled: true,
       home_cards: [{ id: 'c1', type: 'contact', title: { [side.main]: side.card } }],
@@ -352,6 +356,86 @@ for (const side of [
     expect((await settings({ primary_color: '#0F766E' })).status).toBe(200);
   });
 
+  test('no plan on sale has them: what is stored is read with a plain note, nothing is offered, and a form is still turned off', async () => {
+    /** A part of the panel once the plans on sale are read, with its locks and its ways to them. */
+    const open = async (to: string, selector: string) => {
+      const plans = owner.page.waitForResponse((res) => new URL(res.url()).pathname === '/api/plans');
+      await owner.page.goto(`http://localhost:${rt.ports.proxy}/${SLUG}/${to}`, { waitUntil: 'domcontentloaded' });
+      const part = owner.page.locator(selector);
+      await part.waitFor();
+      await plans;
+      await owner.page.waitForTimeout(300);
+      return { part, offers: part.locator('a[href$="/billing"], .lucide-lock') };
+    };
+    const forms = () => open('widget?tab=prechat', '[data-widget-forms]');
+    const flows = () => open('widget?tab=flows', '[data-widget-flows]');
+    const shop = () => open('widget?tab=shop', '[data-widget-shop]');
+    const translations = () => open('translations', '[data-translations-state="locked"]');
+    const cards = () => open('widget?tab=appearance', '[data-home-cards-editor]');
+    /** A tab's lock is a promise too: another plan opens it. */
+    const tabLock = (tab: 'flows' | 'shop') => owner.page.getByRole('tab', { name: words.widgetPage.tabs[tab] }).locator('.lucide-lock');
+    const translate = owner.page.locator('[data-translate-link]');
+    // A text of every plan, which a widget with two languages of the region's could have in both.
+    const translates = side.region === 'multi';
+    expect((await settings({ reply_time_text: side.guided })).status).toBe(200);
+
+    // While one on sale has them, each says so, once.
+    for (const [name, show] of Object.entries({ forms, flows, shop, ...(translates ? { translations } : {}) })) await expect((await show()).offers, name).toHaveCount(2);
+    await cards();
+    if (translates) await expect(translate.first()).toBeVisible();
+    for (const tab of ['flows', 'shop'] as const) await expect(tabLock(tab), tab).toHaveCount(1);
+
+    await admin('PUT', `/api/plans/admin/${onSale}`, { is_hidden: true });
+    try {
+      let { part, offers } = await flows();
+      await expect(part.locator(`[data-flow="${flow}"]`)).toBeVisible();
+      await expect(part).toContainText(words.widgetFlows.lockedNote);
+      await expect(offers).toHaveCount(0);
+      for (const tab of ['flows', 'shop'] as const) await expect(tabLock(tab), tab).toHaveCount(0);
+      await shots('not-sold-flows');
+
+      ({ part, offers } = await shop());
+      await expect(part).toContainText(COUPON);
+      await expect(part).toContainText(words.widgetShop.coupons.lockedNote);
+      await expect(offers).toHaveCount(0);
+      await shots('not-sold-shop');
+
+      ({ part } = await cards());
+      await expect(part.locator('[data-home-card="c1"]')).toBeVisible();
+      await expect(part).toContainText(words.homeCards.notes.locked);
+      await expect(owner.page.locator('[data-locked-widget-features]')).toHaveCount(0);
+      await expect(translate).toHaveCount(0);
+
+      // Nothing is translated: there is nothing to read either.
+      if (translates) {
+        ({ part, offers } = await translations());
+        await expect(part).toHaveText(words.contentTranslation.page.lockedTitle);
+        await expect(offers).toHaveCount(0);
+        await shots('not-sold-translations');
+      }
+
+      ({ part, offers } = await forms());
+      await expect(part.locator(`[data-form="${form}"]`)).toBeVisible();
+      await expect(part).toContainText(words.widgetForms.lockedNote);
+      await expect(offers).toHaveCount(0);
+      await shots('not-sold-forms', part);
+      // It is turned off without the plan, and not on again.
+      const on = part.getByRole('switch');
+      await expect(on).toHaveAttribute('aria-checked', 'true');
+      await on.click();
+      await expect(on).toHaveAttribute('aria-checked', 'false');
+      await expect(on).toBeDisabled();
+      const { enabled, revision } = (await q('SELECT enabled, revision FROM public.widget_forms WHERE id = $1', [form]))[0];
+      expect(enabled).toBe(false);
+      expect(await ask('PUT', `/api/widget-forms/${ws}/${form}`, { expected_revision: revision, enabled: true }))
+        .toMatchObject({ status: 403, body: { error: 'plan_upgrade_required', denied: ['advanced_forms'] } });
+    } finally {
+      await admin('PUT', `/api/plans/admin/${onSale}`, { is_hidden: false });
+      await settings({ reply_time_text: null });
+    }
+    expect(owner.errors).toEqual([]);
+  });
+
   test('turned on in the plan editor: the visitor gets it at once, the owner edits it, and only what is still off is named', async ({ browser }) => {
     const kept = await stored();
     await flip(['widget_home_cards', 'widget_quick_topics', 'widget_visitor_languages'], true);
@@ -403,12 +487,13 @@ for (const side of [
     await list.locator(`[data-flow="${flow}"]`).waitFor();
     return list;
   }
-  async function shots(name: string) {
+  async function shots(name: string, part?: ReturnType<Page['locator']>) {
     if (!process.env.SHOTS_DIR) return;
     mkdirSync(process.env.SHOTS_DIR, { recursive: true });
     for (const width of [390, 1440]) {
       await owner.page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       await owner.page.waitForTimeout(400);
+      await part?.evaluate((el) => el.scrollIntoView());
       await owner.page.screenshot({ path: path.join(process.env.SHOTS_DIR, `${name}-${side.main}-${width}.png`), fullPage: true });
     }
   }

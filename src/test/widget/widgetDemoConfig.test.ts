@@ -114,7 +114,7 @@ describe.each(DEMO_SHOPS)('the demonstration shop of %s', (name) => {
   });
 
   describe.each(flows)('the guided flow "%s"', (_key, { draft }) => {
-    const refs = { formsPlanned: true, forms: Object.entries(ids.form).map(([key, id]) => ({ id, enabled: shop.forms[key].enabled })), articles: slugs, departments: new Set(Object.values(ids.department)) };
+    const refs = { formsPlanned: true, forms: Object.entries(ids.form).map(([key, id]) => ({ id, enabled: shop.forms[key].enabled })), articles: slugs, departments: new Set(Object.values(ids.department)), tickets: 'on' as const };
 
     it('is saved as it is written and may be published without a word of warning', () => {
       expect(cleanFlowDocument(draft, WS)).toEqual({ ok: true, value: draft });
@@ -129,6 +129,7 @@ describe.each(DEMO_SHOPS)('the demonstration shop of %s', (name) => {
         departments: () => Object.entries(shop.departments).map(([key, d]) => ({ id: ids.department[key], label: d.name })),
         formAsks: (id) => Object.values(ids.form).includes(id),
         aiAnswers,
+        tickets: true,
       };
       const ends = everyEnd(draft, world);
       expect(ends.length).toBeGreaterThan(0);

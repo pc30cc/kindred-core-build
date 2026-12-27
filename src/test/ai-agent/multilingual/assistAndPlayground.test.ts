@@ -31,6 +31,10 @@ const { operatorAssistRouter } = await import('../../../../server/routes/ai-agen
 const { operatorSayNow } = await import('../../../../server/services/ai-agent/sayNow.js');
 const { runPlayground } = await import('../../../../server/services/ai-agent/playground.js');
 const { runDryRunTest } = await import('../../../../server/services/ai-agent/testHarness.js');
+const { runDryRun } = await import('../../../../server/services/ai-agent/overview.js');
+const { invalidateRuntimeConfig } = await import('../../../../server/services/ai-agent/runtimeConfig.js');
+const { sourceHash } = await import('../../../../server/services/contentTranslation/hash.js');
+const { __resetContentTextsForTests } = await import('../../../../server/services/contentTranslation/resolve.js');
 const { __resetKnowledgeLanguagesForTests } = await import('../../../../server/services/ai-agent/knowledgeLanguages.js');
 
 // The operator's route takes real ids only.
@@ -163,6 +167,32 @@ describe('the Playground', () => {
     expect(result).toMatchObject({ action: 'answer', answer: 'It costs EUR 7.90.' });
     expect(result).not.toHaveProperty('understanding');
     expect(count().read).toBe(0);
+  });
+});
+
+describe('the dry run of the automations', () => {
+  it('a Persian message with a German translation is sent to a German visitor, as in the live chat; without one it is not', async () => {
+    const PERSIAN = 'سلام! شمارهٔ سفارشتان را بنویسید.';
+    const german = {
+      workspace_id: WS, kind: 'ai_trigger', item_id: 'trg-1', field: 'message', language: 'de',
+      published_text: 'Hallo! Nennen Sie uns Ihre Bestellnummer.', published_source_hash: sourceHash(PERSIAN),
+    };
+    const run = async (translations: Record<string, unknown>[]) => {
+      world(modelThat(READ, TRUE), { tables: {
+        ai_agent_message_triggers: [{
+          id: 'trg-1', workspace_id: WS, name: 'Order help', event_type: 'visitor_first_message', conditions_json: {},
+          action_type: 'send_message', action_json: { message: PERSIAN }, delay_seconds: 0, enabled: true,
+        }],
+        workspace_content_translations: translations,
+      } });
+      invalidateRuntimeConfig(WS);
+      __resetContentTextsForTests();
+      return (await runDryRun(CONFIG, { workspaceId: WS, message: ASKED, visitorLocale: 'de' })).messageTriggers;
+    };
+    expect(await run([german])).toMatchObject({ executed: [{ id: 'trg-1' }], skipped: [] });
+    expect(await run([])).toMatchObject({ executed: [], skipped: [{ id: 'trg-1', reason: 'language_mismatch' }] });
+    invalidateRuntimeConfig(WS);
+    __resetContentTextsForTests();
   });
 });
 

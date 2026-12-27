@@ -1,3 +1,5 @@
+import { asciiDigits, asciiNumber } from './asciiDigits.js';
+
 /**
  * What a contact the team types or imports may hold. One rule for the server
  * (server/routes/contacts.ts), which refuses a request with anything else in
@@ -30,9 +32,9 @@ const PHONE_DIGITS = { min: 6, max: 20 };
  * kept as typed, so only its least length counts.
  */
 export function isContactPhone(typed: string): boolean {
-  const digits = typed.match(/[0-9\u06F0-\u06F9\u0660-\u0669]/g)?.length ?? 0;
+  const digits = asciiDigits(typed).match(/\d/g)?.length ?? 0;
   if (digits < PHONE_DIGITS.min) return false;
-  const one = typed.replace(PHONE_SEPARATORS, '').replace(/^\+/, '').length === digits;
+  const one = asciiNumber(typed).replace(PHONE_SEPARATORS, '').replace(/^\+/, '').length === digits;
   return !one || digits <= PHONE_DIGITS.max;
 }
 

@@ -508,9 +508,10 @@ sql('UPDATE oc_webyar_cart_key SET created_at=1')
 t.add(P, t.quote(P)['quote'])
 check('keys: a day later they are gone with the next add', int(sql('SELECT COUNT(*) FROM oc_webyar_cart_key')) == max(1, rows - 50 + 1), sql('SELECT COUNT(*) FROM oc_webyar_cart_key'))
 log = open(os.path.join(SITE, 'system/storage/logs/error.log'), errors='replace').read() if os.path.exists(os.path.join(SITE, 'system/storage/logs/error.log')) else ''
-ours = [l for l in log.splitlines() if re.search(r'webyar', l, re.I)]
+broke = 'Web Yar: cart add unfinished: '
+ours = [l for l in log.splitlines() if re.search(r'webyar', l, re.I) and broke not in l]
 check('OpenCart\'s log has nothing about the extension', ours == [], ours[:3])
-check('but that an addition broke, without the detail', log.count('Web Yar: cart add unfinished: ') >= 3, log[-600:])
+check('but that an addition broke, without the detail', log.count(broke) >= 3, log[-600:])
 
 seed()
 clear()

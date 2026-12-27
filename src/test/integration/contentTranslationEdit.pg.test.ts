@@ -211,6 +211,40 @@ suite('content translations, edited (real PostgreSQL)', () => {
     }
   });
 
+  it('what visitors get in the original is said so, until somebody says that the translation is right or writes another', async () => {
+    const { contentTextsFor } = await import('../../../server/services/contentTranslation/resolve.js');
+    const read = async () => {
+      const [{ name }] = await world.q('SELECT name FROM public.workspace_departments WHERE id = $1', [sales]);
+      await world.forget();
+      return (await contentTextsFor(world.config, world.ws, 'tr')).text('department', sales, 'name', name as string);
+    };
+    const rename = (name: string) => world.q('UPDATE public.workspace_departments SET name = $2 WHERE id = $1', [sales, name]);
+    try {
+      await rename('Sales, 9:00 to 17:00');
+      await save(await one('department', 'name', sales), 'Satış, 09.00-17.00', { publish: true }).expect(200);
+      expect(await read()).toBe('Satış, 09.00-17.00');
+      // Other words: still read, with the mark.
+      await rename('Our sales team, 9:00 to 17:00');
+      expect((await one('department', 'name', sales))).toMatchObject({ status: 'outdated', published: { outdated: true, served: true } });
+      expect(await read()).toBe('Satış, 09.00-17.00');
+      // Another hour: the original, and the page says so.
+      await rename('Our sales team, 9:00 to 18:00');
+      const other = await one('department', 'name', sales);
+      expect(other).toMatchObject({ status: 'outdated', published: { outdated: true, served: false } });
+      expect(await read()).toBe('Our sales team, 9:00 to 18:00');
+      const live = (await save(other, 'Satış, 09.00-18.00', { publish: true }).expect(200)).body.text as ContentTextView;
+      expect(live).toMatchObject({ status: 'published', published: { outdated: false, served: true } });
+      expect(await read()).toBe('Satış, 09.00-18.00');
+      // "Still right" is a person's word, whatever the numbers say.
+      await rename('Our sales team, 8:00 to 18:00');
+      const right = (await save(await one('department', 'name', sales), 'Satış, 09.00-18.00', { publish: true }).expect(200)).body.text as ContentTextView;
+      expect(right).toMatchObject({ status: 'published', published: { served: true } });
+      expect(await read()).toBe('Satış, 09.00-18.00');
+    } finally {
+      await rename('Sales');
+    }
+  });
+
   it('a dropped draft leaves what is published; a row that was only a draft is gone', async () => {
     const live = (await save(await one('department', 'name', sales), 'Satış', { publish: true }).expect(200)).body.text as ContentTextView;
     expect(refusal(await world.send('delete', `${base}/texts`, rowsOf(live).rows[0]))).toEqual([409, 'still_published']);

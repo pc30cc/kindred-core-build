@@ -453,3 +453,18 @@ it('the mark of an assistant-held chat says its words by name and tooltip, icon 
   expect(mark.textContent).toBe('inbox.aiManaged');
   expect(mark.querySelector('span')!.className).toContain('sr-only');
 });
+
+it('the message box is as tall as the draft in it, each conversation’s own', async () => {
+  // jsdom has no layout: 20px for each line.
+  Object.defineProperty(HTMLTextAreaElement.prototype, 'scrollHeight', { configurable: true, get(this: HTMLTextAreaElement) { return this.value.split('\n').length * 20; } });
+  try {
+    type('one\ntwo\nthree');
+    expect(box().style.height).toBe('60px');
+    await open('B');
+    expect(box().style.height).toBe('20px');
+    await open('A');
+    expect(box().style.height).toBe('60px');
+  } finally {
+    delete (HTMLTextAreaElement.prototype as { scrollHeight?: number }).scrollHeight;
+  }
+});

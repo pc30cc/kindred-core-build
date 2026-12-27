@@ -57,11 +57,7 @@ articles (`scripts/widget-demo-content.mjs`), with `slug` and `excerpt` added.
      than the platform's own. WebYar is Persian only by default, so its four
      articles wait until the owner publishes a second language.
    - The list of open faults (`../EVIDENCE.md` §3.9) says what is not repaired
-     yet. Two of them touch an article. No. 6: automatic messages are not
-     translated; `ai-languages.md` and `content-translation.md` say so under
-     their limits, and that line goes when it is repaired. No. 8: the names on
-     an OpenCart store's cards are in the store's default language; no article
-     says it, so add it to `product-cards.md` if it is still so.
+     yet. None of them touches an article today.
 3. In the platform's own workspace open **Knowledge Base → New article**. Copy
    the title, the slug, the excerpt and the text, choose the category, and
    publish.

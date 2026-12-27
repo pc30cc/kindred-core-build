@@ -9,6 +9,8 @@
  *   - greetings and filler («سلام», «لطفا», "hi", "please", «merhaba») are
  *     not searched (KB_SUGGEST_STOPWORDS), and only the four longest of the
  *     remaining words are, so a long draft costs no more than a short one;
+ *     Chinese, Japanese and Korean are read by pairs of characters, as the AI
+ *     reads them (denseWords);
  *   - only an article's title and summary are matched, never its text, and
  *     only published articles shown in the widget (`visible_in_widget`),
  *     never one the plan has locked;
@@ -34,6 +36,7 @@ import { lowerCaseText } from '../../lib/lowerCase.js';
 import { MemoCache } from '../../lib/memoCache.js';
 import { getServiceClient } from '../../supabase.js';
 import { stripAngles } from '../../../shared/markupScan.js';
+import { tokenize } from '../ai-agent/passages.js';
 import { readPublishedTexts } from '../contentTranslation/store.js';
 import { kbContentLanguage, translatedArticles, translatedMatches } from './contentOverlay.js';
 import { kbFoldedSearch } from './foldedSearch.js';
@@ -43,6 +46,8 @@ import { publicArticles } from './publicArticles.js';
 
 /** At most this many words of a draft are searched. */
 export const KB_SUGGEST_MAX_WORDS = 4;
+/** And of a draft without spaces this many: about half of its pairs of characters are parts of two words. */
+export const KB_SUGGEST_MAX_PAIRS = 8;
 /** Only the start of a draft is read (a pasted paragraph stays cheap). */
 export const KB_SUGGEST_MAX_QUERY = 120;
 /** At most this many answers; the widget asks for two. */
@@ -87,12 +92,11 @@ export function kbSuggestFold(text: string): string {
   return lowerCaseText(text);
 }
 
-/** Arabic-keyboard letters, «ۀ», and Persian / Arabic-Indic digits, and what they fold to. */
+/** Arabic-keyboard letters, «ۀ», and the digits of every keyboard (shared/asciiDigits.ts), and what they fold to. */
 const KB_FOLD_MAP: Readonly<Record<string, string>> = (() => {
   const map: Record<string, string> = { '\u064a': '\u06cc', '\u0649': '\u06cc', '\u0643': '\u06a9', '\u06c0': '\u0647' };
   for (let d = 0; d < 10; d++) {
-    map[String.fromCharCode(0x0660 + d)] = String(d);
-    map[String.fromCharCode(0x06f0 + d)] = String(d);
+    for (const zero of [0x0660, 0x06f0, 0x0966, 0xff10]) map[String.fromCharCode(zero + d)] = String(d);
   }
   return map;
 })();
@@ -109,8 +113,10 @@ function kbFoldDrops(ch: string): boolean {
  * taken out, so «پيگيري», «كد تخفيف», «میخواهم», «خانۀ» / «خانهٔ» and «۲۰۲۶»
  * meet «پیگیری», «کد تخفیف», «می‌خواهم», «خانه» and «2026».
  * EXACTLY what the database's public.kb_search_fold does (migrations 280a,
- * 379b), save the case, which the search lower-cases there; the search's
- * words are compared with folded columns.
+ * 379b), save the case, which the search lower-cases there, and the
+ * Devanagari and full-width digits, which only this one folds: the database
+ * is asked for a number in each of them (foldedSearch.ts kbSearchTerms). The
+ * search's words are compared with folded columns.
  */
 export function kbFold(text: string): string {
   return kbFoldIndexed(text).text;
@@ -164,6 +170,41 @@ export function kbFoldPattern(text: string): string | null {
   }).join(KB_FOLD_DROPPED);
 }
 
+/** A run of Chinese, Japanese or Korean, and what stands between two of them. */
+const DENSE_OR_NOT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}ー]+|[^\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}ー]+/gu;
+const DENSE = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}ー]/u;
+/** The words such a run is made of: Katakana, Hangul, and Chinese characters with the Hiragana around them. */
+const DENSE_PARTS = /[\p{Script=Katakana}ー]{2,}|\p{Script=Hangul}+|[^\p{Script=Hangul}]+?(?=[\p{Script=Katakana}ー]{2}|\p{Script=Hangul}|$)/gu;
+/** KB_SUGGEST_STOPWORDS for the languages that write no space around a word, or an ending onto it: cut out, wherever they stand. */
+const DENSE_STOPWORDS = new RegExp([
+  // Chinese: hello, please, I would like, can, need, is there, how much, how long, when, how to, thanks …
+  '你好', '您好', '请问', '請問', '请帮', '帮忙', '我想', '想要', '想问', '可以', '可否', '是否', '能否', '能不能', '不能', '可能', '需要', '有没有', '没有', '沒有', '知道',
+  '多少', '多久', '时候', '時候', '一下', '一个', '一個', '以后', '以後', '现在', '怎样', '怎樣', '方法', '办法', '谢谢', '謝謝', '[的了吗嗎呢啊呀嘛么麼什怎哪谁誰这這那我你您们們是很也何或]',
+  // Japanese: please, tell me, I would like to know, I think, in the case of.
+  'お願い', '教え', '知り', '下さ', '思い', '思っ', '頂け', '頂き', '場合',
+  // Korean: hello, thanks, please, how, how much, possible, how to, a question; and the endings of a verb.
+  '안녕하세요', '안녕', '감사합니다', '감사', '부탁', '어떻게', '얼마', '가능한', '가능', '방법', '문의',
+  '하나요', '하고', '하는', '하려', '해주세요', '해주', '해요', '주세요', '싶어요', '싶어', '싶은', '싶습니다', '있나요', '있어요', '있습니다', '없어요',
+  '인가요', '나요', '까요', '어요', '세요', '습니다', '합니다', '입니다',
+].join('|'), 'gu');
+
+/**
+ * A run of Chinese, Japanese or Korean as words to search: the AI's pairs of
+ * characters (passages.ts tokenize), so 如何退货 finds 退货政策.
+ *   - A word in Katakana is searched whole (キャンセル): キャンペーン has its first pairs too.
+ *   - Hiragana alone is grammar, and beside a Chinese character (送りたい) half of
+ *     it: such a pair is `weak`, searched when the draft has nothing better.
+ *   - Of a Korean word the first two pairs: what is left of its endings comes last.
+ */
+function denseWords(run: string): Array<{ word: string; weak: boolean }> {
+  return run.split(DENSE_STOPWORDS).flatMap((rest) => rest.match(DENSE_PARTS) ?? []).flatMap((part) => {
+    if (/^[\p{Script=Katakana}ー]{2,}$/u.test(part)) return [{ word: part, weak: false }];
+    const pairs = tokenize(part, true).filter((pair) => !/^\p{Script=Hiragana}+$/u.test(pair));
+    return (/^\p{Script=Hangul}/u.test(part) ? pairs.slice(0, 2) : pairs)
+      .map((pair) => ({ word: pair, weak: /\p{Script=Hiragana}/u.test(pair) }));
+  });
+}
+
 /**
  * The words of a draft to search: every punctuation mark, symbol and
  * control character taken out (a draft is a sentence: «کفش؟», «سلام،» and
@@ -174,26 +215,33 @@ export function kbFoldPattern(text: string): string | null {
  * letters, the digits and the joiners), without stopwords and one-letter
  * words, each once; the four longest (a tie goes
  * to the word typed later: the end of a draft is what is being written), in
- * the order they were typed. No word → nothing is searched.
+ * the order they were typed. No word → nothing is searched. Chinese, Japanese
+ * and Korean are pairs of characters instead (denseWords), eight at most.
  */
 export function kbSuggestWords(query: string, fold = true): string[] {
-  const seen = new Map<string, number>();
+  const seen = new Map<string, { index: number; weak: boolean }>();
+  let index = 0;
+  let dense = false;
   String(query || '')
     .slice(0, KB_SUGGEST_MAX_QUERY)
     .replace(/[\p{P}\p{S}\p{Cc}]/gu, ' ')
     .split(/\s+/)
-    .map((w) => w.trim())
-    .forEach((typed, index) => {
+    .flatMap((w) => w.match(DENSE_OR_NOT) ?? [])
+    .flatMap((part) => (DENSE.test(part) ? denseWords(part) : [{ word: part, weak: false }]))
+    .forEach(({ word: typed, weak }) => {
       // `fold` false (the plain ILIKE before migration 280a): the words as
       // typed, only lower-cased, as they always were.
       const w = fold ? kbFold(typed) : kbSuggestFold(typed);
       if (w.length < 2 || KB_SUGGEST_STOPWORDS.has(kbFold(typed))) return;
-      seen.set(w, index); // the last place a repeated word was typed
+      dense ||= DENSE.test(typed);
+      seen.set(w, { index: index++, weak }); // the last place a repeated word was typed
     });
-  return [...seen.entries()]
-    .sort((a, b) => b[0].length - a[0].length || b[1] - a[1])
-    .slice(0, KB_SUGGEST_MAX_WORDS)
-    .sort((a, b) => a[1] - b[1])
+  const words = [...seen.entries()];
+  const good = words.filter(([, { weak }]) => !weak);
+  return (good.length ? good : words)
+    .sort((a, b) => b[0].length - a[0].length || b[1].index - a[1].index)
+    .slice(0, dense ? KB_SUGGEST_MAX_PAIRS : KB_SUGGEST_MAX_WORDS)
+    .sort((a, b) => a[1].index - b[1].index)
     .map(([w]) => w);
 }
 
@@ -279,7 +327,8 @@ export interface KbSuggestion {
  * Each of `words` (kbFold'ed) that `row`'s title or summary contains, with
  * the forms to mark: the word itself, then each way it is written there
  * that differs by more than case (a title's «پیگیری» for «پيگيري», its
- * «می‌خواهم» for «میخواهم»), at most three.
+ * «می‌خواهم» for «میخواهم»), at most three. Words that overlap there (优惠
+ * and 惠券 in 优惠券) are one word: the first is marked as the whole of it.
  */
 export function kbMatchForms(row: { title?: string | null; excerpt?: string | null }, words: string[]): Map<string, string[]> {
   const texts = [String(row.title || ''), String(row.excerpt || '')].map((text) => ({ text, folded: kbFoldIndexed(text) }));
@@ -298,6 +347,29 @@ export function kbMatchForms(row: { title?: string | null; excerpt?: string | nu
       }
     }
     if (found) out.set(raw, forms);
+  }
+  for (const { text, folded } of texts) {
+    const placesOf = (raw: string, visit: (at: number, length: number) => void) => {
+      const word = kbFold(raw);
+      for (let i = folded.text.indexOf(word); i >= 0; i = folded.text.indexOf(word, i + 1)) visit(i, word.length);
+    };
+    const inside = new Set<number>(); // the characters a word goes on with
+    for (const raw of out.keys()) {
+      let known = 0;
+      placesOf(raw, (at, length) => {
+        for (let i = Math.max(at + 1, known); i < at + length; i++) inside.add(i);
+        known = at + length;
+      });
+    }
+    for (const [raw, forms] of out) {
+      placesOf(raw, (at, length) => {
+        if (inside.has(at) || !inside.has(at + length)) return;
+        let end = at + length;
+        while (inside.has(end)) end++;
+        const whole = text.slice(folded.at[at], folded.at[end - 1] + 1);
+        if (forms.length < 6 && !forms.includes(whole)) forms.unshift(whole);
+      });
+    }
   }
   return out;
 }

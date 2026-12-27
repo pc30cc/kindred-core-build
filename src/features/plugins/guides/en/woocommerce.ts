@@ -96,7 +96,7 @@ const guide: PluginGuide = {
     'The store stays connected, and you can show the chat again whenever you like.',
   ],
   shopInChat: [
-    'Product cards: turn them on in **Widget → Shopping**. When the assistant names one of your products, its picture, price and stock are shown under the answer, with a link to its page.',
+    'Product cards: turn them on in **Widget → Shopping**. When the assistant names one of your products, its picture, price and stock are shown under the answer, with a link to its page. The price needs version 1.3.0 of the plugin or newer: with an older one the card has none.',
     'Add to cart: turn it on in **Widget → Shopping** too. Then open **{{label}}** in WordPress, tick **Let visitors add products to their cart from the chat** and press **Save**. Finally press **Check connection** on this page. It needs version 1.3.0 of the plugin or newer.',
     'The visitor picks the options and confirms; the price and the stock are asked of your store at that moment. The product goes into the visitor’s own cart. The assistant adds nothing by itself, and the order is placed and paid in your store as always.',
     'A product that asks for more than its options, such as a text or a file, is ordered on its own page. Its card opens that page.',

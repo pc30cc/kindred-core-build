@@ -83,6 +83,11 @@ final class FakeOcDb {
 
 final class FakePlatform implements Platform {
 	public array $config = ['session_engine' => 'db', 'module_webyar_customer_scope' => 'installation'];
+	/** What the shop of cart-shop.php has: options by product id, products sold by plan, a tax rate, currencies. */
+	public array $options = [];
+	public array $plans = [];
+	public float $tax = 1.0;
+	public array $currencies = [];
 
 	public function version(): string { return '4.1.0.4'; }
 	public function storeId(): int { return 0; }
@@ -92,20 +97,20 @@ final class FakePlatform implements Platform {
 	public function databaseName(): string { return 'db'; }
 	public function languages(): array { return []; }
 	public function useLanguage(string $code): void {}
-	public function currencies(): array { return []; }
+	public function currencies(): array { return $this->currencies; }
 	public function formatMoney(float $amount, string $currency, float $rate = 0.0): string { return (string)$amount; }
 	public function convertMoney(float $amount, string $currency, float $rate = 0.0): float { return $amount; }
 	public function useCustomerGroup(int $customerGroupId): void {}
 	public function useTaxAddresses(?array $shipping, ?array $payment): void {}
-	public function withTax(float $value, int $taxClassId): float { return $value; }
+	public function withTax(float $value, int $taxClassId): float { return $value * $this->tax; }
 	public function priceStatements(): array { return ['discount' => 'NULL AS discount', 'special' => 'NULL AS special']; }
 	public function quantityDiscounts(int $productId): array { return []; }
 	public function link(string $route, array $args = []): string { return 'https://shop.example/index.php?route=' . $route; }
 	public function extensionLink(string $method, array $args = []): string { return $this->link('extension/webyar/module/webyar.' . $method, $args); }
 	public function imageUrl(string $path): ?string { return null; }
 	public function trackingFromExtensions(array $order): array { return []; }
-	public function productOptions(int $productId): array { return []; }
-	public function soldByPlan(int $productId): bool { return false; }
+	public function productOptions(int $productId): array { return $this->options[$productId] ?? []; }
+	public function soldByPlan(int $productId): bool { return in_array($productId, $this->plans, true); }
 	public function cartRefresh(): array { return ['kind' => 'load', 'url' => $this->link('common/cart.info'), 'from' => 'body > *', 'into' => '#cart']; }
 	public function packageLine(): string { return '4.1.x'; }
 	public function updateTargets(?string $adminDir): array { return ['' => sys_get_temp_dir() . '/webyar-fake/']; }
@@ -149,7 +154,9 @@ check('random IV: two encryptions differ', Crypto::encrypt($key, 'secret', 'aad'
 check('deterministic: same input, same output', Crypto::encryptDeterministic($key, 'x', 'a') === Crypto::encryptDeterministic($key, 'x', 'a'));
 check('deterministic: decrypts', Crypto::decrypt($key, Crypto::encryptDeterministic($key, 'x', 'a'), 'a') === 'x');
 check('deterministic: different input differs', Crypto::encryptDeterministic($key, 'x', 'a') !== Crypto::encryptDeterministic($key, 'y', 'a'));
-check('tampered ciphertext is rejected', Crypto::decrypt($key, substr($enc, 0, -2) . 'AA', 'aad') === null);
+// (A byte of what the text decodes to: other last letters can stand for the same bytes.)
+$raw = (string)Crypto::base64urlDecode($enc);
+check('tampered ciphertext is rejected', array_filter(array_keys(str_split($raw)), fn ($i) => Crypto::decrypt($key, Crypto::base64url(substr_replace($raw, $raw[$i] ^ "\x01", $i, 1)), 'aad') !== null) === []);
 
 // ── text ──────────────────────────────────────────────────────────────
 // OpenCart escapes what the admin form sends before it saves it, so a
@@ -413,6 +420,7 @@ array_map('unlink', glob($cache . '/template/*/*.php'));
 // ── signed calls on a stand-in store database ───────────────────────
 require __DIR__ . '/api.php';
 require __DIR__ . '/cart.php';
+require __DIR__ . '/cart-shop.php';
 
 // ── the 3.0 and 4.1 controllers on a stand-in shop (wrappers.php) ───
 foreach (['admin', 'catalog'] as $side) {

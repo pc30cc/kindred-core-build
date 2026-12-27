@@ -5,17 +5,20 @@ import { useTranslation } from '@/i18n';
 import { usePlanAccess } from '@/hooks/useEntitlements';
 import { useWidgetForms } from '@/hooks/useWidgetForms';
 import { newClientMessageId } from '@/lib/conversations-api';
+import { cn } from '@/lib/utils';
 import type { WidgetForm } from '@/lib/widget-forms-api';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ADVANCED_FORMS_KEY } from '../../../shared/widgetForms';
 import { formWord } from './words';
 
-export function SendFormMenu({ workspaceId, conversationId, disabled, onSend }: {
+export function SendFormMenu({ workspaceId, conversationId, disabled, onSend, className }: {
   workspaceId: string | undefined;
   conversationId: string;
   disabled: boolean;
   /** Answers whether it went out. The same key for the same form until it did: it is sent once. */
   onSend: (form: WidgetForm, clientMessageId: string) => Promise<boolean>;
+  /** Of the button. Hidden with it, not taken out: a key that waits for its answer lives here. */
+  className?: string;
 }) {
   const { t } = useTranslation();
   const allowed = usePlanAccess(workspaceId).feature(ADVANCED_FORMS_KEY);
@@ -36,7 +39,7 @@ export function SendFormMenu({ workspaceId, conversationId, disabled, onSend }: 
       <DropdownMenuTrigger asChild>
         <button
           type="button" data-send-form disabled={disabled}
-          className="h-9 w-9 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors shrink-0 self-center disabled:opacity-40 disabled:cursor-not-allowed"
+          className={cn('h-9 w-9 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors shrink-0 self-center disabled:opacity-40 disabled:cursor-not-allowed', className)}
           title={formWord(t, 'send.button')} aria-label={formWord(t, 'send.button')}
         >
           <ClipboardList className="w-[18px] h-[18px]" aria-hidden />

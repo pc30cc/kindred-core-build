@@ -86,10 +86,7 @@ website. On WebYar the owner's phone number has to be confirmed first.
   the template used here always has its own.
 - **Tickets, calls and the window of its own** (P5 to P7).
 - **Faults that are still open** (`../EVIDENCE.md` §3.9; look at the list again
-  on the day). Two can show in a demonstration: while nobody is available, a
-  chat opened in the first moments shows the leave-a-message form with an
-  English title in the languages that stand on Preview here (no. 3), and a
-  translated chat shows the text or its original, never both (no. 5).
+  on the day). None of them shows in a demonstration.
 
 ### The proof
 

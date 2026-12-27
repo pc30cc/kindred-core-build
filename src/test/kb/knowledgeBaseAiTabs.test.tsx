@@ -52,6 +52,7 @@ vi.mock('@/i18n', async (importOriginal) => {
 
 // The widget speaks one language: nothing to translate (contentTranslationArticleTab.test.tsx).
 vi.mock('@/hooks/useContentTranslations', () => ({ useContentTranslationsOverview: () => ({ data: undefined }) }));
+vi.mock('@/hooks/useKeysOnSale', () => ({ useKeysOnSale: () => [] }));
 vi.mock('@/hooks/useWorkspace', () => ({
   useCurrentWorkspace: () => ({ id: 'ws-1', slug: 'acme' }),
   useActiveWorkspace: () => ({ workspace: { id: 'ws-1', slug: 'acme' } }),

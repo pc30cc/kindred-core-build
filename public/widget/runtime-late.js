@@ -116,6 +116,13 @@
   function focusOn(el, scroll) { if (el) { try { el.focus({ preventScroll: !scroll }); } catch (_) {} } }
   // The server's rule (zod's `.email()`), as Core's Util.isValidEmail.
   var EMAIL_RE = /^(?!\.)(?!.*\.\.)([A-Z0-9_'+\-\.]*)[A-Z0-9_+-]@([A-Z0-9][A-Z0-9\-]*\.)+[A-Z]{2,}$/i;
+  /** Core's Util.asciiDigits. */
+  function ascii(text) {
+    return text.replace(/[۰-۹٠-٩\u0966-\u096f\uff08\uff09\uff0b\uff0d\uff0e\uff10-\uff19\u2212\u30fc]/g, function (c) {
+      c = c.charCodeAt(0);
+      return c > 0xff00 ? String.fromCharCode(c - 0xfee0) : c > 0x2000 ? '-' : String((c > 0x960 ? c - 6 : c) & 15);
+    });
+  }
 
   // ═══ After a chat (`csat`, `chatMenu`) ═══
   function afterChat(api) {
@@ -247,7 +254,8 @@
       // The bar is rewritten whole: what had the focus in it (the back
       // button, the ⋯, an item) gets it back; an item gone, the ⋯.
       var el = active();
-      keepHead = el && header && header.contains(el) ? hookOf(el) : null;
+      // (Painted twice in one go, the second paint finds no focus: the first one's is still to come back.)
+      if (el) keepHead = header && header.contains(el) ? hookOf(el) : null;
       if (keepHead || menuOpen) {
         Promise.resolve().then(function () {
           var sel = keepHead;
@@ -564,11 +572,11 @@
     function check(key, raw) {
       if (key === 'name') return raw.slice(0, 120);
       if (key === 'email') return EMAIL_RE.test(raw) ? raw : null;
-      // Persian and Arabic digits, spaces and punctuation; 00 or + is a
+      // Any keyboard's digits, spaces and punctuation; 00 or + is a
       // country code, else the edition's prefix without the leading zeros.
       // An Iranian number is ten digits, never beginning with 0, whether
       // typed with +98, 0098, 98 or 0 before them, or with both.
-      var d = raw.replace(/[۰-۹٠-٩]/g, function (c) { return String(c.charCodeAt(0) & 15); }).replace(/[\s\-().]/g, '');
+      var d = ascii(raw).replace(/[\s\-().]/g, '');
       var ten = PREFIX && /^(?:(?:\+|00)?98)?0?([1-9]\d{9})$/.exec(d);
       d = ten ? PREFIX + ten[1] : /^00/.test(d) ? '+' + d.slice(2) : d.charAt(0) === '+' || !PREFIX ? d : PREFIX + d.replace(/^0+/, '');
       return /^\+?\d{6,20}$/.test(d) ? d : null;
@@ -1317,10 +1325,9 @@
    * capitalises them), one Persian ی / ک / ا, no ZWNJ or vowel marks, Latin digits.
    */
   function emojiNorm(s) {
-    return String(s || '').toLowerCase().replace(/ı/g, 'i').replace(/[يى]/g, 'ی').replace(/ك/g, 'ک')
+    return ascii(String(s || '').toLowerCase()).replace(/ı/g, 'i').replace(/[يى]/g, 'ی').replace(/ك/g, 'ک')
       .replace(/[آأإ]/g, 'ا').replace(/ة/g, 'ه').replace(/ؤ/g, 'و')
-      .replace(/[‌‍ـً-ٰٟ\u0307]/g, '')
-      .replace(/[۰-۹٠-٩]/g, function (c) { return String(c.charCodeAt(0) & 15); });
+      .replace(/[‌‍ـً-ٰٟ\u0307]/g, '');
   }
   function emojiFind(api) {
     var picker = api.chatQ('[data-emoji-picker]');

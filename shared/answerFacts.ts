@@ -148,6 +148,8 @@ const UNITS: ReadonlyArray<readonly [string, RegExp]> = ([
   ['m', 'm|m²|m2|meter[sn]?|metr[eoi]s?|mètres?|metrów|м|метр\\p{L}*|متر|מטר(?:ים)?|मीटर|میٹر|平方米|米|メートル|미터'], ['ml', 'ml|мл'], ['l', 'l|lit(?:er|re|ro|ri|ros|res|r|ry|rów)s?|л|литр\\p{L}*|літр\\p{L}*|لیتر|لتر|ליטר|लीटर|升|リットル|리터'],
   ['inch', '"|″|inch(?:es)?|zoll|pouces?|pulgadas?|pollici|polegadas?|дюйм\\p{L}*|اینچ|بوصة|英寸|インチ|인치'], ['px', 'px|пикс\\p{L}*'], ['hz', 'k?hz|mhz|ghz|ггц|мгц'], ['deg', '°c?|℃|grad|درجه'],
 ] as const).map(([unit, words]) => [unit, new RegExp(`^(?:${words})(?![\\p{L}\\d])`, 'iu')] as const);
+/** The French "To", W and V are written with a capital: "9 to 5" is no size, nor is the Polish "o 9 w piątek". */
+const NO_UNIT = /^(?:to|mo|go|w|v)(?![\p{L}\d])/u;
 
 // ─── Numbers in words (read in the sources only) ──────────────────────────
 
@@ -188,13 +190,15 @@ const MORE_WORDS: ReadonlyArray<readonly [number, string]> = [
   [100, 'hundred one_hundred a_hundred hundert einhundert cent cien ciento cento cem honderd yüz صد یکصد مئة مائة сто sto seratus'],
 ];
 
-let words: ReadonlyMap<string, number> | undefined;
-/** A number's words, one space between two of them, and its value. */
-function numberWords(): ReadonlyMap<string, number> {
-  if (words) return words;
+const words = new Map<string, ReadonlyMap<string, number>>();
+/** A number's words, one space between two of them, and its value; in one language ("once" is eleven in Spanish only), or in all of them. */
+function numberWords(only = ''): ReadonlyMap<string, number> {
+  const before = words.get(only);
+  if (before) return before;
   const all = new Map<string, number>();
   const put = (word: string, value: number) => { const key = word.replace(/_/g, ' ').toLowerCase(); if (!all.has(key)) all.set(key, value); };
   for (const [language, list] of Object.entries(ONES)) {
+    if (only && language !== only) continue;
     const ones = list.split(' ');
     ones.forEach((word, i) => put(word, i + 1));
     const [tens, join] = TENS[language];
@@ -205,7 +209,8 @@ function numberWords(): ReadonlyMap<string, number> {
     });
   }
   for (const [value, list] of MORE_WORDS) for (const word of list.split(' ')) put(word, value);
-  return (words = all);
+  words.set(only, all);
+  return all;
 }
 /** Ten in Turkish, and an everyday word of English. */
 const TURKISH_UNIT = /^[ \t]{0,2}(?:iş |tam )?(?:gün|ay|hafta|saat|dakika|yıl)/iu;
@@ -292,6 +297,12 @@ interface Read {
   numbers: number[];
   /** "24/7" stands in it. */
   always: boolean;
+  /** Numbers said in words that are no fact of their own: "three sizes" (a source's only). */
+  spoken: Array<{ word: string; value: number }>;
+  /** By where a number begins, its value without the word that multiplies it: 2 of "2 million". */
+  bare: Map<number, number[]>;
+  /** What stays as it is and has no number to compare: a file, a path, @name, a call, a placeholder. */
+  kept: string[];
 }
 
 /** The word right after a number, or past one word in between ("3 business days", "49 US Dollar"). */
@@ -332,13 +343,16 @@ function read(source: string, options: ReadOptions = {}): Read {
   const { source: loose = false, language } = options;
   const base = language?.split('-')[0].toLowerCase();
   const text = latin(source);
-  const taken: Array<[number, number]> = [];
+  const taken = new Uint8Array(text.length);
   const facts: ReadFact[] = [];
   const numbers: number[] = [];
+  const spoken: Read['spoken'] = [];
+  const bare = new Map<number, number[]>();
+  const kept: string[] = [];
   let always = false;
-  const free = (start: number, end: number) => !taken.some(([a, b]) => start < b && end > a);
+  const free = (start: number, end: number) => !taken.subarray(start, end).includes(1);
   const add = (kind: FactKind, start: number, end: number, more: Partial<ReadFact> = {}) => {
-    taken.push([start, end]);
+    taken.fill(1, start, end);
     facts.push({ kind, text: source.slice(start, end), start, end, ...more });
   };
   const each = (pattern: RegExp, visit: (hit: RegExpExecArray) => void) => {
@@ -365,7 +379,8 @@ function read(source: string, options: ReadOptions = {}): Read {
   each(/(?:\+|00)?\(?\d{1,5}\)?(?:[ ()./-]{1,3}\d{2,8}){1,6}|(?:\+|00|0)\d{7,14}/g, (hit) => {
     const [start, end] = [hit.index, hit.index + hit[0].length];
     const digits = hit[0].replace(/\D/g, '');
-    const phone = /^(?:\+|00|\(?0)/.test(hit[0]) && digits.length >= 8 && digits.length <= 15 && !/^\d{1,4}[./-]\d{1,2}[./-]\d{1,4}$/.test(hit[0]);
+    const phone = /^(?:\+|00|\(?0)/.test(hit[0]) && digits.length >= 8 && digits.length <= 15 && !/^\d{1,4}[./-]\d{1,2}[./-]\d{1,4}$/.test(hit[0])
+      && !/^0?\d\.[0-5]\d ?- ?(?:[01]?\d|2[0-4])\.[0-5]\d$/.test(hit[0]); // "09.00-17.00": hours
     if (phone && free(start, end) && !/[\p{L}\d]/u.test(text[start - 1] ?? '')) add('phone', start, end);
   });
 
@@ -436,8 +451,10 @@ function read(source: string, options: ReadOptions = {}): Read {
     const plain = latin(part);
     const after = /^\d+(?:[.,]\d+)?(\p{L}{1,5})$/u.exec(plain)?.[1];
     const unit = !!after && (UNITS.some(([, at]) => at.exec(after)?.[0].length === after.length) || !/\p{Lu}\p{Lu}/u.test(after));
-    const code = /^[#№]/.test(plain) || (/\p{L}/u.test(plain) && /^[\p{L}\d_/-]+$/u.test(plain) && !unit && !MONEY.some((m) => m.codes.length && m.at.exec(plain.replace(/\d/g, ''))?.[0].length === plain.replace(/\d/g, '').length));
+    // A name with a capital inside ("WordPress") is kept as it is, and is no fact.
+    const code = /^[#№]/.test(plain) || (/\p{L}/u.test(plain) && /^[\p{L}\d_/-]+$/u.test(plain) && (/[\d_]/.test(plain) || !/\p{Ll}/u.test(plain)) && !unit && !MONEY.some((m) => m.codes.length && m.at.exec(plain.replace(/\d/g, ''))?.[0].length === plain.replace(/\d/g, '').length));
     if (code && free(start, from)) add('code', start, from);
+    else if (/\p{L}/u.test(plain) && /[^\p{L}\d\s]/u.test(plain) && !/^(?:[\d\p{Sc}+-]|\p{Lu}{2,4} ?\d)/u.test(plain) && free(start, from)) kept.push(part);
   }
 
   const spans: Array<{ start: number; end: number; values: number[]; digits?: string }> = [];
@@ -451,6 +468,7 @@ function read(source: string, options: ReadOptions = {}): Read {
     for (const [word, times] of MULTIPLIER) {
       const more = word.exec(text.slice(end + space));
       if (!more || !wordEnds(text.slice(end + space), more[0].length) || (times === 1e3 && space === 0 && more[0] !== 'k' && more[0] !== 'K' && /[a-z]/i.test(more[0]))) continue;
+      bare.set(start, values);
       values = values.map((v) => v * times);
       end += space + more[0].length;
       digits = undefined;
@@ -460,7 +478,7 @@ function read(source: string, options: ReadOptions = {}): Read {
     numbers.push(...values);
   });
   if (loose) {
-    const known = numberWords();
+    const known = numberWords(base);
     const all = [...text.toLowerCase().replace(/[’']/g, 'ʼ').matchAll(/[\p{L}\p{M}ʼ-]+/gu)];
     for (let i = 0; i < all.length; i += 1) {
       for (const length of [3, 2, 1]) {
@@ -503,7 +521,7 @@ function read(source: string, options: ReadOptions = {}): Read {
     // "49 € 20 users": the sign belongs to the number before it.
     const money = behind ?? first(MONEY, (m) => { const sign = m.ends.exec(before); return sign && !/\d\s?$/.test(before.slice(0, sign.index + (/^[^\p{L}€$£¥₺₽₹₴₩₪﷼]/u.test(sign[0]) ? 1 : 0))) ? sign[0].length : 0; });
     if (money && !written) {
-      const more = (v: number[]) => ({ money: [{ codes: money.value.codes, values: v.map((x) => x * money.value.factor) }] });
+      const more = (v: number[]) => ({ values: v, money: [{ codes: money.value.codes, values: v.map((x) => x * money.value.factor) }] });
       after = { kind: 'money', more, start };
       add('money', start, behind ? end + behind.length : end, more(values));
       continue;
@@ -525,9 +543,12 @@ function read(source: string, options: ReadOptions = {}): Read {
       add('duration', start, end + time.length, more(values));
       continue;
     }
-    if (written) continue;
+    if (written) {
+      spoken.push({ word: text.slice(start, end).toLowerCase(), value: values[0] });
+      continue;
+    }
     const space = /^ ?/.exec(rest)![0].length;
-    const unit = UNITS.find(([, at]) => at.test(rest.slice(space)));
+    const unit = NO_UNIT.test(rest.slice(space)) ? undefined : UNITS.find(([, at]) => at.test(rest.slice(space)));
     if (unit) {
       const more = (v: number[]) => ({ values: v, unit: unit[0] });
       after = { kind: 'number', more, start };
@@ -542,7 +563,7 @@ function read(source: string, options: ReadOptions = {}): Read {
     });
   }
   facts.sort((a, b) => a.start - b.start);
-  return { facts, numbers, always };
+  return { facts, numbers, always, spoken, bare, kept };
 }
 
 function first<T>(list: readonly T[], length: (item: T) => number | null | undefined, rest?: string): { value: T; length: number } | null {
@@ -555,12 +576,14 @@ function first<T>(list: readonly T[], length: (item: T) => number | null | undef
 
 /** A sentence's last sign, or a bracket the link did not open, is not part of it. */
 function linkEnd(link: string): string {
-  for (let end = link; ;) {
-    const cut = end.replace(/[.,;:!?؟،؛'’”*_\]\\…。，、！？۔]$/u, '');
-    const closed = cut.endsWith(')') && cut.split(')').length > cut.split('(').length ? cut.slice(0, -1) : cut;
-    if (closed === end) return end;
-    end = closed;
+  let end = link.length;
+  let unopened = link.split(')').length - link.split('(').length;
+  for (; end > 0; end -= 1) {
+    if (/[.,;:!?؟،؛'’”*_\]\\…。，、！？۔]/u.test(link[end - 1])) continue;
+    if (link[end - 1] !== ')' || unopened <= 0) break;
+    unopened -= 1;
   }
+  return link.slice(0, end);
 }
 
 // ─── Whole links, addresses, numbers and codes ────────────────────────────
@@ -789,3 +812,6 @@ export function withoutFacts(answer: string, missing: readonly Pick<AnswerFact, 
   const text = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   return (text.match(/\p{L}/gu) ?? []).length >= 12 && !/[:：]$/u.test(text) ? text : null;
 }
+
+/** For a translation held against its original (server/services/contentTranslation/facts.ts). */
+export { addressOf, codeForms, latin, meets, monthNames, read as readFacts, sameDay, samePhone, standsIn, type ReadFact };

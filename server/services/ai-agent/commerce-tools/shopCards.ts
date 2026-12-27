@@ -12,6 +12,7 @@
  */
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
+import { asciiDigits } from '../../../../shared/asciiDigits.js';
 import { isWidgetChannel } from '../../../../shared/messageReactions.js';
 import { SHOP_LIMITS, SHOP_PARTS_OFF, SHOP_PRODUCT_ID, type ShopParts } from '../../../../shared/widgetShop.js';
 import type { ReadOnlyToolResult } from '../actions/readOnly.js';
@@ -139,10 +140,8 @@ export async function couponOffer(config: ServerConfig, workspaceId: string, pag
 
 /** One spelling for a comparison: letters and digits a reader takes for the same, single spaces. */
 function plain(text: string): string {
-  return text.normalize('NFKC').toLowerCase()
+  return asciiDigits(text.normalize('NFKC').toLowerCase())
     .replace(/[يى]/g, 'ی').replace(/ك/g, 'ک')
-    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
-    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
     .replace(/[\s\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ')
     .trim();
 }

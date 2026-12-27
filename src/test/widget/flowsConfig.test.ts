@@ -8,7 +8,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Request } from 'express';
 import { allowAllRpc, createFakeDb, widgetScenarioTables, WS, type FakeDb, type Row } from './widgetConfigFakeDb';
-import { COLUMNS_AT_DEFAULT } from './configBaseline';
+import { BASELINE_CASES, COLUMNS_AT_DEFAULT } from './configBaseline';
 import { FLOW_WORDS } from '../../../shared/widgetFlowWords';
 import type { PublicFlowsConfig } from '../../../server/services/widget/flows/publicFlows';
 
@@ -59,7 +59,7 @@ async function configOf(opts: { row?: Row; flows?: Row[]; denied?: string[]; id?
 }
 
 describe('config.flows', () => {
-  it.each([['default', 'iran'], ['t2', 'iran'], ['intl', 'international'], ['t1-intl', 'international']] as const)('is there with its module in %s, and names no step', async (id, edition) => {
+  it.each([...BASELINE_CASES])('is there with its module in $id, and names no step', async ({ id, edition }) => {
     const body = await configOf({ flows: [FLOW(PAUSED, 'paused'), FLOW(LIVE, 'live')], id, edition });
     expect(Object.keys(body.flows!)).toEqual(['ids', 'words', 'styleUrl']);
     expect(body.flows!.ids).toEqual([LIVE]);

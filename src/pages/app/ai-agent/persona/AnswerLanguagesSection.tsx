@@ -8,13 +8,14 @@ import { languageLabel, textAttributes } from '@/components/inbox/translation/wo
 import { TranslateLink } from '@/features/contentTranslation/TranslateLink';
 import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 import { useContentTranslationsOverview } from '@/hooks/useContentTranslations';
+import { useKeysOnSale } from '@/hooks/useKeysOnSale';
 import { useWorkspacePath } from '@/hooks/useWorkspace';
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { AiAnswerLanguagesError, aiAnswerLanguagesApi, type AnswerLanguagesSave } from '@/lib/aiAnswerLanguagesApi';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
-import { answerLanguagesAccess, type AnswerLanguagesView } from '../../../../../shared/aiAnswerLanguages';
+import { AI_MULTILINGUAL_ANSWERS_KEY, answerLanguagesAccess, type AnswerLanguagesView } from '../../../../../shared/aiAnswerLanguages';
 import { VISITOR_LANGUAGE_IDS, visitorLanguage } from '../../../../../shared/visitorLanguages';
 import { isolate } from '../testRunLabels';
 import { ChoiceList, SectionCard, SwitchRow } from './ui';
@@ -41,7 +42,8 @@ const sameDraft = (a: Draft, b: Draft): boolean =>
  * (plan key `ai_multilingual_answers`; the rule is shared/aiAnswerLanguages.ts,
  * the contract docs/visitor-widget/P2E.md §9). Nothing where the platform
  * publishes no other language; locked, naming no language, without the plan
- * key; read-only for members. It has a Save of its own: turning it on has the
+ * key (with the key on no plan on sale: a choice that is stored, only shown);
+ * read-only for members. It has a Save of its own: turning it on has the
  * assistant write to visitors in languages the owner may not read.
  */
 export function AnswerLanguagesSection({
@@ -82,6 +84,7 @@ export function AnswerLanguagesSection({
 
   const view = query.data;
   const access = view ? answerLanguagesAccess({ view, role }) : 'hidden';
+  const onSale = useKeysOnSale(access === 'locked' ? [AI_MULTILINGUAL_ANSWERS_KEY] : []).length > 0;
   const saved = view ? draftOf(view) : null;
   const now = access === 'edit' && draft ? draft : saved;
   const dirty = !!now && !!saved && !sameDraft(now, saved);
@@ -106,6 +109,16 @@ export function AnswerLanguagesSection({
   const translatable = !!contents?.ready && contents.allowed && contents.languages.length > 1 && contents.kinds.some((kind) => kind.id === 'ai_text' && kind.total > 0);
   const textsUse = translatable && <p data-ai-texts-use="" className="text-xs text-muted-foreground">{t('aiAgent.answerLanguages.textsUse')}</p>;
 
+  if (access === 'locked' && !onSale) {
+    // No plan on sale has it: nothing to offer. The texts' note stays, for who may translate them.
+    return view.enabled || translatable ? section(
+      <>
+        <p data-answer-languages-not-sold="" className="text-xs text-muted-foreground">{t('aiAgent.answerLanguages.locked')}</p>
+        {view.enabled && <SwitchRow id="answer-languages-on" label={t('aiAgent.answerLanguages.switch')} checked disabled onChange={() => undefined} />}
+        {textsUse}
+      </>,
+    ) : null;
+  }
   if (access === 'locked') {
     return section(
       <>

@@ -550,7 +550,8 @@ button.cd:hover {
 @supports selector(:has(a)) {
   .rate:not(:has([aria-pressed='true'])) :is(.ta, .btn) { display: none; }
 }
-.msg-row { display: flex; align-items: flex-end; gap: 8px; max-width: 86%; animation: wy-msg-in .24s var(--ease) both; }
+/* The room its actions need beside it, inside the panel, on a narrow phone. */
+.msg-row { display: flex; align-items: flex-end; gap: 8px; max-width: min(86%, 100% - 50px); animation: wy-msg-in .24s var(--ease) both; }
 .msg-row.no-enter { animation: none; }
 @keyframes wy-msg-in { from { opacity: 0; transform: translateY(6px); } }
 .msg-row + .msg-row { margin-top: 3px; }

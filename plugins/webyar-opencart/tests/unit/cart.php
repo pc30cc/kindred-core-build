@@ -3,7 +3,8 @@
  * The chat's cart without a shop: what it lets in, what it remembers, and
  * that a price can be asked without touching a cart. Included by run.php,
  * which has check() and FakePlatform; the shop's own part (prices, stock,
- * the line that is added) runs on real installs: tests/integration/cart_checks.py.
+ * the line that is added) is cart-shop.php's, on a shop in memory, and
+ * tests/integration/cart_checks.py's, on real installs.
  */
 use WebYar\OpenCart\Cart;
 use WebYar\OpenCart\CartAuthorization;

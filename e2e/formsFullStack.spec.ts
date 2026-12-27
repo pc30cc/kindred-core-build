@@ -179,9 +179,18 @@ for (const side of [
     await db.end();
   });
 
-  /** The owner's panel, answered by this file's own server. */
-  async function panel(browser: Browser) {
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: side.locale });
+  /** The owner's panel, answered by this file's own server; `phone`: the web screens the phones' shell shows. */
+  async function panel(browser: Browser, phone = false) {
+    const context = await browser.newContext({ viewport: phone ? { width: 390, height: 780 } : { width: 1440, height: 900 }, locale: side.locale });
+    if (phone) {
+      await context.addInitScript((locale) => {
+        Object.assign(window, { CapacitorCustomPlatform: { name: 'ios', plugins: {} }, Capacitor: { isNativePlatform: () => true, getPlatform: () => 'ios' } });
+        localStorage.setItem('app-locale-choice', locale);
+      }, side.main);
+      await context.route('**/runtime-config.js', (r) => r.fulfill({
+        contentType: 'application/javascript', body: `window.__APP_RUNTIME_CONFIG__ = { mobileApiBaseUrl: 'http://localhost:${rt.ports.proxy}', defaultLocale: '${side.main}' };`,
+      }));
+    }
     const token = rt.workspaceAdmin.token;
     await context.addCookies([{ name: 'gs_session', value: token, domain: 'localhost', path: '/', httpOnly: true, sameSite: 'Lax' }]);
     await context.route(`http://localhost:${rt.ports.proxy}/api/**`, async (r) => {
@@ -542,6 +551,61 @@ for (const side of [
     expect(operator.errors).toEqual([]);
     await who.context.close();
     await staffed([]);
+  });
+
+  test('the contact’s own page and the phone’s screens: the same answers, and a form sent from the phone', async ({ browser }) => {
+    const [{ conversation_id: conversation, contact_id: contact }] = await submissions('chat');
+    const [{ id: formId }] = await q(`SELECT id FROM public.widget_forms WHERE workspace_id = $1 AND placement = 'chat'`, [ws]);
+    const to = (path: string) => `http://localhost:${rt.ports.proxy}/${SLUG}/${path}`;
+    /** What was filled in, on this page: whole, and nothing of it wider than a narrow screen. */
+    const answered = async (page: Page) => {
+      const card = page.locator('[data-form-answers]');
+      await expect(card).toContainText('A-13', { timeout: 45_000 });
+      await expect(card).toContainText('crack.png');
+      const before = page.viewportSize()!;
+      for (const width of [390, 320]) {
+        await page.setViewportSize({ width, height: 780 });
+        await expect.poll(() => card.evaluate((el) => [el, ...el.querySelectorAll('*')].filter((one) => { const r = one.getBoundingClientRect(); return r.width > 0 && (r.left < 0 || r.right > innerWidth); }).length), `${width}px`).toBe(0);
+      }
+      await page.setViewportSize(before);
+      return card;
+    };
+    const { page } = operator;
+    await page.goto(to(`contacts/${contact}`), { waitUntil: 'domcontentloaded' });
+    await shot('panel-contact-answers', page, [1440, 390, 320], await answered(page));
+
+    const phone = await panel(browser, true);
+    await phone.page.goto(to(`inbox/${conversation}`), { waitUntil: 'domcontentloaded' });
+    const send = phone.page.locator('[data-send-form]');
+    await expect(send).toBeVisible({ timeout: 45_000 });
+    await phone.page.getByRole('button', { name: 'Actions' }).click();
+    await phone.page.getByRole('menuitem', { name: side.words.answers.title }).click();
+    const sheet = phone.page.getByRole('dialog', { name: side.words.answers.title });
+    await expect(sheet).toBeVisible();
+    await answered(phone.page);
+    await shot('phone-answers', phone.page);
+    await sheet.locator('[data-slot="sheet-close"]').click();
+    await expect(sheet).toHaveCount(0);
+
+    // A form goes alone: words in the box take its button's room, and stay where they are.
+    const requests = async () => (await q(`SELECT metadata->>'form_id' AS form FROM public.conversation_messages WHERE conversation_id = $1 AND metadata->>'kind' = 'form_request'`, [conversation])).map((m) => m.form);
+    expect(await requests()).toEqual([formId]);
+    const box = phone.page.locator('textarea');
+    await box.fill('One moment');
+    await expect(send).toBeHidden();
+    await box.fill('');
+    await shot('phone-thread', phone.page);
+    await send.click();
+    await phone.page.locator(`[data-send-form-id="${formId}"]`).click();
+    await expect.poll(requests).toEqual([formId, formId]);
+    await expect(phone.page.locator('p', { hasText: `${text.form} ${text.order} ${text.note}` })).toHaveCount(2, { timeout: 20_000 });
+
+    await phone.page.goto(to(`contacts/${contact}`), { waitUntil: 'domcontentloaded' });
+    await shot('phone-contact-answers', phone.page, [390, 320], await answered(phone.page));
+    // (The shell's own plugins are not in a browser.)
+    expect(phone.errors.filter((e) => !/is not implemented on ios/.test(e))).toEqual([]);
+    expect(operator.errors).toEqual([]);
+    await phone.context.close();
   });
 
   test('before a chat, in it and while the team is away: the workspace’s own fields in every template', async ({ browser }) => {

@@ -38,6 +38,10 @@ export function languageTotals(kinds: ContentTranslationsOverview['kinds'], lang
   return sum;
 }
 
+/** Whether a translation of these kinds is stored: what there is to see without the plan. Words on a text's own screen are none. */
+export const hasTranslations = (kinds: ContentTranslationsOverview['kinds']): boolean => kinds.some(({ counts }) => Object.values(counts)
+  .some((one) => !!(one.outdated || one.draft_generated || one.draft_reviewed || one.published)));
+
 /** A sentence that warns: marked by its box, in the page's own ink, so that it can be read. */
 export const WARNING_NOTE = 'rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 leading-relaxed text-foreground';
 

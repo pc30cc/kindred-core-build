@@ -11,8 +11,8 @@ require_once __DIR__ . '/../support/SiteStubs.php';
 
 /**
  * The door of the chat's cart: who may knock, and whether it is open at all.
- * What happens behind it (prices, stock, the cart itself) is proven on a real
- * WooCommerce: tests/integration/run.sh.
+ * What happens behind it is StoreCartTest's, on a shop in memory, and
+ * tests/integration/run.sh's, on a real WooCommerce.
  */
 final class CartEndpointTest extends TestCase {
 

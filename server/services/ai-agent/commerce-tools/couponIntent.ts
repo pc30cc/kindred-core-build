@@ -5,12 +5,12 @@
  * wrote, and no code is ever part of what the model reads or may write.
  */
 
+import { asciiDigits } from '../../../../shared/asciiDigits.js';
+
 /** What the lists read: one spelling of a letter, digits as ASCII, no joiner. */
 function fold(text: string): string {
-  return text.normalize('NFKC')
+  return asciiDigits(text.normalize('NFKC'))
     .replace(/İ/g, 'I').replace(/[يى]/g, 'ی').replace(/ك/g, 'ک')
-    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
-    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
     .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ');
 }
 

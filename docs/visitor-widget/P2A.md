@@ -77,6 +77,16 @@ interface VisitorLanguage { id; file; dir: 'ltr'|'rtl'; intl; name; english; sho
 - **Digits**: Persian digits for `fa` only. CLDR's default for `ar` differs by
   country and for `ur` is Latin; Arabic is pinned to Latin so a number on
   screen and one inside a pack's text look the same.
+- **Digits a visitor types** are read from any of these languages' keyboards:
+  Persian, Arabic, Devanagari and full-width ones become ASCII, in a number's
+  own field with the full-width `+ - ( ) .` and the dash a Japanese keyboard
+  gives: `shared/asciiDigits.ts` on the server, and the widget's forms, emoji
+  search and cart. The help search asks the database for a number in three
+  writings (`kbSearchTerms`), because `kb_search_fold` (280a) folds the Persian
+  and Arabic ones only.
+- **Instant answers in Chinese, Japanese and Korean**, where words are not set
+  apart, look for pairs of characters, as the AI's own search does (`denseWords`
+  in `server/services/knowledge-base/widgetSuggest.ts`).
 - Built-in = en, fa, tr (`BUILT_IN_VISITOR_LANGUAGES`); the rest are "pack
   languages" (`isPackLanguage`). P2B may use the registry for its languages.
 

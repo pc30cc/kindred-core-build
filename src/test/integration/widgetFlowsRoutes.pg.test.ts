@@ -19,7 +19,7 @@ import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { cleanFlowDocument, flowStepItemId } from '../../../shared/widgetFlows';
 import { sourceHash } from '../../../server/services/contentTranslation/hash.js';
-import { createTranslationPgWorld, type Row, type TranslationPgWorld } from './translationPgWorld';
+import { createTranslationPgWorld, everyPlanKeyBut, type Row, type TranslationPgWorld } from './translationPgWorld';
 
 const told = vi.hoisted(() => ({ push: [] as Array<Record<string, unknown>>, mail: [] as Array<Record<string, unknown>>, deleted: [] as string[], uploaded: [] as string[] }));
 vi.mock('../../../server/services/push/index.js', async (original) => ({
@@ -503,6 +503,25 @@ suite('guided flows, by the routes (real PostgreSQL)', () => {
       const done = await did(visit, sent, { do: 'choose', choice: 'nopick001' });
       expect(done).toMatchObject({ status: 'ended', outcome: 'finished', conversation_id: chat });
       expect((await said(chat))).toEqual([['bot', 'Chosen in the guided steps\nWhat is it about? An order\nAnything else? No'], texts[1]]);
+    });
+
+    it('a plan with every key but the forms: the step that asks one is the team instead, for who comes to it and for who had it open', async () => {
+      const form = (await world.post(`/api/widget-forms/${ws}`, { placement: 'chat', name: 'Order 4', document: { title: 'Your order', intro: '', fields: [order] } })).body.form as Row;
+      const flow = await live({ v: 1, start: 'topicask', steps: [
+        { id: 'topicask', type: 'choices', text: 'What is it about?', style: 'quick', choices: [{ id: 'orderpick', label: 'An order', action: goto('formstep') }] },
+        { id: 'formstep', type: 'form', text: 'Tell us more', form_id: form.id, next: 'goodbye1' }, { id: 'goodbye1', type: 'finish', text: 'Thank you' }] });
+      const comes = async (visit: Visitor) => did(visit, await start(visit, flow), { do: 'choose', choice: 'orderpick' });
+      const [open, late] = [newVisitor(), newVisitor()];
+      const at = await comes(open);
+      expect((at.blocks as Row[]).at(-1)).toMatchObject({ step: 'formstep', form: { id: form.id } });
+      await withoutPlan(async () => {
+        const team = { node: 'formstep', status: 'ended', outcome: 'human' };
+        const state = await comes(late);
+        expect(state).toMatchObject(team);
+        expect((state.blocks as Row[]).some((block) => block.form)).toBe(false);
+        expect(await did(open, at, { do: 'form', client_submission_id: randomUUID(), revision: 1, answers: { orderno1: 'A-77' } })).toMatchObject(team);
+      }, everyPlanKeyBut('advanced_forms'));
+      expect(await world.count(`SELECT count(*)::int AS n FROM public.widget_form_submissions WHERE visitor_id = ANY($1::text[])`, [[open.id, late.id]])).toBe(0);
     });
 
     it('a crash between the answers and the step loses neither', async () => {

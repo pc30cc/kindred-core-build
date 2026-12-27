@@ -16,7 +16,7 @@ import type { WidgetSettings } from '@/types/models';
 import { SHOP_SWITCHES, type ShopPart, type ShopParts } from '../../../shared/widgetShop';
 import { CouponsCard } from './CouponsCard';
 import { workspaceTimeZone } from './moment';
-import { ShopStores } from './ShopStores';
+import { CardPriceNote, ShopStores } from './ShopStores';
 import { shopWords } from './words';
 
 const PARTS = Object.keys(SHOP_SWITCHES) as ShopPart[];
@@ -90,6 +90,7 @@ export function WidgetShopSection({ workspaceId, settings, planned, includes, on
                       <div id={`${id}-${part}-says`} className="space-y-0.5 text-xs leading-relaxed text-muted-foreground">
                         <p>{w(`parts.${part}Hint`)}</p>
                         {notes(part).map((note) => <p key={note} data-shop-note className="font-medium text-foreground">{note}</p>)}
+                        {part === 'products' && planned.products && <CardPriceNote workspaceId={workspaceId} />}
                       </div>
                     </div>
                   </div>

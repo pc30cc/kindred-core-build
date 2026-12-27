@@ -172,6 +172,15 @@ describe('a German visitor', () => {
     ]);
   });
 
+  it('a rule written in neither the workspace\'s language: its translation is held against the words of the rule\'s own language', async () => {
+    const said = (off: string) => ({ title: off, body: '', cta_label: '' });
+    const rule = { default_locale: 'tr', locales: { en: said('10% off today'), tr: said('Bugün %20 indirim') } };
+    // Made from an older Turkish line that said 20 % too; the English one says something else.
+    setUp([row('smart_rule', 'rule-live', 'title', 'Bu hafta %20 indirim', 'Heute 20 % Rabatt')], { settings: { locale: 'fr' }, rule });
+    const { body } = await configIn('de');
+    expect(body.smart.rules.map((r) => r.content_config.locales.de?.title)).toEqual(['Heute 20 % Rabatt']);
+  });
+
   it('is given no other language, draft or preview, in any answer', async () => {
     setUp(GERMAN);
     const answers = [(await configIn('de')).text, (await availabilityIn('&locale=de')).text, (await bootstrapIn('de')).text];
@@ -202,6 +211,49 @@ describe('a German visitor', () => {
     expect((await opening('de'))!.text).toContain('deutsch Acme Store text');
     expect((await opening('de'))!.text).not.toContain('original');
     expect((await opening('fr'))!.text).toContain('Hello Acme Store original');
+  });
+});
+
+describe('an original that changed since it was translated', () => {
+  const PRICE = 'Free delivery from $50';
+  const german = [row('widget_text', '', 'welcome', PRICE, 'Kostenlose Lieferung ab 50 $'), row('smart_rule', 'rule-live', 'body', PRICE, 'Kostenlose Lieferung ab 50 $')];
+  const saying = (text: string) => ({ settings: { welcome_message: text }, rule: { default_locale: 'en', locales: { en: { title: '', body: text, cta_label: '' } } } });
+  const read = async () => {
+    const { body } = await configIn('de');
+    return [body.welcomeMessage, Object.values(body.smart.rules[0].content_config.locales)[0].body];
+  };
+
+  it('in other words goes on in German; with another price in it German visitors read the original', async () => {
+    setUp(german, saying('Delivery is free from $50 on'));
+    expect(await read()).toEqual(['Kostenlose Lieferung ab 50 $', 'Kostenlose Lieferung ab 50 $']);
+    await forget();
+    setUp(german, saying('Free delivery from $75'));
+    expect(await read()).toEqual(['Free delivery from $75', 'Free delivery from $75']);
+  });
+
+  it('is held against the words it was translated from, the ones in the workspace\'s own language, wherever they stand in the list', async () => {
+    const maps = (closes: string) => ({
+      settings: {
+        offline_message: null, offline_message_localized: { tr: 'Saat 10:00\'da açılıyoruz', en: closes },
+        availability_labels: { tr: { online: 'Buradayız', offline: '10:00' }, en: { online: 'Here', offline: closes } },
+        home_cards: [{ id: 'c1', type: 'contact', title: { tr: 'Saat 10:00', en: closes } }],
+      },
+      rule: { default_locale: 'tr', locales: { tr: { title: '10:00', body: 'Saat 10:00', cta_label: '' }, en: { title: closes, body: closes, cta_label: '' } } },
+    });
+    const from = 'Back at 9:00';
+    const text = 'Ab 9:00 Uhr wieder da';
+    const rows = [['widget_text', '', 'offline'], ['widget_text', '', 'label_offline'], ['home_card', 'c1', 'title'], ['smart_rule', 'rule-live', 'title'], ['smart_rule', 'rule-live', 'body']]
+      .map(([kind, item, field]) => row(kind, item, field, from, text));
+    const all = async () => {
+      const { body } = await configIn('de');
+      const rule = body.smart.rules[0].content_config;
+      return [body.offlineMessage, body.availability.labels.offline, body.homeCards[0].title, rule.locales.de?.title, rule.locales.de?.body];
+    };
+    setUp(rows, maps('We are back at 9:00'));
+    expect(await all()).toEqual([text, text, text, text, text]);
+    await forget();
+    setUp(rows, maps('We are back at 8:00'));
+    expect((await all()).filter((said) => said === text)).toEqual([]);
   });
 });
 

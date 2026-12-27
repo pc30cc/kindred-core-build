@@ -71,7 +71,7 @@ Most features need something from the workspace too: a card, a topic, a form or 
 ## Limits
 
 - The list of languages is for the whole platform, not for one plan.
-- The add to cart needs a version of the store plugin that may not be out yet. The workspace sees that under its store.
+- The add to cart, and the price on WooCommerce cards, need a version of the store plugin that may not be out yet. The workspace sees that under its store.
 - **AI Message Translation**, **AI Answers in Every Visitor Language** and translating with AI use the workspace's AI credit.
 
 ## Common questions
@@ -80,4 +80,4 @@ Most features need something from the workspace too: a card, a topic, a form or 
 
 **Can one workspace have a feature that its plan does not have?** Not on its own: **Force on** is there for modules and channels only. Make another plan with **Create plan**, turn on **Hidden from users**, give it what the workspace has now and the switches you want, and put the workspace on it in the tab **Assign**. The workspace is then on it until the end date you choose there, and what is left of a period already paid for is not given back.
 
-**Who sees that a plan lacks a feature?** The owner and admins of the workspace, where the feature would be set up. Visitors never see it.
+**Who sees that a plan lacks a feature?** The owner and admins of the workspace, where the feature would be set up, and only while a plan that can be bought has it. When no plan has it, nothing is offered. Visitors never see it.

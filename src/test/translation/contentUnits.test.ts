@@ -4,7 +4,7 @@
  * its tags whatever the answer says, and a change in one section is one unit.
  */
 import { describe, expect, it } from 'vitest';
-import { contentUnits, type ContentUnits } from '../../../shared/contentUnits';
+import { contentUnits, readableHtml, type ContentUnits } from '../../../shared/contentUnits';
 import { CONTENT_TRANSLATION_LIMITS as LIMITS, contentUnitIdentity } from '../../../shared/contentTranslation';
 import { sanitizeKbArticleHtml } from '../../../server/services/knowledge-base/articleHtml';
 import { expectQuickUpTo } from '../text/fixtures';
@@ -89,6 +89,11 @@ describe('contentUnits', () => {
     const page = (mark: string) => (size: number) => `<p>${mark.repeat(Math.ceil(size / mark.length))}</p>`;
     await expectQuickUpTo(LIMITS.storedChars, page('Go <code>x</code> '), (html) => contentUnits(html, 'html'), 'code tags');
     await expectQuickUpTo(LIMITS.storedChars, page('<code>x '), (html) => contentUnits(html, 'html'), 'code tags without an end');
+    // No ">" behind them: every "<" was searched for one to the end of the page.
+    for (const mark of ['<', '<a ']) {
+      await expectQuickUpTo(500_000, (size) => `<p>x</p>${mark.repeat(Math.ceil(size / mark.length))}`, (html) => readableHtml(html), `"${mark}" that never ends`);
+      expect(readableHtml(`<p>x</p>${mark}${mark}y`)).toEqual({ text: `\nx\n${mark}${mark}y`, links: [], code: [] });
+    }
   });
 
   it('a long article is cut between blocks, a long paragraph between sentences, and nothing is lost', () => {

@@ -20,7 +20,7 @@ A guided flow asks a visitor simple questions with buttons and leads them to an 
 3. For each choice, set where it goes: another step, the team, a page or a help article.
 4. Try the flow in the **Preview**. Nothing is sent or saved there.
 5. Correct what the list above the steps names, then press **Publish**.
-6. Let something start it. In **Widget → Appearance**, choose **Starts a guided flow** for a topic, or the flow in a contact card. In **Widget → Smart actions**, choose **Start a guided flow** as the button's action.
+6. Let something start it. In **Widget → Appearance**, choose **Starts a guided flow** for a topic, or the flow in a contact card. In **Widget → Smart actions**, choose **Start a guided flow** as the button's action. A suggested question can start one too: in **Knowledge Base → Q&A**, open the question and choose the flow under **Guided flow**.
 
 ## What visitors see
 

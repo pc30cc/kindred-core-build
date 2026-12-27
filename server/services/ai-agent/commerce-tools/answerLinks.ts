@@ -19,6 +19,7 @@
  * from the knowledge base or from the operator's own text is left alone.
  */
 
+import { asciiDigits } from '../../../../shared/asciiDigits.js';
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import { resolveConversationConnection, type CommerceConnectionRow } from '../../commerce/gateway.js';
@@ -80,9 +81,8 @@ function fingerprint(raw: string): string {
     const parsed = new URL(raw);
     path = parsed.pathname + parsed.search;
   } catch { /* not parseable — fall back to the whole string */ }
-  return decodeLoose(path)
-    .toLowerCase()
-    .normalize('NFKC')
+  // The digits of any keyboard → ASCII, so ۲ and 2 compare equal.
+  return asciiDigits(decodeLoose(path).toLowerCase().normalize('NFKC'))
     // Arabic ی/ک and the Persian ones are the same letter to a reader, and a
     // model mixes them freely; combining marks are noise it invents.
     .replace(/[يى]/g, 'ی')
@@ -90,9 +90,6 @@ function fingerprint(raw: string): string {
     // آ / أ / إ all get typed as a plain ا.
     .replace(/[آأإ]/g, 'ا')
     .replace(/[ً-ٰٟ‌‏‎]/g, '')
-    // Persian and Arabic-Indic digits → ASCII, so ۲ and 2 compare equal.
-    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
-    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
     .replace(/[^\p{L}\p{N}]/gu, '');
 }
 

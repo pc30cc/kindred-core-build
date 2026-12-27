@@ -7,7 +7,7 @@ slug: translate-widget-content
 excerpt: Show your welcome message, topics, cards, forms, flows and help articles in several languages. Write the translations yourself or let the AI draft them.
 ---
 
-Texts that you wrote yourself can be shown in every language your widget offers: the welcome message, topics, home screen cards, forms, guided flows, discount codes, department names, the assistant's fixed messages, the call widget's texts and your help articles. You write the translations, or the AI drafts them and you check them.
+Texts that you wrote yourself can be shown in every language your widget offers: the welcome message, topics, home screen cards, forms, guided flows, discount codes, department names, the assistant's fixed and automatic messages and suggested questions, the call widget's texts and your help articles. You write the translations, or the AI drafts them and you check them.
 
 ## Where it is
 
@@ -30,7 +30,7 @@ The published translation in their language, within a minute. Where there is non
 
 ## When you change an original
 
-Its translations are marked **Outdated**. Correct them, or press **Still right**. Meanwhile visitors go on reading the old translation, with the old price or date if there is one in it. Guided flows, discount codes and sentences a visitor has to agree to are the exception: there visitors read your original until you publish again.
+Its translations are marked **Outdated**. Correct them, or press **Still right**. Meanwhile visitors go on reading the old translation, unless a number, price, date, code or link in it is no longer the original's: then they read your original until you publish again. Two numbers that only swapped places in one sentence, and a code written in small letters without a digit, are not always noticed: check the translation yourself after such a change. Guided flows, discount codes and sentences a visitor has to agree to give way to your original after any change, until you publish again.
 
 ## Limits
 
@@ -38,7 +38,7 @@ Its translations are marked **Outdated**. Correct them, or press **Still right**
 - A draft of the AI cannot be published before someone has marked it as reviewed.
 - The title, the summary and the text of an article are published together.
 - Translated articles are shown in the widget. The public pages of your help center keep the original.
-- Messages the AI assistant sends by itself (**AI Agent → Automation**, the tabs **Message triggers** and **Workflows**) and your questions and answers in **Knowledge Base → Q&A** are not translated here. Visitors get them as you wrote them.
+- Of your questions and answers in **Knowledge Base → Q&A** you translate the questions the widget suggests. The answers need no translation: the assistant answers from them in the visitor's language.
 - Owners and admins translate every text. Members who edit the knowledge base translate articles and categories.
 
 ## Common questions

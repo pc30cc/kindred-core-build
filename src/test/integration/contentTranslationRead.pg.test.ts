@@ -77,6 +77,21 @@ suite('content translations, read (real PostgreSQL)', () => {
     expect(de.find('call_text', '', 'consent_required', 'We record and keep it.')).toBeNull();
   });
 
+  it('one that says another number, price or date than its original does now is not read; one in other words is', async () => {
+    const [before, now] = ['We answer until 17:00.', 'We answer until 18:00.'];
+    await put('widget_text', '', 'welcome', 'de', before, 'Wir antworten bis 17 Uhr.');
+    await put('widget_text', '', 'offline', 'de', 'Back on Monday, orders from €20.', 'Montag wieder da, Bestellungen ab 20 €.');
+    const de = await texts('de');
+    expect(de.text('widget_text', '', 'welcome', before)).toBe('Wir antworten bis 17 Uhr.');
+    expect(de.text('widget_text', '', 'welcome', 'You get an answer until 5 pm.')).toBe('Wir antworten bis 17 Uhr.');
+    expect(de.text('widget_text', '', 'welcome', now)).toBe(now);
+    expect(de.outOfDate('widget_text', '', 'welcome', now)).toBe(true);
+    expect(de.text('widget_text', '', 'offline', 'Closed. Back on Monday, orders from €20.')).toBe('Montag wieder da, Bestellungen ab 20 €.');
+    for (const changed of ['Back on Monday, orders from €25.', 'Back on Tuesday, orders from €20.']) {
+      expect([changed, de.text('widget_text', '', 'offline', changed)]).toEqual([changed, changed]);
+    }
+  });
+
   it('a publish shows after its announcement, and what is kept is one language of one workspace', async () => {
     const { invalidateLocal } = await import('../../../server/lib/cacheBus.js');
     expect(await texts('de')).toBe(resolve.NO_CONTENT_TEXTS);

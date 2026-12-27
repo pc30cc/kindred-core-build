@@ -328,6 +328,7 @@ export async function runDryRun(
   const { evaluateWorkflows, buildWorkflowMetadata } = await import('./runtime/workflowRuntime.js');
   const { evaluateInternalTools, buildToolMetadata } = await import('./runtime/toolRuntime.js');
   const { dryRunMatchedWorkflows } = await import('./runtime/workflowExecutor.js');
+  const { automationTexts } = await import('./runtime/automationTexts.js');
 
   const settings = await getOrCreateSettings(config, input.workspaceId);
   const allowList = visitorAllowList(settings.allowed_locales, await getPlatformAllowedLocales(config));
@@ -379,6 +380,7 @@ export async function runDryRun(
     runtimeConfig: runtimeCfg,
     conversationState: null,
     currentPageUrl: input.pageUrl || null,
+    texts: await automationTexts(config, input.workspaceId, runtimeCfg, responseLanguage),
     answerStrategy: null,
     now: Date.now(),
   };

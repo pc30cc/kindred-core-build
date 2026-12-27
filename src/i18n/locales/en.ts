@@ -10678,6 +10678,7 @@ const en = {
       refresh: 'Refresh',
       viewAnalytics: 'View analytics',
       empty: 'No activity yet.',
+      notSentForLanguage: 'Automatic message not sent, because its text is not in the visitor’s language: {{names}}',
       filter: { all: 'All', answered: 'Answered', suggested: 'Suggested', handoff: 'Handoff', no_answer: 'No answer', needs_review: 'Needs review' },
       describe: {
         suggested: 'AI suggested reply to operator',

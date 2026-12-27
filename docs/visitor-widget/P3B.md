@@ -67,6 +67,9 @@ At most one active run per workspace and visitor (partial unique index). Functio
 Retention: `widget_flow_runs`, 180 days after the last step, seeded **disabled**. Purge lists: flows and revisions
 settings, runs operational. Before 450b: no flow is offered, visitor routes answer 404, panel saves 409.
 
+`450c_qna_question_starts_a_flow.sql` adds `ai_agent_qna.flow_id` (a mark, no foreign key; no data): the flow a suggested
+question of the AI's Q&A starts. Before it a save that names one answers 409 `flows_migration_required`.
+
 ## 3. Shared modules (done)
 
 - `shared/widgetFlows.ts`: `FlowDocument`, `FlowStep`, `FlowAction`, `FLOW_LIMITS`; `cleanFlowDocument` (a draft: every
@@ -97,6 +100,8 @@ flows?: { ids: string[]; words: Record<FlowWordKey, string>; styleUrl: string | 
 modules.flow?: string | null
 templateOptions.topics[].flowId?   homeCards[].flowId? (type contact)   smart.rules[].presentation_config: { action: 'start_flow', flow_id }
 ```
+
+A suggested question carries its own `flow_id` in `GET /ai-agent/qna-suggestions`, only while that flow is live and in the plan.
 
 An entry point whose flow cannot be started: a topic becomes its fallback label and starts a chat, a card starts a chat,
 a rule becomes `open_chat`. Each entry point still needs its own switch. A failed read starts none and marks the snapshot
@@ -415,7 +420,7 @@ After the review (13 findings, all real, all fixed; tests in `widgetFlowsRoutes.
 | What | Where |
 |---|---|
 | The flows (write, preview, publish, pause, versions) | Panel → Widget → "Guided flows" («گفتگوی مرحله‌ای») |
-| What starts one | the topics and the contact card of the same Widget page; Smart rules, action "Start a guided flow" |
+| What starts one | the topics and the contact card of the same Widget page; Smart rules, action "Start a guided flow"; Knowledge Base → Q&A → a question → "Guided flow" (the question is sent where that flow cannot start) |
 | The plan switch `visitor_flows` | Super Admin → Plans → the plan → "New widget and chat features" («امکانات جدید ویجت و گفتگو») |
 
 There is no feature flag besides the plan key.
@@ -424,7 +429,6 @@ There is no feature flag besides the plan key.
 
 - Push, owners' mail and storage bytes are stubs in the pg suite; a card's picture was uploaded only against a stand-in.
 - An AI step was proven by routes and rules, not with an answering AI in a browser.
-- A question of the AI's Q&A cannot start a flow, though the brief names it: a topic, the contact card and a smart rule can.
 - The words of 17 languages are machine-made; the owner has them read.
 - The widget learns that the team came back at its ordinary availability refresh (the panel opened, or once a minute), not at once.
 

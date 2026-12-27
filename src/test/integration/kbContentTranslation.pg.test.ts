@@ -11,7 +11,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash, randomUUID } from 'node:crypto';
 import request from 'supertest';
-import { createTranslationPgWorld, type Row, type TranslationPgWorld } from './translationPgWorld';
+import { createTranslationPgWorld, everyPlanKeyBut, type Row, type TranslationPgWorld } from './translationPgWorld';
 import type { ContentKind, ContentText } from '../../../server/services/contentTranslation/registry';
 import type * as Suggest from '../../../server/services/knowledge-base/widgetSuggest';
 
@@ -55,6 +55,25 @@ suite('the help center in several languages (real PostgreSQL)', () => {
     await put('kb_category', category, { name: 'Bestellungen', description: 'Alles zur Bestellung' });
     await world.forget();
     suggest.__resetKbSuggestCachesForTests();
+  };
+
+  /** The workspace on a plan of these keys, for one block. */
+  const onPlan = async (entitlements: Row, run: () => Promise<void>) => {
+    const forget = async () => { await world.forget(); suggest.__resetKbSuggestCachesForTests(); };
+    process.env.SELF_HOST_BILLING_MODE = 'plans';
+    world.config.selfHostBillingUnlimited = false;
+    try {
+      const [plan] = await world.q(`INSERT INTO public.billing_plans (name, slug, prices, limits, entitlements, is_active) VALUES ('P', $1, '{}', '{}', $2, true) RETURNING id`, [`p-${randomUUID()}`, JSON.stringify(entitlements)]);
+      await world.q(`INSERT INTO public.workspace_subscriptions (workspace_id, plan_id, status, current_period_start, current_period_end)
+        VALUES ($1, $2, 'active', now() - interval '1 day', now() + interval '29 days')
+        ON CONFLICT (workspace_id) DO UPDATE SET plan_id = excluded.plan_id, status = 'active'`, [world.ws, plan.id]);
+      await forget();
+      await run();
+    } finally {
+      process.env.SELF_HOST_BILLING_MODE = 'unlimited';
+      world.config.selfHostBillingUnlimited = true;
+      await forget();
+    }
   };
 
   beforeAll(async () => {
@@ -163,6 +182,50 @@ suite('the help center in several languages (real PostgreSQL)', () => {
     expect(clean.content).not.toMatch(/script|onclick|onerror/);
   });
 
+  it('an article that states another number since is read as it was written, all of it; other words change nothing', async () => {
+    const original = { title: 'Returns', excerpt: 'How to send an order back', content: '<h2>Returns</h2><p>Fourteen days.</p>' };
+    const write = async (parts: Partial<typeof original>) => {
+      const next = { ...original, ...parts };
+      await world.q('UPDATE public.knowledge_base_articles SET title = $2, excerpt = $3, content = $4 WHERE id = $1', [ids.returns, next.title, next.excerpt, next.content]);
+      await world.forget();
+      suggest.__resetKbSuggestCachesForTests();
+    };
+    await german();
+    try {
+      await write({ content: '<h2>Returns</h2><p>You have fourteen days.</p>' });
+      expect(await article('returns', 'de')).toMatchObject({ title: 'Rückgabe', content: '<h2>Rückgabe</h2><p>Vierzehn Tage.</p>', locale: 'de' });
+      await write({ content: '<h2>Returns</h2><p>30 days.</p>' });
+      expect(await article('returns', 'de')).toEqual(await article('returns'));
+      expect((await article('returns', 'de')).content).toBe('<h2>Returns</h2><p>30 days.</p>');
+      // The summary alone moved on: no half article, in the page or in a list.
+      await write({ excerpt: 'How to send an order back within 30 days' });
+      expect(await article('returns', 'de')).toEqual(await article('returns'));
+      expect((await kb('articles', { locale: 'de' })).articles).toEqual((await kb('articles', { locale: 'nl' })).articles);
+      expect((await search('rückgabe', 'de')).map((r) => r.title)).toEqual(['Returns']);
+    } finally {
+      await write({});
+    }
+    expect((await article('returns', 'de')).title).toBe('Rückgabe');
+  });
+
+  it('a category whose description states another number since is read as it was written, its name too', async () => {
+    const [was] = await world.q('SELECT description FROM public.knowledge_base_categories WHERE id = $1', [category]);
+    const named = async () => {
+      await world.forget();
+      const [row] = ((await kb('categories', { locale: 'de' })).categories as Row[]).filter((c) => c.id === category);
+      return [row.name, row.description];
+    };
+    const [name] = await named();
+    await put('kb_category', category, { name: 'Bestellungen', description: 'Alles zur Bestellung' });
+    try {
+      expect(await named()).toEqual(['Bestellungen', 'Alles zur Bestellung']);
+      await world.q('UPDATE public.knowledge_base_categories SET description = $2 WHERE id = $1', [category, 'Orders within 30 days']);
+      expect(await named()).toEqual([name, 'Orders within 30 days']);
+    } finally {
+      await world.q('UPDATE public.knowledge_base_categories SET description = $2 WHERE id = $1', [category, was.description]);
+    }
+  });
+
   it('without a row, the table, its functions or the plan, every answer has the bytes it had', async () => {
     const written = await answers('nl');
     expect(await answers('de')).toEqual(written);
@@ -187,20 +250,27 @@ suite('the help center in several languages (real PostgreSQL)', () => {
     } finally {
       await world.q('ALTER FUNCTION public.search_away(uuid, text, text[], boolean, boolean) RENAME TO content_translation_kb_search');
     }
-    process.env.SELF_HOST_BILLING_MODE = 'plans';
-    world.config.selfHostBillingUnlimited = false;
-    try {
-      const [plan] = await world.q(`INSERT INTO public.billing_plans (name, slug, prices, limits, entitlements, is_active) VALUES ('P', 'kb-content-test', '{}', '{}', '{}', true) RETURNING id`);
-      await world.q(`INSERT INTO public.workspace_subscriptions (workspace_id, plan_id, status, current_period_start, current_period_end)
-        VALUES ($1, $2, 'active', now() - interval '1 day', now() + interval '29 days')
-        ON CONFLICT (workspace_id) DO UPDATE SET plan_id = excluded.plan_id, status = 'active'`, [world.ws, plan.id]);
-      await world.forget();
-      suggest.__resetKbSuggestCachesForTests();
+    await onPlan({}, async () => { expect(await answers('de')).toEqual(written); });
+  });
+
+  it('a plan with every key but this one: the originals, and neither of the two places that ask the plan gives a text', async () => {
+    const written = await answers('nl');
+    await german();
+    const { kbContentLanguage } = await import('../../../server/services/knowledge-base/contentOverlay.js');
+    const { publishedItemTexts } = await import('../../../server/services/contentTranslation/resolve.js');
+    const asked = async () => {
+      const texts = await publishedItemTexts(world.config, { workspaceId: world.ws, language: 'de', kind: 'kb_article', itemIds: [ids.returns], fields: ['title'] });
+      return [await kbContentLanguage(world.config, world.ws, 'de'), texts.find('kb_article', ids.returns, 'title', 'Returns')];
+    };
+    const without = everyPlanKeyBut('content_translation');
+    await onPlan(without, async () => {
       expect(await answers('de')).toEqual(written);
-    } finally {
-      process.env.SELF_HOST_BILLING_MODE = 'unlimited';
-      world.config.selfHostBillingUnlimited = true;
-    }
+      expect(await asked()).toEqual([null, null]);
+    });
+    await onPlan({ ...without, content_translation: true }, async () => {
+      expect(await answers('de')).not.toEqual(written);
+      expect(await asked()).toEqual(['de', 'Rückgabe']);
+    });
   });
 
   it('a translation is no article: nothing counted, nothing for the AI to index, and it goes with its article', async () => {

@@ -89,6 +89,10 @@ export interface SiteOptions {
   threads?: Record<string, Array<Record<string, unknown>>>;
   csat?: Record<string, unknown>;
   identity?: Record<string, unknown>;
+  /** What a workspace may put on home (docs/visitor-widget/P1.md): a card of each kind and topics; and the visitor's place in the queue. */
+  home?: boolean;
+  /** Over the availability the server answers (`{ unknown: true }`). */
+  availability?: Record<string, unknown>;
   /** The workspace's own form (DEMO_FIELDS) before a chat, with a message left and in a thread's `form_request` of DEMO_FORM. */
   forms?: boolean;
   /** A guided flow, DEMO_FLOW: a long list of choices, then cards. */
@@ -127,6 +131,15 @@ const demoFlow = (step: number, notice = false) => {
   };
 };
 
+const DEMO_CARDS = [
+  { id: 'a', type: 'article', slug: 'a1', title: 'Article 1' },
+  { id: 'v', type: 'video', kind: 'file', src: `${SITE}/tour.mp4`, title: 'About it', poster: `${SITE}/tour.png` },
+  { id: 'i', type: 'image', src: `${SITE}/new.png`, alt: 'Delivery', title: 'Delivery', href: `${SITE}/new` },
+  { id: 'c', type: 'contact', title: 'Orders', text: 'About it' },
+];
+const DEMO_TOPICS = [{ label: 'Orders', icon: 'box' }, { label: 'Delivery', icon: 'clock', url: `${SITE}/delivery` }];
+const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+
 export const DEMO_FORM = '5d1f0c3a-8b52-4b0e-9a51-0c7e6f1a2b3c';
 /** One of every kind of field; the labels are the workspace's own text. */
 export const DEMO_FIELDS = [
@@ -155,6 +168,8 @@ export class LanguageSite {
   readonly messages: Array<Record<string, unknown>> = [];
   readonly submissions: Array<Record<string, unknown>> = [];
   readonly errors: string[] = [];
+  /** What the API and the store said: the workspace's and people's own words, and the server's in the visitor's language. */
+  readonly told = new Set<string>();
   /** Requests to a host that is neither the site, the files nor the API. */
   readonly foreign: string[] = [];
   /** A path (part) → its answer waits until released. */
@@ -206,10 +221,11 @@ export class LanguageSite {
           packUrl: this.url(`runtime-i18n-${row.file}.js`), styleUrl: this.url('runtime-lang.css'),
         } : {}),
       } } : {}),
+      ...(this.options.home ? { homeCards: DEMO_CARDS, homeStyleUrl: this.url('runtime-home.css'), templateOptions: { queuePlace: true, homeTopics: true, topics: DEMO_TOPICS } } : {}),
       primaryColor: '#3B82F6', workspaceName: 'Nilufar', brandName: 'Nilufar', welcomeMessage: server.welcome, launcherText: server.launcher,
       teamMembers: [], timeZone: 'Asia/Tehran', calendar: intl ? 'gregorian' : 'persian',
       poweredBy: { text: '', brand: intl ? 'RESPOK' : 'WebYar', url: 'https://webyar.ai' },
-      availability: { state: 'online', liveChatEnabled: true, next_open_at: null, labels: { online: server.availOnline, offline: server.availOffline } },
+      availability: { state: 'online', liveChatEnabled: true, next_open_at: null, labels: { online: server.availOnline, offline: server.availOffline }, ...this.options.availability },
       features: { chat: true, knowledgeBase: true },
       attachments: { enabled: true, maxSizeMb: 10, allowedMimes: ['image/png'], voiceNotesEnabled: true }, composer: { emojiEnabled: true },
       aiAgent: { visitorFacing: false, providerReady: false, introCapable: false }, prechatEnabled: false, position: 'bottom-right',
@@ -217,6 +233,8 @@ export class LanguageSite {
       presentationRegistryUrl: this.url('presentation-registry.js'), presentationUrl: this.url(t.script), presentationStyleUrl: this.url(t.style),
       presentationSkinUrl: this.url(t.skin), presentationFontsUrl: this.url(t.fonts), loaderVersion: this.build.manifest.loaderVersion,
       modules: {
+        // (As /config: only a template without Core's features asks for the place in the queue through this module.)
+        ...(this.options.home ? { home: this.url('runtime-home.js'), ...(t.coreFeatures ? {} : { queue: this.url('runtime-queue.js') }) } : {}),
         chat: this.url('runtime-chat.js'), kb: this.url('runtime-kb.js'), late: this.url('runtime-late.js'), extras: this.url(t.extras),
         ...(t.coreFeatures ? { ext: this.url('runtime-ext.js') } : {}), ...(choice ? { lang: this.url('runtime-lang.js') } : {}),
         ...(this.options.forms || this.options.tickets ? { form: this.url('runtime-form.js') } : {}), ...(this.options.tickets ? { ticket: this.url('runtime-ticket.js') } : {}), ...(this.options.flows ? { flow: this.url('runtime-flow.js') } : {}), ...(this.options.shop ? { shop: this.url('runtime-shop.js') } : {}),
@@ -266,8 +284,11 @@ export class LanguageSite {
       if (req.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
       if (url.origin === FILES || url.origin === API) this.requests.push(url.href);
       if (url.origin === SITE && p === '/cart-of-the-store') {
-        return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(store.answer('visitor', JSON.parse(req.postData() || '{}') as CartRequest)) });
+        const answer = store.answer('visitor', JSON.parse(req.postData() || '{}') as CartRequest);
+        textsOf(answer, this.told);
+        return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(answer) });
       }
+      if (url.origin === SITE && p.endsWith('.png')) return r.fulfill({ status: 200, contentType: 'image/png', body: PIXEL });
       if (url.origin === SITE) {
         return r.fulfill({ status: 200, contentType: 'text/html', body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Site</title><link rel="icon" href="data:,">${snippet}</head><body><main><h1>Nilufar</h1></main></body></html>` });
       }
@@ -277,7 +298,10 @@ export class LanguageSite {
       for (const [part, waiting] of this.held) {
         if (req.url().includes(part)) { await new Promise<void>((go) => { waiting.push(go); }); break; }
       }
-      const json = (body: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', headers: cors, body: JSON.stringify(body) }).catch(() => undefined);
+      const json = (body: unknown, status = 200) => {
+        textsOf(body, this.told);
+        return r.fulfill({ status, contentType: 'application/json', headers: cors, body: JSON.stringify(body) }).catch(() => undefined);
+      };
       if (url.origin === FILES) {
         const file = path.join(this.build.dist, p);
         if (!existsSync(file)) return r.fulfill({ status: 404, headers: cors, body: '' });
@@ -318,13 +342,14 @@ export class LanguageSite {
       if (p.endsWith('/csat')) return json(csat || { closed_id: null, rateable: false, rating: null, operator: null, transcript: { available: false, to: null } });
       if (p.endsWith('/read')) return json({ ok: true });
       if (p.endsWith('/reactions')) return json({ reactions: {}, at: 1 });
+      if (p.endsWith('/queue') && this.options.home) return json({ position: 12, wait_minutes: 35 });
       if (p.includes('/api/widget/conversations')) return json({ conversations });
       if (p.includes('/identity/history')) return json({ conversation_id: null, messages: [] });
       if (p.includes('/identity/me')) return json(identity || { identity_state: 'anonymous', contact: null });
       if (p.includes('/api/widget/history')) return json({ messages: threads[url.searchParams.get('conversation_id') || ''] || [], assigned_operator: null });
       if (p.includes('/api/widget/poll')) return json({ conversation_id: null, messages: [] });
       if (p.includes('/kb/categories')) {
-        return json({ locale: 'en', categories: [{ id: 'k1', name: 'Orders', slug: 'orders', description: 'Delivery', icon: 'box', sort_order: 1 }], articles: [1, 2, 3].map((n) => ({ id: `a${n}`, slug: `a${n}`, title: `Article ${n}`, excerpt: 'About it', category_id: 'k1' })), total: 3, article_total: 3 });
+        return json({ locale: 'en', categories: [{ id: 'k1', name: 'Orders', slug: 'orders', description: 'Delivery', icon: 'box', sort_order: 1 }], articles: [1, 2, 3].map((n) => ({ id: `a${n}`, slug: `a${n}`, title: `Article ${n}`, excerpt: 'About it', category_id: 'k1' })), total: 3, article_total: 3, ...(url.searchParams.has('featured') ? { featured: [{ slug: 'a1', title: 'Article 1', excerpt: 'About it' }] } : {}) });
       }
       if (p.includes('/api/realtime/connect')) return json({ vendor: 'polling_builtin' });
       return json({});
@@ -342,6 +367,15 @@ export function demoThread(closed = false): Array<Record<string, unknown>> {
     { id: 'd4', role: 'visitor', sender_type: 'contact', text: 'Thank you', time: back(1), seen_at: null },
     ...(closed ? [{ id: 'd5', role: 'system', sender_type: 'system', text: 'Conversation closed by Sara', time: NOW(), metadata: { kind: 'conversation_closed', by: 'agent', agent_name: 'Sara', operator_name: 'Sara', status: 'closed' } }] : []),
   ];
+}
+
+/** Every text of an answer, but a system row's: that one the widget says itself, in the visitor's language. */
+function textsOf(value: unknown, into: Set<string>): void {
+  if (typeof value === 'string') into.add(value.trim());
+  else if (value && typeof value === 'object') {
+    const system = (value as { sender_type?: unknown }).sender_type === 'system';
+    for (const [key, one] of Object.entries(value)) if (!system || key !== 'text') textsOf(one, into);
+  }
 }
 
 export interface Cut { view: string; what: string; text: string; over: number }
@@ -379,7 +413,7 @@ export async function cutWords(page: Page, view: string, [host, frame]: [string,
         : control ? Math.max(box.left - text.left, text.right - box.right, control.getBoundingClientRect().left - text.left, text.right - control.getBoundingClientRect().right) : 0;
       // Under the close button, which stands over the header (a thread's own content scrolls away behind it).
       const shut = panel.querySelector('.panel-close')?.getBoundingClientRect();
-      const inHead = shut && !el.closest('.panel-close, .gs-lang-list, .msg-row, .gs-form, .gs-flow, .gs-shop, [data-gs-ticket="page"]') && Math.min(text.right, box.right, shut.right) - Math.max(text.left, box.left, shut.left) > 1 && Math.min(text.bottom, shut.bottom) - Math.max(text.top, shut.top) > 1;
+      const inHead = shut && !el.closest('.panel-close, .gs-lang-list, .wel, .msg-row, .gs-form, .gs-flow, .gs-shop, [data-gs-ticket="page"]') && Math.min(text.right, box.right, shut.right) - Math.max(text.left, box.left, shut.left) > 1 && Math.min(text.bottom, shut.bottom) - Math.max(text.top, shut.top) > 1;
       if (inHead) out.push({ view, what: `${named(el)} under the close button`, text: el.textContent!.trim().slice(0, 60), over: Math.round(Math.min(text.right, shut.right) - Math.max(text.left, shut.left)) });
       // (A row that scrolls sideways goes past the panel on purpose.)
       let rail = el.parentElement;

@@ -2,7 +2,7 @@
  * The workspace's guided flows and what visitors chose in them, for the panel
  * (plan key `visitor_flows`, migration 450b; docs/visitor-widget/P3B.md §4.2).
  *
- *   GET    /api/widget-flows/:workspaceId                { available, planned, limit, flows }
+ *   GET    /api/widget-flows/:workspaceId                { available, planned, limit, flows, questions? }
  *   POST   /api/widget-flows/:workspaceId                201 { flow }
  *   GET    /api/widget-flows/:workspaceId/runs           { runs }          who may use the Inbox
  *   GET    /api/widget-flows/:workspaceId/:id            { flow }
@@ -26,6 +26,7 @@ import type { ServerConfig } from '../config.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { selectInChunks } from '../lib/chunkedIn.js';
 import { mayUseInbox } from '../lib/inboxAccess.js';
+import { isMissingColumnError } from '../lib/missingColumn.js';
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
 import { recordAudit } from '../services/auditLog.js';
 import { storageUploadAllowed } from '../services/billing/planStops.js';
@@ -210,13 +211,17 @@ widgetFlowsRouter.get('/:workspaceId', async (req, res) => {
   if (by.entitlements.degraded && !planned) return res.status(503).json({ error: 'entitlements_unavailable', retryable: true });
   try {
     const flows = await readWidgetFlows(by.sb, by.workspaceId);
-    const [lives, there] = await Promise.all([
+    const [lives, there, asked] = await Promise.all([
       readRevisionDocuments(by.sb, by.workspaceId, flows.flatMap((f) => (f.liveRevision ? [{ flowId: f.id, revision: f.liveRevision }] : []))),
       flows.length ? null : by.sb.from('widget_flows').select('id').eq('workspace_id', by.workspaceId).limit(1),
+      // The questions of the AI's Q&A that start one (450c).
+      by.sb.from('ai_agent_qna').select('flow_id, question').eq('workspace_id', by.workspaceId).not('flow_id', 'is', null).order('created_at').limit(200),
     ]);
+    if (asked.error && !isMissingColumnError(asked.error)) throw new Error(`reading the questions that start a flow: ${asked.error.message}`);
     res.json({
       available: !isFlowsTableMissing(there?.error), planned, limit: FLOW_LIMITS.flows,
       flows: flows.map((flow) => summary(flow, lives.get(`${flow.id}:${flow.liveRevision}`))),
+      ...(asked.data?.length ? { questions: asked.data } : {}),
     });
   } catch (err) { failed(res, err); }
 });

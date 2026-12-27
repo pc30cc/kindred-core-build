@@ -178,6 +178,40 @@ final class ProductReader {
 	}
 
 	/**
+	 * The same with the product's name and page in that language, where a
+	 * multilingual plugin has it: such a plugin keeps each translation as a
+	 * product of its own, and WPML's public hook (Polylang answers it too) says
+	 * which. The id, the prices and the stock stay the asked product's.
+	 *
+	 * @param array  $data     to_canonical() of it
+	 * @param string $language e.g. 'de', 'pt-BR'
+	 */
+	public static function in_language( array $data, \WC_Product $product, string $language ): array {
+		$language = strtolower( $language );
+		if ( ! preg_match( '/^[a-z]{2,3}(-[a-z0-9]{2,8}){0,3}$/', $language ) || ! has_filter( 'wpml_object_id' ) ) {
+			return $data;
+		}
+		// `pt-br` is WPML's name of it, `pt` may be the shop's own.
+		foreach ( array_unique( array( $language, explode( '-', $language )[0] ) ) as $code ) {
+			$id = (int) apply_filters( 'wpml_object_id', $product->get_id(), 'product', false, $code );
+			if ( $id === $product->get_id() ) {
+				break; // it is in that language itself
+			}
+			$translation = $id ? wc_get_product( $id ) : null;
+			if ( $translation instanceof \WC_Product && self::is_public( $translation ) ) {
+				$page          = (string) get_permalink( $id );
+				$data['title'] = wp_strip_all_tags( $translation->get_name() );
+				// A language on a domain of its own is another site to Web Yar.
+				if ( '' !== $page && wp_parse_url( $page, PHP_URL_HOST ) === wp_parse_url( (string) $data['canonicalUrl'], PHP_URL_HOST ) ) {
+					$data['canonicalUrl'] = $page;
+				}
+				break;
+			}
+		}
+		return $data;
+	}
+
+	/**
 	 * The lowest and the highest price of ALL its variations, as the shop's own
 	 * range says them, with the regular price of the lowest: `variants` lists
 	 * only the first ones.

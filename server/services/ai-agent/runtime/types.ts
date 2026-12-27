@@ -5,6 +5,7 @@ import type { AgentSettings } from '../settings.js';
 import type { AiAgentRuntimeConfig } from '../runtimeConfig.js';
 import type { ConversationState } from '../conversationState.js';
 import type { DetectedTopic } from '../topics/types.js';
+import type { ContentTexts } from '../../contentTranslation/resolve.js';
 
 /** What the evaluators read of a detected topic. */
 export type RuntimeTopic = Pick<DetectedTopic, 'slug' | 'name'>;
@@ -18,6 +19,10 @@ export interface RuntimeEvaluationContext {
   askedForPerson?: boolean;
   inputLanguage: string;
   responseLanguage: string;
+  /** The visitor's language was read from what they wrote, in any language (P2E). Unset: every text in Persian's script counts as Persian. */
+  languageRead?: boolean;
+  /** The published translations of the automations' texts in `responseLanguage` (automationTexts.ts). Unset: there are only the owner's words. */
+  texts?: ContentTexts;
   topTopic?: RuntimeTopic | null;
   detectedTopics: RuntimeTopic[];
   settings: AgentSettings;

@@ -16,14 +16,14 @@ Decision 6, sentence by sentence:
 |---|---|
 | welcome messages | `widget_text` / `welcome` (only a text the owner wrote, `isAuthoredWidgetText`) |
 | home cards | `home_card` / `title`, `text`, `alt`. A card keeps one link |
-| suggested questions | `ask_example` / `text` |
+| suggested questions | `ask_example` / `text`; the AI's own under its greeting: `ai_question` / `question` |
 | topics | `topic` / `label` (shown and sent), `fallback` |
 | buttons | `widget_text` / `launcher_label`; `smart_rule` / `cta`; the call widget's button texts (`call_text`) |
 | pre-chat forms | `ai_text` / `handoff_prechat`; the call form (`call_form`). The chat form's own labels are the widget's words (packs); the workspace's own forms are `widget_form` (P3A) |
 | offline messages | `widget_text` / `offline`, `label_offline`, `label_online` |
 | consent messages | the call widget's `call_text` / `consent_required`, which gives way to its original when that changed. The chat has no consent text and gets none (`OWNER_DECISIONS.md`, 12) |
 | custom placeholders | `widget_text` / `placeholder`, `reply_time`; `call_form` / `placeholder` |
-| automated messages | `smart_rule` / `title`, `body`. The AI's intro, handoff and fallback: P2E, §6. Triggers and workflow messages: §13 |
+| automated messages | `smart_rule` / `title`, `body`; the AI's message triggers and its workflows' messages and questions: `ai_trigger`, `ai_workflow` (§6.1). The AI's intro, handoff and fallback: P2E, §6 |
 | help center content where supported | `kb_article`, `kb_category` in the widget's help and the public help API. Server-rendered `/help` pages: §13 |
 | manual editing | `PUT …/texts`, the translations page, an article's tab; needs the plan key only |
 | an optional AI Translate button | §7; needs the AI Assistant module too; without it everything else works |
@@ -118,12 +118,30 @@ const texts = await contentTextsFor(config, workspaceId, language, { allowed? })
 const texts = await publishedItemTexts(config, { workspaceId, language, kind, itemIds, fields? });  // help center, per request
 texts.text(kind, itemId, field, original)   // the original when there is none, or it is empty
 texts.find(kind, itemId, field, original)   // null when there is none
+texts.outOfDate(kind, itemId, field, original)   // there is one, and the original no longer says it: find() gives null
 ```
 
 Never throws. `texts === NO_CONTENT_TEXTS` (plan off, nothing published, unreadable, before 449d): **take the
 path of today and rebuild nothing**, so the bytes are the same. Order for one text: the owner's own words in
-exactly this language → `texts` → today's original with its fallbacks. An outdated text is served (lead), but
-for `strictFields` / `whenOutdated: 'original'`, which the resolver handles.
+exactly this language → `texts` → today's original with its fallbacks.
+
+**An original that changed since** (lead, 2026-12-27; the resolver does it, for every kind). Changed in its words only: the
+published translation goes on, with the owner's mark. Changed in a number, price, date, time, code, link, e-mail address or
+phone: visitors read the original, for that text, until the translation is published again ("still right" is enough).
+Always the original: `strictFields` / `whenOutdated: 'original'`.
+
+Of the old original only the hash is kept, so `facts.ts` holds the translation itself against the original of now
+(`factsChanged`), on the readers the AI's answers are checked with (`shared/answerFacts.ts`). The same fact in another
+writing is no change: the digits of every script, "49,90 €" and "€49.90", "6 pm" and "18:00", «۲ روز» and "two days", a date in
+the other order, `/en/…` and `/de/…`. What cannot be read as the same counts as changed. A short word in capitals is a
+code where it stands beside a word for one ("code SAVE", "SAVE kodu", «کد SAVE»), else as often a word. Where both texts have
+as many lines, and a line as many sentences, a fact has to stand in the same one: two prices that changed places are a
+change. A visitor may be waiting, in the process everybody shares: an article's original is cleaned first, as the page
+cleans it, everything is read in one pass, and a text over 200,000 characters (HTML included) counts as changed. An article is all in one
+language: one part that gives way takes the others along (`contentOverlay.ts`). The page says which of the two holds
+(`published.served`; `page.outdatedServed`, `outdatedFacts`, `outdatedOriginal`); a list does not have an article's text and says
+nothing of it. Which language of a per-language map the translation was made from is the widget's own (`texts.own`): one more
+read per (workspace, language) and minute, only where something is published.
 
 Cached 60 s per (workspace, language), dropped by `widget:<ws>` (a publish announces
 `contentCacheScopes(ws)`), `entitlements:<ws>`, `platform`, `all`.
@@ -224,6 +242,9 @@ The kinds of P2D (`list()` in this order; empty originals are left out; `max` = 
 | `ask_example`, `labelItemId` | `text` label 60: `askExample` | same |
 | `smart_rule`, rule id | `title` label 80, `body` template 400, `cta` label 40 of the published version: `smartTitle/Body/Cta` with `{name}` | `widget?tab=smart` |
 | `ai_text`, '' | `handoff_prechat` text 1000: `handoffPrechat` | the AI section's Behavior page |
+| `ai_trigger`, trigger id | `message` text 4000: `aiTrigger` with `{name}`; every trigger that sends a message, on or off | `ai-agent/triggers` |
+| `ai_workflow`, workflow id | `s.<step id>` text 4000: `aiWorkflowStep` with `{name}`, `{step}`; a message or a question of a workflow that is not archived. A step saved before it had an id gets one from its words | `ai-agent/workflow` |
+| `ai_question`, Q&A id | `question` label 500: `aiQuestion`; `sourceLanguage` = its `locale`; of each language the ten a visitor can be offered | `knowledge-base?tab=qna` |
 | `department`, id (done) | `name` name 64: `departmentName` | `settings/team-departments` |
 | `call_form`, field id | `label` label 120, `placeholder` label 160, `o.<hash>` label 120: `callFieldLabel`, `callFieldPlaceholder`, `callFieldOption` with `{name}` | `call-center/settings` |
 | `call_text`, '' | field = the widget's key, label 200: `callText` with `{name}` | same |
@@ -233,6 +254,20 @@ The kinds of P2D (`list()` in this order; empty originals are left out; `max` = 
 
 A per-language map: the original is the text in the workspace's language, else `default_locale`, else the first
 non-empty; every other non-empty key is `own`.
+
+### 6.1 The AI's automations (`server/services/ai-agent/runtime/automationTexts.ts`)
+
+A trigger's or a workflow step's text is chosen like every other: the owner's own words for the visitor's language, else the
+published translation, else what they wrote. English, Persian and Turkish visitors keep the check they had: words in another
+script are not sent, and with P2E's language reading on, Arabic or Urdu words are not sent as Persian. Beyond the three
+letters do not say that a text is in the visitor's language, only that it is not: a text mostly in a script their language
+does not use (Persian for a German, Russian for an Italian) is not sent, nor Persian to an Arab or Arabic to a reader of
+Urdu, and the AI answers instead. An English text goes to everybody. What was not sent stands in the run (`language_mismatch`) and in the AI
+section's Activity, with the automation's name.
+
+The questions under the AI's greeting are laid over in `GET /api/widget/ai-agent/qna-suggestions` (for the language the
+widget is in), so a press sends the words the visitor read. The Q&A's answers are no text of their own here: the AI answers
+from them in the visitor's language.
 
 ## 7. AI Translate (server lane)
 
@@ -348,7 +383,8 @@ lane adds `page` and `ai`), `src/i18n/contentTranslationHelp.ts` (help-center la
   sentence of its own each. No plan never hides that published texts can be taken back.
 - 1440: languages beside the rows, original and translation next to each other. 390 and 320: one column, the
   language picker on top, no sideways scroll, targets of 44 px. Persian digits in Persian.
-- `<TranslateLink kind item? field? />`: one line, nothing with one language, the locked look without the plan,
+- `<TranslateLink kind item? field? />`: one line, nothing with one language, the locked look without the plan while a plan
+  on sale has the key (with none: a plain link, only where translations are stored),
   "3 outdated" when there are. In: `WidgetPage.tsx` (reply time, welcome, launcher, placeholder),
   `HomeCardsEditor`, `TemplateOptionsFields`, `AvailabilitySection`, `SmartRuleEditor`,
   `persona/AdvancedSettings`, `TeamDepartmentsPage`, the call center's `SettingsPage`.
@@ -367,7 +403,8 @@ says "save first".
 - `content_translation` (done): registry (group `visitor_widget`, off, plan only), capability words, plan card, the
   entry point's words, `WIDGET_CAPABILITY_KEYS` (the snapshot's verdict; clears no column). No migration or
   price names it. The Super Admin turns it on per plan.
-- Plan off, or lost: rows stay, visitors read the originals, the page is locked with its counts.
+- Plan off, or lost: rows stay, visitors read the originals, the page is locked with its counts; with the key on no plan
+  on sale, one sentence and what is stored, without a lock or a way to the plans.
 - Any failed read for a visitor = originals; never an error, a mix of a page, or a stale draft.
 - To the provider: the text, its languages, its format. Logs: ids, codes, numbers. `/config` never says that a
   text is a translation or who wrote it. Texts are the business's public content: nothing for the visitor
@@ -427,8 +464,7 @@ the button is not drawn). `kinds/index.ts`: each adds its own line.
 
 ## 13. Not in P2D
 
-Triggers, workflow messages and AI Q&A (decision 6 names them, no later phase took them: open, `EVIDENCE.md` §3.9, 6);
-the AI's intro, handoff and fallback (P2E: a kind each and
+The AI's intro, handoff and fallback (P2E: a kind each and
 `contentTextsFor` where they are said); a home card's link per language;
 server-rendered `/help/:locale` pages and the sitemap (they need hreflang and canonical rules; the article's
 "open in the help center" link shows the original); a translated live preview; image `alt` in articles;
@@ -476,8 +512,13 @@ answer are byte for byte as before.
 ### 15.2 Limits
 
 - A field label or option of the call form that is **edited in place** keeps its id, so its old translation is
-  served, marked outdated for the owner, until somebody looks (the lead's rule for outdated text). Fields made
+  served, marked outdated for the owner, until somebody looks (§5.1), unless a number or the like changed in it. Fields made
   before this phase keep their ids (`field_1`): one that is deleted takes its translations along.
+- §5.1's comparison knows the original of now, not the one that was translated. Two numbers that changed places inside
+  one sentence go unseen, and anywhere in the text where the translation has more or fewer lines or sentences; so does a code
+  in small letters without a digit. An article over 200,000 characters shows its original after any change. A translation that converted a price or a calendar on purpose gives way at the first change of its original's
+  words, and so does one that left a number out. Numbers said in words are read where the language's words are known
+  (`answerFacts.ts`); a list shows an article's translated title although its text gives way when it is opened.
 - Estimates and AI presses are counted per server process.
 - An article is saved whole; two people on the same field get a 409, not a merge.
 - The call widget fetches its content file with the page, only where call texts are published in another language.

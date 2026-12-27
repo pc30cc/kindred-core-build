@@ -17,6 +17,7 @@
  *
  * Pure: no I/O.
  */
+import { asciiNumber } from './asciiDigits.js';
 import { cutText } from './cutText.js';
 import { publicHttpsUrl } from './publicLink.js';
 
@@ -376,8 +377,8 @@ export interface FormAnswerContext {
 
 export type FormAnswersResult = { ok: true; answers: FormAnswer[] } | { ok: false; error: FormAnswerError; field: string };
 
-/** Persian and Arabic-Indic digits as ASCII. */
-export const formDigits = (v: string): string => v.replace(/[۰-۹٠-٩]/g, (c) => String(c.charCodeAt(0) & 15));
+/** A phone or a day in ASCII, whatever keyboard typed its digits. */
+export const formDigits = (v: string): string => asciiNumber(v);
 
 /** The rule of the pre-chat form's e-mail (zod's `.email()`), for a value that is already trimmed. */
 const EMAIL = /^(?!\.)(?!.*\.\.)([A-Z0-9_'+\-.]*)[A-Z0-9_+-]@([A-Z0-9][A-Z0-9-]*\.)+[A-Z]{2,}$/i;

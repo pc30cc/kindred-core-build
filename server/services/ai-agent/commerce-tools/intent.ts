@@ -14,6 +14,7 @@
  * Limitations for the documented upgrade path (a structured-output
  * extraction call) if recall on more varied phrasing is needed later.
  */
+import { asciiDigits } from '../../../../shared/asciiDigits.js';
 import type { Money, ProductSearchFilters } from '../../../../shared/commerce/types.js';
 import { namesSomething } from '../../commerce/productIndex.js';
 
@@ -87,8 +88,8 @@ const COLOR_MAP: Record<string, string> = {
 };
 
 /**
- * Persian (۰-۹) and Arabic-Indic (٠-٩) digits → ASCII, so the numeric
- * extractors below see something `\d` can match.
+ * Persian (۰-۹), Arabic-Indic (٠-٩), Devanagari and full-width digits →
+ * ASCII, so the numeric extractors below see something `\d` can match.
  *
  * A Persian keyboard produces ۴۳, not 43, so without this "سایز ۴۳" yielded
  * no size attribute, "زیر ۵ میلیون" no price ceiling, and "سفارش ۱۲۳۴۵" fell
@@ -101,10 +102,7 @@ const COLOR_MAP: Record<string, string> = {
  * (extractPriceLimits) joins them itself.
  */
 function normalizeDigits(text: string): string {
-  return text
-    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
-    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
-    .replace(/٫/g, '.');
+  return asciiDigits(text).replace(/٫/g, '.');
 }
 
 // ── The price range a shopper states ─────────────────────────────────

@@ -199,7 +199,9 @@ for (const side of [
     await context.route(`http://localhost:${rt.ports.proxy}/api/**`, async (r) => {
       const to = new URL(r.request().url());
       if (to.pathname === '/api/conversations/send-message') sends.push(r.request().postDataJSON() as Row);
-      await r.fulfill({ response: await r.fetch({ url: `http://127.0.0.1:${PORT}${to.pathname}${to.search}`, headers: { ...r.request().headers(), cookie: `gs_session=${token}` } }) }).catch(() => undefined);
+      // (A page that is closed takes its last requests along.)
+      const res = await r.fetch({ url: `http://127.0.0.1:${PORT}${to.pathname}${to.search}`, headers: { ...r.request().headers(), cookie: `gs_session=${token}` } }).catch(() => null);
+      await (res ? r.fulfill({ response: res }) : r.abort()).catch(() => undefined);
     });
     const page = await context.newPage();
     const errors: string[] = [];
@@ -219,9 +221,10 @@ for (const side of [
     await context.route('**/*', async (r: Route) => {
       const url = new URL(r.request().url());
       if (url.origin === API) {
-        const res = await r.fetch({ url: `http://127.0.0.1:${PORT}${url.pathname}${url.search}` });
-        heard.push(await res.text().catch(() => ''));
-        return r.fulfill({ response: res });
+        // (A page still open while the server stops takes its request along.)
+        const res = await r.fetch({ url: `http://127.0.0.1:${PORT}${url.pathname}${url.search}` }).catch(() => null);
+        heard.push(await res?.text().catch(() => '') ?? '');
+        return (res ? r.fulfill({ response: res }) : r.abort()).catch(() => undefined);
       }
       if (url.origin === FILES) {
         const file = path.join(build.dist, url.pathname);
@@ -278,6 +281,32 @@ for (const side of [
     await operator.page.getByRole('menuitemradio', { name, exact: true }).click();
     await expect(operator.page.getByRole('menu')).toHaveCount(0);
   }
+  /** Both texts of a message at once: the one the operator reads, and the other under it, smaller and quieter, each as its own language. */
+  async function bothShown(read: { lang: string; text: string | RegExp }, other: { lang: string; text: string | RegExp }, page = operator.page) {
+    const message = page.locator('[data-translation="bubble"]').filter({ has: page.locator(`p[lang="${read.lang}"]`, { hasText: read.text }) });
+    const [first, second] = [message.locator('p').first(), message.locator('[data-translation-below] p')];
+    await expect(first).toHaveText(read.text, { timeout: 45_000 });
+    await expect(second).toHaveText(other.text);
+    await expect(second).toHaveAttribute('lang', other.lang);
+    await expect(message.getByRole('button')).toHaveCount(0);
+    const look = (one: Locator) => one.evaluate((el) => {
+      const [style, box] = [getComputedStyle(el), el.getBoundingClientRect()];
+      return { size: parseFloat(style.fontSize), color: style.color, direction: style.direction, top: box.top, bottom: box.bottom };
+    });
+    const [above, below] = [await look(first), await look(second)];
+    expect(below.size).toBeLessThan(above.size);
+    expect(below.color).not.toBe(above.color);
+    expect(below.top).toBeGreaterThanOrEqual(above.bottom);
+    expect([above.direction, below.direction]).toEqual([read, other].map(({ lang }) => (lang === 'fa' ? 'rtl' : 'ltr')));
+  }
+  /** The operator's own choice: both texts at once (as it is from the start), or one at a time. */
+  async function together(on: boolean) {
+    await bar().getByRole('button', { name: words.bar.readingMenu }).click();
+    const choice = operator.page.getByRole('menuitemcheckbox', { name: words.bar.bothTexts });
+    await expect(choice).toHaveAttribute('aria-checked', String(!on));
+    await choice.click();
+    await expect(operator.page.getByRole('menu')).toHaveCount(0);
+  }
   /** SHOTS_DIR: pictures for the eye, of the desktop's width and the phones'. */
   async function shot(name: string, page = operator.page, widths = [1440, 390, 320]) {
     const dir = process.env.SHOTS_DIR;
@@ -296,12 +325,23 @@ for (const side of [
     .filter((el) => !el.classList.contains('sr-only'))
     .filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && (r.left < -1 || r.right > innerWidth + 1); }).length)).toBe(0);
 
-  /** The panel in a narrow window: what of the translation is on screen stays there, and nothing of it is cut off. */
+  /** A message box shows all of its draft, and the thread over it is at its end. */
+  const draftWhole = (field: Locator) => expect.poll(() => field.evaluate((el) => {
+    let thread = [...document.querySelectorAll('[data-translation="bubble"]')].pop()!.parentElement!;
+    while (!/auto|scroll/.test(getComputedStyle(thread).overflowY)) thread = thread.parentElement!;
+    return { cut: el.scrollHeight > el.clientHeight + 1, atEnd: thread.scrollHeight - thread.clientHeight - thread.scrollTop <= 1 };
+  })).toEqual({ cut: false, atEnd: true });
+
+  /** The panel in a narrow window: what of the translation is on screen stays there, and nothing of it, of the draft or of the top bar's account button is cut off. */
   async function narrow(...shown: Locator[]) {
     for (const width of [390, 320]) {
       await operator.page.setViewportSize({ width, height: 780 });
       for (const one of shown) await expect(one, `${width}px`).toBeVisible();
       await fits(operator.page);
+      await draftWhole(box());
+      const account = (await operator.page.locator('[data-tour="account"]').boundingBox())!;
+      expect(account.x, `${width}px`).toBeGreaterThanOrEqual(0);
+      expect(account.x + account.width, `${width}px`).toBeLessThanOrEqual(width);
     }
     await operator.page.setViewportSize({ width: 1440, height: 900 });
   }
@@ -347,12 +387,17 @@ for (const side of [
     ai.answer({ kind: 'ok', text: 'İyi günler, siparişim nerede kaldı?', source_language: 'de' });
     await turnOn();
     await readIn('Türkçe');
-    await expect(inThread('İyi günler, siparişim nerede kaldı?')).toBeVisible({ timeout: 20_000 });
+    await bothShown({ lang: 'tr', text: 'İyi günler, siparişim nerede kaldı?' }, { lang: 'de', text: 'Guten Tag, wo ist meine Bestellung geblieben?' });
     await expect(bar()).toContainText('German');
     await expect(bar()).toContainText('Turkish');
+    // One at a time, for who wants it so: the other text is a press away.
+    await together(false);
+    await expect(inThread('Guten Tag, wo ist meine Bestellung geblieben?')).toHaveCount(0);
     await operator.page.getByRole('log').getByRole('button', { name: words.bubble.showOriginal }).click();
     await expect(inThread('Guten Tag, wo ist meine Bestellung geblieben?')).toBeVisible();
+    await expect(inThread('İyi günler, siparişim nerede kaldı?')).toHaveCount(0);
     await operator.page.getByRole('log').getByRole('button', { name: words.bubble.showTranslation }).click();
+    await together(true);
 
     // The reply: seen in German first, with its link as it is; the second Enter sends it.
     ai.reset();
@@ -380,9 +425,8 @@ for (const side of [
     ]);
     expect(ai.calls).toHaveLength(1);
 
-    // What the operator wrote is behind the reply, for the team only.
-    await operator.page.getByRole('log').getByRole('button', { name: words.bubble.showWritten }).click();
-    await expect(operator.page.getByRole('log').locator('p[lang="tr"]', { hasText: /^Siparişiniz yolda:/ })).toBeVisible();
+    // What the operator wrote stands over what the visitor reads, for the team only.
+    await bothShown({ lang: 'tr', text: /^Siparişiniz yolda:/ }, { lang: 'de', text: /^\[de\] Siparişiniz yolda:/ });
     await shot('thread');
 
     // The visitor's next message comes in Turkish by itself.
@@ -535,7 +579,7 @@ for (const side of [
     expect(operator.sends.at(-1)).toMatchObject({ body: 'Auf Wiedersehen!' });
     expect(operator.sends.at(-1)).not.toHaveProperty('translation');
     expect(ai.calls).toEqual([]);
-    await expect(operator.page.getByRole('log').getByRole('button', { name: words.bubble.showWritten }).first()).toBeVisible();
+    await bothShown({ lang: 'tr', text: /^Siparişiniz yolda:/ }, { lang: 'de', text: /^\[de\] Siparişiniz yolda:/ });
   });
   } else {
   const ASKED = 'Hello, is plan B still $49.90 a month? https://shop.example/plans?id=b';
@@ -566,6 +610,7 @@ for (const side of [
     await expect(read).toHaveText(`[fa] ${SHOWN}`, { timeout: 20_000 });
     await expect(read).toHaveCSS('direction', 'rtl');
     await expect(read.locator('a')).toHaveAttribute('href', 'https://shop.example/plans?id=b');
+    await bothShown({ lang: 'fa', text: `[fa] ${SHOWN}` }, { lang: 'en', text: SHOWN });
     expect(ai.calls).toHaveLength(1);
 
     ai.reset();
@@ -587,6 +632,7 @@ for (const side of [
     expect(await thread(chat)).toEqual([['contact', ASKED], ['agent', 'Yes, it is $49.90 or 3,500,000 Toman: https://shop.example/pay?id=7']]);
     expect(ai.calls).toHaveLength(1);
     await expect.poll(settled).toBe(2);
+    await bothShown({ lang: 'fa', text: /^بله، ۴۹٫۹۰ دلار/ }, { lang: 'en', text: /^Yes, it is \$49\.90/ });
     await fits(operator.page);
     await shot('thread');
     const heard = english.heard.join('\n');
@@ -622,15 +668,17 @@ for (const side of [
     ai.answer({ kind: 'ok', text: 'Is there anything else?', source_language: 'fa' });
     const phone = await panel(browser, true);
     await phone.page.goto(`http://localhost:${rt.ports.proxy}/${SLUG}/inbox/${chat}`, { waitUntil: 'domcontentloaded' });
-    await expect(phone.page.getByText(`[fa] ${SHOWN}`)).toBeVisible({ timeout: 45_000 });
+    await bothShown({ lang: 'fa', text: `[fa] ${SHOWN}` }, { lang: 'en', text: SHOWN }, phone.page);
     await expect(phone.page.locator('[data-translation="bar"]')).toHaveAttribute('data-translation-state', 'on');
-    await phone.page.locator('textarea').last().fill('سؤال دیگری دارید؟');
+    const draft = phone.page.locator('textarea').last();
+    await draft.fill('سؤال دیگری دارید؟ اگر نه، گفتگو را می‌بندم و رسید را همین‌جا برایتان می‌فرستم.');
     await phone.page.getByRole('button', { name: words.preview.preview }).last().click();
     const preview = phone.page.locator('[data-translation="preview"]');
     await expect(preview.getByRole('textbox')).toHaveValue('Is there anything else?', { timeout: 20_000 });
     for (const width of [390, 320]) {
       await phone.page.setViewportSize({ width, height: 780 });
       await fits(phone.page);
+      await draftWhole(draft);
     }
     await shot('phone', phone.page, [390, 320]);
     expect(phone.sends).toEqual([]);

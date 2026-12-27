@@ -7,6 +7,7 @@
  * Idempotent: re-running on already-scrubbed text produces the same
  * output (placeholders never re-match).
  */
+import { ANY_DIGIT } from '../../../shared/asciiDigits.js';
 
 // A part before the @ is far shorter than this; without a limit a long text
 // with no @ in it is read again from each of its characters.
@@ -14,10 +15,11 @@ const EMAIL_RE = /[A-Za-z0-9._%+-]{1,256}@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 
 // International-friendly phone matcher: optional +, 7–15 digits with
 // optional spaces / dashes / dots / parens. Avoids matching dates by
-// requiring at least 7 total digits. A digit is an ASCII, a Persian or an
-// Arabic-Indic one: a Persian keyboard types numbers in its own digits.
-const PHONE_RE = /(?<![\w\u06F0-\u06F9\u0660-\u0669])(?:\+?[\d\u06F0-\u06F9\u0660-\u0669][\d\u06F0-\u06F9\u0660-\u0669\s().-]{6,18}[\d\u06F0-\u06F9\u0660-\u0669])(?![\w\u06F0-\u06F9\u0660-\u0669])/g;
-const DIGIT_RE = /[\d\u06F0-\u06F9\u0660-\u0669]/g;
+// requiring at least 7 total digits. A digit is an ASCII one or one of
+// another keyboard's (shared/asciiDigits.ts), with that keyboard's signs.
+const PHONE_RE = new RegExp(
+  `(?<![\\w${ANY_DIGIT}])(?:[+\uff0b]?[${ANY_DIGIT}][${ANY_DIGIT}\\s().\uff08\uff09\uff0e\uff0d\u2212\u30fc-]{6,18}[${ANY_DIGIT}])(?![\\w${ANY_DIGIT}])`, 'g');
+const DIGIT_RE = new RegExp(`[${ANY_DIGIT}]`, 'g');
 
 const EMAIL_PLACEHOLDER = '[email-redacted]';
 const PHONE_PLACEHOLDER = '[phone-redacted]';

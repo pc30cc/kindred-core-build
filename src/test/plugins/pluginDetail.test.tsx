@@ -10,6 +10,7 @@ import { onlineManager, useQuery } from '@tanstack/react-query';
 import PluginDetailPage from '@/pages/app/PluginDetailPage';
 import PluginsPage from '@/pages/app/PluginsPage';
 import type { PluginPanelProps } from '@/features/plugins/panel';
+import { clearEffectiveEntitlementsCache } from '@/hooks/useEntitlements';
 import { useI18n } from '@/i18n';
 import type { Locale } from '@/i18n/config';
 import type { PluginCatalogItem, PluginLogEntry } from '@/lib/plugins-api';
@@ -190,6 +191,30 @@ describe('connected', () => {
     open(id, 'active');
     await screen.findByTestId('panel');
     expect(sections()).toEqual(keys.map((key) => text.section[key]));
+  });
+
+  it.each([
+    ['this workspace’s plan has a part of it', { widget_coupons: { value: true } }, {}, true],
+    ['a plan on sale has a part of it', {}, { widget_product_cards: true }, true],
+    ['no plan has any of it', {}, { widget_product_cards: false, commerce: true }, false],
+  ] as const)('a store’s guide tells of shopping in the chat only where it can be had: %s', async (_where, features, entitlements, told) => {
+    clearEffectiveEntitlementsCache();
+    const answer = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    const asked = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/effective')) return answer({ modules: {}, channels: {}, limits: {}, features });
+      if (String(input).endsWith('/api/plans')) return answer({ plans: [{ id: 'p1', name: 'Pro', slug: 'pro', entitlements }] });
+      return fakeFetch(input, init);
+    });
+    vi.stubGlobal('fetch', asked);
+    for (const store of ['woocommerce', 'opencart']) {
+      open(store, 'active', { search: '?tab=guide' });
+      await screen.findByText(text.guide.limits);
+      await waitFor(() => expect(asked.mock.calls.filter(([url]) => /\/api\/plans$|\/effective$/.test(String(url))).length).toBeGreaterThan(1));
+      await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+      expect(!!screen.queryByText(text.guide.shopInChat)).toBe(told);
+      cleanup();
+    }
+    clearEffectiveEntitlementsCache();
   });
 
   it('keeps the section in the address, the first one without a parameter', async () => {

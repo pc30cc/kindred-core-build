@@ -17,7 +17,7 @@ import { registerContentKind, type ContentText } from '../registry.js';
 import { allRows, contentDbError, isContentSchemaMissing } from '../store.js';
 
 /** A row's id as it is stored; another spelling of it is no item. */
-const ROW_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+export const ROW_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const FIELDS = 'contentTranslation.fields';
 const languageOf = (locale: string | null) => visitorLanguage(locale)?.id;
 

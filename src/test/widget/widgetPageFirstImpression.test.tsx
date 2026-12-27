@@ -25,6 +25,8 @@ const state = vi.hoisted(() => ({
   estimate: { sample: 64, minSample: 20, windowDays: 28, minutes: 10, reason: 'ok' } as Record<string, unknown>,
   estimateAsked: false,
   planUnread: false,
+  /** Some plan that can be bought has every switch of the visitor-widget work. */
+  onSale: true,
   catalog: undefined as Record<string, unknown> | undefined,
   articles: [] as Array<Record<string, unknown>>,
   patches: [] as Array<Record<string, unknown>>,
@@ -61,7 +63,7 @@ vi.mock('@/hooks/useEntitlements', () => ({
 vi.mock('@/features/branding/BrandingContext', () => ({ useBrandingContext: () => ({ branding: { primary_color: '#3B82F6' }, platformName: 'Acme' }) }));
 vi.mock('@/hooks/usePlans', async (orig) => ({
   ...(await orig<object>()),
-  usePlans: () => ({ data: [{ entitlements: Object.fromEntries(Object.keys(VISITOR_WIDGET_PLAN).map((k) => [k, true])) }] }),
+  usePlans: () => ({ data: [{ entitlements: Object.fromEntries(Object.keys(VISITOR_WIDGET_PLAN).map((k) => [k, state.onSale])) }] }),
 }));
 vi.mock('@/hooks/useWidgetPlatformSettings', () => ({ useWidgetPlatformPublicSettings: () => ({ data: null }) }));
 vi.mock('@/hooks/useWidgetCatalog', async (orig) => ({
@@ -125,6 +127,7 @@ beforeEach(() => {
   state.previewProps = null;
   state.estimateAsked = false;
   state.planUnread = false;
+  state.onSale = true;
 });
 afterEach(cleanup);
 
@@ -418,5 +421,24 @@ describe('what the plan does not give', () => {
     expect(names('intl')).toEqual(['widget_help_search', 'widget_queue_place']);
     expect(names('t2-intl')).toEqual(['widget_queue_place']);
     expect(names('t1-intl')).toEqual([]);
+  });
+
+  it('the tabs of what is stored have a lock while a plan on sale has their keys, and none while no plan does', async () => {
+    without('visitor_flows', 'widget_product_cards', 'widget_cart', 'widget_coupons');
+    Object.assign(state.row, { shop_cards_enabled: true, shop_cart_enabled: false, shop_coupons_enabled: false });
+    const flow = { id: 'f1', name: 'Returns', status: 'live', steps: 3, draft_version: 1, live_revision: 1, changed: false, updated_at: '2026-12-26T10:00:00.000Z' };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(
+      JSON.stringify(String(url).includes('/api/widget-flows/') ? { available: true, planned: false, limit: 20, flows: [flow] } : { coupons: [], allowed: false, stores: [] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    )));
+    const lockOf = async (name: string) => (await screen.findByRole('tab', { name: new RegExp(name) })).querySelector('.lucide-lock');
+    for (const onSale of [true, false]) {
+      state.onSale = onSale;
+      mount();
+      expect(!!(await lockOf(en.widgetPage.tabs.flows))).toBe(onSale);
+      expect(!!(await lockOf(en.widgetPage.tabs.shop))).toBe(onSale);
+      cleanup();
+    }
+    vi.unstubAllGlobals();
   });
 });

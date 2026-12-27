@@ -40,9 +40,11 @@ describe('the editor’s steps at runtime', () => {
     expect(classifyWorkflowStep(handoff).capability).toBe('executed');
   });
 
-  it('storing changes the name only', () => {
+  it('storing changes the name, and gives a text the id its translations keep; nothing else', () => {
     const steps = [step('ask_visitor_question', { message: 'x', continue_ai: true }), condition('language_equals', 'tr'), step('handoff')];
-    expect(stepsToStore(steps)).toEqual([step('ask_question', { message: 'x', continue_ai: true }), steps[1], steps[2]]);
+    const stored = stepsToStore(steps);
+    expect(stored).toEqual([{ ...step('ask_question', { message: 'x', continue_ai: true }), id: expect.stringMatching(/^[A-Za-z0-9_-]{1,40}$/) }, steps[1], steps[2]]);
+    expect(stepsToStore(stored)).toEqual(stored);
   });
 
   it('a tag and a priority keep their value; a nested payload still wins', () => {

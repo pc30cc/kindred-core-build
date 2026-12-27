@@ -127,7 +127,7 @@ function PluginPage({ plugin, workspaceId, slug }: { plugin: PluginCatalogItem; 
 
   const draw = (key: PluginSection) => {
     if (key === 'activity') return <PluginLogsTable pluginId={plugin.id} workspaceId={workspaceId} scope="workspace" />;
-    if (key === 'guide') return <PluginGuideTab pluginId={plugin.id} showSteps={!settingUp} />;
+    if (key === 'guide') return <PluginGuideTab pluginId={plugin.id} workspaceId={workspaceId} showSteps={!settingUp} />;
     return (
       <div className="space-y-6">
         <PluginPanel {...panel} section={key} />
@@ -176,7 +176,7 @@ function PluginPage({ plugin, workspaceId, slug }: { plugin: PluginCatalogItem; 
           ))}
         </Tabs>
       ) : (
-        hasGuide(plugin.id) && <PluginGuideTab pluginId={plugin.id} showSteps />
+        hasGuide(plugin.id) && <PluginGuideTab pluginId={plugin.id} workspaceId={workspaceId} showSteps />
       )}
       {connected && pluginKindOf(plugin) === 'messaging' && <UnsavedGuard workspaceId={workspaceId} provider={plugin.id} />}
     </>

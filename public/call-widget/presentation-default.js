@@ -895,6 +895,8 @@
     // Intent: the panel's files start before the click.
     ['pointerenter', 'focusin', 'pointerdown'].forEach(function (ev) { N.wrap.addEventListener(ev, requestPanel); });
     N.wrap.addEventListener('touchstart', requestPanel, { passive: true });
+    // (A key of an input method is no key of ours: Escape gives up a word.)
+    root.addEventListener('keydown', function (e) { if (e.isComposing || e.keyCode === 229) e.stopImmediatePropagation(); }, true);
     root.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && C && C.open && L.vis) { e.stopPropagation(); C.toggleOpen(); }
     });

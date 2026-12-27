@@ -21,6 +21,8 @@ export const HELP = '66666666-6666-4666-8666-666666666666';
 interface Stored { id: string; name: string; draft: FlowDocument; draft_version: number; live_revision: number | null; paused: boolean; revisions: FlowDocument[] }
 export interface FakeServer {
   plan: boolean;
+  /** Some plan that can be bought has the flows. */
+  onSale: boolean;
   forms: boolean;
   ai: boolean;
   aiAnswers: boolean;
@@ -111,6 +113,7 @@ function serve(url: string, init?: RequestInit): Response {
   if (url.includes('/api/widget-forms/')) return json({ available: server.forms, forms: server.chatForms });
   if (url.includes('/smart-rules')) return json({ rules: server.rules });
   if (url.includes('/knowledge') || url.includes('/kb')) return json({ articles: server.articles.map((a, i) => ({ id: `a${i}`, status: 'published', locale: 'en', ...a })) });
+  if (url.endsWith('/api/plans')) return json({ plans: [{ entitlements: { visitor_flows: server.onSale } }] });
   if (url.includes('/effective')) {
     return json({ modules: { ai_assistant: { value: server.ai } }, channels: {}, limits: {}, features: { widget_attachments: { value: true }, visitor_flows: { value: server.plan }, advanced_forms: { value: server.forms }, widget_tickets: { value: server.tickets !== 'out' } } });
   }
@@ -136,7 +139,7 @@ export function fakeServer() {
     };
     clearEffectiveEntitlementsCache();
     Object.assign(server, {
-      plan: true, forms: true, ai: true, aiAnswers: true, tickets: 'out', available: true, flows: [], chatForms: [], runs: [], rules: [], refuse: null, requests: [],
+      plan: true, onSale: true, forms: true, ai: true, aiAnswers: true, tickets: 'out', available: true, flows: [], chatForms: [], runs: [], rules: [], refuse: null, requests: [],
       articles: [{ slug: 'returns', title: 'How returns work' }], departments: [{ id: SALES, name: 'Sales' }, { id: HELP, name: 'Support' }],
       settings: { workspace_id: WS, primary_color: '#0B7D6C', attachments_enabled: false, locale: 'en', home_cards: [], widget_template_options: {} },
     } satisfies FakeServer);

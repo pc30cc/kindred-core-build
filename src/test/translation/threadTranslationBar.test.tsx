@@ -1,27 +1,31 @@
 /**
  * The bar of a translated conversation: off, a quiet button that says what
  * translation uses before it is turned on; on, both languages, each with its
- * menu; and what to do when the visitor's language is not known, translation
- * stopped, or it could not be read.
+ * menu, and the person's own choice of one text or both; and what to do when
+ * the visitor's language is not known, translation stopped, or it could not be
+ * read.
  *
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fakeTranslationServer, refusal, say, settingsOf } from './fakeTranslationServer';
+import { fakeTranslationServer, refusal, say, settingsOf, viewOf } from './fakeTranslationServer';
 import type { PlanAccess } from '@/lib/planAccess';
 
 const toastSpy = vi.hoisted(() => vi.fn());
+const me = vi.hoisted(() => ({ id: 'me' }));
 vi.mock('@/i18n', async () => {
   const { say: t } = await import('./fakeTranslationServer');
   return { useTranslation: () => ({ t, dir: 'ltr', locale: 'en' }) };
 });
-vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
+vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: me }) }));
 vi.mock('@/hooks/use-toast', () => ({ toast: toastSpy }));
 
 const { useThreadTranslation } = await import('@/hooks/useThreadTranslation');
 const { ThreadTranslationBar, TranslateThreadButton } = await import('@/components/inbox/translation/ThreadTranslationBar');
+const { TranslatedBubble } = await import('@/components/inbox/translation/TranslatedBubble');
+const { useOtherTexts } = await import('@/components/inbox/translation/bubbleText');
 
 const server = fakeTranslationServer();
 const plan = (on: boolean): Pick<PlanAccess, 'status' | 'feature' | 'module'> => ({ status: 'ready', feature: (key) => on && key === 'ai_message_translation', module: () => true });
@@ -32,8 +36,8 @@ function Thread({ allowed = true, metadata = {} }: { allowed?: boolean; metadata
   });
   return <><TranslateThreadButton translation={translation} /><ThreadTranslationBar translation={translation} /><i data-gate={translation.gate} /></>;
 }
-function mount(props: Parameters<typeof Thread>[0] = {}) {
-  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Thread {...props} /></QueryClientProvider>);
+function mount(props: Parameters<typeof Thread>[0] = {}, message?: React.ReactNode) {
+  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Thread {...props} />{message}</QueryClientProvider>);
 }
 const bar = () => document.querySelector('[data-translation="bar"]') as HTMLElement | null;
 const menu = async (name: RegExp) => {
@@ -43,6 +47,8 @@ const menu = async (name: RegExp) => {
 
 beforeEach(() => {
   server.reset();
+  localStorage.clear();
+  me.id = 'me';
   toastSpy.mockReset();
   vi.stubGlobal('fetch', server.fetch);
 });
@@ -134,6 +140,67 @@ describe('while it is on', () => {
     await waitFor(() => expect(bar()?.textContent).toContain('Persian'));
     expect(server.of('PUT /reading-language').map((c) => c.body)).toEqual([{ workspace_id: 'ws-1', language: 'fa' }]);
     expect(server.of('PUT /settings')).toEqual([]);
+  });
+
+  describe('one text of a message or both', () => {
+    /** A message of the thread, as both pages draw one. */
+    function Message() {
+      const texts = useOtherTexts();
+      return (
+        <TranslatedBubble
+          message={{ body: 'Hallo' }}
+          inbound={{ view: viewOf({ text: 'Merhaba' }), state: 'ready', canTranslate: true, translate: () => undefined }}
+          both={texts.both} other={texts.has('m')} onToggle={() => texts.toggle('m')}
+        >{(text, _written, below) => <p data-message={below ? 'below' : 'first'}>{text}</p>}</TranslatedBubble>
+      );
+    }
+    const drawn = () => [...document.querySelectorAll('[data-message]')].map((p) => p.textContent);
+    const choice = async () => within(await menu(/Language you read/)).getByRole('menuitemcheckbox', { name: say('messageTranslation.bar.bothTexts') });
+
+    it('is both until the person says otherwise, and theirs alone, in every conversation and after a reload', async () => {
+      server.settings['c-1'] = settingsOf();
+      mount({}, <Message />);
+      expect(drawn()).toEqual(['Merhaba', 'Hallo']);
+      const box = await choice();
+      expect(box.getAttribute('aria-checked')).toBe('true');
+      fireEvent.click(box);
+      await waitFor(() => expect(drawn()).toEqual(['Merhaba']));
+      expect(await screen.findByRole('button', { name: say('messageTranslation.bubble.showOriginal') })).toBeTruthy();
+      // It is the browser's to keep: nothing is saved for the others who answer here, and no language changes.
+      expect(server.of('PUT /settings')).toEqual([]);
+      expect(server.of('PUT /reading-language')).toEqual([]);
+
+      cleanup();
+      mount({}, <Message />);
+      expect(drawn()).toEqual(['Merhaba']);
+      cleanup();
+      me.id = 'a-colleague-on-this-computer';
+      mount({}, <Message />);
+      expect(drawn()).toEqual(['Merhaba', 'Hallo']);
+
+      cleanup();
+      me.id = 'me';
+      mount({}, <Message />);
+      const again = await choice();
+      expect(again.getAttribute('aria-checked')).toBe('false');
+      fireEvent.click(again);
+      await waitFor(() => expect(drawn()).toEqual(['Merhaba', 'Hallo']));
+    });
+
+    it('works in this tab where the browser keeps nothing, and follows the choice made in another tab', async () => {
+      const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError'); });
+      me.id = 'someone-private';
+      server.settings['c-1'] = settingsOf();
+      mount({}, <Message />);
+      fireEvent.click(await choice());
+      await waitFor(() => expect(drawn()).toEqual(['Merhaba']));
+      blocked.mockRestore();
+      act(() => {
+        localStorage.setItem('inbox.translatedTexts.someone-private', 'both');
+        window.dispatchEvent(new StorageEvent('storage', { key: 'inbox.translatedTexts.someone-private' }));
+      });
+      expect(drawn()).toEqual(['Merhaba', 'Hallo']);
+    });
   });
 
   it('asks for the visitor’s language when it is not known', async () => {

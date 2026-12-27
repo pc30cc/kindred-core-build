@@ -9,12 +9,16 @@ import express from 'express';
 import request from 'supertest';
 import { startFakeAiRuntime, type FakeAiRuntime } from '../../../e2e/harness/fakeAiRuntime';
 import type { ServerConfig } from '../../../server/config';
+import { listCapabilities } from '../../../server/services/billing/capabilityRegistry';
 import { createFullChainDatabase, type FullChainDatabase } from './fullChainDatabase';
 
 export type Row = Record<string, unknown>;
 export const PROVIDER = 'openai';
 export const MODEL = 'model-one';
 export const NEXT_MODEL = 'model-two';
+/** The entitlements of a plan that has everything but this one key. */
+export const everyPlanKeyBut = (key: string): Row =>
+  Object.fromEntries(listCapabilities().filter((cap) => cap.type !== 'limit' && cap.key !== key).map((cap) => [cap.key, true]));
 
 export interface TranslationPgWorld {
   base: FullChainDatabase;

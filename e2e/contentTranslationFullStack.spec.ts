@@ -490,4 +490,21 @@ for (const side of [
     await text('widget_text//welcome').waitFor();
     await seen('turkish');
   });
+
+  test('a question of the Q&A, written on a 320 px phone: every button of its form is whole', async () => {
+    await q('INSERT INTO public.ai_agent_qna (workspace_id, question, answer, locale) VALUES ($1, $2, $3, $4)', [ws, own.topic, own.line, side.main]);
+    const page = owner.page;
+    await page.setViewportSize({ width: 320, height: 780 });
+    await to('knowledge-base?tab=qna');
+    await page.getByText(own.topic).waitFor({ timeout: 45_000 });
+    await page.locator('button:has(svg.lucide-pencil)').click();
+    const save = page.locator('button:has(svg.lucide-save)');
+    await save.scrollIntoViewIfNeeded();
+    expect(await save.evaluate((el) => {
+      const [button, field] = [el.getBoundingClientRect(), el.closest('.card-elevated')!.querySelector('textarea')!.getBoundingClientRect()];
+      return button.left >= field.left - 1 && button.right <= field.right + 1;
+    })).toBe(true);
+    if (process.env.SHOTS_DIR) await page.screenshot({ path: path.join(process.env.SHOTS_DIR, `${side.edition}-qna-edit-320.png`) });
+    expect(owner.errors).toEqual([]);
+  });
 });

@@ -6,8 +6,9 @@
  * and with this panel in e2e/contentTranslationFullStack.spec.ts.
  */
 import { vi } from 'vitest';
+import { factsChanged } from '../../../server/services/contentTranslation/facts';
 import {
-  contentKindInfo, contentTranslationStatus,
+  contentFallsBackWhenOutdated, contentKindInfo, contentTranslationStatus,
   type ContentTextKey, type ContentTextView, type ContentTranslationEstimate, type ContentTranslationResult, type ContentTranslationsOverview,
 } from '../../../shared/contentTranslation';
 
@@ -17,9 +18,11 @@ export interface Call { method: string; path: string; body: Record<string, unkno
 
 const hash = (source: string) => `h:${source}`;
 
-export function contentServer(originals: Original[], setup: Partial<Pick<ContentTranslationsOverview, 'ready' | 'allowed' | 'ai' | 'languages' | 'source_language'>> & { canPublish?: boolean } = {}) {
+export function contentServer(originals: Original[], setup: Partial<Pick<ContentTranslationsOverview, 'ready' | 'allowed' | 'ai' | 'languages' | 'source_language'>> & { canPublish?: boolean; onSale?: boolean } = {}) {
   const state = {
-    originals, ready: true, allowed: true, ai: true, languages: ['en', 'de', 'fr'], source_language: 'en' as string | null, canPublish: true, ...setup,
+    originals, ready: true, allowed: true, ai: true, languages: ['en', 'de', 'fr'], source_language: 'en' as string | null, canPublish: true,
+    /** Some plan that can be bought has translations. */
+    onSale: true, ...setup,
     rows: new Map<string, Row>(),
     calls: [] as Call[],
     /** The next answers of a route instead of its own, by "METHOD /path". */
@@ -48,7 +51,7 @@ export function contentServer(originals: Original[], setup: Partial<Pick<Content
       source: one.format === 'html' && !whole ? null : one.source, source_hash: now, source_language: one.language ?? state.source_language,
       own: one.own?.[language] ?? null, status, id: row?.id ?? null, revision: row?.revision ?? 0,
       draft: row?.draft != null ? { text: row.draft, state: row.state!, origin: row.origin, outdated: row.draftOf !== now, too_long: row.draft.length > max } : null,
-      published: row?.live != null ? { text: row.live, origin: row.origin, at: '2026-12-26T00:00:00Z', outdated: row.liveOf !== now, served: true } : null,
+      published: row?.live != null ? { text: row.live, origin: row.origin, at: '2026-12-26T00:00:00Z', outdated: row.liveOf !== now, served: row.liveOf === now || !(contentFallsBackWhenOutdated(one.kind, one.field) || factsChanged(one.source, row.live, language)) } : null,
     };
   }
   function write(key: ContentTextKey, language: string, change: Partial<Row>): Row {
@@ -151,6 +154,7 @@ export function contentServer(originals: Original[], setup: Partial<Pick<Content
   const fetch = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = new URL(String(input), 'http://panel.test');
     const method = (init.method ?? 'GET').toUpperCase();
+    if (url.pathname === '/api/plans') return new Response(JSON.stringify({ plans: [{ entitlements: { content_translation: state.onSale } }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     if (!url.pathname.startsWith('/api/content-translations/ws-1')) return new Response('{"error":"not_found"}', { status: 404 });
     const path = url.pathname.replace('/api/content-translations/ws-1', '') || '/';
     const body = init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};

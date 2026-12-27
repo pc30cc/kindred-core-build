@@ -48,6 +48,19 @@ describe('the reason of an AI run', () => {
     expect(await screen.findByText(said)).toBeInTheDocument();
   });
 
+  it('Activity names the automations whose message was not sent for its language', async () => {
+    const run = { id: 'r1', run_type: 'auto_reply', status: 'replied', input_text: 'Where is it?', created_at: null };
+    api.runs = [{ ...run, unsent_for_language: ['Order help', 'Returns'] }];
+    const page = show(<ActivityPage />);
+    const said = (names: string) => fa.aiAgent.activity.notSentForLanguage.replace('{{names}}', names);
+    expect(await screen.findByText(said('Order help، Returns'))).toBeInTheDocument();
+    page.unmount();
+    api.runs = [run];
+    show(<ActivityPage />);
+    expect(await screen.findByText('Where is it?')).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(said('.*')))).toBeNull();
+  });
+
   it('Analytics names the same reasons', async () => {
     api.runs = [{ id: 'r1', run_type: 'handoff', status: 'handoff', skip_reason: 'no_ai_provider', input_text: 'سلام', metadata: {} }];
     show(<AnalyticsPage />);

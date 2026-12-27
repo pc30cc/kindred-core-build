@@ -10660,6 +10660,7 @@ const tr: TranslationKeys = {
       refresh: 'Yenile',
       viewAnalytics: 'Analitikleri görüntüle',
       empty: 'Henüz etkinlik yok.',
+      notSentForLanguage: 'Otomatik mesaj gönderilmedi, çünkü metni ziyaretçinin dilinde değil: {{names}}',
       filter: { all: 'Tümü', answered: 'Yanıtlanan', suggested: 'Önerilen', handoff: 'Devir', no_answer: 'Yanıtsız', needs_review: 'İnceleme gerekli' },
       describe: {
         suggested: 'AI operatöre yanıt önerdi',

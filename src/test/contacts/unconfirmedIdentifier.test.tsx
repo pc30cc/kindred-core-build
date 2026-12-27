@@ -23,6 +23,7 @@ const contact = vi.hoisted(() => ({
   tags: [], metadata: {} as Record<string, unknown>, created_at: '2026-10-18T10:00:00Z', updated_at: '2026-10-18T10:00:00Z',
 }));
 vi.mock('@/hooks/useWorkspaceRole', () => ({ useWorkspaceRole: () => ({ data: 'owner' }) }));
+vi.mock('@/features/widgetForms/FormAnswersCard', () => ({ FormAnswersCard: () => null }));
 vi.mock('@/hooks/useContacts', () => ({
   useContact: () => ({ data: contact, isLoading: false }),
   useContactConversations: () => ({ data: [] }),

@@ -10658,6 +10658,7 @@ const fa: TranslationKeys = {
       refresh: 'به‌روزرسانی',
       viewAnalytics: 'مشاهده تحلیل‌ها',
       empty: 'هنوز فعالیتی ثبت نشده است.',
+      notSentForLanguage: 'پیام خودکار فرستاده نشد، چون متنش به زبان بازدیدکننده نیست: {{names}}',
       filter: { all: 'همه', answered: 'پاسخ داده‌شده', suggested: 'پیشنهاد شده', handoff: 'انتقال یافته', no_answer: 'بدون پاسخ', needs_review: 'نیازمند بررسی' },
       describe: {
         suggested: 'هوش مصنوعی پاسخی به اپراتور پیشنهاد داد',

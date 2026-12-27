@@ -32,7 +32,7 @@ function connect( string $space, string $base ): void {
 		'workspace_id'        => 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
 		'connection_id'       => 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
 		'store_id'            => $base,
-		'protocol_version'    => 'webyar-commerce/1',
+		'protocol_version'    => constant( strtoupper( strtok( $space, '\\' ) ) . '_WC_PROTOCOL_VERSION' ),
 		'installation_secret' => 'test-secret-woo-aaaaaaaaaaaaaaaaaaaa',
 		'capabilities'        => array(),
 		'approved_origin'     => $base,

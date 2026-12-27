@@ -22,7 +22,7 @@ P2A (`shared/visitorLanguages.ts`).
 | 3. Operator-controlled, both ways | §4 settings and opt-in; inbound §5, outbound §6 | `translationRoutes.test.ts`, browser |
 | 3. Widget language, visitor's language, reading language apart | §2.2: three sources, one resolver each | `messageTranslationShared.test.ts` |
 | 3. Per-thread on/off, explicit language | `PUT /translation/settings` | `translationRoutes.test.ts`, `threadTranslationBar.test.tsx` |
-| 3. Badge, original toggle, preview, correction, "send original" | §9 | `translatedBubble.test.tsx`, `outgoingTranslation.test.tsx` |
+| 3. Badge, original toggle, preview, correction, "send original"; the owner's decision 10: original and translation both visible | §9 | `translatedBubble.test.tsx`, `outgoingTranslation.test.tsx`, browser |
 | 3. Originals unchanged, variants apart | A visitor's `body` is never written; everything else is in `message_translations` | `messageTranslationStore.pg.test.ts` |
 | 3. Never notes, prompts, drafts, operator metadata | §7: the model gets one text; §8: nothing in a visitor's answer or event | `translationPrivacy.test.ts` |
 | 3. Code, ids, links, numbers, coupons, file names | §2.3 | `messageTranslationShared.test.ts` |
@@ -115,7 +115,14 @@ What counts as a code or a number:
   message that speaks of a code, coupon or discount in any common language
   ("Use WELCOME at checkout", "SONBAHAR kodunu"), shown inside its mark; joined
   capitals (`SPRING-SALE`) anywhere. Not words people shout (NOT, FREE, NUR,
-  SADECE), and none in a text that is all capitals.
+  SADECE), and none in a text that is all capitals;
+- paths (`/etc/nginx/nginx.conf`, `wp-content/plugins/shop`, `~/site`,
+  `C:\xampp\htdocs`), files named by what they are (`.htaccess`, `.env.local`,
+  `php.ini`), a call (`getUser()`), and a name with a capital inside, shown in
+  its mark (`WordPress`, `iPhone`). Not "und/oder", "49 €/Monat/Nutzer",
+  "KundInnen", "eMail". Both prompts say the same of code nothing marks;
+- also where words are written on to them: `コードsummer10を`, «مدل۲۰۲۵»,
+  `https://shop.example/a를`. A month stays a word (`12月` is "December").
 
 `splitQuote(text)`: a reply's leading "> …" lines and its own words (§5.2).
 `protectText(text, { quotes: true })` also keeps quoted lines lower down.
@@ -379,20 +386,30 @@ model that answers; opening the chat translates the newest messages; correcting
 costs nothing; everyone in this chat sees it is on) and "Turn on". On: a line
 with both languages, a menu for each (the 20 by own name; the visitor's has
 "Automatic (German)"), and "Turn off". Reading language: "applies to all your
-chats". `visitor_language` null: the bar asks for it. `stopped`: why, and "Try
-again".
+chats"; its menu also has "Show original and translation together" (§9.2).
+`visitor_language` null: the bar asks for it. `stopped`: why, and "Try again".
 
 ### 9.2 `TranslatedBubble`
-Wraps the bubble's text. Inbound `ready`: the translation, badge "Translated
-from German", "Show original". Outbound: the body (what the visitor reads),
-badge "Sent in German", "Show what you wrote" (`original`), "corrected" when so.
+Wraps the bubble's text. Both of a message's texts are on screen (the owner's
+decision 10), the operator's language first and the other under it, smaller and
+muted, each with its own `dir` and `lang`; the badge stands between them.
+Inbound `ready`: the translation, "Translated from German", what the visitor
+wrote. Outbound: what the operator wrote (`original`), "Sent in German",
+"corrected" when so, what the visitor reads (`body`). A quote both share is
+shown once, with the first; a text that says the same as the first is not
+repeated.
+
+An operator who wants one text at a time turns it off in the reading menu
+(§9.1): the thread is then one text a message, a visitor's translated and a
+reply as the visitor reads it, with "Show original", or "Show what you wrote",
+to swap it. The choice is kept in the browser for that account, as the panel's
+text size is (`bothTexts.ts`), for every chat; it asks the server nothing.
+
 Pending: the original with a small progress. Failed: the original, why, "Try
 again". `skipped: same_language`: the original, no badge, "Translate anyway" in
-the message's menu. Copy copies what is shown; quotes and the list keep `body`.
-`dir`/`lang` per text; links through `MessageText`; never `dangerouslySetInnerHTML`.
-**Differs from the owner's decision 10** ("original and translation both visible"):
-one text is shown at a time and the button swaps it, as the brief says. Open:
-`EVIDENCE.md` §3.9, 5.
+the message's menu. Copy copies the text that is read first (one at a time: the
+one shown); quotes and the list keep `body`. Links through `MessageText`; never
+`dangerouslySetInnerHTML`.
 
 ### 9.3 `OutgoingPreview` and the composer
 While translation is on, for a reply with text (not a note, not a file alone):
@@ -433,9 +450,10 @@ lost, the visitor then has both; the panel says to look at the chat first.
 ### 9.4 Stale answers and loops
 - Outgoing state is a map by conversation; each entry holds `draftId`, the exact
   text and a request number. An answer is applied only to the entry it was
-  asked for; one for another text, thread or draft is dropped. Editing the draft
-  discards its preview. Sent, cleared or signed out: a new `draftId`. A thread
-  left and opened again shows its own preview.
+  asked for; one for another text, thread or draft is dropped, and so is a
+  failure that comes late. Editing the draft discards its preview. Sent, cleared
+  or signed out: a new `draftId`. A thread left and opened again shows its own
+  preview.
 - A chat given to a colleague: their composer has nothing of it; the send
   route's own refusals stand, and the draft stays with its author.
 - Automatic requests: only with translation on, the tab visible, for the newest
@@ -454,7 +472,8 @@ lost, the visitor then has both; the panel says to look at the chat first.
 `aiErrorWords.ts` gets `billing_rate_not_configured` and `idempotency_conflict`.
 
 DOM hooks: `data-translation="bar|bubble|preview"`,
-`data-translation-state="..."`, `data-translation-original`.
+`data-translation-state="..."`, `data-translation-below` (the second text),
+`data-translation-original` (one at a time: the other one is shown).
 
 ## 10. Failure and going back
 

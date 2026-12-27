@@ -7,7 +7,7 @@
  * feature and a server before migration 449d each say so in a sentence.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCheck, Languages, Lock, Send, Sparkles } from 'lucide-react';
+import { CheckCheck, Languages, Send, Sparkles } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
 import { ReadPending } from '@/components/common/ReadPending';
@@ -20,17 +20,19 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { askFirst, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 import { contentErrorCode, contentKeyOf, useContentTexts, useContentTranslationActions, useContentTranslationsOverview } from '@/hooks/useContentTranslations';
+import { useKeysOnSale } from '@/hooks/useKeysOnSale';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import {
-  CONTENT_STATUSES, contentKindInfo, type ContentTextKey, type ContentTextView, type ContentTranslationStatus, type ContentTranslationsOverview,
+  CONTENT_STATUSES, CONTENT_TRANSLATION_KEY, contentKindInfo, type ContentTextKey, type ContentTextView, type ContentTranslationStatus, type ContentTranslationsOverview,
 } from '../../../shared/contentTranslation';
 import { AiTranslateDialog } from '@/features/contentTranslation/AiTranslateDialog';
 import { LanguageProgress } from '@/features/contentTranslation/LanguageProgress';
 import { ReviewAllDialog, type BulkAction } from '@/features/contentTranslation/ReviewAllDialog';
 import { TextRow, type TextEdit } from '@/features/contentTranslation/TextRow';
-import { contentErrorWords, kindName, languageName, languageTotals, ROW_BUTTON, storedWords } from '@/features/contentTranslation/words';
+import { TranslationsLocked } from '@/features/contentTranslation/TranslationsLocked';
+import { contentErrorWords, hasTranslations, kindName, languageName, languageTotals, ROW_BUTTON, storedWords } from '@/features/contentTranslation/words';
 
 /** Select takes no empty value. */
 const ANY = 'any';
@@ -41,6 +43,7 @@ export default function TranslationsPage() {
   const wsPath = useWorkspacePath();
   const overview = useContentTranslationsOverview(workspace?.id);
   const { data } = overview;
+  const onSale = useKeysOnSale(data && !data.allowed ? [CONTENT_TRANSLATION_KEY] : []).length > 0;
 
   const sentence = (state: string, text: string, link?: { to: string; label: string }) => (
     <Card className="flex flex-col items-start gap-3 p-6 text-sm leading-relaxed" data-translations-state={state}>
@@ -64,14 +67,14 @@ export default function TranslationsPage() {
         ? sentence('one-language', t('contentTranslation.page.oneLanguage'), manages ? { to: '/widget?tab=appearance', label: t('contentTranslation.page.languageSettings') } : undefined)
         : !data.ready ? sentence('not-ready', t('contentTranslation.page.notReady'))
           : !data.kinds.length ? sentence('no-texts', t('contentTranslation.page.noTexts'))
-            : <Editor key={workspace.id} workspaceId={workspace.id} overview={data} />}
+            : !data.allowed && !onSale && !hasTranslations(data.kinds) ? sentence('locked', t('contentTranslation.page.lockedTitle'))
+              : <Editor key={workspace.id} workspaceId={workspace.id} overview={data} />}
     </div>
   );
 }
 
 function Editor({ workspaceId, overview }: { workspaceId: string; overview: ContentTranslationsOverview }) {
   const { t, locale } = useTranslation();
-  const wsPath = useWorkspacePath();
   const actions = useContentTranslationActions(workspaceId);
   const [params, setParams] = useSearchParams();
   const { languages, kinds, allowed } = overview;
@@ -178,18 +181,7 @@ function Editor({ workspaceId, overview }: { workspaceId: string; overview: Cont
 
   return (
     <div className="space-y-4" data-translations-state={allowed ? 'ready' : 'locked'}>
-      {!allowed && (
-        <Card className="flex flex-col gap-3 border-primary/30 bg-primary/5 p-4 sm:flex-row sm:items-center">
-          <div className="flex min-w-0 flex-1 items-start gap-3">
-            <Lock className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
-            <div className="min-w-0 space-y-1">
-              <p className="text-sm font-medium">{t('contentTranslation.page.lockedTitle')}</p>
-              <p className="text-xs leading-relaxed text-muted-foreground">{t('contentTranslation.page.lockedBody')}</p>
-            </div>
-          </div>
-          <Button asChild size="sm" className={cn(ROW_BUTTON, 'shrink-0')}><Link to={wsPath('/billing')}>{t('contentTranslation.page.lockedAction')}</Link></Button>
-        </Card>
-      )}
+      {!allowed && <TranslationsLocked />}
 
       <div className="grid gap-5 lg:grid-cols-[230px_minmax(0,1fr)]">
         <nav aria-label={t('contentTranslation.page.language')} className="hidden content-start gap-1 lg:grid">{languages.map(languageButton)}</nav>

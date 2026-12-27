@@ -17,7 +17,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { submissionHash } from '../../../server/services/widget/forms/submissions.js';
 import { formFieldItemId } from '../../../shared/widgetForms';
-import { createTranslationPgWorld, type Row, type TranslationPgWorld } from './translationPgWorld';
+import { createTranslationPgWorld, everyPlanKeyBut, type Row, type TranslationPgWorld } from './translationPgWorld';
 
 const told = vi.hoisted(() => ({ push: [] as Array<Record<string, unknown>>, mail: [] as Array<Record<string, unknown>> }));
 vi.mock('../../../server/services/push/index.js', async (original) => ({
@@ -177,13 +177,27 @@ suite('the workspace\'s forms, by the routes (real PostgreSQL)', () => {
       expect((await world.get(panel())).body).toMatchObject({ available: true, forms: [{ id: form.id, revision: 3 }] });
     });
 
-    it('without the plan: forms are read and deleted, never written', async () => {
+    it('without the plan: forms are read, turned off and deleted, never written or turned on', async () => {
       const form = await newForm('chat', [order]);
+      const change = (body: Row) => world.send('put', panel(`/${form.id}`), { expected_revision: 1, ...body });
       await withoutPlan(async () => {
         expect((await world.get(panel())).body.available).toBe(false);
-        for (const refused of [await world.post(panel(), { placement: 'chat', name: 'X', document: doc([order]) }), await world.send('put', panel(`/${form.id}`), { expected_revision: 1, name: 'X' })]) {
+        for (const refused of [
+          await world.post(panel(), { placement: 'chat', name: 'X', document: doc([order]) }), await change({ name: 'X' }),
+          await change({ enabled: false, name: 'X' }), await change({ enabled: false, document: doc([order, reach]) }),
+        ]) {
           expect([refused.status, refused.body]).toEqual([403, { error: 'plan_upgrade_required', denied: ['advanced_forms'] }]);
         }
+        const off = await change({ enabled: false });
+        expect([off.status, off.body.form]).toMatchObject([200, { name: 'Order help', enabled: false, revision: 1 }]);
+        expect((await change({ enabled: true })).body).toEqual({ error: 'plan_upgrade_required', denied: ['advanced_forms'] });
+        // A plan that cannot be read is no reason to keep a form on.
+        await q(`UPDATE public.widget_forms SET enabled = true WHERE id = $1`, [form.id]);
+        await unreadableForms(async () => {
+          expect((await change({ enabled: false })).status).toBe(200);
+          expect((await change({ enabled: true })).body).toEqual({ error: 'entitlements_unavailable', retryable: true });
+        });
+        expect(await q(`SELECT name, enabled, revision FROM public.widget_forms WHERE id = $1`, [form.id])).toEqual([{ name: 'Order help', enabled: false, revision: 1 }]);
         expect((await world.send('delete', panel(`/${form.id}`), {})).body).toEqual({ ok: true });
       });
       expect((await world.send('delete', panel(`/${form.id}`), {})).status).toBe(404);
@@ -361,6 +375,32 @@ suite('the workspace\'s forms, by the routes (real PostgreSQL)', () => {
       await withoutPlan(shut, { advanced_forms: true, chat: false });
       expect((await submissions(who.visitor)).map((s) => s.revision)).toEqual([1]);
       expect((await messages(who.conversation)).filter((m) => m.sender_type === 'contact')).toHaveLength(1);
+    });
+
+    it('a plan with every key but the forms: one that was asked is no more given, taken or changed, and the forms before a chat go on without their own fields', async () => {
+      const [answered, waiting] = [await asked([order]), await asked([order])];
+      const { submission } = (await answered.visit.post(`/forms/${answered.form.id}/submissions`, answer(answered, { orderno1: 'A-1' }))).body;
+      const [pre, left] = [await newForm('prechat', [order]), await newForm('offline', [order])];
+      const beside = (form: Row) => ({ ...answer({ conversation: '', form }, { orderno1: 'B-1' }), conversation_id: undefined, id: form.id });
+      const [early, away] = [randomUUID(), randomUUID()];
+      const path = `/forms/${waiting.form.id}`;
+      const open = `${path}?conversation_id=${waiting.conversation}&locale=en`;
+      expect((await waiting.visit.get(open)).status).toBe(200);
+      await withoutPlan(async () => {
+        for (const res of [await waiting.visit.get(open), await waiting.visit.post(`${path}/submissions`, answer(waiting, { orderno1: 'A-2' }))]) {
+          expect([res.status, res.body]).toEqual([404, { error: 'form_not_found' }]);
+        }
+        const edit = await answered.visit.patch(`/forms/submissions/${submission.id}`, { client_edit_id: randomUUID(), expected_revision: 1, answers: { orderno1: 'A-3' }, locale: 'en' });
+        expect([edit.status, edit.body]).toEqual([409, { error: 'edit_over' }]);
+        const before = await as(early).post('/identity/prechat', { name: 'Sara', form: beside(pre) });
+        const message = await as(away).post('/offline-messages', { message: 'My order did not come', email: 'sara@mail.example', name: 'Sara', locale: 'en', form: beside(left) });
+        expect([before.status, message.status], JSON.stringify([before.body, message.body])).toEqual([200, 200]);
+        expect((await messages(message.body.conversation_id)).map((m) => m.body)).toEqual(['My order did not come']);
+      }, everyPlanKeyBut('advanced_forms'));
+      expect((await submissions(answered.visitor)).map((s) => [s.revision, (s.answers as Row[])[0].value])).toEqual([[1, 'A-1']]);
+      for (const visitor of [waiting.visitor, early, away]) expect(await submissions(visitor)).toEqual([]);
+      // Room for the forms of the tests after this one: a workspace has at most twenty.
+      for (const { form } of [answered, waiting]) expect((await world.send('delete', panel(`/${form.id}`), {})).status).toBe(200);
     });
 
     it('a form that asks something else now, at the same revision, is shown again instead of stored', async () => {
@@ -573,6 +613,19 @@ suite('the workspace\'s forms, by the routes (real PostgreSQL)', () => {
       expect((await submissions(visitor))[0].conversation_id).toBe(sent.body.conversation_id);
       expect((await messages(sent.body.conversation_id)).filter((m) => m.sender_type === 'contact').map((m) => m.body)).toEqual(['Hello']);
       expect((await world.get(panel(`/submissions?contact_id=${first.body.contact_id}`))).body.submissions).toMatchObject([{ id: row.id, conversation_id: sent.body.conversation_id }]);
+    });
+
+    it('a chat takes the answers of its own visitor only: another\'s wait for the chat they start', async () => {
+      const form = await newForm('prechat', [order]);
+      const [one, two] = [randomUUID(), randomUUID()];
+      for (const visitor of [one, two]) expect((await as(visitor).post('/identity/prechat', { name: 'Sara', form: prechat(form, { orderno1: 'A-1' }) })).status).toBe(200);
+      const chats = async () => [...await submissions(one), ...await submissions(two)].map((s) => s.conversation_id);
+      const start = async (visitor: string) => (await as(visitor).post('/message', { message: 'Hello', client_message_id: randomUUID() })).body.conversation_id;
+      const second = await start(two);
+      expect(await chats()).toEqual([null, second]);
+      const first = await start(one);
+      expect(await chats()).toEqual([first, second]);
+      expect(new Set([first, second]).size).toBe(2);
     });
 
     it('is refused whole before a write, and goes on without a form that is off, gone or not sent', async () => {

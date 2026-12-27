@@ -68,9 +68,10 @@ export function AppTopBar() {
         {/* Accent hairline */}
         <span data-shell-decor className="pointer-events-none absolute inset-x-0 top-[59px] z-20 h-px bg-gradient-to-r from-transparent via-primary/40 to-transparent" />
 
+        {/* On a phone everything is a little closer: the account button is the last one, and has to fit too. */}
         <div
-          className={`flex h-[60px] shrink-0 items-center gap-4 pe-5 ${
-            isInbox ? 'ps-0' : 'ps-5'
+          className={`flex h-[60px] shrink-0 items-center gap-2 pe-3 sm:gap-4 sm:pe-5 ${
+            isInbox ? 'ps-0' : 'ps-3 sm:ps-5'
           }`}
         >
         {/* Group 1 — Search (hidden on Inbox, where the toolbar hosts filter tabs) */}
@@ -103,7 +104,7 @@ export function AppTopBar() {
         <div className="ms-auto flex items-center gap-2">
           {canSwitchLanguage && (
             <Select value={locale} onValueChange={(v) => switchLocale(v as Locale)}>
-              <SelectTrigger className="h-10 w-[126px] rounded-2xl border-border/60 bg-muted/40 text-sm shadow-sm focus:ring-0">
+              <SelectTrigger className="h-10 w-[100px] sm:w-[126px] rounded-2xl border-border/60 bg-muted/40 text-sm shadow-sm focus:ring-0">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent align="end">

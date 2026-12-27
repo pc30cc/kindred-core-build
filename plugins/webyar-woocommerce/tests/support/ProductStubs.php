@@ -139,8 +139,8 @@ if ( ! function_exists( 'wc_get_product' ) ) {
 		return ! $any || ! $clauses;
 	}
 	function wc_attribute_label( $name ) { return $name; }
-	function get_woocommerce_currency(): string { return 'EUR'; }
-	function get_permalink( $id ) { return 'https://shop.example.com/?p=' . $id; }
+	function get_woocommerce_currency(): string { return apply_filters( 'woocommerce_currency', 'EUR' ); }
+	function get_permalink( $id ) { return $GLOBALS['__webyar_test_permalinks'][ (int) $id ] ?? 'https://shop.example.com/?p=' . $id; }
 	function get_the_terms( $id, $taxonomy ) { return false; }
 	function get_comments( array $args ): array { return array(); }
 	function get_post_type( $id ) { return isset( $GLOBALS['__webyar_test_products'][ (int) $id ] ) ? 'product' : false; }
@@ -189,7 +189,7 @@ if ( ! function_exists( 'wc_get_price_to_display' ) ) {
 		return $trim_zeros && false !== strpos( $out, '.' ) ? rtrim( rtrim( $out, '0' ), '.' ) : $out;
 	}
 	function wc_get_price_to_display( $product, array $args = array() ) {
-		$price    = (float) ( $args['price'] ?? $product->get_price() );
+		$price    = (float) ( $args['price'] ?? $product->get_price() ) * ( $args['qty'] ?? 1 );
 		$customer = WC()->customer;
 		if ( ! $product->is_taxable() || 'incl' !== get_option( 'woocommerce_tax_display_shop' ) || ( $customer && $customer->vat_exempt ) ) {
 			return $price;

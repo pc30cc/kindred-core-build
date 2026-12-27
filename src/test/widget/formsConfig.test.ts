@@ -8,7 +8,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Request } from 'express';
 import { allowAllRpc, createFakeDb, widgetScenarioTables, WS, type FakeDb, type Row } from './widgetConfigFakeDb';
-import { COLUMNS_AT_DEFAULT } from './configBaseline';
+import { BASELINE_CASES, COLUMNS_AT_DEFAULT } from './configBaseline';
 import { FORM_WORDS } from '../../../shared/widgetFormWords';
 import type { PublicFormsConfig } from '../../../server/services/widget/forms/publicForms';
 
@@ -50,7 +50,7 @@ async function configOf(opts: { row?: Row; forms?: Row[]; denied?: string[]; id?
 }
 
 describe('config.forms', () => {
-  it.each([['default', 'iran'], ['t2', 'iran'], ['intl', 'international'], ['t1-intl', 'international']] as const)('is there with its module in %s', async (id, edition) => {
+  it.each([...BASELINE_CASES])('is there with its module in $id', async ({ id, edition }) => {
     const body = await configOf({ forms: [FORM('prechat'), FORM('offline', [{ ...text, state: 'hidden' }])], id, edition });
     expect(body.forms!.prechat).toMatchObject({ id: 'form-prechat', revision: 2, fields: [{ id: 'orderno1', required: true }] });
     // Everything in it is hidden: nothing is asked.

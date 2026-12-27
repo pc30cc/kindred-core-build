@@ -157,6 +157,8 @@
             } else {
               later(cb, null, variant === 'no-id' ? {} : creating
                 ? { id: 'test-conversation', status: 'active', createdAt: Date.now() }
+                : variant === 'timestamp-only' ? { id: null, receivedAt: Math.floor(Date.now()/1000) }
+                : variant === 'bad-timestamp' ? { id: null, receivedAt: 'invalid' }
                 : { id: 'test-message', receivedAt: Date.now() });
             }
           } else record(scope, command, ...args);

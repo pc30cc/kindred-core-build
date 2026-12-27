@@ -1,6 +1,6 @@
 import type { JSHandle, Page } from '@playwright/test';
 import type { BridgeIdentity } from '../../../shared/widgetBridge.js';
-import { hasVisitorSdk, invokeWidget, providers, type Provider, type Result, type Input, type Readiness } from './sdk.js';
+import { describeTimeout, hasVisitorSdk, stageWidget, providers, type Provider, type Result, type Input, type Readiness, type Staged } from './sdk.js';
 
 export interface VisitorSessionOptions {
   appId: 'respok';
@@ -11,6 +11,8 @@ export interface VisitorSessionOptions {
   zendesk?: Input['zendesk'];
   conversationId?: string;
   topic?: string;
+  /** A LiveAgent button may initiate a chat. Only bind a known, managed button. */
+  liveAgentButton?: JSHandle<{onClick(): void}>;
   timeoutMs?: number;
 }
 
@@ -41,6 +43,7 @@ export class VisitorSession {
       appId:'respok', origin:options.origin, provider:options.provider,
       zendesk:options.provider === 'zendesk' ? options.zendesk ?? 'auto' : undefined,
       conversationId:options.conversationId, topic:options.topic, timeoutMs:options.timeoutMs,
+      liveAgentButton:options.provider === 'liveagent' ? options.liveAgentButton : undefined,
     });
     page.on('framenavigated', this.onNav);
   }
@@ -70,16 +73,26 @@ export class VisitorSession {
     // A pending pre-chat draft may be submitted by the visitor later. Do not
     // also submit it behind their back. Fence before crossing the page boundary.
     if (action === 'submit' || action === 'draft') this.used = true;
+    let pending: JSHandle<Staged> | undefined;
+    let deadline: number | undefined;
     try {
+      this.guard?.();
       if (action === 'probe' || action === 'open') {
         // One deadline includes SDK loading and readiness. Never poll or
         // replay an action that contains text.
         const budget = Number.isFinite(timeoutMs) ? Math.max(50, Math.min(15000, timeoutMs!)) : 8000;
-        const deadline = Date.now() + budget;
-        const loaded = await this.page.waitForFunction(hasVisitorSdk, {provider,origin}, {
-          polling: Math.min(100, Math.ceil(budget/4)), timeout:budget,
-        });
-        await loaded.dispose();
+        deadline = Date.now() + budget;
+        try {
+          const loaded = await this.page.waitForFunction(hasVisitorSdk, {provider,origin}, {
+            polling: Math.min(100, Math.ceil(budget/4)), timeout:budget,
+          });
+          await loaded.dispose();
+        } catch (error) {
+          if (this.closed || this.page.isClosed()) return {status:'wrong_origin'};
+          if (!(error instanceof Error) || error.name !== 'TimeoutError') throw error;
+          this.guard?.();
+          return await this.page.evaluate(describeTimeout,{provider,origin});
+        }
         if (this.closed || this.page.isClosed() || new URL(this.page.url()).origin !== origin) return {status:'wrong_origin'};
         if ((provider === 'olark' || provider === 'drift') && !this.memory) {
           const handle = await this.page.evaluateHandle(() => ({}));
@@ -93,15 +106,31 @@ export class VisitorSession {
         request.timeoutMs = deadline - Date.now();
         if (request.timeoutMs <= 0) return {status:'unavailable'};
       }
-      const result = this.memory && (action === 'open' || action === 'probe')
-        ? await this.page.evaluate<Result, Omit<Input, 'memory'> & {memory: JSHandle<Readiness>}>(invokeWidget, {...request, memory:this.memory})
-        : await this.page.evaluate(invokeWidget, request);
+      const memory = action === 'open' || action === 'probe' ? this.memory : undefined;
+      const button = action === 'open' || action === 'probe' ? this.options.liveAgentButton : undefined;
+      pending = await this.page.evaluateHandle<Staged, Omit<Input,'memory'|'button'> & {
+        memory?: JSHandle<Readiness>; button?: VisitorSessionOptions['liveAgentButton'];
+      }>(stageWidget, {...request, memory, button});
+      if (this.closed || this.page.isClosed() || new URL(this.page.url()).origin !== origin) {
+        return {status:action === 'submit' ? 'uncertain' : 'wrong_origin'};
+      }
+      this.guard?.();
+      // A guard can stop the connection while a vendor's ready callback is
+      // pending. Check the original deadline before allowing any delayed effect.
+      const expired = deadline !== undefined && Date.now() >= deadline;
+      const result = await pending.evaluate<Result,boolean>((staged,late) => {
+        if (typeof staged !== 'function') return staged;
+        return late ? {status:'unavailable',reason:'ready_timeout'} : staged();
+      },expired);
       if (this.closed) return {status: action === 'submit' ? 'uncertain' : 'wrong_origin'};
       return result;
     } catch {
       if (this.closed && action !== 'submit') return {status:'wrong_origin'};
       return {status:action === 'submit' ? 'uncertain' : 'unavailable'};
-    } finally { this.busy = false; }
+    } finally {
+      await pending?.dispose().catch(() => undefined);
+      this.busy = false;
+    }
   }
   probe() { return this.run('probe'); }
   open() { return this.run('open'); }

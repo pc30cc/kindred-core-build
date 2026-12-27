@@ -26,7 +26,11 @@ export interface Input {
   topic?: string;
 }
 type Callback = (...args: unknown[]) => unknown;
-type LocalWindow = Window & {
+// The worker is typechecked without the DOM library. Describe only the
+// browser fields used by the callback that Playwright runs inside the page.
+type LocalWindow = {
+  readonly top: unknown;
+  readonly location: { protocol: string; origin: string; href: string };
   tidioChatApi?: { getStatus(): unknown; open(): void; on(event: string, cb: Callback): void; messageFromVisitor(body: string): void };
   LiveChatWidget?: { on(event: string, cb: Callback): void; call(name: string, data?: object): void };
   jivo_api?: { chatMode(): string; open(opts: {start: string}): {result: string};
@@ -43,7 +47,7 @@ type LocalWindow = Window & {
 };
 
 export async function invokeWidget(input: Input): Promise<Result> {
-  const w = window as LocalWindow;
+  const w = globalThis as unknown as LocalWindow;
   const { action, provider, origin, body = '', identity, conversationId } = input;
   if (w !== w.top || w.location.protocol !== 'https:' || w.location.origin !== origin) return {status:'wrong_origin'};
   if (!['probe','open','draft','submit'].includes(action)) return {status:'invalid'};

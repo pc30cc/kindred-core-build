@@ -8,3 +8,4 @@ import './helpCenter.js';
 import './widgetForms.js';
 import './widgetFlows.js';
 import './shopCoupons.js';
+import './widgetTickets.js';

@@ -35,6 +35,7 @@ export const contentTranslationEn = {
     widget_form: 'Forms',
     widget_flow: 'Guided flows',
     shop_coupon: 'Discount codes',
+    widget_ticket_form: 'Ticket form',
   },
   fields: {
     welcome: 'Welcome message',
@@ -83,6 +84,9 @@ export const contentTranslationEn = {
     couponTitle: 'Title of “{{name}}”',
     couponTerms: 'Terms of “{{name}}”',
     couponSuccess: 'Text after copying “{{name}}”',
+    ticketTitle: 'Ticket form title',
+    ticketIntro: 'Ticket form intro',
+    ticketDone: 'Text after a ticket was sent',
   },
   status: {
     own: 'Written on its own page',
@@ -248,6 +252,7 @@ export const contentTranslationFa: ContentTranslationWords = {
     widget_form: 'فرم‌ها',
     widget_flow: 'گفتگوهای مرحله‌ای',
     shop_coupon: 'کدهای تخفیف',
+    widget_ticket_form: 'فرم تیکت',
   },
   fields: {
     welcome: 'پیام خوش‌آمد',
@@ -296,6 +301,9 @@ export const contentTranslationFa: ContentTranslationWords = {
     couponTitle: 'عنوان «{{name}}»',
     couponTerms: 'شرایط «{{name}}»',
     couponSuccess: 'متن پس از کپی «{{name}}»',
+    ticketTitle: 'عنوان فرم تیکت',
+    ticketIntro: 'مقدمه‌ی فرم تیکت',
+    ticketDone: 'متن پس از ثبت تیکت',
   },
   status: {
     own: 'در صفحهٔ خودش نوشته شده',
@@ -459,6 +467,7 @@ export const contentTranslationTr: ContentTranslationWords = {
     widget_form: 'Formlar',
     widget_flow: 'Adım adım akışlar',
     shop_coupon: 'İndirim kodları',
+    widget_ticket_form: 'Talep formu',
   },
   fields: {
     welcome: 'Karşılama mesajı',
@@ -507,6 +516,9 @@ export const contentTranslationTr: ContentTranslationWords = {
     couponTitle: '“{{name}}” başlığı',
     couponTerms: '“{{name}}” koşulları',
     couponSuccess: '“{{name}}” kopyalandıktan sonraki metin',
+    ticketTitle: 'Talep formunun başlığı',
+    ticketIntro: 'Talep formunun girişi',
+    ticketDone: 'Talep gönderildikten sonraki metin',
   },
   status: {
     own: 'Kendi sayfasında yazılmış',

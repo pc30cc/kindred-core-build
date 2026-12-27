@@ -33,6 +33,8 @@ export const WIDGET_PRODUCT_CARDS_KEY = 'widget_product_cards';
 export const WIDGET_CART_KEY = 'widget_cart';
 /** The workspace's own coupons, shown as a card in the chat. */
 export const WIDGET_COUPONS_KEY = 'widget_coupons';
+/** Tickets a visitor opens in the widget, with the list of their own (shared/visitorTickets.ts). */
+export const WIDGET_TICKETS_KEY = 'widget_tickets';
 /** The Super Admin's visitor languages: the widget's packs, the visitor's selector, the call widget's packs. */
 export const WIDGET_VISITOR_LANGUAGES_KEY = 'widget_visitor_languages';
 /** The reply e-mail beyond the region's languages; the Super Admin's own switch for the edition is needed too. */
@@ -51,6 +53,7 @@ export const VISITOR_WIDGET_PLAN_KEYS = [
   WIDGET_PRODUCT_CARDS_KEY,
   WIDGET_CART_KEY,
   WIDGET_COUPONS_KEY,
+  WIDGET_TICKETS_KEY,
   WIDGET_VISITOR_LANGUAGES_KEY,
   'content_translation',
   'ai_message_translation',

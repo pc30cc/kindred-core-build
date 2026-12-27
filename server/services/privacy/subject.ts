@@ -187,3 +187,7 @@ export async function readSubjectFlowRuns(sb: ServiceClient, wsId: string, links
     await read(links.conversationIds, (q, ids) => q.in('conversation_id', ids)),
   );
 }
+
+/** The tickets of the subject's conversations: whose a ticket is follows from whose the conversation is. `columns` includes id. */
+export const readSubjectTickets = (sb: ServiceClient, wsId: string, links: Pick<SubjectLinks, 'conversationIds'>, columns: string): Promise<Row[]> =>
+  readAllBy(sb, 'visitor_tickets', columns, links.conversationIds, (q, ids) => q.eq('workspace_id', wsId).in('conversation_id', ids));

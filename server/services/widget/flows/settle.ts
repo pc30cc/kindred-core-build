@@ -235,8 +235,8 @@ export async function submitFlowForm(
 export interface FlowOfMessage {
   /** The department chosen on the way. */
   departmentId: string | null;
-  /** The message is stored: the flow is over, in that conversation. */
-  over(outcome: 'said' | 'offline'): Promise<void>;
+  /** The message, or the ticket, is stored: the flow is over, in that conversation. */
+  over(outcome: 'said' | 'offline' | 'ticket'): Promise<void>;
 }
 
 /** The key a conversation is opened under for a message written in a flow, so that a hand-over at the same moment makes no second one. Null: no run of theirs. */
@@ -252,12 +252,12 @@ export async function flowThreadKey(visitor: FormVisitor, runId: string | null |
 }
 
 /**
- * The flow a visitor wrote their message in (`flow_run` of POST /message and
- * /offline-messages): its summary goes before the message, and it ends with
- * it. Only a run of this visitor's that is going on and is not in another
- * conversation still (from one that was closed it comes along to this one);
- * anything else is no flow. Never throws: the message is what
- * matters.
+ * The flow a visitor wrote their message in (`flow_run` of POST /message,
+ * /offline-messages and /tickets): its summary goes before the message (after
+ * a ticket, whose own is stored with it), and it ends with it. Only a run of
+ * this visitor's that is going on and is not in another conversation still
+ * (from one that was closed it comes along to this one); anything else is no
+ * flow. Never throws: the message is what matters.
  */
 export async function flowOfMessage(visitor: FormVisitor, runId: string | null | undefined, conversationId: string): Promise<FlowOfMessage | null> {
   if (!runId || !visitor.visitorId) return null;
@@ -277,7 +277,7 @@ export async function flowOfMessage(visitor: FormVisitor, runId: string | null |
         try {
           const onAi = flowStep(doc, run.node)?.type === 'ai' && !run.outcome;
           const moved = await advanceFlowRun(sb, run, randomUUID(), null, {
-            node: null, path: null, status: 'ended', outcome: outcome === 'offline' ? 'offline' : onAi ? 'ai' : 'message', departmentId: run.departmentId,
+            node: null, path: null, status: 'ended', outcome: outcome !== 'said' ? outcome : onAi ? 'ai' : 'message', departmentId: run.departmentId,
           });
           if (moved.result === 'advanced') await noteFlowRun(sb, moved.run, { conversationId, summaryMessageId, settledStep: moved.run.step });
         } catch (err) { skipped(err); }

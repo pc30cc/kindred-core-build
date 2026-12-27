@@ -19,6 +19,9 @@
  *   form_submissions.json  — what they answered in the widget's forms, the
  *                            sentences they agreed to included
  *   flow_runs.json         — what they chose in the widget's guided flows
+ *   tickets.json           — the subject and the reference of the tickets they
+ *                            opened in the widget (what they wrote in one is
+ *                            in messages.json)
  *   contact_verifications.json
  *   identity_merges.json
  *   email_logs.json
@@ -73,6 +76,7 @@ import {
   readSubjectFlowRuns,
   readSubjectFormSubmissions,
   readSubjectSessions,
+  readSubjectTickets,
   relationMissing,
   slices,
   subjectVisitorIds,
@@ -150,6 +154,7 @@ const CALLBACK_COLUMNS = [
 const SUBMISSION_COLUMNS = [
   'id', 'placement', 'form_name', 'answers', 'language', 'revision', 'visitor_id', 'contact_id', 'conversation_id', 'message_id', 'created_at', 'updated_at',
 ];
+const TICKET_COLUMNS = ['reference', 'subject', 'source', 'created_at', 'conversation_id'];
 const ATTACHMENT_COLUMNS = ['id', 'conversation_id', 'message_id', 'file_name', 'mime_type', 'size_bytes', 'status', 'created_at'];
 /** What an event says about the person or what they did; everything else in a payload is the team's. */
 const EVENT_PAYLOAD_KEYS = [
@@ -431,6 +436,12 @@ export async function buildExportZip(
     const flowRuns = await flowRunsOf(sb, wsId, (await readSubjectFlowRuns(sb, wsId, links, `${FLOW_RUN_COLUMNS}, created_at`)).sort(byTime));
     writeJson('flow_runs.json', flowRuns);
     summary.flow_runs = flowRuns.length;
+
+    // The tickets they opened in the widget.
+    const tickets = (await readSubjectTickets(sb, wsId, links, ['id', ...TICKET_COLUMNS].join(','))).sort(byTime)
+      .map((ticket) => pick(ticket, TICKET_COLUMNS));
+    writeJson('tickets.json', tickets);
+    summary.tickets = tickets.length;
 
     // contact verifications
     const verificationColumns = 'id,workspace_id,identifier,channel,visitor_id,created_at,used_at,attempts';

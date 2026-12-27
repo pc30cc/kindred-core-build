@@ -16425,6 +16425,83 @@ export type Database = {
           },
         ]
       }
+      visitor_tickets: {
+        Row: {
+          client_ticket_id: string
+          conversation_id: string
+          created_at: string
+          delivered_at: string | null
+          department_id: string | null
+          follow_up_of: string | null
+          id: string
+          reference: string
+          request_hash: string
+          source: string
+          subject: string
+          visitor_id: string
+          workspace_id: string
+        }
+        Insert: {
+          client_ticket_id: string
+          conversation_id: string
+          created_at?: string
+          delivered_at?: string | null
+          department_id?: string | null
+          follow_up_of?: string | null
+          id?: string
+          reference: string
+          request_hash: string
+          source: string
+          subject: string
+          visitor_id: string
+          workspace_id: string
+        }
+        Update: {
+          client_ticket_id?: string
+          conversation_id?: string
+          created_at?: string
+          delivered_at?: string | null
+          department_id?: string | null
+          follow_up_of?: string | null
+          id?: string
+          reference?: string
+          request_hash?: string
+          source?: string
+          subject?: string
+          visitor_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "visitor_tickets_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: true
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "visitor_tickets_department_id_fkey"
+            columns: ["department_id"]
+            isOneToOne: false
+            referencedRelation: "workspace_departments"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "visitor_tickets_follow_up_of_fkey"
+            columns: ["follow_up_of"]
+            isOneToOne: false
+            referencedRelation: "visitor_tickets"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "visitor_tickets_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       web_analytics_events: {
         Row: {
           created_at: string
@@ -17357,6 +17434,8 @@ export type Database = {
           store_raw_ip: boolean
           support_mode: string | null
           theme: string | null
+          ticket_form: Json
+          ticket_mode: string
           updated_at: string | null
           visitor_reply_email: boolean
           visitor_tracking_enabled: boolean | null
@@ -17427,6 +17506,8 @@ export type Database = {
           store_raw_ip?: boolean
           support_mode?: string | null
           theme?: string | null
+          ticket_form?: Json
+          ticket_mode?: string
           updated_at?: string | null
           visitor_reply_email?: boolean
           visitor_tracking_enabled?: boolean | null
@@ -17497,6 +17578,8 @@ export type Database = {
           store_raw_ip?: boolean
           support_mode?: string | null
           theme?: string | null
+          ticket_form?: Json
+          ticket_mode?: string
           updated_at?: string | null
           visitor_reply_email?: boolean
           visitor_tracking_enabled?: boolean | null
@@ -22266,6 +22349,27 @@ export type Database = {
       show_trgm: { Args: { "": string }; Returns: string[] }
       sla_reliability_rollup_and_prune: { Args: never; Returns: Json }
       user_phone_verified: { Args: { _user_id: string }; Returns: boolean }
+      visitor_ticket_create: {
+        Args: {
+          p_body: string
+          p_client_ticket_id: string
+          p_contact_id: string | null
+          p_conversation_metadata: Json
+          p_department_id: string | null
+          p_follow_up_of: string | null
+          p_may_create: boolean
+          p_message_metadata: Json
+          p_reference: string
+          p_request_hash: string
+          p_source: string
+          p_subject: string
+          p_tags: string[]
+          p_visitor_id: string
+          p_visitor_session_id: string | null
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
       visitor_touch_liveness: {
         Args: {
           p_current_page?: string

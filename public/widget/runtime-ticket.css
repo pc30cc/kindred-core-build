@@ -1,0 +1,62 @@
+/*
+ * A visitor's tickets (runtime-ticket.js), in every template: the colours and
+ * corners are the template's own properties, whichever set it has. Requested
+ * only once they are opened (config.tickets.styleUrl); the ways to them are
+ * in runtime.css.
+ */
+.gs-ticket {
+  --gk-ink: var(--ink, var(--wy-text, #1f2937));
+  --gk-soft: var(--ink-3, var(--wy-muted, #5b6472));
+  --gk-line: var(--line-2, var(--wy-border, #d5dae1));
+  --gk-a: var(--a, var(--wy-accent, #2563eb));
+  --gk-on: var(--on-a, var(--wy-on-accent, var(--gs-on-primary, #fff)));
+  --gk-bad: var(--bad, #d13438);
+  --gk-r: var(--wy-radius-md, 12px);
+  position: relative;
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  text-align: start;
+  color: var(--gk-ink);
+  outline: none;
+}
+.gs-ticket [hidden], .gs-ticket .gk-part:empty { display: none !important; }
+.gs-ticket .gk-part { display: grid; gap: 10px; min-width: 0; }
+.gs-ticket :is(p, h2, ul) { margin: 0; padding: 0; overflow-wrap: anywhere; }
+.gs-ticket .gk-h { font-size: 17px; font-weight: 700; }
+.gs-ticket .gk-lead { white-space: pre-line; }
+.gs-ticket .gk-done { font-size: 15px; font-weight: 600; }
+.gs-ticket .gk-soft { font-size: 12.5px; color: var(--gk-soft); }
+/* (In whatever direction it runs, on the side the rest is on: runtime.css has it for the templates.) */
+.gs-ticket .gk-name { display: block; min-width: 0; font-weight: 600; text-align: -webkit-match-parent; text-align: match-parent; overflow-wrap: anywhere; }
+.gs-ticket .gk-ref { font-weight: 600; color: var(--gk-ink); white-space: nowrap; -webkit-user-select: all; user-select: all; }
+.gs-ticket .gk-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.gs-ticket .gk-state { flex: none; padding: 1px 10px; border: 1px solid var(--gk-line); border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--gk-ink); }
+.gs-ticket [data-ticket-state='waiting_for_you'] { border-color: var(--gk-a); }
+.gs-ticket .gk-new { font-weight: 700; color: var(--gk-ink); }
+.gs-ticket .gk-note { padding: 10px 12px; border: 1px solid var(--gk-line); border-radius: var(--gk-r); font-size: 13px; }
+/* Empty, it stays in the tree: a screen reader hears what is put in it. */
+.gs-ticket .gk-bad { font-size: 13px; font-weight: 600; color: var(--gk-bad); }
+.gs-ticket .gk-bad:empty { position: absolute; height: 0; }
+.gs-ticket .gk-list { display: grid; gap: 10px; list-style: none; }
+.gs-ticket .gk-row { min-width: 0; border: 1px solid var(--gk-line); border-radius: var(--gk-r); background: #fff; }
+.gs-ticket .gk-row > p { padding: 0 14px 12px; }
+.gs-ticket .gk-open { display: grid; gap: 6px; box-sizing: border-box; width: 100%; min-height: 44px; margin: 0; padding: 12px 14px 6px; border-radius: var(--gk-r); text-align: start; }
+.gs-ticket :is(.gk-go, .gk-way) { box-sizing: border-box; width: 100%; min-height: 44px; margin: 0; padding: 8px 16px; border: 1px solid transparent; border-radius: var(--gk-r); font: inherit; font-weight: 600; cursor: pointer; }
+.gs-ticket .gk-go { background: var(--gk-a); color: var(--gk-on); }
+.gs-ticket .gk-way { font-size: 13px; font-weight: 500; color: var(--gk-soft); }
+.gs-ticket :is(.gk-row:hover, .gk-way:hover) { border-color: var(--gk-a); }
+.gs-ticket [aria-disabled='true'] { opacity: .6; cursor: progress; }
+.gs-ticket button:focus-visible { outline: 2px solid var(--gk-a); outline-offset: 2px; }
+.gs-ticket .gk-wait { height: 52px; border-radius: var(--gk-r); background: rgb(127 127 127 / .12); }
+/* Their page, where a template draws one; above a ticket's thread, its line. */
+[data-gs-ticket='page'] { padding: 20px 18px; }
+.wy-scroll:has(> [data-gs-ticket='page']) { flex: 1; min-height: 0; }
+[data-gs-ticket='bar'] { flex: none; padding: 10px 16px; border-bottom: 1px solid var(--line, var(--wy-border, #e5e7eb)); background: var(--wy-card, #fff); }
+[data-gs-ticket='bar'] :is(.gs-ticket, .gk-part) { gap: 4px; }
+/* (The state stays beside the subject as long as that keeps the greater part of the line.) */
+[data-gs-ticket='bar'] .gk-line { justify-content: space-between; }
+[data-gs-ticket='bar'] .gk-name { display: -webkit-box; flex: 1 1 60%; max-width: max-content; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+[data-gs-ticket='bar'] .gk-way { margin-top: 4px; border-color: var(--gk-a); font-weight: 600; color: var(--gk-ink); }

@@ -60,16 +60,17 @@ const FRAME_SCRIPT = String.raw`
   }
   function drawFlow(given) {
     var mod = window.__gs_mod_flow;
-    var words = JSON.stringify([given.words, given.formWords]);
+    var words = JSON.stringify([given.words, given.formWords, given.ticket]);
     try {
       if (instance && told === words) instance.set({ state: given.state });
       else {
         host.textContent = '';
         told = words;
         instance = (!fault && mod && mod.create && mod.create({
-          state: given.state, words: given.words, locale: LOOK.locale, dir: LOOK.dir,
+          state: given.state, words: given.words, ticket: given.ticket, locale: LOOK.locale, dir: LOOK.dir,
           onAct: function (act) { tell({ act: act }); },
           onArticle: function () { tell({ article: true }); },
+          onTicket: function () { tell({ act: { do: 'ticket' } }); },
           onForm: function (place, block) { stepForm(place, block, given); }
         })) || null;
         if (instance) host.appendChild(instance.node);

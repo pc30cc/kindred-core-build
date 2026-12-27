@@ -111,6 +111,12 @@ line of what was chosen. Erasing a person deletes their runs at once, and an
 export has them (`flow_runs.json`). The flows and their published revisions are
 settings and have no period.
 
+### Visitors' tickets (migration 452)
+No policy of their own: a ticket (`visitor_tickets`) is a subject and a
+reference beside its conversation, and is deleted with it. Erasing a person
+clears the subject and who sent it at once and leaves the reference, and an
+export has them (`tickets.json`).
+
 ### The raw visitor IP (migration 327)
 Not one of the policies above: it removes an address, never a row. A
 workspace may keep its visitors' raw IP (`widget_settings.store_raw_ip`, off

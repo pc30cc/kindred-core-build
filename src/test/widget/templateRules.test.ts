@@ -84,6 +84,10 @@ export const BUDGETS = {
     shop: 9_000,
     /** Their stylesheet (runtime-shop.css), likewise. */
     shopCss: 2_000,
+    /** A visitor's tickets (runtime-ticket.js), only once they open them; the form in it is runtime-form.js's. */
+    ticket: 7_000,
+    /** Their stylesheet (runtime-ticket.css), likewise. */
+    ticketCss: 2_000,
     /** One language on its own (runtime-i18n-<file>.js), on a switch in the page; a pack language's first paint carries the same bytes in its runtime-<file>.js. */
     languagePack: 9_000,
   },
@@ -246,6 +250,7 @@ describe('template stylesheets carry no fonts and fetch nothing', () => {
     `${CHAT_DIR}/runtime-form.css`,
     `${CHAT_DIR}/runtime-flow.css`,
     `${CHAT_DIR}/runtime-shop.css`,
+    `${CHAT_DIR}/runtime-ticket.css`,
   ]);
   for (const sheet of sheets) {
     it(sheet, () => {
@@ -312,6 +317,7 @@ describe('template stylesheets: a :has() selector never shares a rule with other
     `${CHAT_DIR}/runtime-form.css`,
     `${CHAT_DIR}/runtime-flow.css`,
     `${CHAT_DIR}/runtime-shop.css`,
+    `${CHAT_DIR}/runtime-ticket.css`,
   ]);
   for (const sheet of sheets) {
     it(sheet, () => {
@@ -416,6 +422,7 @@ describe('fonts: one document-level stylesheet per template, each face fetched o
       `${CHAT_DIR}/runtime-form.css`,
       `${CHAT_DIR}/runtime-flow.css`,
       `${CHAT_DIR}/runtime-shop.css`,
+      `${CHAT_DIR}/runtime-ticket.css`,
     ]);
     let named = 0;
     for (const sheet of sheets) {
@@ -593,6 +600,7 @@ describe('renderers reach no network, no storage and no other host', () => {
     `${CHAT_DIR}/runtime-form.js`,
     `${CHAT_DIR}/runtime-flow.js`,
     `${CHAT_DIR}/runtime-shop.js`,
+    `${CHAT_DIR}/runtime-ticket.js`,
   ]);
   for (const script of scripts) {
     it(script, () => {
@@ -673,6 +681,14 @@ describe('size budgets (minified as shipped, gzip level 5)', () => {
     for (const brand of ['iran', 'respok'] as const) {
       expect(shippedGzip(`${CHAT_DIR}/runtime-shop.js`, brand), `runtime-shop.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.shop);
       expect(shippedGzip(`${CHAT_DIR}/runtime-shop.css`, brand), `runtime-shop.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.shopCss);
+    }
+  });
+
+  // Tickets: only the visitors who open them download them.
+  it(`chat runtime-ticket.js ≤ ${BUDGETS.chat.ticket} B and .css ≤ ${BUDGETS.chat.ticketCss} B, in both builds`, () => {
+    for (const brand of ['iran', 'respok'] as const) {
+      expect(shippedGzip(`${CHAT_DIR}/runtime-ticket.js`, brand), `runtime-ticket.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.ticket);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-ticket.css`, brand), `runtime-ticket.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.ticketCss);
     }
   });
 

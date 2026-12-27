@@ -8,6 +8,7 @@ import { contentTranslationTr } from '../contentTranslation';
 import { widgetFormsTr } from '../widgetForms';
 import { widgetFlowsTr } from '../widgetFlows';
 import { widgetShopTr } from '../widgetShop';
+import { widgetTicketsTr } from '../widgetTickets';
 import { contentTranslationHelpTr } from '../contentTranslationHelp';
 import { aiAnswerLanguagesTr } from '../aiAnswerLanguages';
 import { adminAiModelsTr } from '../adminAiModels';
@@ -40,6 +41,7 @@ const tr: TranslationKeys = {
   widgetForms: widgetFormsTr,
   widgetFlows: widgetFlowsTr,
   widgetShop: widgetShopTr,
+  widgetTickets: widgetTicketsTr,
   contentTranslationHelp: contentTranslationHelpTr,
   adminAiModels: adminAiModelsTr,
   adminPages: {
@@ -552,6 +554,7 @@ const tr: TranslationKeys = {
         widget_product_cards: 'Mağazanızdaki ürünler sohbette kart olarak',
         widget_cart: 'Sohbetten çıkmadan sepete ekleme',
         widget_coupons: 'İndirim kodlarınız sohbette',
+        widget_tickets: 'Ziyaretçilerin widget’ta açıp izlediği talepler',
         widget_home_cards: 'Widget ana ekranında kartlar',
         widget_quick_topics: 'Widget’ta konu düğmeleri',
         widget_booking_page: 'Widget’ta randevu düğmesi',
@@ -1500,6 +1503,14 @@ const tr: TranslationKeys = {
     'timeline.waitingSoFar': 'Şu ana kadar {{seconds}} sn',
     'timeline.conversationStarted': 'Operatör sohbeti başlattı',
     'timeline.capturedOffline': 'Çevrimdışıyken mesaj alındı',
+    'timeline.ticketCreated': 'Ziyaretçi talep oluşturdu',
+    'timeline.ticketFollowUp': '{{reference}} talebinin devamı',
+    'timeline.ticketFollowUpOfClosed': 'Kapanmış bir talebin devamı',
+    'timeline.ticketSource.chat': 'Sohbetten',
+    'timeline.ticketSource.home': 'Widget’ın ana ekranından',
+    'timeline.ticketSource.list': 'Kendi talep listesinden',
+    'timeline.ticketSource.offline': 'Ekip uzaktayken',
+    'timeline.ticketSource.flow': 'Adım adım akıştan',
     'timeline.escalationRequested': 'Ziyaretçi canlı operatör istedi',
     'timeline.departmentAssigned': 'Departman atandı',
     'timeline.rated': 'Ziyaretçi sohbeti puanladı',
@@ -12315,6 +12326,7 @@ const tr: TranslationKeys = {
       behavior: 'Davranış',
       smart: 'Akıllı eylemler',
       flows: 'Adım adım akışlar',
+      tickets: 'Talepler',
       shop: 'Alışveriş',
       prechat: 'Sohbet öncesi',
       availability: 'Uygunluk',
@@ -12326,6 +12338,7 @@ const tr: TranslationKeys = {
       behavior: 'Modüller ve gizlilik',
       smart: 'Otomatik widget eylemleri',
       flows: 'Ziyaretçiler için adım adım yollar',
+      tickets: 'Konusu ve takip kodu olan talepler',
       shop: 'Ürün kartları, sepet ve indirim kodları',
       prechat: 'Sohbet öncesi alanlar',
       availability: 'Çalışma saatleri ve durum',

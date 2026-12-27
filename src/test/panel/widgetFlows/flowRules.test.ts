@@ -7,11 +7,11 @@ import tr from '@/i18n/locales/tr';
 import { draftProblems, publishIssues, stepOf, withStep, withoutStep } from '@/features/widgetFlows/flowDraft';
 import { FLOW_EXAMPLES, exampleFlow } from '@/features/widgetFlows/flowTemplates';
 import { pressed, previewRun, type PreviewAct, type PreviewWorld } from '@/features/widgetFlows/previewRun';
-import { cleanFlowDocument, FLOW_DOCUMENT_PROBLEMS, FLOW_PUBLISH_PROBLEMS, FLOW_STEP_TYPES, FLOW_WARNINGS, type FlowDocument } from '../../../../shared/widgetFlows';
+import { cleanFlowDocument, FLOW_DOCUMENT_PROBLEMS, FLOW_OUTCOMES, FLOW_PUBLISH_PROBLEMS, FLOW_STEP_TYPES, FLOW_WARNINGS, type FlowDocument } from '../../../../shared/widgetFlows';
 import { FORM, HELP, SALES, WS, aDocument } from './harness';
 
 const world = (patch: Partial<PreviewWorld> = {}): PreviewWorld => ({
-  departments: [{ id: SALES, label: 'Sales' }, { id: HELP, label: 'Support' }], attachments: false, aiAnswers: true, articles: new Set(['returns']), images: {},
+  departments: [{ id: SALES, label: 'Sales' }, { id: HELP, label: 'Support' }], attachments: false, aiAnswers: true, tickets: true, articles: new Set(['returns']), images: {},
   forms: new Map([[FORM, { title: '', intro: '', fields: [{ id: 'aaaaaaaa', type: 'short_text', label: 'Order', state: 'required' }] }]]), ...patch,
 });
 const go = (doc: FlowDocument, acts: PreviewAct[], w = world()) => previewRun(doc, acts, w)!;
@@ -42,6 +42,22 @@ describe('the draft', () => {
       const step = stepOf(type, { id: 'stepaa', text: 'kept' });
       expect(cleanFlowDocument({ v: 1, start: 'stepaa', steps: [step] }, WS), type).toEqual({ ok: true, value: { v: 1, start: 'stepaa', steps: [step] } });
     }
+  });
+
+  it('a hand-over and a ticket keep the department when one becomes the other', () => {
+    const team = { ...stepOf('handoff', { id: 'stepaa', text: 'One moment' }), department_id: SALES };
+    const ticket = stepOf('ticket', team);
+    expect(ticket).toEqual({ id: 'stepaa', type: 'ticket', text: 'One moment', department_id: SALES });
+    expect(stepOf('handoff', ticket)).toEqual(team);
+  });
+
+  it('a ticket step: not in the plan keeps the flow from visitors, off is only said, and its department must be one of theirs', () => {
+    const doc: FlowDocument = { v: 1, start: 'ticket', steps: [{ id: 'ticket', type: 'ticket', text: '', department_id: SALES }] };
+    const known = { departments: [SALES] };
+    expect(publishIssues(doc, known)).toEqual({ problems: [], warnings: [] });
+    expect(publishIssues(doc, { ...known, tickets: 'off' })).toMatchObject({ problems: [], warnings: [{ problem: 'tickets_off', step: 'ticket' }] });
+    expect(publishIssues(doc, { ...known, tickets: 'out' })).toMatchObject({ problems: [{ problem: 'tickets_not_in_plan', step: 'ticket' }], warnings: [] });
+    expect(publishIssues(doc, { departments: [HELP], tickets: 'on' })).toMatchObject({ problems: [{ problem: 'department_missing', step: 'ticket', at: 'department' }] });
   });
 
   it.each([['en', widgetFlowsEn], ['fa', widgetFlowsFa], ['tr', widgetFlowsTr]] as const)('the examples can be published as they are (%s)', (_locale, words) => {
@@ -102,6 +118,24 @@ describe('the preview’s way through', () => {
     // After a form a person has the conversation.
     expect(go(doc, [{ do: 'form' }, { do: 'department', department_id: SALES }]).note).toBe('human');
   });
+
+  it('a ticket waits for its button, and once sent the flow is over; while tickets are off the team has it', () => {
+    const doc: FlowDocument = { v: 1, start: 'hello1', steps: [
+      { id: 'hello1', type: 'choices', style: 'quick', text: 'A', choices: [{ id: 'nextaa', label: 'A ticket', action: { type: 'goto', step: 'ticket' } }] },
+      { id: 'ticket', type: 'ticket', text: 'Tell us', department_id: '' },
+    ] };
+    const acts: PreviewAct[] = [{ do: 'choose', choice: 'nextaa' }];
+    const waits = go(doc, acts);
+    expect(waits).toMatchObject({ note: 'ticket', state: { node: 'ticket', status: 'active', outcome: null, can_back: true } });
+    expect(waits.state.blocks.at(-1)).toEqual({ step: 'ticket', text: 'Tell us', type: 'ticket' });
+    const sent = go(doc, pressed(waits.acts, { do: 'ticket' }));
+    expect(sent).toMatchObject({ note: 'ticketSent', state: { node: 'ticket', status: 'ended', outcome: 'ticket', can_back: false } });
+    // It is the end: nothing pressed after it, or before its step, counts.
+    expect(go(doc, [...sent.acts, { do: 'human' }]).acts).toEqual(sent.acts);
+    expect(go(doc, [{ do: 'ticket' }])).toMatchObject({ acts: [], state: { node: 'hello1' } });
+    expect(go(doc, acts, world({ tickets: false }))).toMatchObject({ note: 'human', state: { status: 'ended', outcome: 'human' } });
+    expect(go(doc, pressed(waits.acts, { do: 'human' })).note).toBe('human');
+  });
 });
 
 describe('the words', () => {
@@ -113,6 +147,8 @@ describe('the words', () => {
     for (const words of [widgetFlowsEn, widgetFlowsFa, widgetFlowsTr]) {
       expect(leaves(words).filter(([, text]) => !text.trim() || /respok|webyar|وب\s?یار/i.test(text))).toEqual([]);
       expect(Object.keys(words.types).sort()).toEqual([...FLOW_STEP_TYPES].sort());
+      expect(Object.keys(words.typeHints).sort()).toEqual([...FLOW_STEP_TYPES].sort());
+      expect(Object.keys(words.runs.outcomes).sort()).toEqual([...FLOW_OUTCOMES].sort());
       expect(Object.keys(words.problems).sort()).toEqual([...new Set([...FLOW_DOCUMENT_PROBLEMS, ...FLOW_PUBLISH_PROBLEMS, ...FLOW_WARNINGS, 'image_deleted'])].sort());
     }
     for (const locale of [en, fa, tr]) expect([locale.widgetPage.tabs.flows, locale.widgetPage.tabDesc.flows].every(Boolean)).toBe(true);

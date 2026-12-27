@@ -8,6 +8,7 @@ import { contentTranslationFa } from '../contentTranslation';
 import { widgetFormsFa } from '../widgetForms';
 import { widgetFlowsFa } from '../widgetFlows';
 import { widgetShopFa } from '../widgetShop';
+import { widgetTicketsFa } from '../widgetTickets';
 import { contentTranslationHelpFa } from '../contentTranslationHelp';
 import { aiAnswerLanguagesFa } from '../aiAnswerLanguages';
 import { adminAiModelsFa } from '../adminAiModels';
@@ -40,6 +41,7 @@ const fa: TranslationKeys = {
   widgetForms: widgetFormsFa,
   widgetFlows: widgetFlowsFa,
   widgetShop: widgetShopFa,
+  widgetTickets: widgetTicketsFa,
   contentTranslationHelp: contentTranslationHelpFa,
   adminAiModels: adminAiModelsFa,
   adminPages: {
@@ -552,6 +554,7 @@ const fa: TranslationKeys = {
         widget_product_cards: 'کارت محصول‌های فروشگاه شما در گفتگو',
         widget_cart: 'افزودن به سبد خرید از داخل گفتگو',
         widget_coupons: 'کدهای تخفیف شما در گفتگو',
+        widget_tickets: 'ثبت و پیگیری تیکت بازدیدکننده در ویجت',
         widget_home_cards: 'کارت‌های صفحه‌ی اول ویجت',
         widget_quick_topics: 'دکمه‌های موضوع در ویجت',
         widget_booking_page: 'دکمه‌ی رزرو وقت در ویجت',
@@ -1496,6 +1499,14 @@ const fa: TranslationKeys = {
     'timeline.waitingSoFar': 'تا الان {{seconds}} ثانیه',
     'timeline.conversationStarted': 'اپراتور گفتگو را شروع کرد',
     'timeline.capturedOffline': 'پیام در زمان آفلاین دریافت شد',
+    'timeline.ticketCreated': 'بازدیدکننده تیکت ثبت کرد',
+    'timeline.ticketFollowUp': 'در ادامه‌ی {{reference}}',
+    'timeline.ticketFollowUpOfClosed': 'در ادامه‌ی یک تیکت بسته‌شده',
+    'timeline.ticketSource.chat': 'از داخل گفتگو',
+    'timeline.ticketSource.home': 'از صفحه‌ی اول ویجت',
+    'timeline.ticketSource.list': 'از فهرست تیکت‌هایش',
+    'timeline.ticketSource.offline': 'وقتی تیم در دسترس نبود',
+    'timeline.ticketSource.flow': 'از گفتگوی مرحله‌ای',
     'timeline.escalationRequested': 'بازدیدکننده اپراتور انسانی خواست',
     'timeline.departmentAssigned': 'دپارتمان تعیین شد',
     'timeline.rated': 'بازدیدکننده به گفتگو امتیاز داد',
@@ -12313,6 +12324,7 @@ const fa: TranslationKeys = {
       behavior: 'رفتار',
       smart: 'هوشمندسازی',
       flows: 'گفتگوی مرحله‌ای',
+      tickets: 'تیکت',
       shop: 'خرید',
       prechat: 'فرم پیش از گفتگو',
       availability: 'ساعات پاسخگویی',
@@ -12324,6 +12336,7 @@ const fa: TranslationKeys = {
       behavior: 'ماژول‌ها و حریم خصوصی',
       smart: 'حرکت‌های خودکار ویجت',
       flows: 'مسیرهای قدم‌به‌قدم برای بازدیدکننده',
+      tickets: 'درخواست با موضوع و کد پیگیری',
       shop: 'کارت محصول، سبد خرید و کد تخفیف',
       prechat: 'فیلدهای پیش از گفتگو',
       availability: 'ساعات کاری و حضور',

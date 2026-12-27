@@ -39,6 +39,9 @@ export const COLUMNS_AT_DEFAULT: Record<string, unknown> = {
   shop_cards_enabled: false,
   shop_cart_enabled: false,
   shop_coupons_enabled: false,
+  // P5 (migration 452).
+  ticket_mode: 'off',
+  ticket_form: {},
 };
 
 /**
@@ -55,6 +58,8 @@ export const ROW_IN_USE: Record<string, unknown> = {
   shop_cards_enabled: true,
   shop_cart_enabled: true,
   shop_coupons_enabled: true,
+  ticket_mode: 'prefer',
+  ticket_form: { title: 'Tell us', fields: { phone: 'required' } },
 };
 /** Topics of the templates that had none, and every option that came later. */
 export const optionsInUse = (templateId: string): Record<string, unknown> => ({

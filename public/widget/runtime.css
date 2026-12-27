@@ -164,3 +164,49 @@ textarea:focus-visible{
 /* Nothing is known about the team (the first check of its hours failed): no
    template shows its "online" dot beside the neutral words. */
 [data-avail='unknown'] :is(.wy-online-dot, .live, .ondot, .pr, .pres .dot, .welc p i) { display: none; }
+/* The ways to the visitor's tickets (runtime.js, createTickets): a row of its
+   own on home, a quiet button over the composer and under the leave-a-message
+   form. The rest of them is in runtime-ticket.css. */
+.gs-ticket-way {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 36px;
+  margin-inline: auto;
+  padding: 4px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.6;
+  text-align: start;
+  overflow-wrap: anywhere;
+  color: var(--ink-2, var(--wy-text, #374151));
+}
+.gs-ticket-way:hover { background: rgb(127 127 127 / .1); }
+.gs-ticket-way svg { flex: none; }
+[data-gs-ticket='chat'] { padding-block-end: 4px; }
+[data-gs-ticket='offline'] { margin-block-start: 6px; }
+[data-gs-ticket='home'] { flex: none; }
+.hero ~ [data-gs-ticket='home'] { margin: 14px 14px 0; }
+[data-gs-ticket='home'] .gs-ticket-way {
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 12px 14px;
+  border: 1px solid var(--line, var(--wy-border, #e5e7eb));
+  border-radius: var(--wy-radius-lg, 18px);
+  background: var(--wy-card, #fff);
+  font-size: 14px;
+  color: var(--ink, var(--wy-text, #1f2937));
+}
+[data-gs-ticket='home'] .gs-ticket-way:hover { border-color: var(--a, var(--wy-accent, #2563eb)); }
+[data-gs-ticket='home'] svg { color: var(--a, var(--wy-accent, #2563eb)); }
+@media (pointer: coarse) {
+  .gs-ticket-way { min-height: 44px; }
+  /* The on-screen keyboard leaves little room: while something is typed the
+     composer stands alone, and what is over it comes back only after a press
+     beside it has done its work. */
+  [data-gs-ticket='chat'] { max-height: 80px; overflow: hidden; transition: max-height 0s .3s, visibility 0s .3s; }
+  [data-composer-zone]:has(textarea:focus) [data-gs-ticket='chat'] { max-height: 0; padding: 0; visibility: hidden; transition: none; }
+}

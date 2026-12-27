@@ -88,6 +88,7 @@ import { readWidgetForms } from './forms/store.js';
 import { planHasFlows, publicFlowsConfig, smartRulesWithFlows, startableFlows } from './flows/publicFlows.js';
 import { readLiveFlowIds } from './flows/store.js';
 import { publicShopConfig } from './shop/publicShop.js';
+import { publicTicketsConfig } from './tickets/publicTickets.js';
 import { publicHomeCards, readHomeCards } from '../../../shared/widgetHomeCards.js';
 import { INTL_BRAND } from '../../../shared/internationalMode.js';
 import { resolveLauncherStyle } from '../../../shared/launcherStyles.js';
@@ -196,6 +197,9 @@ export const DEFAULT_WIDGET_SETTINGS = {
   shop_cards_enabled: false,
   shop_cart_enabled: false,
   shop_coupons_enabled: false,
+  // Migration 452: no tickets.
+  ticket_mode: 'off',
+  ticket_form: {} as Record<string, unknown>,
   // Migration 449c: no page to book a time on.
   booking_url: null as string | null,
   fab_text_color: '#ffffff',
@@ -1521,6 +1525,13 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     language: effectiveLocale,
     styleUrl: widgetAssetUrl(assetBase, getWidgetAssetName('runtime-shop.css'), loaderVersion),
   });
+  const tickets = publicTicketsConfig({
+    entitlements: widgetEntitlements,
+    settings: ws,
+    language: effectiveLocale,
+    styleUrl: widgetAssetUrl(assetBase, getWidgetAssetName('runtime-ticket.css'), loaderVersion),
+    formStyleUrl: widgetAssetUrl(assetBase, getWidgetAssetName('runtime-form.css'), loaderVersion),
+  });
   const effectiveWidgetLanguage = visitorUi
     ? (ws.widget_language && ws.widget_language !== 'auto' ? effectiveLocale : 'auto')
     : platformLocales.length === 1
@@ -1821,6 +1832,9 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     // Additive, only while the workspace turned shopping in the chat on and
     // its plan has it (docs/visitor-widget/P4.md §4), with `modules.shop`.
     ...(shop ? { shop } : {}),
+    // Additive, only while the workspace offers tickets and its plan has them
+    // (docs/visitor-widget/P5.md §4), with `modules.ticket` and `modules.form`.
+    ...(tickets ? { tickets } : {}),
     // Additive, only for a plan with it: the help list's search field in the
     // templates that had none (t1 and t2 always draw theirs).
     ...(!templateDescriptor?.coreFeatures && planGives(widgetEntitlements, WIDGET_HELP_SEARCH_KEY) ? { helpSearch: true } : {}),
@@ -1872,9 +1886,10 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
       ...(templateOptions.queuePlace && !templateDescriptor?.coreFeatures ? { queue: assetUrl(getWidgetAssetName('runtime-queue.js')) } : {}),
       // The language selector, only while the visitor has something to choose.
       ...(language?.options ? { lang: assetUrl(getWidgetAssetName('runtime-lang.js')) } : {}),
-      ...(forms ? { form: assetUrl(getWidgetAssetName('runtime-form.js')) } : {}),
+      ...(forms || tickets ? { form: assetUrl(getWidgetAssetName('runtime-form.js')) } : {}),
       ...(flows ? { flow: assetUrl(getWidgetAssetName('runtime-flow.js')) } : {}),
       ...(shop ? { shop: assetUrl(getWidgetAssetName('runtime-shop.js')) } : {}),
+      ...(tickets ? { ticket: assetUrl(getWidgetAssetName('runtime-ticket.js')) } : {}),
       rt_resolver: assetUrl(getWidgetAssetName('runtime-rt-resolver.js')),
       rt_centrifugo: assetUrl(getWidgetAssetName('runtime-rt-centrifugo.js')),
       rt_supabase: assetUrl(getWidgetAssetName('runtime-rt-supabase.js')),

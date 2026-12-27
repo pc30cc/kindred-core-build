@@ -552,6 +552,7 @@ for (const side of [
     const [{ id: formId }] = await q(`SELECT id FROM public.widget_forms WHERE workspace_id = $1 AND placement = 'chat'`, [ws]);
     const open = { enabled: false };
     const closed = { enabled: true, timezone: 'UTC', weekly: { mon: [], tue: [], wed: [], thu: [], fri: [], sat: [], sun: [] } };
+    const left = async (template: string) => (await q(`SELECT count(*)::int AS n FROM public.conversation_messages m JOIN public.conversations c ON c.id = m.conversation_id WHERE c.workspace_id = $1 AND m.body LIKE $2`, [ws, `away-${template}%`]))[0].n;
     for (const [i, template] of side.templates.entries()) {
       await settings({ widget_template_id: template, business_hours: open });
       await call('PUT', `/api/widget-settings/${ws}/prechat`, { prechat_timing: 'always', ask_name: true, require_name: true });
@@ -614,11 +615,13 @@ for (const side of [
       await away.locator('input[id$="-company1"]').fill('Acme');
       await send.dblclick();
       await expect.poll(async () => (await submissions('offline')).length, template).toBe(i + 1);
-      const [kept] = await q(`SELECT count(*)::int AS n FROM public.conversation_messages m JOIN public.conversations c ON c.id = m.conversation_id WHERE c.workspace_id = $1 AND m.body LIKE $2`, [ws, `away-${template}%`]);
-      expect(kept.n, template).toBe(1);
+      // The answers are kept first, then the message: it is there, and once.
+      await expect.poll(() => left(template), template).toBe(1);
       expect(late.errors, template).toEqual([]);
       await late.context.close();
     }
+    // Nor did the second press of any of them bring another one later.
+    expect(await Promise.all(side.templates.map(left))).toEqual(side.templates.map(() => 1));
     expect((await submissions('prechat')).map((s) => (s.answers as Row[]).map((a) => a.value))).toEqual(side.templates.map(() => ['Acme', false]));
     await settings({ business_hours: open });
   });

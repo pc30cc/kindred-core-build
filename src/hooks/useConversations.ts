@@ -5,6 +5,7 @@ import type { Conversation, ConversationMessage } from '@/types/models';
 import type { TranslationView } from '../../shared/messageTranslation';
 import type { MissingFile } from '../../shared/channels/missingFile';
 import type { DeliveryFailureReason } from '../../shared/channels/deliveryFailure';
+import type { ConversationTicket } from '../../shared/visitorTickets';
 import { composerDraftsEpoch } from '@/lib/composerDrafts';
 import { conversationsApi, type InboxUnread, type PostSendAction } from '@/lib/conversations-api';
 import { dedupeById } from '@/realtime/dedupe';
@@ -83,6 +84,8 @@ export type InboxListRow = Conversation & {
     delivery_failure?: DeliveryFailureReason | null;
   } | null;
   unread_count?: number;
+  /** The visitor's ticket this conversation is; absent for every other one, and on a locked row. */
+  ticket?: ConversationTicket | null;
   visitor_os?: string | null;
   visitor_device?: string | null;
   visitor_country_code?: string | null;

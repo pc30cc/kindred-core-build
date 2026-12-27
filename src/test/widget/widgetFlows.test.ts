@@ -32,9 +32,9 @@ const SHOP = doc('hello1',
   { id: 'thanks', type: 'finish', text: 'Thank you.' },
   { id: 'depart', type: 'department', text: 'Which team?', departments: [], next: 'team01' },
   { id: 'team01', type: 'handoff', text: '', department_id: '' });
-const REFS: FlowReferences = { formsPlanned: true, forms: [{ id: FORM, enabled: true }], articles: new Set(['repair']), departments: new Set([SALES, TECH]), ai: 'on' };
+const REFS: FlowReferences = { formsPlanned: true, forms: [{ id: FORM, enabled: true }], articles: new Set(['repair']), departments: new Set([SALES, TECH]), ai: 'on', tickets: 'on' };
 const world = (over: Partial<FlowWorld> = {}): FlowWorld => ({
-  departments: () => [{ id: SALES, label: 'Sales' }, { id: TECH, label: 'Technical' }], formAsks: () => true, aiAnswers: true, ...over,
+  departments: () => [{ id: SALES, label: 'Sales' }, { id: TECH, label: 'Technical' }], formAsks: () => true, aiAnswers: true, tickets: true, ...over,
 });
 const VIEW = { imageUrl: () => 'https://cdn.example/shoe.png', article: () => true, departments: world().departments };
 const walk = (d: FlowDocument, acts: Parameters<typeof applyFlowAct>[2][], w = world()): FlowPlace =>
@@ -262,5 +262,35 @@ describe('what a visitor has seen', () => {
 
   it('reads no path that is not whole', () => {
     for (const bad of [null, {}, [{ step: 'a' }], [{ choice: 'x' }], Array(FLOW_LIMITS.path + FLOW_LIMITS.steps + 1).fill({ step: 'a', choice: 'b' })]) expect(readFlowPath(bad)).toEqual([]);
+  });
+});
+
+describe('a ticket at the end of a flow', () => {
+  const WITH = doc('depart',
+    { id: 'depart', type: 'department', text: 'Which team?', departments: [], next: 'ticket' },
+    { id: 'ticket', type: 'ticket', text: 'Tell us more in a ticket.', department_id: '' },
+  );
+
+  it('is a step of its own, whose text may be empty and whose department is one of the workspace\'s', () => {
+    expect(cleanFlowDocument(JSON.parse(JSON.stringify(WITH)), WS)).toEqual({ ok: true, value: WITH });
+    expect(problems(WITH)).toEqual([]);
+    expect(warnings(WITH)).toEqual([]);
+    const other = doc('ticket', { id: 'ticket', type: 'ticket', text: '', department_id: FORM });
+    expect(problems(other)).toEqual(['department_missing ticket department']);
+  });
+
+  it('is refused without the plan, and only warned about while tickets are off', () => {
+    expect(problems(WITH, { tickets: 'out' })).toEqual(['tickets_not_in_plan ticket']);
+    expect([problems(WITH, { tickets: 'off' }), warnings(WITH, { tickets: 'off' })]).toEqual([[], ['tickets_off ticket']]);
+  });
+
+  it('waits there with the department chosen on the way, or its own, and leads to the team when none can be opened', () => {
+    const chosen = walk(WITH, [{ do: 'department', department_id: SALES }]);
+    expect(chosen).toMatchObject({ step: 'ticket', leads: 'stay' });
+    expect(flowDepartment(WITH, chosen)).toBe(SALES);
+    expect(flowDepartment(doc('ticket', { id: 'ticket', type: 'ticket', text: '', department_id: TECH }), { step: 'ticket', path: chosen.path })).toBe(TECH);
+    expect(flowBlocks('f', WITH, chosen, VIEW).at(-1)).toEqual({ step: 'ticket', type: 'ticket', text: 'Tell us more in a ticket.' });
+    expect(canGoBack(chosen.path)).toBe(true);
+    expect(walk(WITH, [{ do: 'department', department_id: SALES }], world({ tickets: false }))).toMatchObject({ step: 'ticket', leads: 'human' });
   });
 });

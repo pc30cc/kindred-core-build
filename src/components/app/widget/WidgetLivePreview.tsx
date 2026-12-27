@@ -22,7 +22,8 @@ import { INTL_BRAND } from '../../../../shared/internationalMode';
 import { WEBYAR_BRAND } from '@/lib/webyarBrand';
 import { useBrandAssets } from '@/lib/brandAssets';
 import { useLauncherKit } from './launcherKit';
-import { previewOfflineMessage, previewOfflineMode, previewPrechatForm } from './previewStates';
+import { previewAsksFirst, previewOfflineMessage, previewOfflineMode, previewPrechatForm } from './previewStates';
+import type { PreviewTickets } from '@/features/widgetTickets/usePreviewTickets';
 import {
   LOCAL_KIT_LAUNCHER_CHAT_GLYPH,
   LOCAL_KIT_LAUNCHER_CLOSE_GLYPH,
@@ -246,6 +247,8 @@ export interface WidgetLivePreviewProps {
   workspaceId?: string;
   /** The published articles the home cards name. */
   cardArticles?: { slug: string; title: string; excerpt?: string | null; content?: string | null }[];
+  /** What visitors get of tickets (usePreviewTickets); without it none are drawn. */
+  tickets?: PreviewTickets | null;
 }
 
 /** The views that need the chat (production's `features.chat`). */
@@ -254,7 +257,7 @@ const CHAT_VIEWS: readonly PreviewView[] = ['chat', 'list', 'prechat', 'offline'
 export function WidgetLivePreview({
   settings, prechat, prechatPolicy, prechatFormAllowed, workspaceName, platformName, poweredBy, brandName, teamMembers, view, kbArticles, kbCategories, onViewChange,
   operatorAvatar, operatorName, previewMode = 'generic', smartScenario, onSmartEvent, templateId, templateOptions,
-  availabilityState, aiGreets, defaultWelcome, hiddenNote, aiAnswers, replyMinutes, kbTotal, workspaceId, cardArticles,
+  availabilityState, aiGreets, defaultWelcome, hiddenNote, aiAnswers, replyMinutes, kbTotal, workspaceId, cardArticles, tickets,
 }: WidgetLivePreviewProps) {
   // The mock page around the widget: the panel theme's own colours under
   // Art (useArtPreviewStage), the cool slate otherwise.
@@ -692,6 +695,12 @@ export function WidgetLivePreview({
       // The form as the server asks it: policy, plan, then the row (no row:
       // the policy's defaults, name and email required).
       prechat: previewPrechatForm(prechat, prechatPolicy, { planAllowsForm: prechatFormAllowed }),
+      // The visitor's tickets: their words, their form, how both speak, and
+      // whether details are asked (away, a message is then left in a form).
+      tickets: tickets && chatEnabled ? {
+        ...tickets, dir, intl: visitorLanguage(locale)?.intl ?? locale,
+        asksFirst: previewAsksFirst(prechat, prechatPolicy, { planAllowsForm: prechatFormAllowed }),
+      } : null,
       kbVm,
       kbArticleVms,
       kbNone: kbEnabled && kbTotal === 0,
@@ -857,9 +866,12 @@ export function WidgetLivePreview({
       var wordsReady = !!(window.__gs_runtime && window.__gs_runtime.t);
       // The home cards' module and stylesheet, only with cards (as Core).
       var cardsReady = !GS_PREVIEW.homeCards.length || !!window.__gs_mod_home;
+      // The tickets' modules (Core's lazy ones), only with tickets.
+      var ticketFiles = GS_PREVIEW.tickets ? ['runtime-ticket', 'runtime-form'] : [];
+      var ticketsWait = ticketFiles.length;
       var mod = null;
       function prepareAndRender() {
-        if (!styleReady || !skinReady || !scriptReady || !extrasReady || !wordsReady || !cardsReady || !mod || !mod.create) return;
+        if (!styleReady || !skinReady || !scriptReady || !extrasReady || !wordsReady || !cardsReady || ticketsWait || !mod || !mod.create) return;
         var preparation = typeof mod.prepare === 'function'
           ? mod.prepare({ locale: GS_PREVIEW.locale, templateId: GS_PREVIEW.templateId })
           : null;
@@ -899,6 +911,16 @@ export function WidgetLivePreview({
         hm.onload = hm.onerror = function () { cardsReady = true; prepareAndRender(); };
         document.body.appendChild(hm);
       }
+      ticketFiles.forEach(function (name) {
+        var tl = document.createElement('link');
+        tl.rel = 'stylesheet';
+        tl.href = '/widget/' + ((manifest && manifest[name + '.css']) || name + '.css');
+        document.head.appendChild(tl);
+        var tm = document.createElement('script');
+        tm.src = '/widget/' + ((manifest && manifest[name + '.js']) || name + '.js');
+        tm.onload = tm.onerror = function () { ticketsWait -= 1; prepareAndRender(); };
+        document.body.appendChild(tm);
+      });
       var scr = document.createElement('script');
       scr.src = '/widget/' + scriptFile;
       scr.onload = function () {
@@ -1015,6 +1037,148 @@ export function WidgetLivePreview({
       });
     });
 
+    // ─── The visitor's tickets (runtime.js, createTickets) ───
+    // The ways to them where Core puts them, for a visitor without one, and
+    // the form, drawn by the widget's own two modules. Nothing is sent.
+    var tickets = GS_PREVIEW.tickets;
+    var ticketOver = null; // what the form was opened over, while it is up
+    function ticketWay(name, parent, before) {
+      if (!tickets || !parent) return;
+      var el = document.createElement('div');
+      el.setAttribute('data-gs-ticket', name);
+      el.innerHTML = '<button type="button" class="gs-ticket-way" data-ticket-way="create"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">' +
+        '<path d="M4 6h16v4a2 2 0 0 0 0 4v4H4v-4a2 2 0 0 0 0-4zM14 6v12" stroke-dasharray="none"/></svg><span></span></button>';
+      el.firstChild.lastChild.textContent = tickets.words.create;
+      parent.insertBefore(el, before || null);
+    }
+    // Over the composer, or where it would be.
+    function ticketWayInChat() {
+      var bar = body.querySelector('[data-input-bar]');
+      if (bar) ticketWay('chat', bar.parentNode, bar.parentNode.firstChild);
+    }
+    // The form as a page; null while a module of it did not come.
+    function ticketPage(view) {
+      var pages = window.__gs_mod_ticket;
+      var forms = window.__gs_mod_form;
+      if (!tickets || !pages || !forms) return null;
+      function none() {}
+      function send() {
+        if (!form.check()) return;
+        var said = form.values();
+        ui.set({ view: {
+          screen: 'done', text: tickets.done,
+          ticket: { reference: 'K7QM-3F9T-XW2P', subject: String(said.subject || said.description).trim().split('\\n')[0] },
+        } });
+        ui.focus();
+      }
+      var speaks = { locale: GS_PREVIEW.locale, dir: tickets.dir, intl: tickets.intl };
+      var ui = pages.create(Object.assign({
+        words: tickets.words, view: Object.assign({ screen: 'form' }, view),
+        on: { send: send, back: ticketBack, message: ticketInstead, open: function () { parent.postMessage({ source: 'gs-widget-preview', nav: 'chat' }, '*'); } },
+      }, speaks));
+      var form = forms.create(Object.assign({
+        form: tickets.form, words: tickets.formWords, values: {}, file: { maxMb: 10, accept: '' },
+        has: function () { return {}; }, onChange: none, onSubmit: send, onCancel: none,
+        onUpload: function (file, done) { done('', '00000000-0000-4000-8000-000000000000'); return none; },
+      }, speaks));
+      ui.formHost.appendChild(form.node);
+      privacyInto(ui.formHost);
+      body.innerHTML = R.pageHtml('<div data-gs-ticket="page"></div>');
+      body.querySelector('[data-gs-ticket="page"]').appendChild(ui.node);
+      return ui;
+    }
+    // The leave-a-message form, the owner's offline message as its intro.
+    function leaveMessage() {
+      var asks = GS_PREVIEW.prechat;
+      // The form says that message itself, once (as Core).
+      if (GS_PREVIEW.config.words) GS_PREVIEW.config.words.awayT = '';
+      body.innerHTML = R.contactFallbackHtml({
+        isAsked: function (k) { return !!asks.asked[k]; },
+        isRequired: function (k) { return !!asks.required[k]; },
+      }, {}, GS_PREVIEW.locale, {
+        status: 'offline', offlineMode: GS_PREVIEW.offline.mode, liveChatEnabled: true,
+        introLabel: own(GS_PREVIEW.offline.message) || undefined,
+      });
+      var fbBtn = body.querySelector('[data-fb-submit]');
+      var fbRow = fbBtn && (fbBtn.parentNode !== body && !fbBtn.parentNode.querySelector('[data-fb]') ? fbBtn.parentNode : fbBtn);
+      if (!fbRow) return;
+      privacyInto(fbRow.parentNode, fbRow);
+      ticketWay('offline', fbRow.parentNode);
+    }
+    // The away thread: the offline message alone, or the message left in it.
+    function awayThread() {
+      var off = GS_PREVIEW.offline;
+      body.innerHTML = R.chatFrameHtml(GS_PREVIEW.shellVm);
+      var offHost = body.querySelector('[data-chat-messages]');
+      var offBar = body.querySelector('[data-input-bar]');
+      if (off.mode === 'show_offline_message') {
+        if (offBar) offBar.style.display = 'none';
+        var ownWelcome = GS_PREVIEW.config.welcomeMessage;
+        GS_PREVIEW.config.welcomeMessage = off.message || tOr('offlineNotice', 'availOffline');
+        try { if (offHost) offHost.innerHTML = R.emptyHtml({}); } finally { GS_PREVIEW.config.welcomeMessage = ownWelcome; }
+      } else if (offHost) {
+        offHost.innerHTML = R.messagesHtml({ messages: [GS_PREVIEW.awaySample] }, '', {
+          awayReply: GS_PREVIEW.config.visitorEmail === true
+            ? { at: 0, status: 'ask', value: '', error: '', skip: true }
+            : { at: 0, email: '', value: '', error: '', skip: true, status: 'skipped' },
+        });
+      }
+      var offHead = body.querySelector('[data-chat-header]');
+      if (offHead && feat('chatHeader') && typeof R.chatHeaderHtml === 'function') {
+        offHead.innerHTML = R.chatHeaderHtml({ online: false, typing: false, isNew: true, operator: null });
+      }
+      ticketWayInChat();
+    }
+    // Where a message is left while the team is away: that form, or the
+    // thread of a template that takes it there while no details are asked.
+    function messagePlace() {
+      if (feat('awayThread') && !tickets.asksFirst) awayThread(); else leaveMessage();
+    }
+    // "Send a message instead", in the ticket form of ticketAway().
+    function ticketInstead() {
+      messagePlace();
+      var field = body.querySelector('[data-fb="message"], [data-msg-input]');
+      if (field) field.focus();
+    }
+    // The ticket form in the message's place, for a workspace that prefers it.
+    function ticketAway() {
+      return tickets && tickets.mode === 'prefer' ? ticketPage({ lead: own(GS_PREVIEW.offline.message) || t('fallbackIntro'), way: 'message' }) : null;
+    }
+    function ticketOpen() {
+      var under = { nodes: Array.prototype.slice.call(body.childNodes), view: panel.getAttribute('data-view') };
+      var ui = ticketPage({ way: 'back' });
+      if (!ui) return;
+      ticketOver = under;
+      panel.setAttribute('data-view', 'tickets');
+      ui.focus();
+    }
+    function ticketBack() {
+      body.textContent = '';
+      ticketOver.nodes.forEach(function (node) { body.appendChild(node); });
+      panel.setAttribute('data-view', ticketOver.view);
+      ticketOver = null;
+      var way = body.querySelector('[data-ticket-way]');
+      if (way) way.focus();
+    }
+    function bindTickets() {
+      if (!tickets) return;
+      document.addEventListener('click', function (e) {
+        var target = e.target && e.target.closest ? e.target : null;
+        if (!target) return;
+        if (target.closest('[data-ticket-way]')) {
+          // (Under the leave-a-message form it may be the form that one took the place of.)
+          var ui = target.closest('[data-gs-ticket="offline"]') ? ticketAway() : null;
+          if (ui) ui.focus(); else ticketOpen();
+        } else if (ticketOver && target.closest('[data-view-back]')) {
+          ticketBack();
+        } else {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+      }, true);
+    }
+
     var R = mod.create({
       t: t,
       escapeHtml: escapeHtml,
@@ -1083,6 +1247,7 @@ export function WidgetLivePreview({
       }
       body.innerHTML = R.homeHtml(homeVm);
       gsHomeExtras(body, homeVm);
+      ticketWay('home', body.querySelector('.wy-home-scroll'));
     } else if (view === 'list') {
       body.innerHTML = R.conversationListHtml ? R.conversationListHtml(GS_PREVIEW.listVm) : '';
     } else if (view === 'prechat') {
@@ -1137,44 +1302,15 @@ export function WidgetLivePreview({
          message left in the thread (a renderer declaring awayThread, the
          reply saying it comes here: visitor email is off) or the
          leave-a-message form, the owner's offline message as its intro;
-         "Hide the widget": nothing (the note above says so). */
+         "Hide the widget": nothing (the note above says so).
+         With tickets, whose way in stands beside what is there, it is what
+         Core has there: that renderer's form too where details are asked,
+         and the ticket form where the workspace prefers it. */
       var off = GS_PREVIEW.offline;
-      if (off.mode === 'show_offline_message' || off.mode === 'capture_message') {
-        if (off.mode === 'capture_message' && !feat('awayThread')) {
-          var form = GS_PREVIEW.prechat;
-          // The form says that message itself, once (as Core).
-          if (GS_PREVIEW.config.words) GS_PREVIEW.config.words.awayT = '';
-          body.innerHTML = R.contactFallbackHtml({
-            isAsked: function (k) { return !!form.asked[k]; },
-            isRequired: function (k) { return !!form.required[k]; },
-          }, {}, GS_PREVIEW.locale, {
-            status: 'offline', offlineMode: off.mode, liveChatEnabled: true,
-            introLabel: own(off.message) || undefined,
-          });
-          var fbBtn = body.querySelector('[data-fb-submit]');
-          var fbRow = fbBtn && (fbBtn.parentNode !== body && !fbBtn.parentNode.querySelector('[data-fb]') ? fbBtn.parentNode : fbBtn);
-          if (fbRow) privacyInto(fbRow.parentNode, fbRow);
-        } else {
-          body.innerHTML = R.chatFrameHtml(GS_PREVIEW.shellVm);
-          var offHost = body.querySelector('[data-chat-messages]');
-          var offBar = body.querySelector('[data-input-bar]');
-          if (off.mode === 'show_offline_message') {
-            if (offBar) offBar.style.display = 'none';
-            var ownWelcome = GS_PREVIEW.config.welcomeMessage;
-            GS_PREVIEW.config.welcomeMessage = off.message || tOr('offlineNotice', 'availOffline');
-            try { if (offHost) offHost.innerHTML = R.emptyHtml({}); } finally { GS_PREVIEW.config.welcomeMessage = ownWelcome; }
-          } else if (offHost) {
-            offHost.innerHTML = R.messagesHtml({ messages: [GS_PREVIEW.awaySample] }, '', {
-              awayReply: GS_PREVIEW.config.visitorEmail === true
-                ? { at: 0, status: 'ask', value: '', error: '', skip: true }
-                : { at: 0, email: '', value: '', error: '', skip: true, status: 'skipped' },
-            });
-          }
-          var offHead = body.querySelector('[data-chat-header]');
-          if (offHead && feat('chatHeader') && typeof R.chatHeaderHtml === 'function') {
-            offHead.innerHTML = R.chatHeaderHtml({ online: false, typing: false, isNew: true, operator: null });
-          }
-        }
+      if (off.mode === 'capture_message' && (tickets || !feat('awayThread'))) {
+        if (!ticketAway()) messagePlace();
+      } else if (off.mode === 'show_offline_message' || off.mode === 'capture_message') {
+        awayThread();
       }
     } else {
       /* Single-view architecture: chat is a full view (header + messages +
@@ -1195,6 +1331,7 @@ export function WidgetLivePreview({
         });
       }
       /* Typing state is sr-only in the design — no visible typing row. */
+      ticketWayInChat();
     }
 
     // The owner's composer text replaces the template's, in the composer
@@ -1264,6 +1401,7 @@ export function WidgetLivePreview({
       }
     }
 
+    bindTickets();
     gsBindLauncher();
     gsBindSmart();
     gsBindTabs();
@@ -1552,7 +1690,7 @@ export function WidgetLivePreview({
     templateId, templateOptions,
     previewMode, smartScenario?.rule, smartScenario?.content, smartScenario?.locale,
     smartScenario?.rtl, shownLanguage, pack, stageBackground, stageBar, isInternational, localKit, respokKit, uploadedLogo,
-    availabilityState, aiGreets, defaultWelcome, hiddenNote, aiAnswers, replyMinutes, kbTotal, workspaceId, cardArticles,
+    availabilityState, aiGreets, defaultWelcome, hiddenNote, aiAnswers, replyMinutes, kbTotal, workspaceId, cardArticles, tickets,
   ]);
 
   return (

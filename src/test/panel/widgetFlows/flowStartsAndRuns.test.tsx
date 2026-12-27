@@ -149,6 +149,9 @@ describe('what a visitor chose', () => {
     view.again(<FlowRunsCard workspaceId={WS} conversationId={C} refreshToken="m2" />);
     await waitFor(() => expect(q('[data-flow-run="r1"]')!.textContent).toContain('Nothing'));
     expect(q('[data-flow-run="r1"]')!.textContent).toContain(W.runs.outcomes.finished);
+    server.runs = [run({ status: 'ended', outcome: 'ticket' })];
+    view.again(<FlowRunsCard workspaceId={WS} conversationId={C} refreshToken="m3" />);
+    await waitFor(() => expect(q('[data-flow-run="r1"]')!.textContent).toContain(W.runs.outcomes.ticket));
     view.unmount();
     show(<FlowRunsCard workspaceId={WS} contactId="c9" />);
     await waitFor(() => expect(sent('GET', 'contact_id=c9')).toHaveLength(1));

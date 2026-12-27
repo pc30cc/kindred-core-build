@@ -52,6 +52,8 @@ const FIELD_LABEL_KEYS: Record<string, string> = {
   shop_cards_enabled: 'widgetShop.parts.products',
   shop_cart_enabled: 'widgetShop.parts.cart',
   shop_coupons_enabled: 'widgetShop.parts.coupons',
+  ticket_mode: 'widgetTickets.labels.mode',
+  ticket_form: 'widgetTickets.labels.form',
   // Settings → Privacy requests → Visitor privacy (VisitorPrivacyCard).
   tracking_requires_consent: 'privacy.visitor.consentTitle',
   tracking_keep_query: 'privacy.visitor.keepQueryTitle',
@@ -69,6 +71,7 @@ export function widgetSaveErrorMessage(err: unknown, t: Translate): string {
   if (languageText) return languageText;
   if (e.code === 'home_cards_migration_required') return t('homeCards.errors.home_cards_migration_required');
   if (e.code === 'shop_migration_required') return t('widgetShop.errors.shop_migration_required');
+  if (e.code === 'tickets_migration_required') return t('widgetTickets.errors.tickets_migration_required');
   if (e.code === 'reply_estimate_migration_required') return t('replyEstimate.migration');
   // The booking link: before migration 449c, or an address the server does not take.
   const bookingCode = e.code === 'booking_migration_required' ? e.code : e.issues.find((issue) => issue.path === 'booking_url')?.message ?? '';

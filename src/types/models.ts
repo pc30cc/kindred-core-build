@@ -261,6 +261,9 @@ export interface WidgetSettings {
   shop_cards_enabled?: boolean;
   shop_cart_enabled?: boolean;
   shop_coupons_enabled?: boolean;
+  /** Visitor tickets (shared/visitorTickets.ts; migration 452, absent before it): how they are offered, what the form asks. */
+  ticket_mode?: import('../../shared/visitorTickets').TicketMode;
+  ticket_form?: Record<string, unknown>;
   allowed_domains: string[];
   allow_subdomains: boolean;
   chat_enabled: boolean;

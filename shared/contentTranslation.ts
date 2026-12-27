@@ -132,6 +132,8 @@ export const CONTENT_KINDS = [
   { id: 'widget_flow', group: 'chat', permission: 'manage', served: 'request', planKey: 'visitor_flows', whenOutdated: 'original' },
   /** item = the coupon's id; title, terms, success. Terms in old words may promise what the coupon no longer gives, so none outlives its original. */
   { id: 'shop_coupon', group: 'store', permission: 'manage', served: 'request', planKey: 'widget_coupons', whenOutdated: 'original' },
+  /** The ticket form's own title, intro and what is said once it was sent. */
+  { id: 'widget_ticket_form', group: 'tickets', permission: 'manage', served: 'request', planKey: 'widget_tickets' },
 ] as const satisfies readonly ContentKindInfo[];
 
 export type ContentKindId = (typeof CONTENT_KINDS)[number]['id'];

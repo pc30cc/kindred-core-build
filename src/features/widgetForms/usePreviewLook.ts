@@ -12,6 +12,7 @@ import { widgetAccentColor } from '../../../shared/widgetColor';
 import { visitorLanguage } from '../../../shared/visitorLanguages';
 import { FORM_WORDS, type FormWordKey } from '../../../shared/widgetFormWords';
 import { FLOW_WORDS, type FlowWordKey } from '../../../shared/widgetFlowWords';
+import { TICKET_WORDS, type TicketWordKey } from '../../../shared/widgetTicketWords';
 import type { PreviewLook } from './previewDocument';
 
 /** Only the template's id is read here: no plan gives or takes one. */
@@ -39,7 +40,7 @@ export function usePreviewLook(workspaceId: string | undefined, language: string
  * (server/services/widget/visitorWords.ts): a pack's whole section, or
  * English. Undefined while the pack loads.
  */
-function usePackWords<K extends string>(language: string, section: 'form' | 'flow', table: Readonly<Record<'en' | 'fa' | 'tr', Readonly<Record<K, string>>>>): Record<K, string> | undefined {
+function usePackWords<K extends string>(language: string, section: 'form' | 'flow' | 'ticket', table: Readonly<Record<'en' | 'fa' | 'tr', Readonly<Record<K, string>>>>): Record<K, string> | undefined {
   const pack = useVisitorPack(language);
   return useMemo(() => {
     if (Object.prototype.hasOwnProperty.call(table, language)) return { ...table[language as 'en' | 'fa' | 'tr'] };
@@ -50,3 +51,4 @@ function usePackWords<K extends string>(language: string, section: 'form' | 'flo
 }
 export const usePreviewWords = (language: string): Record<FormWordKey, string> | undefined => usePackWords(language, 'form', FORM_WORDS);
 export const usePreviewFlowWords = (language: string): Record<FlowWordKey, string> | undefined => usePackWords(language, 'flow', FLOW_WORDS);
+export const usePreviewTicketWords = (language: string): Record<TicketWordKey, string> | undefined => usePackWords(language, 'ticket', TICKET_WORDS);

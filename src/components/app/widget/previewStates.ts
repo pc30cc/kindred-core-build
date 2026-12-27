@@ -6,7 +6,7 @@
 import type { WidgetPrechatSettings } from '@/hooks/useWidgetIdentity';
 import { effectivePrechat, type PrechatPrivacy, type PrechatPrivacyRow } from '../../../../shared/prechatPolicy';
 
-type PrechatRow = Partial<Pick<WidgetPrechatSettings, 'ask_name' | 'ask_email' | 'ask_phone' | 'require_name' | 'require_email' | 'require_phone'>> & PrechatPrivacyRow;
+type PrechatRow = Partial<Pick<WidgetPrechatSettings, 'ask_name' | 'ask_email' | 'ask_phone' | 'require_name' | 'require_email' | 'require_phone' | 'prechat_timing'>> & PrechatPrivacyRow;
 
 /**
  * The pre-chat form a visitor is asked, by the server's rule
@@ -33,6 +33,12 @@ export function previewPrechatForm(
     required: { name: form.require_name, email: form.require_email, phone: form.require_phone },
     privacy: form.privacy,
   };
+}
+
+/** Whether visitors are asked for their details first (runtime.js, needsPrechat): away, they then get a form and never the thread. */
+export function previewAsksFirst(row: PrechatRow | null | undefined, policy?: unknown, opts: { planAllowsForm?: boolean } = {}): boolean {
+  const form = effectivePrechat(row, policy, opts);
+  return form.timing !== 'never' && (form.ask_name || form.ask_email || form.ask_phone);
 }
 
 /** The widget's offline behaviour as the server resolves it (availability.ts normalizeOfflineMode). */

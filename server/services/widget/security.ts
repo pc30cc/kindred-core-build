@@ -285,6 +285,10 @@ const RATE_LIMITS: Record<string, RateLimitCaps> = {
   // reads everything fresh. All need a signed visitor.
   shop:           { window: 60, visitor: 60, anonymous: 60, shared: 600 },
   shop_cart:      { window: 60, visitor: 30, anonymous: 30, shared: 300 },
+  // GET /tickets: the visitor's own list and the form, read when they open it
+  // and after a change. POST /tickets writes to the team: it counts under
+  // `message`. Both need a signed visitor.
+  tickets:        { window: 60, visitor: 30, anonymous: 30, shared: 300 },
   refresh:        { window: 60, visitor: 20, anonymous: 200, shared: 2000 },
   default:        { window: 60, visitor: 30, anonymous: 300, shared: 3000 },
 };

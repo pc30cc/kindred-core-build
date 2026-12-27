@@ -622,6 +622,7 @@ for (const side of [
     await expect(team.page.locator(`[data-flow-runs] [data-flow-run="${run.id}"]`)).toContainText(text.returns);
     await shot('inbox', team.page, [1440, 390]);
     expect(team.errors).toEqual([]);
+    await team.context.unrouteAll({ behavior: 'ignoreErrors' });
     await team.context.close();
     expect(who.errors).toEqual([]);
     await who.context.close();

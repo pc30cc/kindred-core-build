@@ -20,8 +20,10 @@
  *              team       somebody is there now (below)
  *              onForm(host, block)   puts the form of a step (block.form) into
  *                         `host`, a kept element: Core mounts runtime-form.js
+ *              ticket, onTicket()   the button of a step `ticket` and what it
+ *                         opens; without its words there is no button
  *     node     the element to put in the page, kept for good
- *     set({ state?, busy?, notice?, words?, locale?, dir?, team? }): `notice` is a key
+ *     set({ state?, busy?, notice?, words?, ticket?, locale?, dir?, team? }): `notice` is a key
  *              of the words or a sentence ('' clears it), announced politely. A new state
  *              moves the focus to the first step that is new in it (a message,
  *              then the question after it) only when the focus was in the module
@@ -182,6 +184,7 @@
       if (b.chosen) el.appendChild(own('p', 'gw-chosen', say(words.chosen, { choice: b.chosen })));
       if (b.sent) el.appendChild(make('p', 'gw-chosen', words.sent));
       if (b.type === 'form' && live && b.form) { el.appendChild(host); o.onForm(host, b); }
+      if (b.type === 'ticket' && live && o.ticket) el.appendChild(make('div', 'gw-row')).appendChild(button('gw-c', o.ticket, o.onTicket)).setAttribute('data-flow-ticket', '');
       return el;
     }
     function draw() {
@@ -219,6 +222,7 @@
         if ('busy' in next) { busy = !!next.busy; node.setAttribute('aria-busy', String(busy)); }
         if ('notice' in next) note.textContent = next.notice ? words[next.notice] || next.notice : '';
         if (next.words) words = next.words;
+        if (next.ticket) o.ticket = next.ticket;
         if (next.locale) o.locale = next.locale;
         if (next.dir) o.dir = next.dir;
         if (next.state) {

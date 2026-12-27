@@ -131,6 +131,7 @@ import { queueTranscript } from '../services/notificationEmail/producers.js';
 import { operatorLocale } from '../services/operatorLocale.js';
 import { attachmentPreviewKind } from '../services/attachmentPreviewKind.js';
 import { readListSummaries } from '../services/conversationListSummaries.js';
+import { conversationTickets } from '../services/widget/tickets/inbox.js';
 import { missingFileFields, operatorSystemText, withOperatorSystemBody, withoutPlaceholderNames } from '../services/operatorSystemText.js';
 import { readMessagesTranslations } from '../services/translation/read.js';
 import { bindReplay, bindToMessage, releaseReservation, reserveForSend, writeWasRefused } from '../services/translation/send.js';
@@ -2119,13 +2120,16 @@ async function listConversationRows(
       return typeof id === 'string' && isConversationId(id) ? id : null;
     };
     const departmentIds = Array.from(new Set(convos.map(departmentOf).filter((id): id is string => !!id)));
-    const [summaries, lastRead, { data: departments }] = await Promise.all([
+    const reader = operatorLocale(config, auth.userId);
+    const [summaries, lastRead, tickets, { data: departments }] = await Promise.all([
       // Every row's preview, unread, needs-reply and who answered, each from
       // its own conversation (migration 303; services/conversationListSummaries.ts),
       // a system preview's `body` written in this operator's language.
-      readListSummaries(sb, workspaceId, ids, operatorLocale(config, auth.userId)),
+      readListSummaries(sb, workspaceId, ids, reader),
       // When the visitor last read each thread in the widget (I-03).
       readVisitorLastRead(sb, ids),
+      // The reference and the subject of a visitor's ticket; a locked chat's stay on the server.
+      conversationTickets(sb, ids.filter((id) => !lockedConv.has(id)), reader),
       departmentIds.length
         ? sb.from('workspace_departments').select('id, name').eq('workspace_id', workspaceId).in('id', departmentIds)
         : Promise.resolve({ data: [] as Array<{ id: string; name: string | null }> }),
@@ -2136,6 +2140,8 @@ async function listConversationRows(
       c.department_id = departmentId;
       c.department_name = departmentId ? (departmentName.get(departmentId) ?? null) : null;
       c.visitor_last_read_at = lastRead.get(c.id) ?? null;
+      const ticket = tickets.get(c.id);
+      if (ticket) c.ticket = ticket;
     }
 
     const { byConv, lastByConv, unreadByConv, handledBy, needsReplyByConv, waitingSinceByConv } = summaries;

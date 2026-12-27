@@ -230,6 +230,23 @@ suite('guided flows, by the routes (real PostgreSQL)', () => {
       for (const path of ['/nope', `/${randomUUID()}`]) expect((await world.get(panel(path))).body).toEqual({ error: 'flow_not_found' });
     });
 
+    it('a step that asks for a ticket needs tickets in the plan, and says while they are switched off', async () => {
+      const draft = { v: 1, start: 'ticketst', steps: [{ id: 'ticketst', type: 'ticket', text: 'Write it down for us.', department_id: '' }] };
+      const flow = await create(draft);
+      const publish = () => world.post(panel(`/${flow.id}/publish`), { expected_version: 1 });
+      await withoutPlan(async () => {
+        const refused = await publish();
+        expect([refused.status, refused.body]).toEqual([422, { error: 'flow_not_publishable', problems: [{ problem: 'tickets_not_in_plan', step: 'ticketst' }], warnings: [] }]);
+      }, { widget_chat: true, visitor_flows: true });
+      expect((await publish()).body.flow).toMatchObject({ status: 'live', validation: { problems: [], warnings: [{ problem: 'tickets_off', step: 'ticketst' }] } });
+      await q(`UPDATE public.widget_settings SET ticket_mode = 'both' WHERE workspace_id = $1`, [ws]);
+      try {
+        expect((await world.get(panel(`/${flow.id}`))).body.flow.validation).toEqual({ problems: [], warnings: [] });
+      } finally {
+        await q(`UPDATE public.widget_settings SET ticket_mode = 'off' WHERE workspace_id = $1`, [ws]);
+      }
+    });
+
     it('a pause stops it, a resume checks what is live, a copy is a draft, twenty are the most', async () => {
       const flow = await live(TOPICS);
       const visit = newVisitor();

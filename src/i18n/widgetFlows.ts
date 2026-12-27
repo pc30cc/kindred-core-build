@@ -79,7 +79,7 @@ export const widgetFlowsEn = {
     ofStep: 'Step {{n}}: {{text}}',
   },
   types: {
-    message: 'Message', choices: 'Choices', cards: 'Cards', form: 'Form', department: 'Department', ai: 'AI assistant', handoff: 'Hand over to the team', finish: 'Finish',
+    message: 'Message', choices: 'Choices', cards: 'Cards', form: 'Form', department: 'Department', ai: 'AI assistant', ticket: 'Ticket', handoff: 'Hand over to the team', finish: 'Finish',
   },
   typeHints: {
     message: 'Said, then the next step follows at once',
@@ -88,6 +88,7 @@ export const widgetFlowsEn = {
     form: 'One of your forms for the chat',
     department: 'The visitor chooses a department',
     ai: 'The AI answers what the visitor writes next',
+    ticket: 'A button that opens your ticket form',
     handoff: 'A person takes over, or a message is left while nobody is there',
     finish: 'The flow ends here',
   },
@@ -111,6 +112,7 @@ export const widgetFlowsEn = {
     departmentChosen: 'The one the visitor chose, if any',
     departmentHint: 'With nobody available the visitor gets your leave-a-message form with this department chosen.',
     aiHint: 'The AI answers under your AI settings. When it cannot, the visitor goes to the team.',
+    ticketHint: 'The form opens with this department chosen. While tickets are off, or the visitor has an open one, this step leads to the team.',
   },
   choice: {
     list: 'Choices',
@@ -215,6 +217,8 @@ export const widgetFlowsEn = {
     human: 'Here the team takes over, or your leave-a-message form opens while nobody is there.',
     finished: 'The flow ends here. The visitor can still write.',
     ai: 'What the visitor writes here goes to the AI.',
+    ticket: 'This button opens your ticket form.',
+    ticketSent: 'Once the ticket is sent, the flow is over and your team has it in the inbox.',
     article: 'Here the help article opens in the widget.',
     formSent: 'Here the answers go to your team.',
   },
@@ -224,7 +228,7 @@ export const widgetFlowsEn = {
     empty: 'Nothing was chosen.',
     active: 'Still in the flow',
     outcomes: {
-      finished: 'Finished', human: 'Handed to the team', offline: 'Left a message', ai: 'Went on with the AI', message: 'Wrote a message', replaced: 'Left the flow',
+      finished: 'Finished', human: 'Handed to the team', offline: 'Left a message', ai: 'Went on with the AI', message: 'Wrote a message', replaced: 'Left the flow', ticket: 'Opened a ticket',
     },
   },
   problems: {
@@ -256,12 +260,14 @@ export const widgetFlowsEn = {
     forms_not_in_plan: 'Your plan does not include forms. Remove this step.',
     department_missing: 'Visitors cannot choose this department now.',
     ai_not_in_plan: 'Your plan does not include the AI assistant. Remove this step.',
+    tickets_not_in_plan: 'Your plan does not include tickets. Remove this step.',
     auto_cycle: 'These steps follow each other forever without asking the visitor anything.',
     no_way_out: 'From here the visitor can never finish or reach the team.',
     too_deep: 'This step is too far from the first one.',
     unreachable: 'Nothing leads to this step, so no visitor sees it.',
     ai_off: 'The AI does not answer visitors now, so this step leads to the team.',
     ai_after_form: 'After a sent form a person has the conversation, so this step leads to the team.',
+    tickets_off: 'Tickets are off in your widget, so this step leads to the team.',
     duplicate_label: 'Two buttons say the same.',
   },
   errors: {
@@ -383,7 +389,7 @@ export const widgetFlowsFa: WidgetFlowsWords = {
     ofStep: 'مرحله‌ی {{n}}: {{text}}',
   },
   types: {
-    message: 'پیام', choices: 'گزینه‌ها', cards: 'کارت‌ها', form: 'فرم', department: 'دپارتمان', ai: 'دستیار هوش مصنوعی', handoff: 'سپردن به تیم', finish: 'پایان',
+    message: 'پیام', choices: 'گزینه‌ها', cards: 'کارت‌ها', form: 'فرم', department: 'دپارتمان', ai: 'دستیار هوش مصنوعی', ticket: 'تیکت', handoff: 'سپردن به تیم', finish: 'پایان',
   },
   typeHints: {
     message: 'نمایش داده می‌شود و مرحله‌ی بعد بی‌درنگ می‌آید',
@@ -392,6 +398,7 @@ export const widgetFlowsFa: WidgetFlowsWords = {
     form: 'یکی از فرم‌های گفتگوی شما',
     department: 'بازدیدکننده دپارتمان را انتخاب می‌کند',
     ai: 'هوش مصنوعی به نوشته‌ی بعدی بازدیدکننده پاسخ می‌دهد',
+    ticket: 'دکمه‌ای که فرم تیکت شما را باز می‌کند',
     handoff: 'پشتیبان ادامه می‌دهد؛ اگر کسی نباشد، بازدیدکننده پیام می‌گذارد',
     finish: 'گفتگوی مرحله‌ای همین‌جا تمام می‌شود',
   },
@@ -415,6 +422,7 @@ export const widgetFlowsFa: WidgetFlowsWords = {
     departmentChosen: 'همان که بازدیدکننده انتخاب کرده، اگر انتخابی کرده باشد',
     departmentHint: 'اگر کسی در دسترس نباشد، فرم گذاشتن پیام با همین دپارتمان باز می‌شود.',
     aiHint: 'هوش مصنوعی طبق تنظیمات خودتان پاسخ می‌دهد. اگر نتواند، بازدیدکننده به تیم سپرده می‌شود.',
+    ticketHint: 'فرم با همین دپارتمان انتخاب‌شده باز می‌شود. تا وقتی تیکت خاموش است یا بازدیدکننده تیکت باز دارد، این مرحله به تیم می‌رسد.',
   },
   choice: {
     list: 'گزینه‌ها',
@@ -519,6 +527,8 @@ export const widgetFlowsFa: WidgetFlowsWords = {
     human: 'اینجا تیم شما ادامه می‌دهد؛ اگر کسی نباشد، فرم گذاشتن پیام باز می‌شود.',
     finished: 'گفتگوی مرحله‌ای اینجا تمام می‌شود. بازدیدکننده همچنان می‌تواند بنویسد.',
     ai: 'هرچه بازدیدکننده اینجا بنویسد به هوش مصنوعی می‌رسد.',
+    ticket: 'این دکمه فرم تیکت شما را باز می‌کند.',
+    ticketSent: 'با ارسال تیکت، گفتگوی مرحله‌ای تمام می‌شود و تیکت در صندوق ورودی به تیم شما می‌رسد.',
     article: 'اینجا مقاله‌ی راهنما داخل ویجت باز می‌شود.',
     formSent: 'اینجا پاسخ‌ها به تیم شما می‌رسد.',
   },
@@ -528,7 +538,7 @@ export const widgetFlowsFa: WidgetFlowsWords = {
     empty: 'چیزی انتخاب نشده است.',
     active: 'هنوز در حال انتخاب است',
     outcomes: {
-      finished: 'تا پایان رفت', human: 'به تیم سپرده شد', offline: 'پیام گذاشت', ai: 'با هوش مصنوعی ادامه داد', message: 'خودش پیام نوشت', replaced: 'از آن خارج شد',
+      finished: 'تا پایان رفت', human: 'به تیم سپرده شد', offline: 'پیام گذاشت', ai: 'با هوش مصنوعی ادامه داد', message: 'خودش پیام نوشت', replaced: 'از آن خارج شد', ticket: 'تیکت ثبت کرد',
     },
   },
   problems: {
@@ -560,12 +570,14 @@ export const widgetFlowsFa: WidgetFlowsWords = {
     forms_not_in_plan: 'پلن شما فرم ندارد. این مرحله را حذف کنید.',
     department_missing: 'بازدیدکننده الان نمی‌تواند این دپارتمان را انتخاب کند.',
     ai_not_in_plan: 'پلن شما دستیار هوش مصنوعی ندارد. این مرحله را حذف کنید.',
+    tickets_not_in_plan: 'پلن شما تیکت ندارد. این مرحله را حذف کنید.',
     auto_cycle: 'این مرحله‌ها پشت سر هم تکرار می‌شوند و هیچ‌وقت چیزی از بازدیدکننده نمی‌پرسند.',
     no_way_out: 'از اینجا بازدیدکننده هیچ‌وقت به پایان یا به تیم نمی‌رسد.',
     too_deep: 'این مرحله از مرحله‌ی اول خیلی دور است.',
     unreachable: 'هیچ مرحله‌ای به اینجا نمی‌رسد؛ پس بازدیدکننده آن را نمی‌بیند.',
     ai_off: 'هوش مصنوعی الان به بازدیدکننده پاسخ نمی‌دهد؛ پس این مرحله به تیم می‌رسد.',
     ai_after_form: 'بعد از ارسال فرم، گفتگو دست پشتیبان است؛ پس این مرحله به تیم می‌رسد.',
+    tickets_off: 'تیکت در ویجت شما خاموش است؛ پس این مرحله به تیم می‌رسد.',
     duplicate_label: 'نوشته‌ی دو دکمه یکی است.',
   },
   errors: {
@@ -685,7 +697,7 @@ export const widgetFlowsTr: WidgetFlowsWords = {
     ofStep: 'Adım {{n}}: {{text}}',
   },
   types: {
-    message: 'Mesaj', choices: 'Seçenekler', cards: 'Kartlar', form: 'Form', department: 'Departman', ai: 'Yapay zekâ asistanı', handoff: 'Ekibe devret', finish: 'Bitiş',
+    message: 'Mesaj', choices: 'Seçenekler', cards: 'Kartlar', form: 'Form', department: 'Departman', ai: 'Yapay zekâ asistanı', ticket: 'Talep', handoff: 'Ekibe devret', finish: 'Bitiş',
   },
   typeHints: {
     message: 'Gösterilir ve hemen sonraki adıma geçilir',
@@ -694,6 +706,7 @@ export const widgetFlowsTr: WidgetFlowsWords = {
     form: 'Sohbet formlarınızdan biri',
     department: 'Ziyaretçi bir departman seçer',
     ai: 'Ziyaretçinin sonraki mesajını yapay zekâ yanıtlar',
+    ticket: 'Talep formunuzu açan bir düğme',
     handoff: 'Bir temsilci devam eder; kimse yoksa mesaj bırakılır',
     finish: 'Akış burada biter',
   },
@@ -717,6 +730,7 @@ export const widgetFlowsTr: WidgetFlowsWords = {
     departmentChosen: 'Seçtiyse, ziyaretçinin seçtiği',
     departmentHint: 'Kimse müsait değilse mesaj bırakma formu bu departman seçili olarak açılır.',
     aiHint: 'Yapay zekâ, kendi ayarlarınıza göre yanıtlar. Yanıtlayamazsa ziyaretçi ekibe yönlendirilir.',
+    ticketHint: 'Form bu departman seçili olarak açılır. Talepler kapalıyken veya ziyaretçinin açık bir talebi varken bu adım ekibe gider.',
   },
   choice: {
     list: 'Seçenekler',
@@ -821,6 +835,8 @@ export const widgetFlowsTr: WidgetFlowsWords = {
     human: 'Burada ekibiniz devralır; kimse yoksa mesaj bırakma formu açılır.',
     finished: 'Akış burada biter. Ziyaretçi yine de yazabilir.',
     ai: 'Ziyaretçinin burada yazdıkları yapay zekâya gider.',
+    ticket: 'Bu düğme talep formunuzu açar.',
+    ticketSent: 'Talep gönderilince akış biter ve talep gelen kutunuzda ekibinize ulaşır.',
     article: 'Burada yardım makalesi widget içinde açılır.',
     formSent: 'Burada yanıtlar ekibinize ulaşır.',
   },
@@ -830,7 +846,7 @@ export const widgetFlowsTr: WidgetFlowsWords = {
     empty: 'Bir şey seçilmedi.',
     active: 'Hâlâ akışta',
     outcomes: {
-      finished: 'Tamamladı', human: 'Ekibe devredildi', offline: 'Mesaj bıraktı', ai: 'Yapay zekâ ile devam etti', message: 'Mesaj yazdı', replaced: 'Akıştan çıktı',
+      finished: 'Tamamladı', human: 'Ekibe devredildi', offline: 'Mesaj bıraktı', ai: 'Yapay zekâ ile devam etti', message: 'Mesaj yazdı', replaced: 'Akıştan çıktı', ticket: 'Talep oluşturdu',
     },
   },
   problems: {
@@ -862,12 +878,14 @@ export const widgetFlowsTr: WidgetFlowsWords = {
     forms_not_in_plan: 'Planınız formları içermiyor. Bu adımı kaldırın.',
     department_missing: 'Ziyaretçiler bu departmanı şu anda seçemez.',
     ai_not_in_plan: 'Planınız yapay zekâ asistanını içermiyor. Bu adımı kaldırın.',
+    tickets_not_in_plan: 'Planınız talepleri içermiyor. Bu adımı kaldırın.',
     auto_cycle: 'Bu adımlar ziyaretçiye hiçbir şey sormadan sonsuza kadar birbirini izliyor.',
     no_way_out: 'Ziyaretçi buradan ne sona ne de ekibe ulaşabilir.',
     too_deep: 'Bu adım ilk adımdan çok uzakta.',
     unreachable: 'Bu adıma hiçbir şey gitmiyor; ziyaretçiler görmez.',
     ai_off: 'Yapay zekâ şu anda ziyaretçileri yanıtlamıyor; bu adım ekibe gider.',
     ai_after_form: 'Form gönderildikten sonra sohbet bir temsilcidedir; bu adım ekibe gider.',
+    tickets_off: 'Widget’ınızda talepler kapalı; bu adım ekibe gider.',
     duplicate_label: 'İki düğmede aynı şey yazıyor.',
   },
   errors: {

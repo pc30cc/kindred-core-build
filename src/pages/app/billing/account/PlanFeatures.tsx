@@ -78,6 +78,7 @@ const FEATURE_KEYS = [
   'widget_product_cards',
   'widget_cart',
   'widget_coupons',
+  'widget_tickets',
   'widget_visitor_languages',
   'content_translation',
   'visitor_mail_languages',

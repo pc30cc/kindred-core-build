@@ -102,6 +102,13 @@ describe('in the pre-chat form', () => {
       expect(sessionStorage.getItem(`gs:form:ws-test:${FORM.id}`)).toBeNull();
     });
 
+    it(`${renderer}: a visitor who is in it stays there when the opened panel gives its focus`, async () => {
+      const h = await chat({ renderer, config: formsConfig({ prechat: FORM }), identity: identity() });
+      input(h, 'company').focus();
+      await new Promise((done) => setTimeout(done, 400)); // (300 ms after the opening, 200 ms after who they are)
+      expect(focused(h)).toBe(input(h, 'company'));
+    });
+
     it(`${renderer}: without the module, or without its stylesheet, it is today's form`, async () => {
       for (const how of [{ form: 'fail' as const, style: 'load' }, { form: 'load' as const, style: 'error' }]) {
         resetWindow();

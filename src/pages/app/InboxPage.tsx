@@ -18,6 +18,8 @@ import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
 import { useInboxDepartments } from '@/hooks/useInboxDepartments';
 import { SendFormMenu } from '@/features/widgetForms/SendFormMenu';
 import { FormAnswersCard } from '@/features/widgetForms/FormAnswersCard';
+import { TicketCard, TicketRowLine } from '@/features/widgetTickets/ConversationTicket';
+import { ticketSearchTexts } from '@/features/widgetTickets/words';
 import { FlowRunsCard, FlowSummaryRow } from '@/features/widgetFlows/FlowRuns';
 import { formErrorWords, isFormError } from '@/features/widgetForms/words';
 import { usePlanAccess } from '@/hooks/useEntitlements';
@@ -1428,7 +1430,7 @@ export default function InboxPage() {
         if (ch !== channelParam) return false;
       }
       if (!matchesDepartmentFilter(c, departmentParam)) return false;
-      return matchesInboxSearch(search, conversationTitle(c, t, locale), c.contacts);
+      return matchesInboxSearch(search, conversationTitle(c, t, locale), c.contacts, ticketSearchTexts(c.ticket));
     });
 
     // Actionable first: threads where the customer is waiting for US
@@ -2116,6 +2118,7 @@ export default function InboxPage() {
                           className="mt-0 mb-1.5"
                         />
                       )}
+                      {conv.ticket && <TicketRowLine ticket={conv.ticket} />}
                       {/* Row 3: Status + meta */}
                       <div data-inbox="row-meta" className="flex items-center gap-1.5 flex-wrap">
                         <span data-inbox="row-status" data-status={conv.status ?? 'open'} className={cn(
@@ -3678,6 +3681,9 @@ export default function InboxPage() {
                     </div>
                   </div>
                 </div>
+
+                {/* The visitor's ticket this conversation is. */}
+                {selected.ticket && <TicketCard ticket={selected.ticket} />}
 
                 {/* Tags */}
                 {selected.tags && selected.tags.length > 0 && (

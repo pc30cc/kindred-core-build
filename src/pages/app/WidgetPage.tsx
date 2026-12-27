@@ -67,6 +67,7 @@ import {
   WIDGET_QUEUE_PLACE_KEY,
   WIDGET_QUICK_TOPICS_KEY,
   WIDGET_REPLY_ESTIMATE_KEY,
+  WIDGET_TICKETS_KEY,
   WIDGET_VISITOR_LANGUAGES_KEY,
   templateHasWithoutKey,
   type TemplateOptionsPlan,
@@ -82,6 +83,8 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { WidgetFlowsSection } from '@/features/widgetFlows/WidgetFlowsSection';
 import type { FlowOffer } from '@/features/widgetFlows/flowOffer';
 import { WidgetShopSection } from '@/features/widgetShop/WidgetShopSection';
+import { WidgetTicketsSection } from '@/features/widgetTickets/WidgetTicketsSection';
+import { usePreviewTickets } from '@/features/widgetTickets/usePreviewTickets';
 import { useCoupons } from '@/features/widgetShop/useCoupons';
 import { useWidgetFlows } from '@/hooks/useWidgetFlows';
 import { SmartRulesTab } from '@/components/app/widget/smart/SmartRulesTab';
@@ -139,8 +142,9 @@ function isValidDomain(d: string): boolean {
   return /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+(?:[a-z]{2,}|xn--[a-z0-9-]+)$/.test(d);
 }
 
-/** For useKeysOnSale: whether some plan on sale has the guided flows. */
+/** For useKeysOnSale: whether some plan on sale has the guided flows, or tickets. */
 const FLOWS_ONLY = [VISITOR_FLOWS_KEY] as const;
+const TICKETS_ONLY = [WIDGET_TICKETS_KEY] as const;
 
 const WIDGET_TAB_IDS: ReadonlySet<string> = new Set(WIDGET_TABS.map((tab) => tab.v));
 
@@ -371,6 +375,11 @@ function WidgetPageContent() {
   // Without the plan the tab is there for what is stored, and where another plan on sale has it.
   const flowsOnSale = useKeysOnSale(FLOWS_ONLY).length > 0;
   const flowsTabShown = flowsPlanned || flowsOnSale || !!flowsRead?.flows.length || tab === 'flows';
+  // Tickets: the same rule, with the stored mode (none before migration 452).
+  const ticketsPlanned = planGives(WIDGET_TICKETS_KEY);
+  const ticketsOnSale = useKeysOnSale(TICKETS_ONLY).length > 0;
+  const ticketsTabShown = ticketsPlanned || ticketsOnSale || (widget?.ticket_mode ?? 'off') !== 'off' || tab === 'tickets';
+  const previewTickets = usePreviewTickets(workspace?.id, live, { tickets: ticketsPlanned, attachments: capAllowed('widget_attachments') }, shownLanguage);
   // Shopping in the chat: the same rule, with what is stored of it (nothing before migration 451).
   const shopPlanned: ShopParts = {
     products: planGives(SHOP_SWITCHES.products.planKey), cart: planGives(SHOP_SWITCHES.cart.planKey), coupons: planGives(SHOP_SWITCHES.coupons.planKey),
@@ -734,18 +743,20 @@ function WidgetPageContent() {
     availability: 'widget_business_hours',
     domains: 'widget_domain_allowlist',
     install: null,
-    // Its own key, off unless the plan says so (planGives).
+    // Each its own key, off unless the plan says so (planGives).
     flows: VISITOR_FLOWS_KEY,
+    tickets: WIDGET_TICKETS_KEY,
     // Three keys (SHOP_SWITCHES): its section says what each lacks.
     shop: null,
   };
   const tabAllowed = (v: string): boolean => {
     if (v === 'flows') return flowsPlanned;
+    if (v === 'tickets') return ticketsPlanned;
     if (v === 'shop') return shopTabPlanned;
     const cap = TAB_CAPABILITY[v];
     return !cap || capAllowed(cap);
   };
-  const ownPreview = tab === 'smart' || tab === 'flows';
+  const ownPreview = tab === 'smart' || tab === 'flows' || tab === 'tickets';
   /** A tab's content, read-only with the upgrade notice when the plan does not include it. */
   const planTab = (v: string, children: ReactNode) => (
     <PlanReadOnlySection featureKey={TAB_CAPABILITY[v] || v} allowed={tabAllowed(v)}>
@@ -806,7 +817,7 @@ function WidgetPageContent() {
           </div>
 
           <TabsList className="mt-4 flex h-auto w-full flex-wrap items-center justify-start gap-1 rounded-3xl border border-border/70 bg-secondary/40 p-1 sm:rounded-full">
-            {WIDGET_TABS.filter(({ v }) => (v !== 'flows' || flowsTabShown) && (v !== 'shop' || shopTabShown)).map(({ v, icon: Icon }) => (
+            {WIDGET_TABS.filter(({ v }) => (v !== 'flows' || flowsTabShown) && (v !== 'tickets' || ticketsTabShown) && (v !== 'shop' || shopTabShown)).map(({ v, icon: Icon }) => (
               <TabsTrigger
                 key={v}
                 value={v}
@@ -828,9 +839,9 @@ function WidgetPageContent() {
 
         </div>
 
-        {/* The smart tab owns its own scenario studio and a flow's editor its own
-            preview, so the generic preview sidebar steps aside and they take
-            the full width. */}
+        {/* The smart tab owns its own scenario studio, a flow's editor and the
+            ticket form their own preview, so the generic preview sidebar steps
+            aside and they take the full width. */}
         <div className={cn(
           'grid grid-cols-1 gap-6',
           !ownPreview && 'xl:grid-cols-[minmax(0,1fr)_500px]',
@@ -1565,6 +1576,16 @@ function WidgetPageContent() {
               />
             </TabsContent>
 
+            {/* ─── Tickets ─── */}
+            <TabsContent value="tickets">
+              {widget && (
+                <WidgetTicketsSection
+                  key={workspace?.id} workspaceId={workspace?.id} settings={live} planned={ticketsPlanned} language={shownLanguage}
+                  onChange={(patch, delay) => setFields(patch, { delay })}
+                />
+              )}
+            </TabsContent>
+
             {/* ─── Shopping in the chat ─── */}
             <TabsContent value="shop">
               {widget && <WidgetShopSection key={workspace?.id} workspaceId={workspace?.id} settings={widget} planned={shopPlanned} includes={capAllowed} onSave={saveNow} />}
@@ -1790,6 +1811,7 @@ function WidgetPageContent() {
                 hiddenNote={t('widgetPage.preview.hiddenNote')}
                 workspaceId={workspace?.id}
                 cardArticles={previewCardArticles}
+                tickets={previewTickets}
                 kbTotal={openArticles ? openArticles.length : null}
                 aiAnswers={welcomeInfo?.ai_answers === true}
                 replyMinutes={estimateAllowed && live?.reply_time_estimate_enabled && (live.reply_time_text ?? null) === null ? replyEstimate?.minutes ?? null : null}

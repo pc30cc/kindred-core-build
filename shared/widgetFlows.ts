@@ -55,7 +55,7 @@ export const FLOW_ITEM_ID = /^[a-z0-9]{6,20}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const isFlowId = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
 
-export const FLOW_STEP_TYPES = ['message', 'choices', 'cards', 'form', 'department', 'ai', 'handoff', 'finish'] as const;
+export const FLOW_STEP_TYPES = ['message', 'choices', 'cards', 'form', 'department', 'ai', 'ticket', 'handoff', 'finish'] as const;
 export type FlowStepType = (typeof FLOW_STEP_TYPES)[number];
 export const FLOW_ACTIONS = ['goto', 'open_url', 'open_article', 'handoff', 'restart'] as const;
 export type FlowActionType = (typeof FLOW_ACTIONS)[number];
@@ -88,6 +88,8 @@ export type FlowStep =
   | (StepBase & { type: 'department'; departments: string[]; next: string })
   /** What the visitor types next goes to the AI. */
   | (StepBase & { type: 'ai' })
+  /** A button that opens the ticket form (shared/visitorTickets.ts). `department_id`: as in a hand-over; the form has it chosen. */
+  | (StepBase & { type: 'ticket'; department_id: string })
   /** `department_id`: '' = the one chosen on the way, if any. */
   | (StepBase & { type: 'handoff'; department_id: string })
   | (StepBase & { type: 'finish' });
@@ -104,11 +106,11 @@ export const FLOW_DOCUMENT_PROBLEMS = [
 ] as const;
 export const FLOW_PUBLISH_PROBLEMS = [
   'no_steps', 'start_missing', 'text_required', 'label_required', 'title_required', 'choices_required', 'cards_required', 'actions_required',
-  'target_missing', 'url_required', 'alt_required', 'article_missing', 'form_missing', 'form_off', 'forms_not_in_plan', 'department_missing', 'ai_not_in_plan',
+  'target_missing', 'url_required', 'alt_required', 'article_missing', 'form_missing', 'form_off', 'forms_not_in_plan', 'department_missing', 'ai_not_in_plan', 'tickets_not_in_plan',
   'auto_cycle', 'no_way_out', 'too_deep',
 ] as const;
 /** Said, but no reason to refuse. */
-export const FLOW_WARNINGS = ['unreachable', 'ai_off', 'ai_after_form', 'duplicate_label'] as const;
+export const FLOW_WARNINGS = ['unreachable', 'ai_off', 'ai_after_form', 'tickets_off', 'duplicate_label'] as const;
 export type FlowDocumentProblem = (typeof FLOW_DOCUMENT_PROBLEMS)[number];
 export type FlowPublishProblem = (typeof FLOW_PUBLISH_PROBLEMS)[number];
 export type FlowWarning = (typeof FLOW_WARNINGS)[number];
@@ -228,7 +230,8 @@ function readStep(raw: unknown, workspaceId: string): FlowStep {
         next: target(raw.next, id, 'next'),
       };
     }
-    case 'handoff': return { ...base, type: 'handoff', department_id: optionalUuid(raw.department_id, id, 'department') };
+    case 'ticket':
+    case 'handoff': return { ...base, type: raw.type, department_id: optionalUuid(raw.department_id, id, 'department') };
     default: return { ...base, type: raw.type };
   }
 }
@@ -290,6 +293,8 @@ export interface FlowReferences {
   departments: ReadonlySet<string>;
   /** out: the plan has no AI. off: it has, but it does not answer visitors now. */
   ai: 'on' | 'off' | 'out';
+  /** Likewise for tickets. */
+  tickets: 'on' | 'off' | 'out';
 }
 export interface FlowValidation { problems: FlowIssue[]; warnings: FlowIssue[] }
 
@@ -301,7 +306,7 @@ function waysOf(step: FlowStep): Array<{ to: string; at: string }> {
 }
 /** Passed without the visitor doing anything; a department step is, while there is nothing to choose. */
 const passes = (step: FlowStep): boolean => step.type === 'message' || step.type === 'department';
-const ends = (step: FlowStep): boolean => step.type === 'ai' || step.type === 'handoff' || step.type === 'finish';
+const ends = (step: FlowStep): boolean => step.type === 'ai' || step.type === 'ticket' || step.type === 'handoff' || step.type === 'finish';
 
 /** Everything that keeps the flow from visitors, in the order of its steps. Empty `problems` = it may be published. */
 export function validateFlow(doc: FlowDocument, refs: FlowReferences): FlowValidation {
@@ -338,7 +343,7 @@ export function validateFlow(doc: FlowDocument, refs: FlowReferences): FlowValid
   for (const step of doc.steps) {
     const say = (problem: FlowPublishProblem | FlowDocumentProblem, at?: string) => problems.push({ problem, step: step.id, ...(at ? { at } : {}) });
     const warn = (problem: FlowWarning, at?: string) => warnings.push({ problem, step: step.id, ...(at ? { at } : {}) });
-    const optionalText = step.type === 'cards' || step.type === 'form' || step.type === 'handoff';
+    const optionalText = step.type === 'cards' || step.type === 'form' || step.type === 'ticket' || step.type === 'handoff';
     if (!step.text && !optionalText) say('text_required', 'text');
     const checkChoices = (choices: FlowChoice[], at: string) => {
       const labels = new Set<string>();
@@ -371,11 +376,15 @@ export function validateFlow(doc: FlowDocument, refs: FlowReferences): FlowValid
       else if (!forms.get(step.form_id)) say('form_off', 'form');
     }
     if (step.type === 'department' && step.departments.some((d) => !refs.departments.has(d))) say('department_missing', 'departments');
-    if (step.type === 'handoff' && step.department_id && !refs.departments.has(step.department_id)) say('department_missing', 'department');
+    if ((step.type === 'handoff' || step.type === 'ticket') && step.department_id && !refs.departments.has(step.department_id)) say('department_missing', 'department');
     if (step.type === 'ai') {
       if (refs.ai === 'out') say('ai_not_in_plan');
       else if (refs.ai === 'off') warn('ai_off');
       if (afterForm.has(step.id)) warn('ai_after_form');
+    }
+    if (step.type === 'ticket') {
+      if (refs.tickets === 'out') say('tickets_not_in_plan');
+      else if (refs.tickets === 'off') warn('tickets_off');
     }
     for (const { to, at } of waysOf(step)) if (!byId.has(to)) say('target_missing', at);
     // Round and round without the visitor: every step of such a circle is named.
@@ -412,7 +421,7 @@ export function answeredPath(path: FlowPath): FlowPath {
 }
 
 /** What a run ended as; `offline` stands while the leave-a-message form is open, and stays once it is sent. */
-export const FLOW_OUTCOMES = ['finished', 'human', 'offline', 'ai', 'message', 'replaced'] as const;
+export const FLOW_OUTCOMES = ['finished', 'human', 'offline', 'ai', 'message', 'replaced', 'ticket'] as const;
 export type FlowOutcome = (typeof FLOW_OUTCOMES)[number];
 
 /** Where a step really leads, now. */
@@ -423,6 +432,8 @@ export interface FlowWorld {
   formAsks(formId: string): boolean;
   /** The AI answers this visitor now. */
   aiAnswers: boolean;
+  /** A ticket of theirs can be opened now. */
+  tickets: boolean;
 }
 /** `leads: 'human'`: the team is what comes next, whether anybody is there or not. */
 export interface FlowPlace { step: string; path: FlowPath; leads: 'stay' | 'human' | 'finished' }
@@ -445,7 +456,8 @@ function arrive(doc: FlowDocument, id: string, path: FlowPath, world: FlowWorld,
       continue;
     }
     if (step.type === 'finish') return { step: step.id, path: walked, leads: 'finished' };
-    const human = step.type === 'handoff' || (step.type === 'form' && !world.formAsks(step.form_id)) || (step.type === 'ai' && !world.aiAnswers);
+    const human = step.type === 'handoff' || (step.type === 'form' && !world.formAsks(step.form_id)) || (step.type === 'ai' && !world.aiAnswers)
+      || (step.type === 'ticket' && !world.tickets);
     return { step: step.id, path: walked, leads: human ? 'human' : 'stay' };
   }
   return { step: last, path: walked, leads: 'human' };
@@ -525,10 +537,10 @@ export function applyFlowAct(doc: FlowDocument, now: { step: string; path: FlowP
   return step.type === 'form' ? go({ step: step.id, submission: act.submission }, step.next) : null;
 }
 
-/** The department a run's conversation goes to: the handoff step's own, else the last one chosen. */
+/** The department a run's conversation goes to: the step's own (a hand-over's, a ticket's), else the last one chosen. */
 export function flowDepartment(doc: FlowDocument, now: { step: string; path: FlowPath }): string | null {
   const step = flowStep(doc, now.step);
-  if (step?.type === 'handoff' && step.department_id) return step.department_id;
+  if ((step?.type === 'handoff' || step?.type === 'ticket') && step.department_id) return step.department_id;
   for (let i = now.path.length - 1; i >= 0; i -= 1) { const entry = now.path[i]; if ('department' in entry && entry.department) return entry.department; }
   return null;
 }
@@ -557,7 +569,7 @@ export interface PublicFlowChoice { id: string; label: string; url?: string; art
 export interface PublicFlowCard { id: string; title: string; body?: string; image?: { src: string; alt: string }; actions: PublicFlowChoice[] }
 /** `chosen`: the label of what was picked; only the last block, without one, can still be answered. */
 export type FlowBlock = { step: string; text: string } & (
-  | { type: 'message' | 'ai' | 'handoff' | 'finish' }
+  | { type: 'message' | 'ai' | 'ticket' | 'handoff' | 'finish' }
   | { type: 'choices'; style: FlowChoiceStyle; choices: PublicFlowChoice[]; chosen?: string }
   | { type: 'cards'; cards: PublicFlowCard[]; chosen?: string }
   | { type: 'form'; form?: PublicForm; sent?: true }

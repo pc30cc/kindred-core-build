@@ -33,6 +33,8 @@ describe('the newest message stays pinned however late content settles', () => {
     const body = runtime.slice(idx, idx + 900);
     expect(body).toContain('chatPinObserver.disconnect()');
     expect(body).toContain('chatPinObserver.observe(content)');
+    // What takes room from the thread (a line above it, a tall message box) moves its end too.
+    expect(body).toContain('chatPinObserver.observe(host)');
     // Armed from the same place the list is wired up after a paint.
     expect(runtime).toMatch(/bindChatScrollTracking\(body\);\s*\n\s*observeChatContent\(body\);/);
   });

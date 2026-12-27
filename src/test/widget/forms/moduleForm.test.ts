@@ -168,10 +168,21 @@ describe('read out and used by keyboard', () => {
     const described = city.getAttribute('aria-describedby')!.split(' ').map((id) => root.getElementById(id)!.textContent);
     expect(described).toEqual(expect.arrayContaining(['Where you live', W.field_required]));
     expect(city.getAttribute('aria-invalid')).toBe('true');
-    expect(all<HTMLElement>('[role="alert"]').filter((n) => n.textContent).map((n) => n.textContent)).toEqual([W.errors]);
-    // Put right, it is no longer wrong.
+    const alerts = () => all<HTMLElement>('[role="alert"]').filter((n) => n.textContent && n.style.visibility !== 'hidden').map((n) => n.textContent);
+    expect(alerts()).toEqual([W.errors]);
+    // Put right, it is no longer wrong; the line over the fields goes with the last of them, and is back with the next one.
     type(city, 'Yazd');
     expect(city.hasAttribute('aria-invalid')).toBe(false);
+    expect(alerts()).toEqual([W.errors]);
+    all('input[type="radio"]')[0].click();
+    expect(all('[aria-invalid]')).toEqual([]);
+    expect(alerts()).toEqual([]);
+    type(city, '');
+    expect(ui.check()).toBe(false);
+    expect(alerts()).toEqual([W.errors]);
+    type(city, 'Yazd');
+    expect(ui.check()).toBe(true);
+    expect(alerts()).toEqual([]);
   });
 
   it('Enter sends from a line and not from a text area; with its own button the form checks first', () => {

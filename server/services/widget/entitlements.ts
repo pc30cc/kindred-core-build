@@ -33,6 +33,7 @@ import {
   WIDGET_QUEUE_PLACE_KEY,
   WIDGET_QUICK_TOPICS_KEY,
   WIDGET_REPLY_ESTIMATE_KEY,
+  WIDGET_TICKETS_KEY,
   WIDGET_VISITOR_LANGUAGES_KEY,
   type TemplateOptionsPlan,
 } from '../../../shared/visitorWidgetPlanKeys.js';
@@ -114,6 +115,9 @@ export const WIDGET_CUSTOMIZATION_CAPABILITY: Record<string, { capability: strin
   widget_languages: { capability: WIDGET_VISITOR_LANGUAGES_KEY, reset: null },
   // The home cards (migration 448): kept as stored, shown to nobody.
   home_cards: { capability: 'widget_home_cards', reset: [] },
+  // Tickets (migration 452): kept as stored, offered to nobody.
+  ticket_mode: { capability: WIDGET_TICKETS_KEY, reset: 'off' },
+  ticket_form: { capability: WIDGET_TICKETS_KEY, reset: {} },
 };
 
 const MODULE_KEYS = new Set(['chat', 'knowledge_base', 'visitor_tracking']);
@@ -192,6 +196,8 @@ export const WIDGET_CAPABILITY_KEYS = [
   WIDGET_PRODUCT_CARDS_KEY,
   WIDGET_CART_KEY,
   WIDGET_COUPONS_KEY,
+  // Tickets (services/widget/tickets), beside `ticket_mode`.
+  WIDGET_TICKETS_KEY,
   // Grants the workspace switch that may hide the powered-by footer. Never
   // mapped in WIDGET_SETTING_CAPABILITY: denial forces `show_powered_by` ON.
   'widget_powered_by_toggle',

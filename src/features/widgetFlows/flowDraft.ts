@@ -29,7 +29,8 @@ export function stepOf(type: FlowStepType, from: Pick<FlowStep, 'id'> & Partial<
     case 'message': return { ...base, type, next };
     case 'form': return { ...base, type, form_id: '', next };
     case 'department': return { ...base, type, departments: [], next };
-    case 'handoff': return { ...base, type, department_id: '' };
+    case 'ticket':
+    case 'handoff': return { ...base, type, department_id: 'department_id' in from && from.department_id ? from.department_id : '' };
     case 'choices': {
       const first = newChoice([]);
       return { ...base, type, style: 'quick', choices: next ? [{ ...first, action: { type: 'goto', step: next } }] : [first, newChoice([first.id])] };
@@ -97,6 +98,7 @@ export interface KnownReferences {
   articles?: readonly string[];
   departments?: readonly string[];
   ai?: FlowReferences['ai'];
+  tickets?: FlowReferences['tickets'];
 }
 
 /** Everything that keeps the flow from visitors. What is not known yet is no problem: the server decides. */
@@ -105,7 +107,8 @@ export function publishIssues(doc: FlowDocument, known: KnownReferences): { prob
     formsPlanned: known.formsPlanned ?? true,
     forms: known.forms ?? doc.steps.flatMap((s) => (s.type === 'form' && s.form_id ? [{ id: s.form_id, enabled: true }] : [])),
     articles: new Set(known.articles ?? doc.steps.flatMap(flowChoices).flatMap((c) => (c.action.type === 'open_article' && c.action.slug ? [c.action.slug] : []))),
-    departments: new Set(known.departments ?? doc.steps.flatMap((s) => (s.type === 'department' ? s.departments : s.type === 'handoff' && s.department_id ? [s.department_id] : []))),
+    departments: new Set(known.departments ?? doc.steps.flatMap((s) => (s.type === 'department' ? s.departments : (s.type === 'handoff' || s.type === 'ticket') && s.department_id ? [s.department_id] : []))),
     ai: known.ai ?? 'on',
+    tickets: known.tickets ?? 'on',
   });
 }

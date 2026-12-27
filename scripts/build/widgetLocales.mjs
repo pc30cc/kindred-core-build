@@ -118,6 +118,7 @@ export function readWidgetWords(root = ROOT) {
     form: tableWords(read, 'shared/widgetFormWords.ts', 'FORM_WORDS: Readonly<Record<FormWordLocale, Readonly<Record<FormWordKey, string>>>> = '),
     flow: tableWords(read, 'shared/widgetFlowWords.ts', 'FLOW_WORDS: Readonly<Record<FlowWordLocale, Readonly<Record<FlowWordKey, string>>>> = '),
     shop: tableWords(read, 'shared/widgetShopWords.ts', 'SHOP_WORDS: Readonly<Record<ShopWordLocale, Readonly<Record<ShopWordKey, string>>>> = '),
+    ticket: tableWords(read, 'shared/widgetTicketWords.ts', 'TICKET_WORDS: Readonly<Record<TicketWordLocale, Readonly<Record<TicketWordKey, string>>>> = '),
     ai: tableWords(read, 'shared/aiFixedLines.ts', 'AI_FIXED_LINES: Readonly<Record<AiFixedLineLocale, Readonly<Record<AiFixedLineKey, string>>>> = '),
     mail: tableWords(read, 'shared/visitorMailWords.ts', 'VISITOR_MAIL_WORDS: Readonly<Record<VisitorMailWordLocale, VisitorMailWords>> = '),
   };

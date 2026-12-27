@@ -18,7 +18,7 @@ import { boot, flush, resetWindow, win, type Dict } from './coreFeaturesHarness'
 beforeEach(() => { vi.useRealTimers(); resetWindow(); });
 afterEach(() => { vi.restoreAllMocks(); });
 
-type HistoryCall = Dict & { operator?: unknown };
+type HistoryCall = Dict & { operator?: unknown; ticket?: unknown };
 
 /** Records what Core hands the chat module's thread load. */
 function recordHistoryLoads(): HistoryCall[] {
@@ -29,8 +29,8 @@ function recordHistoryLoads(): HistoryCall[] {
   return seen;
 }
 
-async function run(renderer: Parameters<typeof boot>[0]['renderer']) {
-  const h = boot({ renderer, conversations: [{ id: 'c1' }], history: { c1: [] } });
+async function run(renderer: Parameters<typeof boot>[0]['renderer'], config: Dict = {}) {
+  const h = boot({ renderer, config, conversations: [{ id: 'c1' }], history: { c1: [] } });
   const histories = recordHistoryLoads();
   await flush(20);
   h.runtime.setTab('list');
@@ -67,6 +67,14 @@ describe('Core asks for the operator fields only for a renderer that draws them'
   }
 });
 
+describe('Core asks what ticket a thread is only while the workspace has tickets', () => {
+  it.each([[{}, undefined], [{ tickets: { mode: 'both', words: {} } }, 1]])('%j', async (config, asks) => {
+    const { histories } = await run('default', config);
+    expect(histories.length).toBeGreaterThan(0);
+    for (const o of histories) expect(o.ticket).toBe(asks);
+  });
+});
+
 describe('runtime-chat.js: the history URL', () => {
   function historyUrl(extra: Dict): string {
     new Function(readFileSync(resolve(process.cwd(), 'public/widget/runtime-chat.js'), 'utf8')).call(window);
@@ -80,9 +88,11 @@ describe('runtime-chat.js: the history URL', () => {
     return urls[0];
   }
 
-  it('carries operator=1 only when asked', () => {
+  it('carries operator=1, and ticket=1, only when asked', () => {
     expect(historyUrl({})).toBe('https://api.test/api/widget/history?workspace_id=ws&conversation_id=c1');
     expect(historyUrl({ operator: undefined })).toBe('https://api.test/api/widget/history?workspace_id=ws&conversation_id=c1');
     expect(historyUrl({ operator: 1 })).toBe('https://api.test/api/widget/history?workspace_id=ws&conversation_id=c1&operator=1');
+    expect(historyUrl({ ticket: undefined })).toBe('https://api.test/api/widget/history?workspace_id=ws&conversation_id=c1');
+    expect(historyUrl({ ticket: 1 })).toBe('https://api.test/api/widget/history?workspace_id=ws&conversation_id=c1&ticket=1');
   });
 });

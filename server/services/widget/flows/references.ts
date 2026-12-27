@@ -7,12 +7,14 @@
 import type { ServerConfig } from '../../../config.js';
 import type { ServiceClient } from '../../../supabase.js';
 import { flowArticleSlugs, type FlowDocument, type FlowReferences } from '../../../../shared/widgetFlows.js';
+import { WIDGET_TICKETS_KEY } from '../../../../shared/visitorWidgetPlanKeys.js';
 import { checkModuleAccess } from '../../../middleware/featureGating.js';
 import { isUnreadableEntitlementReason } from '../../billing/entitlementParse.js';
 import { resolveWidgetVisibleDepartments } from '../../calls/departments.js';
 import { resolveKbLock } from '../../knowledge-base/locks.js';
 import { publicArticles } from '../../knowledge-base/publicArticles.js';
 import type { WidgetEntitlements } from '../entitlements.js';
+import { readTicketSettings } from '../tickets/settings.js';
 import { planHasForms } from '../forms/publicForms.js';
 import { readWidgetForms } from '../forms/store.js';
 import { platformAiVerdict } from '../visitorMessage.js';
@@ -42,11 +44,13 @@ export async function flowReferences(
   config: ServerConfig, sb: ServiceClient, workspaceId: string, doc: FlowDocument, entitlements: Pick<WidgetEntitlements, 'features'>,
 ): Promise<FlowReferences> {
   const has = (...types: string[]) => doc.steps.some((step) => types.includes(step.type));
-  const [forms, articles, departments, ai] = await Promise.all([
+  const [forms, articles, departments, ai, tickets] = await Promise.all([
     has('form') ? readWidgetForms(sb, workspaceId) : [],
     readableArticles(config, workspaceId, flowArticleSlugs(doc)),
-    has('department', 'handoff') ? resolveWidgetVisibleDepartments(config, workspaceId, 'chat') : [],
+    has('department', 'handoff', 'ticket') ? resolveWidgetVisibleDepartments(config, workspaceId, 'chat') : [],
     has('ai') ? aiOf(config, sb, workspaceId) : 'on' as const,
+    !has('ticket') ? 'on' as const : entitlements.features[WIDGET_TICKETS_KEY] !== true ? 'out' as const
+      : readTicketSettings(sb, workspaceId).then(({ mode }) => (mode === 'off' ? 'off' as const : 'on' as const)),
   ]);
   return {
     formsPlanned: planHasForms(entitlements),
@@ -54,5 +58,6 @@ export async function flowReferences(
     articles,
     departments: new Set(departments.map((d) => d.id)),
     ai,
+    tickets,
   };
 }

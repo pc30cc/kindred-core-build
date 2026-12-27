@@ -21,6 +21,7 @@ import { VISITOR_LANGUAGE_IDS, visitorLanguage } from '../shared/visitorLanguage
 import { atOnce, buildWidgets, cutWords, DEMO_FLOW, DEMO_FORM, DEMO_SHOP, demoThread, LanguageSite, word, wordsOf, type LanguageBuild, type SiteOptions } from './harness/languageWidget';
 import { CHAT_TEMPLATES as TEMPLATES, CHAT_WIDTHS, faultLine, recordFit, type Fault } from './harness/layoutMatrix';
 import { resolveChromium } from './harness/widgetHarness';
+import { TicketServer } from '../src/test/widget/tickets/ticketServer';
 
 test.use({ launchOptions: { executablePath: resolveChromium() } });
 const WAIT = 10_000;
@@ -209,8 +210,43 @@ for (const template of TEMPLATES) {
       await look(shop, 'shop-added');
       await close(shop);
 
+      // Their tickets: the way on home, one in each state, one that was closed, and the form that goes on from it, with what is missing.
+      const server = Object.assign(new TicketServer({ name: 'required', phone: 'required' }), { words: wordsOf(id, 'ticket'), attachments: true });
+      server.seed('t1', [['visitor', 'Hello']], { subject: 'Closed long ago', status: 'closed' });
+      server.seed('t2', [['visitor', 'Hello']], { subject: 'My order has not come', status: 'resolved' });
+      server.seed('t3', [['visitor', 'Hello']], { subject: 'Which size is right for me?' });
+      server.seed('t4', [['visitor', 'Hello']], { subject: 'The lamp' });
+      ['Sara', 'Sara'].forEach((said) => server.write('t4', 'team', said));
+      const ticketed = await site(browser, { template, offered, tickets: { server, mode: 'both' } });
+      const at = (what: string) => ticketed.page.locator(`gs-widget ${what}`);
+      await ticketed.visit();
+      await ticketed.open();
+      await at('[data-ticket-way]').waitFor();
+      await look(ticketed, 'ticket-home');
+      await at('[data-ticket-way]').click();
+      await expect(at('[data-ticket-row]')).toHaveCount(4);
+      await look(ticketed, 'tickets');
+      // (A subject in another direction stays on the side of the rest.)
+      expect(await at('.gk-name').first().evaluate((el) => {
+        const words = document.createRange();
+        words.selectNodeContents(el);
+        const [text, box] = [words.getBoundingClientRect(), el.getBoundingClientRect()];
+        return text.left - box.left > box.right - text.right ? 'rtl' : 'ltr';
+      }), id).toBe(dir);
+      ['t2', 't3', 't4'].forEach((open) => server.close(open));
+      // (By the keyboard: a mouse left where the row was would lie on what comes there.)
+      await at('[data-ticket-row="t1"]').press('Enter');
+      await at('[data-ticket-do="follow"]').waitFor();
+      await look(ticketed, 'ticket-closed');
+      await at('[data-ticket-do="follow"]').press('Enter');
+      await at('[data-ticket-do="send"]').click();
+      await expect(at('.gs-form [aria-invalid="true"]').first()).toBeFocused();
+      await look(ticketed, 'ticket-form');
+      await close(ticketed);
+
       // The team away: a message to leave.
-      const away = await site(browser, { template, offered, config: { availability: { state: 'offline', offlineMode: 'capture_message', offline_mode: 'capture_message', liveChatEnabled: true, next_open_at: new Date(Date.now() + 15 * 3600_000).toISOString() } } });
+      const config = { availability: { state: 'offline', offlineMode: 'capture_message', offline_mode: 'capture_message', liveChatEnabled: true, next_open_at: new Date(Date.now() + 15 * 3600_000).toISOString() } };
+      const away = await site(browser, { template, offered, config });
       await away.visit();
       await away.open();
       await away.page.locator('gs-widget .home-root:not(.wy-skeleton)').waitFor();
@@ -218,6 +254,16 @@ for (const template of TEMPLATES) {
       await away.inst('i.__test.startNew()');
       await look(away, 'away');
       await close(away);
+
+      // The same for a workspace that prefers a ticket: its form, and under it the way to that message.
+      const prefers = await site(browser, { template, offered, config, tickets: { server: Object.assign(new TicketServer(), { words: wordsOf(id, 'ticket') }), mode: 'prefer' } });
+      await prefers.visit();
+      await prefers.open();
+      await prefers.page.locator('gs-widget .home-root:not(.wy-skeleton)').waitFor();
+      await prefers.inst('i.__test.startNew()');
+      await prefers.page.locator('gs-widget [data-ticket-do="message"]').waitFor();
+      await look(prefers, 'ticket-away');
+      await close(prefers);
     });
     recordFit(template, cut);
     expect(cut.map(faultLine)).toEqual([]);

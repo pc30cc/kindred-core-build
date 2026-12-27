@@ -79,6 +79,7 @@ function world(without: VisitorWidgetPlanKey | null, row: Row = {}, templateId =
     shop_cards_enabled: true,
     shop_cart_enabled: true,
     shop_coupons_enabled: true,
+    ticket_mode: 'both',
   }, row);
   tables.widget_edition_settings = [{
     edition: 'international',
@@ -114,7 +115,7 @@ function world(without: VisitorWidgetPlanKey | null, row: Row = {}, templateId =
 /** The plan's reads answer with an error. */
 const unread = { on: false };
 
-interface Body extends Row { templateOptions?: { topics?: unknown[]; queuePlace?: boolean }; shop?: { products: boolean; cart: boolean; coupons: boolean } }
+interface Body extends Row { templateOptions?: { topics?: unknown[]; queuePlace?: boolean }; shop?: { products: boolean; cart: boolean; coupons: boolean }; tickets?: { mode: string } }
 async function configOf(): Promise<Body> {
   const req = { query: {}, headers: { origin: SHOP_ORIGIN }, protocol: 'https', get: () => 'api.test', socket: { remoteAddress: '127.0.0.1' } };
   const out = await snapshotMod.resolveWidgetConfigBody(CONFIG, req as never, WS, { edition: 'international', quotaFull: null });
@@ -178,6 +179,10 @@ const ENFORCED: Record<VisitorWidgetPlanKey, Enforced> = {
   widget_coupons: {
     works: async () => (await configOf()).shop?.coupons === true,
     turnOn: { from: { shop_coupons_enabled: false }, ask: () => patch({ shop_coupons_enabled: true }) },
+  },
+  widget_tickets: {
+    works: async () => (await configOf()).tickets?.mode === 'both',
+    turnOn: { from: { ticket_mode: 'off' }, ask: () => patch({ ticket_mode: 'prefer' }) },
   },
   widget_visitor_languages: {
     works: async () => { holder.db.tables.widget_settings[0].widget_language = 'de'; return (await configOf()).locale === 'de'; },

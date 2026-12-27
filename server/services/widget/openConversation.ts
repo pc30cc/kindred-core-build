@@ -16,7 +16,10 @@ import { INBOUND_REUSABLE_STATUSES } from '../conversationLifecycle.js';
 import { ensureVisitorContact } from './anonymousContact.js';
 import { issueContinuityCookieForContact, pinContactOnVisitorSessions } from './crossWidgetIdentity.js';
 import { verifyConversationOwnership } from './security.js';
+import { ticketsAreOn } from './tickets/gate.js';
+import { isTicket } from './tickets/rows.js';
 import { contactSaysWho, findVisitorContact } from './visitorContact.js';
+import { inContactTurn } from './visitorContactDetails.js';
 import {
   findLiveVisitorConversation, liveConversationForNextMessage, resolveVisitorConversationScope, WIDGET_CHANNEL_FILTER, type VisitorConversationScope,
 } from './visitorConversations.js';
@@ -65,6 +68,8 @@ export interface ConversationVisitor {
 
 export type FoundConversation = { failed: true } | {
   failed?: false;
+  /** The conversation named is a ticket of theirs that was closed: nothing is written, here or elsewhere (`tickets`). */
+  closedTicket?: string;
   /** Null: a new one is needed. */
   convId: string | null;
   /** It is not the one asked for: the widget loads its history. */
@@ -75,9 +80,25 @@ export type FoundConversation = { failed: true } | {
   withContact: string | null;
 };
 
+/** Whether the message sent under this key is in the conversation. Throws when that cannot be read. */
+async function holdsMessage(sb: ServiceClient, conversationId: string, clientMessageId: string | undefined): Promise<boolean> {
+  if (!clientMessageId) return false;
+  const { data, error } = await sb.from('conversation_messages').select('id')
+    .eq('conversation_id', conversationId).filter('metadata->>client_message_id', 'eq', clientMessageId).limit(1).maybeSingle();
+  if (error) throw new Error(`reading a message that was sent: ${error.message}`);
+  return !!data;
+}
+
 /** The visitor's conversation that takes their next message, if there is one. Creates nothing. */
 export async function findOpenConversation(
-  visitor: ConversationVisitor, body: { conversation_id?: string | null; force_new_conversation?: boolean },
+  visitor: ConversationVisitor,
+  body: {
+    conversation_id?: string | null;
+    force_new_conversation?: boolean;
+    client_message_id?: string;
+    /** The widget knows what a ticket is, and is told when the one it names was closed. */
+    tickets?: boolean;
+  },
 ): Promise<FoundConversation> {
   const { config, supabase, req, workspaceId, signedVisitorId, ownSessionId } = visitor;
   let convId = body.conversation_id || null;
@@ -167,6 +188,17 @@ export async function findOpenConversation(
       convId = live.id;
       continued = true;
     }
+    // A closed ticket is final, and what was written for it goes nowhere else
+    // unseen: the visitor is told, and follows it up. (Not one that is back,
+    // nor a message that was in it before the close, whose answer was lost.)
+    if (namedClosed && !live?.reopened && body.tickets && !body.force_new_conversation
+      && await ticketsAreOn(config, workspaceId) && await isTicket(supabase, namedClosed.id)) {
+      if (!(await holdsMessage(supabase, namedClosed.id, body.client_message_id))) {
+        return { convId: null, continued: false, wantsNext, withContact, closedTicket: namedClosed.id };
+      }
+      convId = namedClosed.id;
+      continued = false;
+    }
   }
 
   // Try to find existing conversation by visitor identity
@@ -235,14 +267,14 @@ export interface NewConversation {
 
 /** The visitor's contact: their own, or a placeholder made for them. */
 export const contactForConversation = (visitor: ConversationVisitor, details: NewConversation['details'] = {}): Promise<string | null> =>
-  ensureVisitorContact(visitor.supabase, {
+  inContactTurn(visitor.workspaceId, visitor.signedVisitorId, () => ensureVisitorContact(visitor.supabase, {
     workspaceId: visitor.workspaceId,
     visitorId: visitor.signedVisitorId,
     sessionId: visitor.ownSessionId,
     name: details.visitor_name || null,
     email: details.visitor_email || null,
     phone: details.visitor_phone || null,
-  });
+  }));
 
 /** Opens the conversation, or gives back the one a request with the same key made. Throws when it cannot. */
 export async function createOpenConversation(
@@ -334,6 +366,10 @@ export async function createOpenConversation(
   // It stays out of p_match_session_id on purpose — see above: a new
   // compose must never reattach to an older open thread by identity.
   const linkSessionId = ownSessionId || await resolveCookieVisitorSessionId(supabase, req, workspaceId);
+  // Without a session and a contact nothing says whose it is: while there are
+  // tickets it names its visitor, by which a ticket they send at the same
+  // moment finds it (visitor_ticket_create, migration 452).
+  const namesVisitor = !!signedVisitorId && !linkSessionId && !contactId && await ticketsAreOn(config, workspaceId);
   const { data: ensured, error: convErr } = await supabase.rpc('ensure_active_conversation', {
     p_workspace_id: workspaceId,
     p_lock_key: lockKey,
@@ -348,6 +384,7 @@ export async function createOpenConversation(
     // managed_by_ai: its first turn stays the visitor's question's).
     p_metadata: {
       ...(widgetThreadKey ? { channel_thread_key: widgetThreadKey } : {}),
+      ...(namesVisitor ? { visitor_id: signedVisitorId } : {}),
       ...input.metadata,
     },
   });

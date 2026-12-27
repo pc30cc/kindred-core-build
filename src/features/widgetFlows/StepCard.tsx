@@ -15,7 +15,7 @@ import { CardsEditor, ChoicesEditor, Said, TargetSelect } from './stepParts';
 import { CHOICE_WORDS, problemAt, type StepContext } from './stepPlaces';
 
 /** These say nothing by themselves: the text around them may be left out. */
-const TEXT_OPTIONAL: readonly FlowStepType[] = ['cards', 'form', 'handoff'];
+const TEXT_OPTIONAL: readonly FlowStepType[] = ['cards', 'form', 'ticket', 'handoff'];
 
 export function StepCard({ context, step, index, first, open, warned, types, forms, onToggle, onChange, onType, onMove, onRemove }: {
   context: StepContext;
@@ -157,7 +157,7 @@ export function StepCard({ context, step, index, first, open, warned, types, for
             </fieldset>
           )}
 
-          {step.type === 'handoff' && (
+          {(step.type === 'handoff' || step.type === 'ticket') && (
             <div className="space-y-1" data-flow-at="department">
               <Label htmlFor={`${id}-team`} className="text-xs font-medium">{w('step.department')}</Label>
               <Select value={step.department_id || 'chosen'} disabled={readOnly} onValueChange={(team) => { if (team) onChange({ ...step, department_id: team === 'chosen' ? '' : team }); }}>
@@ -169,7 +169,7 @@ export function StepCard({ context, step, index, first, open, warned, types, for
                 </SelectContent>
               </Select>
               {teamWrong && <p className="text-[11px] text-destructive">{teamWrong}</p>}
-              <p id={`${id}-team-says`} className="text-[11px] leading-relaxed text-muted-foreground">{w('step.departmentHint')}</p>
+              <p id={`${id}-team-says`} className="text-[11px] leading-relaxed text-muted-foreground">{w(step.type === 'ticket' ? 'step.ticketHint' : 'step.departmentHint')}</p>
             </div>
           )}
 

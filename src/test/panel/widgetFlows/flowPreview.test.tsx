@@ -10,13 +10,14 @@ import { previewRun, pressed, type PreviewAct, type PreviewWorld } from '@/featu
 import { PREVIEW_SOURCE, previewDocument, type PreviewLook } from '@/features/widgetForms/previewDocument';
 import { FLOW_WORDS } from '../../../../shared/widgetFlowWords';
 import { FORM_WORDS } from '../../../../shared/widgetFormWords';
+import { TICKET_WORDS } from '../../../../shared/widgetTicketWords';
 import type { FlowAct, FlowDocument } from '../../../../shared/widgetFlows';
 import { FORM, WS, aDocument, server, show, fakeServer } from './harness';
 
 fakeServer();
 const look: PreviewLook = { templateId: 'default', accent: '#0B7D6C', locale: 'en', intl: 'en-US', dir: 'ltr', module: 'flow' };
 const world: PreviewWorld = {
-  departments: [], attachments: false, aiAnswers: true, articles: new Set(), images: {},
+  departments: [], attachments: false, aiAnswers: true, tickets: true, articles: new Set(), images: {},
   forms: new Map([[FORM, { title: '', intro: '', fields: [{ id: 'aaaaaaaa', type: 'short_text', label: 'Order number', state: 'required' }] }]]),
 };
 const frames: JSDOM[] = [];
@@ -48,7 +49,7 @@ async function run(doc: FlowDocument, templateId = 'default') {
   const draw = async (now = doc) => {
     said.length = 0;
     dom.window.dispatchEvent(new dom.window.MessageEvent('message', {
-      source: dom.window as unknown as Window, data: { source: PREVIEW_SOURCE, draw: { state: previewRun(now, acts, world)!.state, words: FLOW_WORDS.en, formWords: FORM_WORDS.en } },
+      source: dom.window as unknown as Window, data: { source: PREVIEW_SOURCE, draw: { state: previewRun(now, acts, world)!.state, words: FLOW_WORDS.en, ticket: TICKET_WORDS.en.create, formWords: FORM_WORDS.en } },
     }));
     await vi.waitFor(() => expect(said.length).toBeGreaterThan(0));
     return said[0].state;
@@ -90,6 +91,16 @@ describe('the frame', () => {
     await page.press(submit);
     expect(page.text()).toContain('Thank you.');
   });
+
+  it('a ticket step is a button in the widget’s word for a ticket, and pressing it ends the flow', async () => {
+    const page = await run({ v: 1, start: 'ticket', steps: [{ id: 'ticket', type: 'ticket', text: 'Tell us more', department_id: '' }] });
+    await page.draw();
+    const button = page.document.querySelector('[data-flow-ticket]')!;
+    expect(button.textContent).toBe(TICKET_WORDS.en.create);
+    await page.press(button);
+    expect(page.text()).toContain('Tell us more');
+    expect(page.document.querySelector('[data-flow-ticket]')).toBeNull();
+  });
 });
 
 describe('the panel’s half', () => {
@@ -111,5 +122,21 @@ describe('the panel’s half', () => {
     await tell({ article: true }, frame.contentWindow);
     expect(note()).toBe(W.preview.article);
     expect(server.requests.slice(before).filter((r) => r.method !== 'GET')).toEqual([]);
+  });
+
+  it('gives a ticket step the button’s word in the language shown, and says where the ticket goes', async () => {
+    const doc: FlowDocument = { v: 1, start: 'ticket', steps: [{ id: 'ticket', type: 'ticket', text: '', department_id: '' }] };
+    show(<FlowPreview workspaceId={WS} doc={doc} world={world} languages={['en', 'fa']} language="fa" />);
+    await waitFor(() => expect(document.querySelector('iframe')).not.toBeNull());
+    const { contentWindow } = document.querySelector('iframe')!;
+    const post = vi.spyOn(contentWindow!, 'postMessage').mockImplementation(() => undefined);
+    const tell = (told: object) => act(async () => { window.dispatchEvent(new MessageEvent('message', { source: contentWindow, data: { source: PREVIEW_SOURCE, state: 'drawn', height: 10, ...told } })); });
+    const note = () => document.querySelector('[data-preview-note]')?.textContent;
+    await tell({ state: 'ready' });
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect((post.mock.lastCall![0] as { draw: object }).draw).toMatchObject({ ticket: TICKET_WORDS.fa.create, words: { back: FLOW_WORDS.fa.back } });
+    expect(note()).toBe(W.preview.ticket);
+    await tell({ act: { do: 'ticket' } });
+    expect(note()).toBe(W.preview.ticketSent);
   });
 });

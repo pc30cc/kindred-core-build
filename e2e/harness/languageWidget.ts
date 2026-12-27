@@ -17,6 +17,7 @@ import { shopMeta, type CartRequest, type ShopProductCard } from '../../shared/w
 import { chatWidgetTemplate } from '../../shared/widgetTemplates';
 import { buildWidgetEmbedSnippet, resolveWidgetUrls } from '../../src/lib/widgetEmbed';
 import { StandInStore } from '../../src/test/widget/shop/standInStore';
+import { TicketServer } from '../../src/test/widget/tickets/ticketServer';
 
 const ROOT = process.cwd();
 export const FILES = 'https://app.widget.test';
@@ -94,6 +95,8 @@ export interface SiteOptions {
   flows?: boolean;
   /** The cards of a message that carries DEMO_SHOP, on the pages of a store with a cart (standInStore.ts). */
   shop?: boolean;
+  /** The visitor's tickets, which answer for their conversations too, and how tickets are offered. */
+  tickets?: { server: TicketServer; mode: 'both' | 'prefer' };
   /** The pages are a running store's own (e2e/shopRealStore.spec.ts), with the script tag its plugin writes; only Web Yar's side is answered here. */
   store?: {
     origin: string;
@@ -216,11 +219,12 @@ export class LanguageSite {
       modules: {
         chat: this.url('runtime-chat.js'), kb: this.url('runtime-kb.js'), late: this.url('runtime-late.js'), extras: this.url(t.extras),
         ...(t.coreFeatures ? { ext: this.url('runtime-ext.js') } : {}), ...(choice ? { lang: this.url('runtime-lang.js') } : {}),
-        ...(this.options.forms ? { form: this.url('runtime-form.js') } : {}), ...(this.options.flows ? { flow: this.url('runtime-flow.js') } : {}), ...(this.options.shop ? { shop: this.url('runtime-shop.js') } : {}),
+        ...(this.options.forms || this.options.tickets ? { form: this.url('runtime-form.js') } : {}), ...(this.options.tickets ? { ticket: this.url('runtime-ticket.js') } : {}), ...(this.options.flows ? { flow: this.url('runtime-flow.js') } : {}), ...(this.options.shop ? { shop: this.url('runtime-shop.js') } : {}),
       },
       ...(this.options.forms ? { forms: { words: wordsOf(id, 'form'), styleUrl: this.url('runtime-form.css'), prechat: demoForm(), offline: demoForm() } } : {}),
       ...(this.options.flows ? { flows: { ids: [DEMO_FLOW], words: wordsOf(id, 'flow'), styleUrl: this.url('runtime-flow.css') } } : {}),
       ...(this.options.shop ? { shop: { products: true, cart: true, coupons: true, words: wordsOf(id, 'shop'), styleUrl: this.url('runtime-shop.css') } } : {}),
+      ...(this.options.tickets ? { tickets: { mode: this.options.tickets.mode, words: wordsOf(id, 'ticket'), formWords: wordsOf(id, 'form'), styleUrl: this.url('runtime-ticket.css'), formStyleUrl: this.url('runtime-form.css') } } : {}),
       ...this.options.config,
     };
   }
@@ -288,6 +292,8 @@ export class LanguageSite {
         return json({ session_token: 't', workspace_id: WS, protocol: 3, availability: config.availability, config });
       }
       if (p === '/api/widget/config') return json(this.config(url.searchParams.get('ui_language')));
+      const theirs = await this.options.tickets?.server.answer(req.url(), { method: req.method(), body: req.postData() ?? undefined });
+      if (theirs) return json(theirs.body, theirs.status);
       if (p === '/api/widget/message' && req.method() === 'POST') {
         const body = JSON.parse(req.postData() || '{}') as Record<string, unknown>;
         this.messages.push(body);
@@ -373,7 +379,7 @@ export async function cutWords(page: Page, view: string, [host, frame]: [string,
         : control ? Math.max(box.left - text.left, text.right - box.right, control.getBoundingClientRect().left - text.left, text.right - control.getBoundingClientRect().right) : 0;
       // Under the close button, which stands over the header (a thread's own content scrolls away behind it).
       const shut = panel.querySelector('.panel-close')?.getBoundingClientRect();
-      const inHead = shut && !el.closest('.panel-close, .gs-lang-list, .msg-row, .gs-form, .gs-flow, .gs-shop') && Math.min(text.right, box.right, shut.right) - Math.max(text.left, box.left, shut.left) > 1 && Math.min(text.bottom, shut.bottom) - Math.max(text.top, shut.top) > 1;
+      const inHead = shut && !el.closest('.panel-close, .gs-lang-list, .msg-row, .gs-form, .gs-flow, .gs-shop, [data-gs-ticket="page"]') && Math.min(text.right, box.right, shut.right) - Math.max(text.left, box.left, shut.left) > 1 && Math.min(text.bottom, shut.bottom) - Math.max(text.top, shut.top) > 1;
       if (inHead) out.push({ view, what: `${named(el)} under the close button`, text: el.textContent!.trim().slice(0, 60), over: Math.round(Math.min(text.right, shut.right) - Math.max(text.left, shut.left)) });
       // (A row that scrolls sideways goes past the panel on purpose.)
       let rail = el.parentElement;

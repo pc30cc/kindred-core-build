@@ -111,14 +111,18 @@ export async function contentTextsFor(
   return (await cache.get(`${id}|${known}`, () => load(config, id, known))).texts;
 }
 
-/** The published texts of these items (the help center's), read now. Never throws. */
+/**
+ * The published texts of these items (the help center's), read now. Without
+ * `itemIds` the whole kind's: one whose only item is '' has no id to name (an
+ * empty one in a list is an empty list to PostgREST). Never throws.
+ */
 export async function publishedItemTexts(
   config: ServerConfig,
-  where: { workspaceId: string; language: unknown; kind: string; itemIds: readonly string[]; fields?: readonly string[] },
+  where: { workspaceId: string; language: unknown; kind: string; itemIds?: readonly string[]; fields?: readonly string[] },
 ): Promise<ContentTexts> {
   const id = canonicalWorkspaceId(where.workspaceId);
   const language = visitorLanguage(where.language)?.id;
-  if (!id || !language || !where.itemIds.length) return NO_CONTENT_TEXTS;
+  if (!id || !language || where.itemIds?.length === 0) return NO_CONTENT_TEXTS;
   try {
     if (!(await resolveWidgetCapability(config, id, CONTENT_TRANSLATION_KEY))) return NO_CONTENT_TEXTS;
     return contentTextsOf(language, await readPublishedTexts(config, {

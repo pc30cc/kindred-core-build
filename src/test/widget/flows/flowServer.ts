@@ -67,13 +67,16 @@ export class FlowServer {
   starts: Dict[] = [];
   reads = 0;
   private done = new Set<string>();
-  private world: FlowWorld = { departments: () => [{ id: SALES, label: 'فروش' }, { id: TECH, label: 'فنی' }], formAsks: () => true, aiAnswers: false };
+  /** What can be done there now; `tickets`: one of theirs can be opened (src/test/widget/tickets). */
+  readonly world: FlowWorld = { departments: () => [{ id: SALES, label: 'فروش' }, { id: TECH, label: 'فنی' }], formAsks: () => true, aiAnswers: false, tickets: false };
+
+  constructor(private readonly document: FlowDocument = DOCUMENT) {}
 
   state(): FlowState {
     const r = this.run!;
     return {
       run_id: RUN, flow_id: FLOW, step: r.step, node: r.node, status: r.status, outcome: r.outcome,
-      blocks: flowBlocks(FLOW, DOCUMENT, { step: r.node, path: r.path }, {
+      blocks: flowBlocks(FLOW, this.document, { step: r.node, path: r.path }, {
         article: () => true, imageUrl: () => null, departments: this.world.departments, form: ORDER_FORM,
       }),
       can_back: canGoBack(r.path), conversation_id: r.cid, department_id: r.department,
@@ -86,7 +89,7 @@ export class FlowServer {
   private summary() {
     const r = this.run!;
     r.cid = r.cid || CONVERSATION;
-    const lines = flowAnswerLines(FLOW, DOCUMENT, r.path);
+    const lines = flowAnswerLines(FLOW, this.document, r.path);
     const body = flowSummaryBody(FLOW_WORDS.fa.summary, lines);
     const own = this.rows.find((x) => x.metadata?.kind === 'flow_summary');
     if (own) own.body = body;
@@ -101,10 +104,10 @@ export class FlowServer {
     if (r.status === 'ended' && !(r.outcome === 'finished' && body.do === 'human')) return { status: 410, body: { error: 'flow_ended', state: this.state() } };
     if (step !== r.step || node !== r.node) return { status: 409, body: { error: 'flow_stale', state: this.state() } };
     const what = body.do === 'form' ? { do: 'form', submission: 'sub-1' } : body;
-    const place = applyFlowAct(DOCUMENT, { step: r.node, path: r.path }, what as FlowAct, this.world);
+    const place = applyFlowAct(this.document, { step: r.node, path: r.path }, what as FlowAct, this.world);
     if (!place) return { status: 409, body: { error: 'flow_stale', state: this.state() } };
     this.done.add(action);
-    Object.assign(r, { step: r.step + 1, node: place.step, path: place.path, status: 'active', outcome: null, department: flowDepartment(DOCUMENT, { step: place.step, path: place.path }) });
+    Object.assign(r, { step: r.step + 1, node: place.step, path: place.path, status: 'active', outcome: null, department: flowDepartment(this.document, { step: place.step, path: place.path }) });
     if (body.do === 'form') {
       this.summary();
       this.row('شماره سفارش: ' + (body.answers as Dict).order, 'visitor', { metadata: { kind: 'form_response', form_id: ORDER_FORM.id } });
@@ -118,6 +121,13 @@ export class FlowServer {
     }
     if (place.leads === 'finished') Object.assign(r, { status: 'ended', outcome: 'finished' });
     return { body: { state: this.state() } };
+  }
+
+  /** The run ended with a ticket (its request named it): what was chosen, as its thread says it; null when it is no run of this flow. */
+  ticketed(run: unknown): string | null {
+    if (run !== RUN || !this.run || this.run.status === 'ended') return null;
+    Object.assign(this.run, { status: 'ended', outcome: 'ticket' });
+    return flowSummaryBody(FLOW_WORDS.fa.summary, flowAnswerLines(FLOW, this.document, this.run.path));
   }
 
   /** `api` of the harness's boot(). */
@@ -136,8 +146,8 @@ export class FlowServer {
         this.starts.push(body);
         // (A flow that finished is not taken up again.)
         if (!this.run || this.run.outcome === 'finished') {
-          const place = flowStart(DOCUMENT, this.world);
-          this.run = { step: 0, node: place.step, path: place.path, status: 'active', outcome: null, department: null, cid: null };
+          const place = flowStart(this.document, this.world);
+          this.run = { step: 0, node: place.step, path: place.path, status: 'active', outcome: null, department: flowDepartment(this.document, { step: place.step, path: place.path }), cid: null };
         }
         out = { body: { state: this.state() } };
       } else out = this.act(body);

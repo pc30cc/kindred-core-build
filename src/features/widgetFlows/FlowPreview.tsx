@@ -10,7 +10,7 @@ import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ModulePreview, type PreviewTold } from '@/features/widgetForms/ModulePreview';
-import { usePreviewFlowWords, usePreviewLook, usePreviewWords } from '@/features/widgetForms/usePreviewLook';
+import { usePreviewFlowWords, usePreviewLook, usePreviewTicketWords, usePreviewWords } from '@/features/widgetForms/usePreviewLook';
 import { visitorLanguage } from '../../../shared/visitorLanguages';
 import type { FlowAct, FlowDocument } from '../../../shared/widgetFlows';
 import { pressed, previewRun, type PreviewAct, type PreviewWorld } from './previewRun';
@@ -40,8 +40,13 @@ export function FlowPreview({ workspaceId, doc, world, languages, language }: {
   const look = useMemo(() => ({ ...visitors, module: 'flow' as const }), [visitors]);
   const words = usePreviewFlowWords(shown);
   const formWords = usePreviewWords(shown);
+  const ticketWords = usePreviewTicketWords(shown);
   const run = useMemo(() => previewRun(doc, acts, world), [doc, acts, world]);
-  const draw = useMemo(() => (words && formWords && run ? { state: run.state, words, formWords } : undefined), [words, formWords, run]);
+  // The button of a ticket step reads as everywhere else in the widget: Core gives the module that word (`ticket`).
+  const draw = useMemo(
+    () => (words && formWords && ticketWords && run ? { state: run.state, words, ticket: ticketWords.create, formWords } : undefined),
+    [words, formWords, ticketWords, run],
+  );
 
   const onTold = (told: PreviewTold) => {
     setArticle(!!told.article);

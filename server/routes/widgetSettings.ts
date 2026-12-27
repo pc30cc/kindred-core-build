@@ -91,6 +91,7 @@ import { respondEditionUnavailable } from '../services/editionSettings.js';
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import { isPackLanguage, resolveVisitorLanguage, visitorLanguage } from '../../shared/visitorLanguages.js';
 import { parseBookingUrl } from '../../shared/widgetBooking.js';
+import { cleanTicketForm, TICKET_MODES, TICKETS_MIGRATION_REQUIRED } from '../../shared/visitorTickets.js';
 import { SHOP_MIGRATION_REQUIRED, SHOP_SWITCHES } from '../../shared/widgetShop.js';
 import { isChosenTemplateUnavailable, isTemplateColumnMissing, TEMPLATE_CATALOG_MIGRATION_REQUIRED } from '../services/widget/templateCatalog.js';
 import {
@@ -519,6 +520,16 @@ const widgetSettingsPatchSchema = z.object({
   shop_cards_enabled: z.boolean().optional(),
   shop_cart_enabled: z.boolean().optional(),
   shop_coupons_enabled: z.boolean().optional(),
+  // Tickets (migration 452, shared/visitorTickets.ts): how visitors are offered
+  // them, and what the form asks. {} is the default form, and stays {}: the
+  // plan guard takes it back on any plan.
+  ticket_mode: z.enum(TICKET_MODES).optional(),
+  ticket_form: z.unknown().transform((value, ctx) => {
+    const form = cleanTicketForm(value);
+    if (form.ok === true) return Object.keys(value as object).length ? form.value : {};
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: form.problem, path: form.at ? form.at.split('.') : [] });
+    return z.NEVER;
+  }).optional(),
   // The page "book a time" opens (migration 449c, shared/widgetBooking.ts);
   // '' and null clear it.
   booking_url: z.string().max(2000).nullable().transform((value, ctx) => {
@@ -754,6 +765,8 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
         }
         // Before migration 451 there is no shopping in the chat.
         if (Object.values(SHOP_SWITCHES).some(({ column }) => column in patch && error.message.includes(column))) return res.status(409).json(SHOP_MIGRATION_REQUIRED);
+        // Before migration 452 there are no tickets.
+        if (['ticket_mode', 'ticket_form'].some((column) => column in patch && error.message.includes(column))) return res.status(409).json(TICKETS_MIGRATION_REQUIRED);
         // Before migration 449c there is no booking link.
         if ('booking_url' in patch && isBookingColumnMissing(error)) return res.status(409).json(BOOKING_MIGRATION_REQUIRED);
         // Before migration 449 there is no list of offered languages.

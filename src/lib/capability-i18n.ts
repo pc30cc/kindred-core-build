@@ -102,6 +102,7 @@ const EN_LABELS: Record<string, string> = {
   widget_product_cards: 'Product Cards in the Chat',
   widget_cart: 'Add to Cart from the Chat',
   widget_coupons: 'Discount Codes in the Chat',
+  widget_tickets: 'Visitor Tickets',
   widget_visitor_languages: 'Widget in Several Languages',
   content_translation: 'Content in Several Languages',
   ai_message_translation: 'AI Message Translation',
@@ -398,6 +399,10 @@ const FA: Record<string, CapabilityText> = {
   widget_coupons: {
     label: 'کد تخفیف در گفتگو',
     description: 'فضای کاری کدهای تخفیفش را در «ویجت ← خرید» می‌نویسد. اپراتور یکی را داخل گفتگو می‌فرستد و دستیار هوشمند به بازدیدکننده‌ای که تخفیف بخواهد یکی را نشان می‌دهد. بدون ماژول «دستیار هوش مصنوعی» فقط اپراتور می‌تواند بفرستد.',
+  },
+  widget_tickets: {
+    label: 'تیکت بازدیدکننده',
+    description: 'بازدیدکننده در ویجت تیکتی با موضوع و کد پیگیری ثبت می‌کند و همان‌جا پیگیرش می‌شود. هر تیکت یک گفتگو در صندوق ورودی فضای کاری است و یک گفتگو حساب می‌شود. به ماژول «گفتگو» نیاز دارد. هر فضای کاری باید آن را در «ویجت ← تیکت» هم روشن کند.',
   },
   widget_visitor_languages: {
     label: 'ویجت چندزبانه',
@@ -923,6 +928,10 @@ const TR: Record<string, CapabilityText> = {
   widget_coupons: {
     label: 'Sohbette indirim kodları',
     description: 'Çalışma alanı indirim kodlarını Widget → Alışveriş altında yazar. Operatör bir kodu sohbete gönderir; yapay zekâ asistanı da indirim isteyen ziyaretçiye bir kod gösterir. “Yapay Zekâ Asistanı” modülü yoksa kodları yalnızca operatörler gönderir.',
+  },
+  widget_tickets: {
+    label: 'Ziyaretçi talepleri',
+    description: 'Ziyaretçi, sohbet widget’ında konusu ve takip kodu olan bir talep oluşturur ve onu oradan izler. Her talep, çalışma alanının gelen kutusunda bir konuşmadır ve bir konuşma olarak sayılır. “Sohbet” modülü gerekir. Her çalışma alanı bunu Widget → Talepler altında da açmalıdır.',
   },
   widget_visitor_languages: {
     label: 'Çok dilli widget',

@@ -7,6 +7,7 @@ import { contentTranslationEn } from '../contentTranslation';
 import { widgetFormsEn } from '../widgetForms';
 import { widgetFlowsEn } from '../widgetFlows';
 import { widgetShopEn } from '../widgetShop';
+import { widgetTicketsEn } from '../widgetTickets';
 import { contentTranslationHelpEn } from '../contentTranslationHelp';
 import { aiAnswerLanguagesEn } from '../aiAnswerLanguages';
 import { adminAiModelsEn } from '../adminAiModels';
@@ -38,6 +39,7 @@ const en = {
   widgetForms: widgetFormsEn,
   widgetFlows: widgetFlowsEn,
   widgetShop: widgetShopEn,
+  widgetTickets: widgetTicketsEn,
   contentTranslationHelp: contentTranslationHelpEn,
   adminAiModels: adminAiModelsEn,
   adminPages: {
@@ -550,6 +552,7 @@ const en = {
         widget_product_cards: 'Product cards from your store in the chat',
         widget_cart: 'Add to cart without leaving the chat',
         widget_coupons: 'Your discount codes in the chat',
+        widget_tickets: 'Tickets visitors open and follow in the widget',
         widget_home_cards: 'Cards on the widget\'s home screen',
         widget_quick_topics: 'Quick topics in the widget',
         widget_booking_page: 'A "Book a time" button in the widget',
@@ -1532,6 +1535,14 @@ const en = {
     'timeline.waitingSoFar': '{{seconds}}s so far',
     'timeline.conversationStarted': 'Operator started the conversation',
     'timeline.capturedOffline': 'Message received while offline',
+    'timeline.ticketCreated': 'Visitor opened a ticket',
+    'timeline.ticketFollowUp': 'Follow-up of {{reference}}',
+    'timeline.ticketFollowUpOfClosed': 'Follow-up of a closed ticket',
+    'timeline.ticketSource.chat': 'From the chat',
+    'timeline.ticketSource.home': 'From the widget’s home screen',
+    'timeline.ticketSource.list': 'From their ticket list',
+    'timeline.ticketSource.offline': 'While the team was away',
+    'timeline.ticketSource.flow': 'From a guided flow',
     'timeline.escalationRequested': 'Visitor asked for a human operator',
     'timeline.departmentAssigned': 'Department assigned',
     'timeline.rated': 'Visitor rated the conversation',
@@ -12333,6 +12344,7 @@ const en = {
       behavior: 'Behavior',
       smart: 'Smart actions',
       flows: 'Guided flows',
+      tickets: 'Tickets',
       shop: 'Shopping',
       prechat: 'Pre-chat',
       availability: 'Availability',
@@ -12344,6 +12356,7 @@ const en = {
       behavior: 'Modules and privacy',
       smart: 'Automatic widget actions',
       flows: 'Step-by-step paths for visitors',
+      tickets: 'Requests with a subject and a reference',
       shop: 'Product cards, cart and discount codes',
       prechat: 'Fields asked before chat',
       availability: 'Working hours and presence',

@@ -53,7 +53,7 @@ export interface FlowEditorProps {
 
 /** Said in its place before anything is pressed: what was chosen does not work as it is. The rest is only counted, a draft is unfinished by nature. */
 const SAID_AT_ONCE: ReadonlySet<FlowProblem> = new Set<FlowProblem>([
-  'too_long', 'image_invalid', 'image_deleted', 'form_off', 'forms_not_in_plan', 'ai_not_in_plan', 'department_missing', 'auto_cycle', 'too_deep',
+  'too_long', 'image_invalid', 'image_deleted', 'form_off', 'forms_not_in_plan', 'ai_not_in_plan', 'tickets_not_in_plan', 'department_missing', 'auto_cycle', 'too_deep',
 ]);
 
 type Draft = { name: string; document: FlowDocument };
@@ -246,7 +246,7 @@ export function FlowEditor({ workspaceId, flow, starts, languages, language, rea
   const close = () => { if (!busy) askFirst(() => { left(); onClose(); }); };
 
   const { known } = references;
-  const inPlan = (type: FlowStepType) => (type === 'form' ? known.formsPlanned !== false : type === 'ai' ? known.ai !== 'out' : true);
+  const inPlan = (type: FlowStepType) => (type === 'form' ? known.formsPlanned !== false : type === 'ai' ? known.ai !== 'out' : type === 'ticket' ? known.tickets === 'on' : true);
   const contextOf = (step: FlowStep): StepContext => ({
     workspaceId, flowId: base?.id ?? null, doc: document, w, readOnly, images,
     issues: shown.filter((p) => p.step === step.id), articles: references.articles, departments: references.departments,

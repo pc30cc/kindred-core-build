@@ -82,7 +82,7 @@ for (const side of [
   }
   const admin = (method: string, url: string, body?: unknown) => call(method, url, body, rt.superAdmin.token);
   const settings = (patch: Row) => ask('PATCH', `/api/widget-settings/${ws}`, patch);
-  const stored = async () => (await q('SELECT home_cards, widget_template_options, widget_language, shop_cards_enabled, shop_cart_enabled, shop_coupons_enabled FROM public.widget_settings WHERE workspace_id = $1', [ws]))[0];
+  const stored = async () => (await q('SELECT home_cards, widget_template_options, widget_language, shop_cards_enabled, shop_cart_enabled, shop_coupons_enabled, ticket_mode, ticket_form FROM public.widget_settings WHERE workspace_id = $1', [ws]))[0];
   const entitlements = async () => (await q('SELECT entitlements FROM public.billing_plans WHERE id = $1', [plan]))[0].entitlements as Row;
 
   /** A signed-in person's browser on the panel, its API on this file's server. */
@@ -167,6 +167,7 @@ for (const side of [
       home_cards: [{ id: 'c1', type: 'contact', title: { [side.main]: side.card } }],
       widget_template_options: { topics: [{ label: side.topic, icon: 'box' }, { label: side.guided, icon: 'box', kind: 'link', flowId: flow, fallback: side.plain }], queuePlace: true },
       booking_url: 'https://book.example.com/visit', shop_cards_enabled: true, shop_cart_enabled: true, shop_coupons_enabled: true,
+      ticket_mode: 'both', ticket_form: { title: side.guided, fields: { name: 'hidden', email: 'hidden' } },
     });
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
     await call('POST', `/api/widget-coupons/${ws}`, { code: COUPON, title: side.offer, terms: '', success: '', store_origin: null, starts_at: null, ends_at: null, enabled: true });
@@ -234,6 +235,10 @@ for (const side of [
       plain: page.locator(`gs-widget [data-topic="${side.plain}"]`),
       flow: page.locator('gs-widget [data-gs-flow]'),
       flowChoice: page.locator('gs-widget [data-flow-choice="status01"]'),
+      /** The way to a ticket on home, its form, and what stands there once it was received. */
+      ticket: page.locator('gs-widget [data-gs-ticket="home"] [data-ticket-way]'),
+      ticketField: (id: string) => page.locator(`gs-widget [data-gs-form="ticket"] [id$="-${id}"]`),
+      ticketIs: (screen: string) => page.locator(`gs-widget [data-ticket-screen="${screen}"]`),
       close: async () => { expect(errors).toEqual([]); await context.unrouteAll({ behavior: 'ignoreErrors' }); await context.close(); },
     };
   }
@@ -306,11 +311,12 @@ for (const side of [
 
   test('all off: the widget is what it was, the page names what another plan has, and the server refuses it', async ({ browser }) => {
     const v = await visitor(browser, 'de-DE');
-    for (const key of ['homeCards', 'homeStyleUrl', 'replyEstimate', 'helpSearch', 'language', 'forms', 'flows', 'shop']) expect(v.config, key).not.toHaveProperty(key);
+    for (const key of ['homeCards', 'homeStyleUrl', 'replyEstimate', 'helpSearch', 'language', 'forms', 'flows', 'shop', 'tickets']) expect(v.config, key).not.toHaveProperty(key);
     expect(v.config.locale).toBe(side.main);
     expect(JSON.stringify(v.config.templateOptions ?? {})).not.toMatch(/topics|queuePlace|book\.example/);
     await expect(v.card).toHaveCount(0);
     await expect(v.topic).toHaveCount(0);
+    await expect(v.ticket).toHaveCount(0);
     await v.close();
 
     const locked = await appearance();
@@ -330,6 +336,7 @@ for (const side of [
       [{ home_cards: [{ id: 'c2', type: 'contact', title: { [side.main]: 'x' } }] }, 'widget_home_cards'],
       [{ widget_language: 'de' }, 'widget_visitor_languages'],
       [{ booking_url: 'https://book.example.com/other' }, 'widget_booking_page'],
+      [{ ticket_mode: 'prefer' }, 'widget_tickets'],
     ] as const) expect(await settings(body as Row)).toMatchObject({ status: 403, body: { error: 'plan_upgrade_required', denied: [key] } });
     expect(await ask('POST', `/api/widget-flows/${ws}`, { name: 'x' })).toMatchObject({ status: 403, body: { error: 'plan_upgrade_required', denied: ['visitor_flows'] } });
     expect(await ask('POST', `/api/widget-coupons/${ws}`, { code: 'X', title: 'x', enabled: true })).toMatchObject({ status: 403, body: { error: 'plan_upgrade_required', denied: ['widget_coupons'] } });
@@ -549,6 +556,58 @@ for (const side of [
       expect((await settings({ [column]: false })).status, planKey).toBe(200);
       expect(await settings({ [column]: true }), planKey).toMatchObject({ status: 403, body: { error: 'plan_upgrade_required', denied: [planKey] } });
     }
+    expect(owner.errors).toEqual([]);
+  });
+
+  test('tickets: set up before, kept through the off, there with the switch, and one that was opened stays a chat', async ({ browser }) => {
+    const w = words.widgetTickets;
+    /** Widget → Tickets, as the owner sees it. */
+    const ticketsPage = async () => {
+      await owner.page.goto(`http://localhost:${rt.ports.proxy}/${SLUG}/widget?tab=tickets`, { waitUntil: 'domcontentloaded' });
+      const section = owner.page.locator('[data-tickets-section]');
+      await section.waitFor();
+      return { section, mode: (name: string) => section.locator(`[data-ticket-mode="${name}"]`).getByRole('radio') };
+    };
+    const opened = () => q('SELECT t.reference, t.subject, c.status FROM public.visitor_tickets t JOIN public.conversations c ON c.id = t.conversation_id WHERE t.workspace_id = $1', [ws]);
+    const kept = await stored();
+    // Without the plan: said, with what is stored beside it.
+    let page = await ticketsPage();
+    await expect(page.section.locator('[data-tickets-locked]')).toContainText(w.notes.locked);
+    await expect(page.mode('both')).toHaveAttribute('aria-checked', 'true');
+    await shots('tickets-locked');
+
+    await flip(['widget_tickets'], true);
+    const on = await visitor(browser);
+    expect(on.config.tickets).toMatchObject({ mode: 'both' });
+    // The form is given out with the visitor's own tickets, never with the page.
+    expect(JSON.stringify(on.config)).not.toContain(side.guided);
+    await on.ticket.click();
+    await expect(on.ticketIs('form')).toContainText(side.guided);
+    await on.ticketField('subject').fill(side.topic);
+    await on.ticketField('description').fill(side.plain);
+    await on.ticketIs('form').locator('[data-ticket-do="send"]').click();
+    await expect(on.ticketIs('done')).toBeVisible();
+    await on.close();
+    const [ticket] = await opened();
+    expect(ticket).toMatchObject({ subject: side.topic, status: 'open' });
+    page = await ticketsPage();
+    await expect(page.section.locator('[data-tickets-locked]')).toHaveCount(0);
+
+    await flip(['widget_tickets'], false);
+    const off = await visitor(browser);
+    expect(off.config).not.toHaveProperty('tickets');
+    await expect(off.ticket).toHaveCount(0);
+    await off.close();
+    expect(await stored()).toEqual(kept);
+    // What was opened stays in the Inbox, with what it is.
+    expect(await opened()).toEqual([ticket]);
+    expect(JSON.stringify((await call('GET', `/api/conversations?workspace_id=${ws}&scope=all`)).conversations)).toContain(ticket.reference);
+    // Without the plan it can be turned off, in the page too, and not on again.
+    page = await ticketsPage();
+    await page.mode('off').click();
+    await expect.poll(async () => (await stored()).ticket_mode).toBe('off');
+    expect(await settings({ ticket_mode: 'both' })).toMatchObject({ status: 403, body: { error: 'plan_upgrade_required', denied: ['widget_tickets'] } });
+    expect((await stored()).ticket_form).toEqual(kept.ticket_form);
     expect(owner.errors).toEqual([]);
   });
 });

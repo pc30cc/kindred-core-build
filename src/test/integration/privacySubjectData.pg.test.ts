@@ -30,7 +30,11 @@
  *   S16 an address the person typed that is only noted on their contact is
  *       theirs, in the mail log too; one another contact has is that contact's;
  *   S17 a member's own export has their sessions and sign-ins, whole: when,
- *       from where, which browser, and nothing that proves a session.
+ *       from where, which browser, and nothing that proves a session;
+ *   S18 the tickets of their conversations (migration 452): all of them in the
+ *       export, without what only the request was told by; after the erasure
+ *       the reference alone, and those of somebody else in the same browser as
+ *       they were; both go on in a database without the table.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -631,6 +635,62 @@ suite('privacy jobs cover the subject, whole and alone (real PostgreSQL)', () =>
       await recoverStuckJobs(config);
       expect(await one('privacy_jobs', long)).toMatchObject({ status: 'failed' });
     }, { timeout: 20_000 });
+  });
+
+  it('S18 a ticket: its subject and its reference are theirs, then only the reference is left', async () => {
+    const [nima, other] = [await contact('Nima'), await contact('Other')];
+    const ticket = async (contactId: string, reference: string, more: Row = {}) => {
+      const chat = await conversation(contactId, null, { subject: `Chat ${reference}`, metadata: { visitor_id: 'v-nima' } });
+      await message(chat, `NIMA-WORDS ${reference}`);
+      return insert('visitor_tickets', {
+        workspace_id: ws, conversation_id: chat, visitor_id: 'v-nima', reference, subject: `NIMA-SUBJECT ${reference}`, source: 'chat',
+        client_ticket_id: randomUUID(), request_hash: 'a'.repeat(64), delivered_at: new Date().toISOString(), ...more,
+      });
+    };
+    const references = ['ABCD-EFGH-JKM2', 'ABCD-EFGH-JKM3', 'ABCD-EFGH-JKM4', 'ABCD-EFGH-JKM5'];
+    const own: string[] = [];
+    for (const [i, reference] of references.entries()) own.push(await ticket(nima, reference, { created_at: `2026-12-2${i}T08:00:00Z`, ...(i ? { follow_up_of: own[i - 1], source: 'list' } : {}) }));
+    const theirs = await ticket(other, 'ZZZZ-ZZZZ-ZZZ2');
+    const before = await Promise.all([...own, theirs].map((id) => one('visitor_tickets', id)));
+
+    const exported = await exportOf('contact', nima);
+    expect(exported.counts).toMatchObject({ tickets: 4 });
+    expect(exported.json('tickets.json')).toEqual(references.map((reference, i) => ({
+      reference, subject: `NIMA-SUBJECT ${reference}`, source: i ? 'list' : 'chat', created_at: expect.stringContaining(`2026-12-2${i}`), conversation_id: before[i].conversation_id,
+    })));
+    expect(exported.all).not.toContain('ZZZZ-ZZZZ-ZZZ2');
+
+    // Without the table (a database before 452) both do the rest.
+    await q('ALTER TABLE public.visitor_tickets RENAME TO visitor_tickets_away');
+    try {
+      expect((await exportOf('contact', nima)).counts).toMatchObject({ tickets: 0, conversations: 4 });
+      expect(await erase('contact', await contact('Nobody'))).toMatchObject({ contacts_anonymized: 1, tickets_anonymized: 0 });
+    } finally {
+      await q('ALTER TABLE public.visitor_tickets_away RENAME TO visitor_tickets');
+    }
+
+    // A run that breaks off after the first of them is finished by the next.
+    await q(`CREATE FUNCTION public.test_refuse_ticket() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+      IF EXISTS (SELECT 1 FROM public.visitor_tickets WHERE subject = '[deleted by user request]') THEN RAISE EXCEPTION 'refused'; END IF; RETURN NEW; END $$`);
+    await q('CREATE TRIGGER test_refuse_ticket BEFORE UPDATE ON public.visitor_tickets FOR EACH ROW EXECUTE FUNCTION public.test_refuse_ticket()');
+    try {
+      await expect(erase('contact', nima)).rejects.toThrow(/refused/);
+    } finally {
+      await q('DROP TRIGGER test_refuse_ticket ON public.visitor_tickets');
+    }
+    expect(await erase('contact', nima)).toMatchObject({ tickets_anonymized: 3, contacts_anonymized: 1 });
+
+    const after = await Promise.all(own.map((id) => one('visitor_tickets', id)));
+    expect(after.map((row) => row.reference)).toEqual(references);
+    for (const [i, row] of after.entries()) {
+      expect(row).toMatchObject({ subject: '[deleted by user request]', visitor_id: expect.stringMatching(/^anon_[0-9a-f]{24}$/), source: before[i].source, created_at: before[i].created_at, follow_up_of: before[i].follow_up_of });
+      for (const key of ['client_ticket_id', 'request_hash']) expect(row[key], key).not.toBe(before[i][key]);
+      expect(await one('conversations', String(row.conversation_id))).toMatchObject({ subject: null, metadata: { visitor_id: null } });
+    }
+    expect(new Set(after.map((row) => row.visitor_id)).size).toBe(4);
+    expect(await one('visitor_tickets', theirs)).toEqual(before[4]);
+    expect(await q(`SELECT 1 FROM public.conversation_messages WHERE body LIKE 'NIMA-WORDS ABCD%'`)).toEqual([]);
+    expect(await erase('contact', nima)).toMatchObject({ tickets_anonymized: 0 });
   });
 
   const ownErasure = async (user: string) => {

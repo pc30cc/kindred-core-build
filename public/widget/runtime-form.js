@@ -141,7 +141,13 @@
         err.textContent = code ? wordOf(f, code) : '';
         described(!!code);
       };
-      function touched() { if (one.wrong) one.error(''); changed(); }
+      /** Put right. With the last of them nothing is marked, and the line that says so goes too: only its place stays, for what is being typed in must not move. */
+      one.mend = function () {
+        if (!one.wrong) return;
+        one.error('');
+        if (!fields.some(function (x) { return x.wrong; })) alertEl.style.visibility = 'hidden';
+      };
+      function touched() { one.mend(); changed(); }
       function control(el, on) {
         el.id = el.id || one.id;
         if (f.required && el.type !== 'radio' && !(el.type === 'checkbox' && grouped)) el.setAttribute('aria-required', 'true');
@@ -363,7 +369,7 @@
           redraw();
           changed();
         }
-        if (one.wrong) one.error('');
+        one.mend();
         if (limit.maxMb && file.size > limit.maxMb * 1048576) done('fileTooLarge');
         else if (!accepted) done('fileType');
         else if (!o.onUpload) done('fileFailed');
@@ -408,6 +414,12 @@
       return out;
     }
 
+    /** The line over the fields. */
+    function alarm(text) {
+      alertEl.style.visibility = '';
+      alertEl.textContent = text;
+    }
+
     /** Every wrong field, in order. A file on its way is not wrong: Core waits for it. */
     function findings() {
       var given = values(), known = o.has ? o.has() || {} : {}, wrong = [];
@@ -425,7 +437,7 @@
       var wrong = findings();
       fields.forEach(function (one) { one.error(''); });
       wrong.forEach(function (x) { x.one.error(x.code); });
-      alertEl.textContent = wrong.length ? say('errors') : '';
+      alarm(wrong.length ? say('errors') : '');
       if (wrong.length) wrong[0].one.focus();
       return !wrong.length;
     }
@@ -516,7 +528,7 @@
         } else if (to.busy != null) setBusy();
         if (to.error) {
           var hit = fields.filter(function (one) { return one.f.id === to.error.field; })[0];
-          alertEl.textContent = say(hit ? 'errors' : 'field_invalid');
+          alarm(say(hit ? 'errors' : 'field_invalid'));
           if (hit) { hit.error(to.error.code); hit.focus(); }
         }
       },

@@ -52,7 +52,6 @@ import {
   VISITOR_LIST_PAGES,
   WIDGET_CHANNEL_FILTER,
 } from '../services/widget/visitorConversations.js';
-import { isQualifiedCustomerFacingAnswer } from '../services/needsReply.js';
 import {
   getRequestOrigin as getRequestOriginPublic,
   getWorkspaceOriginRules,
@@ -136,8 +135,11 @@ import {
   runAiAfterVisitorMessage,
   type StoredVisitorMessage,
 } from '../services/widget/visitorMessage.js';
-import { claimChanges, claimsOnly, isContactIdentityConflict, placeUnverifiedIdentifiers, type UnverifiedIdentifierPlacement } from '../services/widget/claimedIdentity.js';
-import { toAsciiDigits } from '../services/phoneVerification/phone.js';
+import { contactOfTypedDetails, newestVisitorSession, normalizeVisitorPhone } from '../services/widget/visitorContactDetails.js';
+import { isReplyToVisitor } from '../services/widget/visitorReplies.js';
+import { ticketsAreOn } from '../services/widget/tickets/gate.js';
+import { sentTicket } from '../services/widget/tickets/left.js';
+import { readVisitorTicket, ticketOfThread } from '../services/widget/tickets/view.js';
 import {
   ensureVisitorSessionRow,
   resolveSessionNetworkContext,
@@ -147,6 +149,7 @@ import { widgetIdentityRouter } from './widgetIdentity.js';
 import { widgetVisitorFormsRouter } from './widgetVisitorForms.js';
 import { widgetVisitorFlowsRouter } from './widgetVisitorFlows.js';
 import { widgetShopRouter } from './widgetShop.js';
+import { widgetTicketsRouter } from './widgetTickets.js';
 import { SHOP_PRODUCT_ID } from '../../shared/widgetShop.js';
 import { flowOfMessage, flowThreadKey } from '../services/widget/flows/settle.js';
 import { FLOW_SUMMARY_KIND } from '../../shared/widgetFlows.js';
@@ -186,7 +189,7 @@ import { visitorContentTexts } from '../services/widget/visitorContentTexts.js';
 import { trackedLabel, trackedPage, trackedReferrer, trackedVisitorId, trackingAllowed, trackingAllowedOrOlderPage, trackingPrivacyOf } from '../services/widget/trackingPrivacy.js';
 import { readPrechatRow, recordPrivacyConsent } from '../services/widget/prechatEffective.js';
 import {
-  embeddedFormSchema, keepSubmission, linkPrechatAnswers, linkSubmission, prepareEmbeddedForm, readSubmission, savesOf, type FormVisitor, type SubmissionRow,
+  contentHash, embeddedFormSchema, keepSubmission, linkPrechatAnswers, linkSubmission, prepareEmbeddedForm, readSubmission, savesOf, type FormVisitor, type SubmissionRow,
 } from '../services/widget/forms/submissions.js';
 import { FORM_ANSWERS_KIND, formAnswersBody } from '../../shared/widgetForms.js';
 import { cutText } from '../../shared/cutText.js';
@@ -269,6 +272,9 @@ widgetRouter.use('/flows', widgetVisitorFlowsRouter);
 
 // Products and the coupon a message names (docs/visitor-widget/P4.md). Token + origin inside.
 widgetRouter.use('/shop', widgetShopRouter);
+
+// Tickets a visitor opens (docs/visitor-widget/P5.md). Token + origin inside.
+widgetRouter.use('/tickets', widgetTicketsRouter);
 
 // ═══════════════════════════════════════════════
 // POST /bootstrap — Public. Issues session token
@@ -1067,6 +1073,11 @@ widgetRouter.get('/history', widgetRateLimit('poll'), async (req: Request, res: 
   const assignedOperatorP = withOperator
     ? assignedOperatorOf(config, supabase, workspaceId, ownership.conversation?.assigned_to || null)
     : null;
+  // The ticket the thread is (docs/visitor-widget/P5.md §5.3), on request too
+  // (`ticket=1`, sent while the widget's config has tickets).
+  const ticketP = req.query.ticket === '1'
+    ? ticketOfThread(config, supabase, workspaceId, (req as WidgetScopedRequest).visitorId, conversationId)
+    : null;
   const { data: msgs, error: msgsError } = await supabase
     .from('conversation_messages')
     .select('id, body, sender_type, sender_id, created_at, metadata, seen_at, reply_to_message_id')
@@ -1096,7 +1107,7 @@ widgetRouter.get('/history', widgetRateLimit('poll'), async (req: Request, res: 
 
   // The team has the chat (see /poll).
   const with_team = !!ownership.conversation && chatIsWithTeam(ownership.conversation);
-  return res.json(withOperator ? { messages, with_team, assigned_operator: await assignedOperatorP } : { messages, with_team });
+  return res.json({ messages, with_team, ...(withOperator ? { assigned_operator: await assignedOperatorP } : {}), ...await ticketP });
 });
 
 /** `{ name, avatar, online }` of an assigned operator, or null (cosmetic: never fails). */
@@ -1307,8 +1318,7 @@ widgetRouter.get('/conversations', widgetRateLimit('poll'), async (req: Request,
         const readAt = readAtByConv[m.conversation_id] ?? 0;
         if (new Date(m.created_at).getTime() > readAt) {
           unreadByConv[m.conversation_id] = (unreadByConv[m.conversation_id] || 0) + 1;
-          const source = String(((m.metadata || {}) as Record<string, unknown>).source ?? '');
-          if (isQualifiedCustomerFacingAnswer(m) && !source.startsWith('ai_agent_intro')) {
+          if (isReplyToVisitor(m)) {
             repliesByConv[m.conversation_id] = (repliesByConv[m.conversation_id] || 0) + 1;
           }
         }
@@ -1900,6 +1910,8 @@ const messageSchema = z.object({
    * retry can never create two rows for one intended send.
    */
   client_message_id: z.string().min(8).max(64).optional(),
+  /** The widget has tickets on: a closed one it names is answered 409 `ticket_closed`, never with another conversation. */
+  tickets: z.boolean().optional().catch(undefined),
   /** Visitor-side reply-to-message: must reference a message already in
    *  this same conversation — validated below, never trusted blindly. A
    *  value that is not a message id (the widget's own id for a bubble it
@@ -2203,6 +2215,11 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
     const found = await findOpenConversation(visitor, body);
     // A read that failed starts no second thread: the widget sends the message again.
     if (found.failed === true) return res.status(500).json({ error: 'Message send failed', code: 'MESSAGE_PERSIST_FAILED' });
+    if (found.closedTicket) {
+      // Nothing was written: the visitor follows the ticket up with these words.
+      const view = await readVisitorTicket(supabase, workspaceId, signedVisitorId!, found.closedTicket);
+      return res.status(409).json({ error: 'ticket_closed', code: 'ticket_closed', ticket: view?.ticket ?? null });
+    }
     const { continued, wantsNext, withContact } = found;
     let convId = found.convId;
 
@@ -3899,6 +3916,9 @@ const offlineMessageSchema = z.object({
   // The workspace's own fields (docs/visitor-widget/P3A.md §4.4). The away
   // thread's message is a chat message, and has none.
   form: embeddedFormSchema.optional().nullable(),
+  // The ticket request whose answer never came, when this form is sent in its
+  // place (services/widget/tickets/left.ts).
+  client_ticket_id: z.string().uuid().toLowerCase().optional().catch(undefined),
 });
 
 /**
@@ -3912,7 +3932,7 @@ const offlineMessageSchema = z.object({
  * `client_message_id`, so its requests are checked and answered exactly as
  * before (offlineMessageSchema).
  */
-const awayMessageSchema = offlineMessageSchema.omit({ form: true }).extend({
+const awayMessageSchema = offlineMessageSchema.omit({ form: true, client_ticket_id: true }).extend({
   message: z.string().max(5000).refine((m) => m.trim().length > 0),
   client_message_id: z.string().min(8).max(64),
   // What the widget already knows of the contact rides along (runtime-late.js),
@@ -4120,8 +4140,9 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
     if ('refused' in kept) return res.status(kept.refused.status).json(kept.refused.body);
     submission = kept;
   }
-  const captured = (conversationId: string, messageId: string) => res.json({
-    ok: true, captured: true, conversation_id: conversationId, transitioning: false, message_id: messageId,
+  // `continued`: in a conversation that was there, whose thread the widget loads.
+  const captured = (conversationId: string, messageId: string, continued = false) => res.json({
+    ok: true, captured: true, conversation_id: conversationId, transitioning: false, message_id: messageId, ...(continued ? { continued } : {}),
   });
   if (submission?.conversation_id && submission.message_id) return captured(submission.conversation_id, submission.message_id);
   const saves = extra ? savesOf(extra) : {};
@@ -4134,142 +4155,66 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
   // (appendAwayMessage), never in a second conversation, and the widget
   // loads that thread (`continued`, as for POST /message). The
   // leave-a-message form is a capture of its own, as before.
-  if (away && clientMessageId) {
-    const signedVisitorId = readVisitorCookie(req, workspace_id)?.v || null;
-    const live = signedVisitorId
-      ? await findLiveVisitorConversation(supabase, workspace_id, await resolveVisitorConversationScope(supabase, workspace_id, signedVisitorId))
-      : null;
-    if (live && signedVisitorId) {
-      const flow = await flowOfMessage(formVisitor, parsed.data.flow_run, live.id);
-      const appended = await appendAwayMessage(config, supabase, {
-        workspaceId: workspace_id,
-        conversationId: live.id,
-        message,
-        clientMessageId,
-        visitorId: signedVisitorId,
-        name: name ? name.trim() || null : null,
-        email: email ? email.trim().toLowerCase() : null,
-        phone: normalizeVisitorPhone(phone),
-        departmentId: departmentId ?? await widgetChatDepartmentId(config, workspace_id, flow?.departmentId),
-        shownLocale: await visitorTextLocale(config, workspace_id, locale, req.headers['accept-language']),
-        uiLanguage: parsed.data.ui_language,
-      });
-      if (!appended) return res.status(500).json({ error: 'capture_failed' });
-      await flow?.over('offline');
-      return res.json({
-        ok: true,
-        captured: true,
-        conversation_id: live.id,
-        transitioning: false,
-        message_id: appended.messageId,
-        continued: true,
-      });
-    }
+  const goOnIn = async (conversationId: string, continued = true) => {
+    const flow = await flowOfMessage(formVisitor, parsed.data.flow_run, conversationId);
+    const appended = await appendAwayMessage(config, supabase, {
+      workspaceId: workspace_id,
+      conversationId,
+      message,
+      clientMessageId: clientMessageId!,
+      visitorId: formVisitor.visitorId!,
+      name: name ? name.trim() || null : null,
+      email: email ? email.trim().toLowerCase() : null,
+      phone: normalizeVisitorPhone(phone),
+      departmentId: departmentId ?? await widgetChatDepartmentId(config, workspace_id, flow?.departmentId),
+      shownLocale: await visitorTextLocale(config, workspace_id, locale, req.headers['accept-language']),
+      uiLanguage: parsed.data.ui_language,
+    });
+    if (!appended) return res.status(500).json({ error: 'capture_failed' });
+    await flow?.over('offline');
+    return res.json({
+      ok: true,
+      captured: true,
+      conversation_id: conversationId,
+      transitioning: false,
+      message_id: appended.messageId,
+      ...(continued ? { continued } : {}),
+    });
+  };
+  if (away && clientMessageId && formVisitor.visitorId) {
+    const live = await findLiveVisitorConversation(supabase, workspace_id, await resolveVisitorConversationScope(supabase, workspace_id, formVisitor.visitorId));
+    if (live) return goOnIn(live.id);
   }
 
   // Online (availability resolved above), the widget should have sent a
   // normal /message: the capture is kept, and no owner is mailed.
   const transitioning = snap.state === 'online';
 
-  let visitorSessionId: string | null = null;
-  let sessionContactId: string | null = null;
-  if (visitorId) {
-    const { data: vs } = await supabase
-      .from('visitor_sessions')
-      .select('id, contact_id')
-      .eq('workspace_id', workspace_id)
-      .eq('visitor_id', visitorId)
-      .order('last_seen_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    visitorSessionId = vs?.id || null;
-    sessionContactId = (vs?.contact_id as string | null | undefined) || null;
-  }
+  const { id: visitorSessionId, contactId: sessionContactId } = await newestVisitorSession(supabase, workspace_id, visitorId);
 
-  // The contact: this visitor's own (their session's, or the one made for
-  // their cookie), given what the form collected, or a new one made from
-  // ANY of name, email or phone (a visitor who left only a phone must still
-  // be called back; until 2026-10 only an email made one).
-  //
-  // SECURITY (C6): the typed email/phone are UNVERIFIED. They must never
-  // attach this capture to an existing contact that holds them — that filed
-  // the visitor's thread (and the operator's replies) under somebody else's
-  // contact. Reuse only this visitor's OWN contact; otherwise create one,
-  // storing an address or number another contact already holds only as an
-  // unverified claim in metadata so the operator still sees it.
+  // The contact: this visitor's own, given what the form collected, or a new
+  // one; never another that holds the same address
+  // (services/widget/visitorContactDetails.ts).
   // The workspace's own fields may ask for the same (`saves`): only what the
   // form's own fields left empty.
   const typedEmail = (email || saves.email || '').trim().toLowerCase() || null;
   const typedPhone = normalizeVisitorPhone(phone || saves.phone);
   const typedName = (name || saves.name || '').trim() || null;
-  let contactId: string | null = null;
-  {
-    let own: { id: string; name: string | null; email: string | null; phone: string | null; metadata: Record<string, unknown> | null } | null = null;
-    if (sessionContactId) {
-      const { data } = await supabase
-        .from('contacts')
-        .select('id, name, email, phone, metadata')
-        .eq('workspace_id', workspace_id)
-        .eq('id', sessionContactId)
-        .maybeSingle();
-      own = data || null;
-    }
-    if (!own && visitorId) {
-      const { data } = await supabase
-        .from('contacts')
-        .select('id, name, email, phone, metadata')
-        .eq('workspace_id', workspace_id)
-        .contains('metadata', { visitor_id: visitorId })
-        .limit(1)
-        .maybeSingle();
-      own = data || null;
-    }
-    const given = !!(typedEmail || typedPhone || typedName);
-    const placement: UnverifiedIdentifierPlacement = given
-      ? await placeUnverifiedIdentifiers(supabase, workspace_id, typedEmail, typedPhone, own?.id ?? null)
-      : { email: null, phone: null, metadata: {} };
-
-    if (own) {
-      contactId = own.id;
-      const ownRow = own;
-      // The typed address and its claim marker change together, so an
-      // address typed here before keeps saying it is only a claim.
-      const patchFor = (free: UnverifiedIdentifierPlacement): Record<string, unknown> => {
-        const typed = claimChanges(ownRow, free);
-        return {
-          ...(typedName && !ownRow.name ? { name: typedName } : {}),
-          ...typed.columns,
-          ...(Object.keys(typed.metadata).length ? { metadata: { ...(ownRow.metadata || {}), ...typed.metadata } } : {}),
-        };
-      };
-      const patch = patchFor(placement);
-      if (Object.keys(patch).length) {
-        const { error: patchErr } = await supabase.from('contacts').update(patch).eq('id', contactId);
-        if (patchErr && isContactIdentityConflict(patchErr)) {
-          await supabase.from('contacts').update(patchFor(claimsOnly(placement))).eq('id', contactId);
-        }
-      }
-    } else if (given) {
-      const insertContact = (cols: { email: string | null; phone: string | null }) => supabase
-        .from('contacts')
-        .insert({
-          workspace_id,
-          email: cols.email,
-          name: typedName,
-          phone: cols.phone,
-          metadata: { source: 'offline_capture', visitor_id: visitorId, ...placement.metadata },
-        })
-        .select('id')
-        .single();
-      let { data: created, error: createErr } = await insertContact({ email: placement.email, phone: placement.phone });
-      if (createErr && isContactIdentityConflict(createErr)) {
-        ({ data: created, error: createErr } = await insertContact({ email: null, phone: null }));
-      }
-      contactId = createErr ? null : created?.id || null;
-    }
-  }
+  const contactId = await contactOfTypedDetails(supabase, {
+    workspaceId: workspace_id, visitorId, ownContactId: sessionContactId,
+    typed: { name: typedName, email: typedEmail, phone: typedPhone }, source: 'offline_capture',
+  });
   if (submission) submission = await linkSubmission(supabase, submission, { contact_id: contactId });
   if (formPrivacy?.consent) void recordPrivacyConsent(supabase, workspace_id, contactId, 'offline_form', formPrivacy.url);
+
+  // Sent in place of a ticket whose answer never came: it may be there.
+  const instead = away ? undefined : (parsed.data as z.infer<typeof offlineMessageSchema>).client_ticket_id;
+  const ticketBefore = () => (instead && formVisitor.visitorId ? sentTicket({ ...formVisitor, visitorId: formVisitor.visitorId, res }, instead, {
+    away: async () => snap.state === 'offline', language: locale ?? 'en', uiLanguage: parsed.data.ui_language, flowRun: parsed.data.flow_run,
+  }) : null);
+  let sent = await ticketBefore();
+  const said = () => !!sent?.messageId && !extra && sent.says(message);
+  if (said()) return captured(sent!.conversationId, sent!.messageId!, true);
 
   // Create conversation tagged 'offline'.
   // Phase 5 — offline capture is always a new conversation row, so
@@ -4283,7 +4228,7 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
   // operators. Every other refusal (not in the plan, unreadable) stands.
   let overQuota = false;
   // An earlier request with these answers already made the conversation.
-  const madeBefore = submission?.conversation_id ?? null;
+  const madeBefore = submission?.conversation_id ?? (sent?.open ? sent.conversationId : null);
   if (!madeBefore) {
     let locksOn = false;
     try { locksOn = config.selfHostBillingUnlimited !== true && await locksEnabled(config); } catch { locksOn = false; }
@@ -4296,28 +4241,54 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
       if (!ok) return;
     }
   }
-  const { data: made, error: convErr } = madeBefore ? { data: { id: madeBefore }, error: null } : await supabase
-    .from('conversations')
-    .insert({
-      workspace_id,
-      contact_id: contactId,
-      visitor_session_id: visitorSessionId,
-      status: 'open',
-      priority: 'normal',
-      tags: overQuota ? ['offline', 'over_quota'] : ['offline'],
-      subject: 'Offline message',
-      // The away thread goes on in this conversation (POST /message, typing,
-      // the email card): `visitor_id` proves it is this visitor's even with
-      // no session row, and the client id finds it again on a retry (and on
-      // a /message retry of the same bubble, as /message's own key).
-      // The form's own conversation names the visitor as well: it is in their
-      // list even when they have no session and left no contact.
-      ...(threadKey
-        ? { metadata: { source: 'offline_capture', ...(visitorId ? { visitor_id: visitorId } : {}), channel_thread_key: threadKey } }
-        : visitorId ? { metadata: { visitor_id: visitorId } } : {}),
-    })
-    .select('id')
-    .single();
+  // It goes on in a conversation that was there: a ticket of theirs.
+  let joined = !!madeBefore && !submission?.conversation_id;
+  const tags = overQuota ? ['offline', 'over_quota'] : ['offline'];
+  // The away thread goes on in this conversation (POST /message, typing,
+  // the email card): `visitor_id` proves it is this visitor's even with
+  // no session row, and the client id finds it again on a retry (and on
+  // a /message retry of the same bubble, as /message's own key).
+  // The form's own conversation names the visitor as well: it is in their
+  // list even when they have no session and left no contact.
+  const conversationMetadata = threadKey
+    ? { source: 'offline_capture', ...(visitorId ? { visitor_id: visitorId } : {}), channel_thread_key: threadKey }
+    : visitorId ? { visitor_id: visitorId } : null;
+  let made: { id: string } | null = madeBefore ? { id: madeBefore } : null;
+  let convErr: { message?: string } | null = null;
+  if (!made && formVisitor.visitorId && (away || instead) && await ticketsAreOn(config, workspace_id)) {
+    // A ticket may be on its way at this moment: one at a time, under the lock
+    // it is made in (visitor_ticket_create), so that the two are one conversation.
+    const { data, error } = await supabase.rpc('ensure_active_conversation', {
+      p_workspace_id: workspace_id, p_lock_key: `visitor:${formVisitor.visitorId}`, p_match_thread_key: threadKey,
+      p_contact_id: contactId, p_visitor_session_id: visitorSessionId, p_subject: 'Offline message', p_metadata: conversationMetadata ?? {},
+    });
+    const got = (Array.isArray(data) ? data[0] : data) as { id: string; created: boolean; matched_by: string } | null;
+    if (got && !got.created) {
+      if (away) return goOnIn(got.id, got.matched_by !== 'thread_key');
+      sent = await ticketBefore();
+      if (said()) return captured(sent!.conversationId, sent!.messageId!, true);
+      joined = true;
+    } else if (got) {
+      const { error: tagErr } = await supabase.from('conversations').update({ tags }).eq('id', got.id);
+      if (tagErr) console.warn('[offline-messages] tags not set:', got.id, tagErr.message);
+    }
+    [made, convErr] = [got ?? null, error];
+  } else if (!made) {
+    ({ data: made, error: convErr } = await supabase
+      .from('conversations')
+      .insert({
+        workspace_id,
+        contact_id: contactId,
+        visitor_session_id: visitorSessionId,
+        status: 'open',
+        priority: 'normal',
+        tags,
+        subject: 'Offline message',
+        ...(conversationMetadata ? { metadata: conversationMetadata } : {}),
+      })
+      .select('id')
+      .single());
+  }
 
   if (convErr || !made) {
     console.error('[offline-messages] conversation insert failed:', convErr?.message);
@@ -4326,11 +4297,11 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
   // The answers have one conversation: the first to name it. The same form
   // sent twice at once gives its own, still empty, back.
   const conv = { id: made.id as string };
-  if (submission && !madeBefore) {
+  if (submission && !submission.conversation_id) {
     const { data: claimed, error: claimErr } = await supabase.from('widget_form_submissions')
       .update({ conversation_id: conv.id }).eq('id', submission.id).is('conversation_id', null).select('id').maybeSingle();
     if (claimErr || !claimed) {
-      const { error: undoErr } = await supabase.from('conversations').delete().eq('id', conv.id).eq('workspace_id', workspace_id);
+      const { error: undoErr } = joined ? { error: null } : await supabase.from('conversations').delete().eq('id', conv.id).eq('workspace_id', workspace_id);
       if (undoErr) console.error('[offline-messages] empty conversation not removed:', conv.id, undoErr.message);
       const first = claimErr ? null : await readSubmission(supabase, workspace_id, submission.visitor_id, { id: submission.id });
       if (!first?.conversation_id) return res.status(500).json({ error: 'capture_failed' });
@@ -4351,27 +4322,29 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
   // keeps it and sends it again), and the conversation made for it goes: it
   // would stay in the Inbox empty. Not when it holds a message after all (the
   // insert's answer was lost, or another message came), or that is not known.
+  // In a ticket's conversation the same words sent again are one message.
+  const onceKey = submission ? `form:${submission.id}` : clientMessageId ?? (joined && instead ? `left:${instead}:${contentHash([messageText])}` : null);
   const { data: offlineMessage, error: messageErr } = await supabase.from('conversation_messages').insert({
     conversation_id: conv.id,
     sender_type: 'contact',
     body: messageText,
     metadata: {
       source: 'offline_capture', visitor_id: visitorId,
-      ...(submission ? { kind: FORM_ANSWERS_KIND, v: 1, submission_id: submission.id, client_message_id: `form:${submission.id}` } : {}),
+      ...(submission ? { kind: FORM_ANSWERS_KIND, v: 1, submission_id: submission.id } : {}),
       ...(fileId ? { attachment_id: fileId } : {}),
-      ...(clientMessageId ? { client_message_id: clientMessageId } : {}),
+      ...(onceKey ? { client_message_id: onceKey } : {}),
       ...(messageDepartment ? { department_id: messageDepartment } : {}),
       ...(parsed.data.ui_language ? { ui_language: parsed.data.ui_language } : {}),
     },
-  }).select('id').single();
-  if (submission && messageErr?.code === '23505') {
-    // Written by the other request with these answers, which told everybody.
+  }).select('id, conversation_id, sender_type, body, created_at, metadata, seen_at').single();
+  if (onceKey && messageErr?.code === '23505') {
+    // Written by the other request that sent the same, which told everybody.
     const { data: prior } = await supabase.from('conversation_messages').select('id')
-      .eq('conversation_id', conv.id).filter('metadata->>client_message_id', 'eq', `form:${submission.id}`).maybeSingle();
+      .eq('conversation_id', conv.id).filter('metadata->>client_message_id', 'eq', onceKey).maybeSingle();
     if (prior?.id) {
       if (fileId) await attachUploadedFileToMessage(config, fileId, workspace_id, conv.id, prior.id, { visitorId });
-      await linkSubmission(supabase, submission, { message_id: prior.id });
-      return captured(conv.id, prior.id);
+      if (submission) await linkSubmission(supabase, submission, { message_id: prior.id });
+      return captured(conv.id, prior.id, joined);
     }
   }
   if (messageErr || !offlineMessage?.id) {
@@ -4394,6 +4367,27 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
   if (submission) {
     await linkSubmission(supabase, submission, { message_id: offlineMessage.id })
       .catch((err) => console.warn('[offline-messages]', err instanceof Error ? err.message : err));
+  }
+
+  const ownersMail = {
+    conversationId: conv.id,
+    messageId: offlineMessage.id as string,
+    message: messageText,
+    email: email || typedEmail,
+    name: typedName,
+    phone: typedPhone,
+  };
+  if (joined) {
+    // The next message of a ticket they have, told as one (appendAwayMessage).
+    await deliverVisitorMessage(config, supabase, {
+      workspaceId: workspace_id, conversationId: conv.id, row: offlineMessage as StoredVisitorMessage, text: messageText,
+      senderName: typedName || typedEmail, attachmentCount: fileId ? 1 : 0,
+      shownLocale: await visitorTextLocale(config, workspace_id, locale, req.headers['accept-language']),
+      uiLanguage: parsed.data.ui_language, quiet: snap.state === 'offline', logTag: 'offline-messages',
+    });
+    void notifyOfflineCapture(config, workspace_id, ownersMail, { teamOnline: transitioning })
+      .catch((err) => console.warn('[offline-messages] notify failed:', err?.message));
+    return captured(conv.id, offlineMessage.id, true);
   }
 
   // A message left while nobody was there is still a customer's message: on
@@ -4437,14 +4431,7 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
   // not lose the message; `transitioning` tells it so) and routing has just
   // given it to someone who is there, so a mail saying the workspace was
   // offline would be wrong.
-  void notifyOfflineCapture(config, workspace_id, {
-    conversationId: conv.id,
-    messageId: offlineMessage.id as string,
-    message: messageText,
-    email: email || typedEmail,
-    name: typedName,
-    phone: typedPhone,
-  }, { teamOnline: transitioning }).catch((err) => console.warn('[offline-messages] notify failed:', err?.message));
+  void notifyOfflineCapture(config, workspace_id, ownersMail, { teamOnline: transitioning }).catch((err) => console.warn('[offline-messages] notify failed:', err?.message));
 
   return res.json({
     ok: true,
@@ -4458,17 +4445,6 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
     ...(clientMessageId ? { message_id: offlineMessage.id } : {}),
   });
 });
-
-/**
- * A phone the visitor typed, as stored: Persian and Arabic-Indic digits as
- * ASCII, then + and digits only (identityMerge.ts does the same); null when
- * nothing is left.
- */
-function normalizeVisitorPhone(value?: string | null): string | null {
-  if (!value) return null;
-  const s = toAsciiDigits(value).trim().replace(/[^\d+]/g, '');
-  return s || null;
-}
 
 // ═══════════════════════════════════════════════════════════════════
 // Phase 8C — Widget call channels & queue (visitor-facing)

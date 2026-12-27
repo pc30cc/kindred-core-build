@@ -10,7 +10,10 @@ import en from '@/i18n/locales/en';
 import fa from '@/i18n/locales/fa';
 import tr from '@/i18n/locales/tr';
 import { describeEvent } from '@/components/inbox/timelineMeta';
+import { isolateBidi } from '@/lib/bidi';
+import { toPersianDigits } from '@/lib/persian-digits';
 import type { TimelineEvent } from '@/hooks/useConversationTimeline';
+import { TICKET_SOURCES } from '../../../shared/visitorTickets';
 
 /** The app's lookup: nested sections, with flat dotted keys inside a section. */
 function translator(messages: Record<string, unknown>) {
@@ -81,6 +84,8 @@ const EVENTS: TimelineEvent[] = [
   event('escalation_requested', { source: 'widget_button' }),
   ...['within_hours', 'outside_hours', 'override_closed', 'always_offline', 'no_operators_online', 'disabled']
     .map((availability_reason) => event('captured_offline', { availability_reason })),
+  ...TICKET_SOURCES.map((source) => event('ticket_created', { reference: '7K4M-29QX-BC3D', source, follow_up_of: null })),
+  ...['2WER-TYZ3-4PAS', '7f0c1a52-0000-4000-8000-000000000001'].map((follow_up_of) => event('ticket_created', { reference: '7K4M-29QX-BC3D', source: 'list', follow_up_of })),
   event('rated', { score: 4 }),
   event('rated', { score: 5, comment: 'خیلی خوب بود', closed_id: 'c', operator_id: 'o', source: 'widget' }),
   event('rated', { score: 4, closed_id: 'c', operator_id: null, subject: 'ai', source: 'widget' }),
@@ -188,6 +193,25 @@ describe('Activity timeline translations', () => {
       .toEqual({ primary: 'متن گفتگو برای بازدیدکننده ایمیل شد', secondary: 'a•••@example.com' });
     expect(describeEvent(event('transcript_emailed', { status: 'failed', to: 'a•••@example.com' }), translator(tr as unknown as Record<string, unknown>)).primary)
       .toBe('Döküm ziyaretçiye e-postayla gönderilemedi');
+  });
+
+  it('a ticket is named by its reference and where it was opened; a follow-up by the ticket it goes on from, never by an id', () => {
+    const [enT, faT, trT] = [en, fa, tr].map((messages) => translator(messages as unknown as Record<string, unknown>));
+    const ticket = (payload: Record<string, unknown>) => event('ticket_created', { reference: '7K4M-29QX-BC3D', source: 'chat', follow_up_of: null, ...payload });
+    // Each reference stands apart from the words around it, which may run the other way.
+    const [LRI, PDI] = isolateBidi('|').split('|');
+    const reference = (one: string) => `${LRI}${one}${PDI}`;
+    expect(describeEvent(ticket({}), enT)).toEqual({ primary: 'Visitor opened a ticket', secondary: `${reference('7K4M-29QX-BC3D')} · From the chat` });
+    const persian = describeEvent(ticket({ source: 'offline' }), faT);
+    expect(persian).toEqual({ primary: fa.inbox['timeline.ticketCreated'], secondary: `${reference('7K4M-29QX-BC3D')} · ${fa.inbox['timeline.ticketSource.offline']}` });
+    // It is read out and copied: the panel's Persian digits leave it as it is.
+    expect(toPersianDigits(persian.secondary!)).toBe(persian.secondary);
+    for (const follow_up_of of ['2WER-TYZ3-4PAS', { reference: '2WER-TYZ3-4PAS', conversation_id: 'c' }]) {
+      expect(describeEvent(ticket({ follow_up_of }), trT).secondary).toContain(tr.inbox['timeline.ticketFollowUp'].replace('{{reference}}', reference('2WER-TYZ3-4PAS')));
+    }
+    const unnamed = describeEvent(ticket({ follow_up_of: '7f0c1a52-0000-4000-8000-000000000001' }), enT).secondary!;
+    expect(unnamed).toContain(en.inbox['timeline.ticketFollowUpOfClosed']);
+    expect(unnamed).not.toContain('7f0c1a52');
   });
 
   it('an unknown code reads as words, not as a key', () => {

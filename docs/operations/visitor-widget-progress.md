@@ -30,7 +30,7 @@ owner are in Persian.
 | P3A Forms | done locally, reviewed twice (18 and 12 findings, all fixed), not deployed; the consent question taken out again (owner, 2026-12-26) | "Visitor widget P3A" | "P3A: state" below; `docs/visitor-widget/P3A.md` |
 | P3B Flows | done locally, reviewed (13 findings, all fixed), not deployed | "Visitor widget P3B" | "P3B: guided flows" below; `docs/visitor-widget/P3B.md` |
 | P4 Storefront | done locally, reviewed (12 findings, 10 without the repeats, all fixed), not deployed; the cart and WooCommerce prices on cards wait for the plugin releases | "Visitor widget P4" | "P4: shopping inside the chat" below; `docs/visitor-widget/P4.md` |
-| P5 Tickets | not started | | |
+| P5 Tickets | built, integrated and reviewed locally, not deployed | | "P5: visitor tickets" below; `docs/visitor-widget/P5.md` |
 | P6 Menu, window, PDF, close | not started | | |
 | P7 Calls, screen share | not started | | |
 | P8 Integration, handoff | not started | | |
@@ -508,9 +508,66 @@ For the owner: apply 451, sign and publish the two plugins (P4.md §5.6), choose
 machine-made packs read. A question: may WooCommerce cards stay without a price until 1.3.0 is published (as now), or should the product
 cards be sold only after it?
 
+### P5: visitor tickets
+
+A visitor opens a ticket (subject, description, department, contact details, one file) from home, the chat, a guided flow or while the
+team is away, and follows it under "My tickets". It is an ordinary conversation of the workspace's own Inbox with a subject and a
+reference beside it. Built, integrated and reviewed locally, not deployed. Contract and as built: `docs/visitor-widget/P5.md` (§12).
+Migration `452_visitor_tickets.sql` goes on WebYar by hand before the code. Everything is off: the seventeenth plan switch,
+`widget_tickets`, is on no plan, and the workspace's own setting (`off`, `both`, `prefer`) is `off`.
+
+| Check (2026-12-27, all lanes together) | Result |
+| --- | --- |
+| Both typechecks, eslint on every touched and new file | clean |
+| Unit suites of the area (about 1,620 files) | green but for 3 tests of `visitorLanguageReview`, which wait for the review file to be made anew |
+| pg: 39 files, the two of tickets among them | 510 passed |
+| `e2e/ticketsFullStack.spec.ts`, both editions, six templates (3.5 to 4.5 minutes) | 22 passed, none skipped |
+| `flows`, `forms`, `shop` and `planSwitchesFullStack` on the final widget | 54 passed, none skipped |
+| The other full-stack specs of CI but `seoAudit` (not run: it needs port 443), before the last fix of the thread's scroll | 83 passed |
+| The hermetic specs of the chat widget (`e2e/widget*.spec.ts`) | 338 passed, 43 not run (they want the full stack); one new test was put right after and passed 8 of 8 |
+
+The review found seven faults (nine findings, two of them named twice), all real and put right, each with a test that fails without its fix
+(P5.md §12). Run again after them:
+
+| Check (2026-12-27, after the review) | Result |
+| --- | --- |
+| Both typechecks, eslint on every touched and new file | clean (2 fast-refresh warnings) |
+| Unit suites: `src/test/widget`, and 18 other folders of the area | 5,896 (324 files) and 5,910 (467 files) passed, `visitorLanguageReview` with the new review file among them |
+| pg: the two of tickets and 28 around conversations, outreach, forms, flows, routing, privacy | 470 passed |
+| `tickets`, `flows`, `forms` and `planSwitchesFullStack` | 64 passed, none skipped |
+| The language matrix and the review file made anew from it | 10 passed; `visitor-language-review.mjs --check` clean |
+| `e2e/widgetChatScroll.spec.ts`, `e2e/widgetLanguages.spec.ts` | 41 passed |
+
+Sizes (gzip / budget): `runtime-ticket.js` 3,684 / 7,000 and its sheet 1,115 / 2,000; `runtime-form.js` 4,928 / 7,000; the loader 19,951 / 24,000; ext
+and late unchanged. First open of `default` 31,335, `t1` 36,574, `t2` 37,652, the tightest, `t2-intl`, 39,483, of 40,000. No budget was raised, no renderer changed.
+
+Complete verification of the phase on a still tree (2026-12-27): both typechecks clean; the whole vitest suite 31,261
+passed, none failed (2,461 need a database and were not run there); 24 PostgreSQL suites 317 passed; 250 hermetic browser
+tests passed (44 need the full stack); full stack 124 passed, 1 failed, 1 did not run after it. The failure was the test's
+own: `formsFullStack` read the away message as soon as its answers were kept, and the message is written after them. It
+now waits for the message and checks at the end that no template has a second one; that spec then passed 8 of 8. The
+complete suites run once more on the merged tree of P5 to P8.
+
+| # | Decision | Why |
+| --- | --- | --- |
+| P5-1 | One open ticket per visitor; a second matter goes in the same thread, or waits until that one is closed | a visitor has one live conversation, and a second one would compete with it |
+| P5-2 | A resolved ticket opens again by a reply; a closed one is final and offers a follow-up ticket | the rules of every conversation, unchanged |
+| P5-3 | A ticket counts one conversation when it makes one, none when a chat becomes it; past the month's number it is taken as the leave-a-message form is | no new price, no double count |
+| P5-4 | The reference opens nothing: whose ticket it is follows the visitor's signed identity only | a reference is read out, forwarded and guessed |
+| P5-5 | The browser remembers only that there is a ticket (one flag), nothing of it | the way in is named right after a reload |
+| P5-6 | A thread stays at its newest message when it loses room or the phone is turned; only the visitor's own scroll lets it go | a closed ticket's end and its rating were out of sight |
+| P5-7 | A reply to a ticket the team has just closed is given back to its writer, in the follow-up form; it opens no other chat | it would have been out of the ticket and of its own context |
+| P5-8 | Whatever a visitor sends beside a ticket that is being made (a message while the team is away, the message form after a lost answer) is in that ticket | one matter, one live conversation, one unit of the month |
+
+For the owner: apply 452, choose the plans that get `widget_tickets`, have the new words of the 17 machine-made packs read. Questions: should a ticket
+be spared the closing for quiet (today it closes like every chat after the workspace's 1 to 48 hours, never while the team owes an
+answer); should a ticket sent while everybody is away mail the team as the leave-a-message form does (today it does not);
+the switch "tickets" on the departments page is older and nothing reads it: use it or take it out; a price or a limit of its own for tickets
+(today none).
+
 ### Plan switches (decision 13, 2026-12-26)
 
-Sixteen switches in one section (`visitor_flows` is P3B's, the three of the shop P4's) of the plan editor, seven of them new in P3A:
+Seventeen switches in one section (`visitor_flows` is P3B's, the three of the shop P4's, `widget_tickets` P5's) of the plan editor, seven of them new in P3A:
 `widget_quick_topics`, `widget_booking_page`, `widget_help_search`,
 `widget_reply_estimate`, `widget_queue_place`, `widget_visitor_languages`,
 `visitor_mail_languages`. Before, these parts sat under `widget_appearance`,

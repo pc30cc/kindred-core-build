@@ -217,12 +217,12 @@ describe('the "jump to latest" pill', () => {
       layout(h, at);
       h.emitMessages([row('m2', 'agent', 'one'), row('m3', 'agent', 'two')]);
       await flush();
-      expect(pill(h)).toEqual({ hidden: false, isNew: true, count: '2' });
+      expect(pill(h)).toEqual({ hidden: false, isNew: true, count: '۲' });
       // The same rows again count nothing, the visitor's own line neither.
       h.emitMessages([row('m3', 'agent', 'two'), row('m4', 'contact', 'mine')]);
       h.emitMessages([row('m5', 'agent', 'three')]);
       await flush();
-      expect(pill(h).count).toBe('3');
+      expect(pill(h).count).toBe('۳'); // (in the visitor's digits)
       // Nothing unread: the chat is open and in view.
       expect(h.unread[h.unread.length - 1] || 0).toBe(0);
     });

@@ -67,6 +67,7 @@ export async function measureBudgets(budgets = readBudgets()) {
       ['form', 'runtime-form.js'], ['formCss', 'runtime-form.css'],
       ['flow', 'runtime-flow.js'], ['flowCss', 'runtime-flow.css'],
       ['shop', 'runtime-shop.js'], ['shopCss', 'runtime-shop.css'],
+      ['ticket', 'runtime-ticket.js'], ['ticketCss', 'runtime-ticket.css'],
     ]) add(`chat.${key}`, CHAT, [name]);
     for (const name of languages.keys()) add('chat.languagePack', CHAT, [name]);
     for (const id of shared.EDITION_CHAT_WIDGET_TEMPLATES[edition].offered) {

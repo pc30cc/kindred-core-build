@@ -7,6 +7,7 @@
 import type { Response } from 'express';
 import type { FormOption, PublicForm } from '../../../../shared/widgetForms.js';
 import { flowFormIds, type FlowDocument, type FlowPlace, type FlowWorld } from '../../../../shared/widgetFlows.js';
+import { ticketMode } from '../../../../shared/visitorTickets.js';
 import { checkMaxConversationsAllowance } from '../../billing/conversationLimit.js';
 import { resolveWidgetVisibleDepartments } from '../../calls/departments.js';
 import { aiWillAnswer } from '../../chatRouting.js';
@@ -14,6 +15,7 @@ import { resolveAvailability } from '../availability.js';
 import { formAsk, FORMS_UNREADABLE, formsPlan, readWidgetForm, type FormAsk } from '../forms/ask.js';
 import type { WidgetForm } from '../forms/store.js';
 import type { FormVisitor, Refusal } from '../forms/submissions.js';
+import { findLiveTicket } from '../tickets/rows.js';
 import { findLiveVisitorConversation, isLiveConversationStatus, resolveVisitorConversationScope } from '../visitorConversations.js';
 import { justClosedForInactivity } from '../../idleCloseRace.js';
 import type { FlowMove, FlowRun } from './runs.js';
@@ -87,6 +89,7 @@ export async function flowScene(
     const shown = await ask.show(form);
     if (shown.fields.length) forms.set(form.id, { form, shown });
   }
+  const tickets = has('ticket') && ticketMode(ask.snap.entitlements?.features, ask.snap.settings) !== 'off' && !(await findLiveTicket(sb, workspaceId, await resolveVisitorConversationScope(sb, workspaceId, visitor.visitorId)));
   const aiAnswers = opens && has('ai') && !chat?.assigned_to && await aiWillAnswer(config, workspaceId, chat?.metadata ?? {});
   const offered: FormOption[] = departments.map((d) => ({ id: d.id, label: d.name }));
 
@@ -97,6 +100,7 @@ export async function flowScene(
       departments: (step) => (step.departments.length ? offered.filter((d) => step.departments.includes(d.id)) : offered),
       formAsks: (id) => forms.has(id),
       aiAnswers,
+      tickets,
     },
     async moveTo(place, departmentId, conversationId = run?.conversationId ?? null) {
       const at = { node: place.step, path: place.path, departmentId };

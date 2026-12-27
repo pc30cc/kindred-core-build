@@ -53,6 +53,8 @@ export interface WidgetManifest {
   'runtime-flow.css'?: string;
   'runtime-shop.js'?: string;
   'runtime-shop.css'?: string;
+  'runtime-ticket.js'?: string;
+  'runtime-ticket.css'?: string;
   'runtime-call.js'?: string;
   'runtime-rt-centrifugo.js'?: string;
   'runtime-rt-supabase.js'?: string;
@@ -97,6 +99,8 @@ type WidgetCoreAssetKey =
   | 'runtime-flow.css'
   | 'runtime-shop.js'
   | 'runtime-shop.css'
+  | 'runtime-ticket.js'
+  | 'runtime-ticket.css'
   | 'runtime-call.js'
   | 'runtime-rt-centrifugo.js'
   | 'runtime-rt-supabase.js'
@@ -322,6 +326,8 @@ function fallbackManifest(): WidgetManifest {
     'runtime-flow.css': 'runtime-flow.css',
     'runtime-shop.js': 'runtime-shop.js',
     'runtime-shop.css': 'runtime-shop.css',
+    'runtime-ticket.js': 'runtime-ticket.js',
+    'runtime-ticket.css': 'runtime-ticket.css',
     'runtime-call.js': 'runtime-call.js',
     'runtime-rt-centrifugo.js': 'runtime-rt-centrifugo.js',
     'runtime-rt-supabase.js': 'runtime-rt-supabase.js',

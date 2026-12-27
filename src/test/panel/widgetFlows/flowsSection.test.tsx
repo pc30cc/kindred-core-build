@@ -314,6 +314,43 @@ describe('the editor', () => {
     expect(stored().steps).toMatchObject([{ form_id: FORM }, { departments: [SALES] }, { department_id: HELP }]);
   });
 
+  it('a ticket step: offered while tickets are on, with its own department', async () => {
+    server.tickets = 'on';
+    server.flows = [aFlow({ draft: { v: 1, start: 'msgaaa', steps: [{ id: 'msgaaa', type: 'message', text: 'Hi', next: '' }] } })];
+    await open();
+    await edit();
+    await addStep('ticket');
+    const added = all('[data-flow-step-card]')[1].dataset.flowStepCard!;
+    expect(card(added).dataset.stepType).toBe('ticket');
+    expect(place(added, 'department').textContent).toContain(W.step.ticketHint);
+    await choose(place(added, 'department').querySelector('[role="combobox"]')!, 'Support');
+    await publish();
+    await waitFor(() => expect(server.flows[0].live_revision).toBe(1));
+    expect(stored().steps).toMatchObject([{ next: added }, { id: added, type: 'ticket', text: '', department_id: HELP }]);
+  });
+
+  it.each(['off', 'out'] as const)('a ticket step while tickets are %s: not offered, and one that is there says what becomes of it', async (tickets) => {
+    server.tickets = tickets;
+    server.flows = [aFlow({ draft: { v: 1, start: 'ticket', steps: [{ id: 'ticket', type: 'ticket', text: 'Tell us', department_id: '' }] } })];
+    await open();
+    await edit();
+    fireEvent.keyDown(q('[data-add-step]')!, { key: 'Enter' });
+    await waitFor(() => expect(q('[data-add-step-type="handoff"]')).not.toBeNull());
+    expect(q('[data-add-step-type="ticket"]')).toBeNull();
+    fireEvent.keyDown(q('[role="menu"]')!, { key: 'Escape' });
+    await waitFor(() => expect(q('[role="menu"]')).toBeNull());
+    // Marked in its place before anything is pressed.
+    await waitFor(() => expect(within(card('ticket')).getByRole('img', { name: W.checks[tickets === 'off' ? 'warnings' : 'problems'].replace('{{count}}', '1') })).toBeTruthy());
+    const says = tickets === 'off' ? 'tickets_off' : 'tickets_not_in_plan';
+    await click(within(q('[data-flow-checks]')!).getByRole('button', { name: W.checks.show }));
+    expect(q(`[data-flow-issue="${says}"]`)!.textContent).toContain(W.problems[says]);
+    expect(q('[data-preview-note]')!.textContent).toBe(W.preview.human);
+    await publish();
+    // Off, visitors go to the team from there; a plan without tickets keeps the flow from being published.
+    if (tickets === 'off') await waitFor(() => expect(server.flows[0].live_revision).toBe(1));
+    else expect(sent('POST', '/publish')).toEqual([]);
+  });
+
   it('a card’s picture is uploaded, needs its description, and is only ever named by its key', async () => {
     server.flows = [aFlow({ draft: { v: 1, start: 'cardsa', steps: [{ id: 'cardsa', type: 'cards', text: '', cards: [{ id: 'cardaa', title: 'Blue', actions: [{ id: 'pickaa', label: 'This one', action: { type: 'handoff' } }] }] }] } })];
     await open();
@@ -415,6 +452,6 @@ describe('the editor', () => {
     await open();
     await edit();
     expect(q('[data-flow-checks]')!.textContent).toContain(W.checks.ready);
-    expect(validateFlow(doc, { formsPlanned: true, forms: [], articles: new Set(), departments: new Set(), ai: 'on' }).problems).toHaveLength(1);
+    expect(validateFlow(doc, { formsPlanned: true, forms: [], articles: new Set(), departments: new Set(), ai: 'on', tickets: 'on' }).problems).toHaveLength(1);
   });
 });

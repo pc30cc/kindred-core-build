@@ -66,6 +66,8 @@ interface BootOpts {
   conversations?: Conversation[];
   /** Make GET /conversations fail outright. */
   conversationsFail?: boolean;
+  /** GET /conversations does not answer (the page is left before it does). */
+  conversationsWait?: boolean;
   /** Conversation id the smart-continuation endpoint would pick on its own. */
   serverContinuation?: string | null;
   /** Open the panel before booting (default: stays closed). */
@@ -141,6 +143,7 @@ function boot(opts: BootOpts = {}): Harness {
       return Promise.resolve(jsonResponse({ ok: true }));
     }
     if (u.includes('/api/widget/conversations')) {
+      if (opts.conversationsWait) return new Promise(() => {});
       if (opts.conversationsFail) return Promise.resolve(jsonResponse({ error: 'boom' }, false, 500));
       return Promise.resolve(jsonResponse({
         conversations: conversations.map((c) => ({
@@ -354,6 +357,70 @@ describe('the hint is written as the visitor moves', () => {
     const hint = h.storedHint();
     expect(hint?.tab).toBe('chat');
     expect(hint?.conversationId).toBe('conv-A');
+  });
+
+  /** The next page of the same tab: what was in memory is gone. */
+  const nextPage = () => {
+    document.body.innerHTML = '';
+    for (const key of Object.keys(win)) {
+      if (key.startsWith('__gs')) delete win[key];
+    }
+    vi.restoreAllMocks();
+    win.__GS_WIDGET_TEST_HOOKS__ = true;
+  };
+
+  for (const open of [true, false]) {
+    it(`a page left before the list of conversations came costs nobody their place (${open ? 'open' : 'behind the launcher'})`, async () => {
+      seedHint('chat', 'conv-A');
+      // From page to page on a slow line: neither of the two got its answer.
+      for (let i = 0; i < 2; i += 1) {
+        boot({ conversationsWait: true, open });
+        await flush();
+        nextPage();
+      }
+      const h = boot({ conversations: [{ id: 'conv-B', status: 'open' }, { id: 'conv-A', status: 'open' }], open: true });
+      await flush();
+      expect(h.bodyText()).toContain('reply inside conv-A');
+      expect(h.storedHint()).toMatchObject({ tab: 'chat', conversationId: 'conv-A' });
+    });
+  }
+
+  it('nor to a visitor in a new tab: the next page still continues their live conversation', async () => {
+    boot({ conversationsWait: true, open: true });
+    await flush();
+    nextPage();
+    const h = boot({ conversations: [{ id: 'conv-A', status: 'open' }], open: true });
+    await flush();
+    expect(h.bodyText()).toContain('reply inside conv-A');
+  });
+
+  it('left before its first message was answered, the chat goes on in the conversation that message made', async () => {
+    // (The page never heard which one it is.)
+    seedHint('chat', null);
+    const h = boot({ conversations: [{ id: 'conv-A', status: 'open' }], open: true });
+    await flush();
+    expect(h.shadow.querySelector('.panel')!.getAttribute('data-view')).toBe('chat');
+    expect(h.bodyText()).toContain('reply inside conv-A');
+  });
+
+  it('a new chat nothing was written in is the front door on the next page, not the closed one before it', async () => {
+    sessionStorage.setItem(VIEW_KEY, JSON.stringify({ tab: 'chat', conversationId: null, held: 'conv-C', heldAt: Date.now() - 60_000 }));
+    const h = boot({ conversations: [{ id: 'conv-C', status: 'closed' }], open: true });
+    await flush();
+    expect(h.shadow.querySelector('.panel')!.getAttribute('data-view')).toBe('home');
+  });
+
+  it('before that list came, home chosen by the visitor is home on the next page too', async () => {
+    seedHint('chat', 'conv-A');
+    const h = boot({ conversationsWait: true, open: true });
+    await flush();
+    h.runtime.setTab('home');
+    await flush();
+    expect(h.storedHint()?.tab).toBe('home');
+    nextPage();
+    const next = boot({ conversations: [{ id: 'conv-A', status: 'open' }], open: true });
+    await flush();
+    expect(next.shadow.querySelector('.panel')!.getAttribute('data-view')).toBe('home');
   });
 
   it('stores no conversation id for a visitor who never opened one', async () => {

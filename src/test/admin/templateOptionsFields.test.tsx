@@ -78,7 +78,7 @@ describe('TemplateOptionsFields: the after-chat options and the pre-chat form', 
     const changes = await render2('t2', {}, { csat: false });
     expect(toggle('csat')!.getAttribute('aria-checked')).toBe('false');
     expect(toggle('transcriptEmail')!.getAttribute('aria-checked')).toBe('true');
-    expect(document.body.textContent).toContain('When a conversation ends (an operator closes it, or it closes after a quiet period), the visitor is asked to rate it.');
+    expect(document.body.textContent).toContain('When a conversation ends (an operator closes it, the visitor ends it, or it closes after a quiet period), the visitor is asked to rate it.');
     expect(document.getElementById('y-prechat-mode')).toBeNull();
     fireEvent.click(toggle('csat')!);
     fireEvent.click(toggle('transcriptEmail')!);

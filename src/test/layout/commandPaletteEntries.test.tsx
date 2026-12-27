@@ -65,7 +65,7 @@ describe('the quick search', () => {
   });
 
   it('offers a tab of its own plan keys with any of them, and not without', () => {
-    const tabs = ['flows', 'tickets', 'shop'] as const;
+    const tabs = ['flows', 'tickets', 'shop', 'tools'] as const;
     const shown = () => { const box = open(); const all = names(box); cleanup(); return tabs.filter((tab) => all.includes(fa.widgetPage.tabs[tab])); };
     expect(Object.keys(WIDGET_TAB_KEYS)).toEqual([...tabs]);
     expect(shown()).toEqual([...tabs]);

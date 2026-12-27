@@ -1,15 +1,16 @@
 import type { BridgeIdentity } from '../../shared/widgetBridge.js';
+import type { StoredBridgeAllowedProvider } from '../../server/services/widgetBridge/providerIds.js';
 import type { BridgeAdapter, RemoteMessage } from './adapters.js';
 
 /** Reuse one prepared visitor session for both directions; no navigation here. */
-export class SessionRelay implements BridgeAdapter {
+export class SessionRelay<P extends string = StoredBridgeAllowedProvider> implements BridgeAdapter<P> {
   get provider() { return this.adapter.provider; }
   private prepared: Promise<void> | undefined;
   private identityKey: string | undefined;
   private ready = false;
   readonly acknowledge?: (count: number) => void;
 
-  constructor(private readonly adapter: BridgeAdapter, private readonly guard: () => void) {
+  constructor(private readonly adapter: BridgeAdapter<P>, private readonly guard: () => void) {
     if (adapter.acknowledge) this.acknowledge = count => adapter.acknowledge!(count);
   }
 

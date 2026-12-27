@@ -81,6 +81,22 @@ it('keeps existing visible settings and drops stale providers on save', async ()
     expect.objectContaining({ allowedProviders: ['crisp'] })));
 });
 
+it('separates the ten locally tested widgets from the live provider controls', async () => {
+  mount([]);
+  const status = await screen.findByRole('region', { name: 'widgetBridge.localTests.title' });
+  expect(status.closest('fieldset')).toBeNull();
+  expect(status.querySelector('input,button,select,textarea,a')).toBeNull();
+  expect(status.textContent).toContain('widgetBridge.localTests.help');
+  expect(Array.from(status.querySelectorAll('dt'), term => term.textContent)).toEqual([
+    'Tidio', 'LiveChat', 'JivoChat', 'Zendesk', 'Zoho SalesIQ',
+    'Intercom', 'LiveAgent', 'Drift', 'Freshchat', 'Olark',
+  ]);
+  expect(Array.from(status.querySelectorAll('dd'), item => item.textContent)).toEqual([
+    'online', 'draft', 'offline', 'messaging', 'question', 'newChat', 'open', 'open', 'draft', 'open',
+  ].map(key => `widgetBridge.localTests.${key}`));
+  expect(request.mock.calls.every(([, , method = 'GET']) => method === 'GET')).toBe(true);
+});
+
 it('selects the first visible imported list and keeps international lists without an adapter', async () => {
   mount([...hidden, 'respok', ...imported]);
   const directory = await screen.findByLabelText<HTMLSelectElement>('widgetBridge.directory.list');

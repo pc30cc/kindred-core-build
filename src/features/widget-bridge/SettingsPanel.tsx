@@ -1,6 +1,7 @@
 import { bridgeProviders } from './providers';
 import { SHIPS_IRAN_KIT } from '../../../shared/buildBrand';
 import { bridgeProviderLabel } from './providerLabel';
+import { InternationalWidgetStatus } from './InternationalWidgetStatus';
 import { AiReplyPanel } from './AiReplyPanel';
 import { SiteListsPanel } from './SiteListsPanel';
 import { DirectoryPanel } from './DirectoryPanel';
@@ -188,6 +189,7 @@ export function WidgetBridgeSettingsPanel({ workspaceId, slug }: { workspaceId: 
               }} />{bridgeProviderLabel(value, t)}
             </label>)}</div>
           </fieldset>
+          {!SHIPS_IRAN_KIT && <InternationalWidgetStatus />}
           <div className="mt-5 grid gap-4 sm:grid-cols-2">
             <div className="space-y-2"><Label htmlFor="bridge-round-size">{t('widgetBridge.pacing.roundSize')}</Label>
               <Input id="bridge-round-size" type="number" min={1} max={50} value={form.roundSize}

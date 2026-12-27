@@ -1,6 +1,12 @@
 import { SHIPS_IRAN_KIT } from '../../shared/buildBrand';
 
 export const widgetBridgeEn = {
+  localTests: {
+    title: 'Other widgets tested locally',
+    help: 'Tests used simulated widgets. Live connections and batch sending are unavailable for these providers in this panel.',
+    online: 'Submit while online', draft: 'Draft only', offline: 'Offline form only',
+    messaging: 'Start or reply (Messaging)', question: 'Prefill a question', newChat: 'Draft or start a chat', open: 'Open only',
+  },
   tabs: { lists: 'Website lists', send: 'Send and live view', sites: 'Site contacts', settings: 'Settings' },
   route: { title: 'Send from', help: 'Where sites open and messages leave from. Changing it stops nothing: a running campaign goes on through the new route from its next site.', auto: 'This server', autoHelp: 'Sites that do not answer abroad go through the Iran server, as before.', iran: 'The Iran server', iranHelp: 'Every site through the server in Iran.', mac: 'The Mac', macHelp: 'Everything on the owner’s Mac: the browser runs there and uses the Mac’s internet. The Mac must stay awake and connected; while it is off, sending waits and nothing fails.', connected: 'Connected', notConnected: 'Not connected', save: 'Use this route', saved: 'Route saved.', error: 'The route could not be saved. Save the settings first.' },
   inbox: { help: 'Only sites this inbox has messaged, or that wrote to it. Newest activity first.', filters: { all: 'All', replied: 'Replied', unanswered: 'No reply yet', clicked: 'Clicked a link', ai: 'AI replied' }, search: 'Search site', none: 'No conversation matches.', empty: 'No site has been messaged yet. Start a batch from Widget bridge settings.', replied: 'Replied', replies: 'replies', unanswered: 'No reply yet', uncertain: 'Send result unknown', clicked: 'Link clicked', clickedAt: 'First click', you: 'You', site: 'Site', sentAt: 'Sent', replyAt: 'Last reply', more: 'Load more', error: 'Could not load the conversations.', checking: 'Checking the site for a reply…', checkedAt: 'Site checked', check: 'Check for a reply' },
@@ -20,7 +26,7 @@ export const widgetBridgeEn = {
   identity: { name: 'Default name', email: 'Default email', phone: 'Default phone' },
   addSite: 'Add site', siteUrl: 'Site URL (HTTPS)', siteName: 'Contact / site name', domainDefault: 'Defaults to the site’s domain',
   provider: 'Widget provider', platformProvider: '{{brandLatin}}', auto: 'Detect automatically', custom: 'Other widget (custom configuration)',
-  supported: SHIPS_IRAN_KIT ? 'Automatic adapters: this platform’s own widget ({{brandLatin}}), Crisp, Goftino, compatible Raychat visitor SDKs, and (sending only) Gapify, Chatwoot, Muchat, Tawk.to and Smartsupp. Other widgets need a tested custom configuration. CAPTCHA, verification and unsupported forms require attention.' : "Crisp supports conversations. Chatwoot, Tawk.to and Smartsupp support sending only. Other international widgets appear in the imported lists for reference.",
+  supported: SHIPS_IRAN_KIT ? 'Automatic adapters: this platform’s own widget ({{brandLatin}}), Crisp, Goftino, compatible Raychat visitor SDKs, and (sending only) Gapify, Chatwoot, Muchat, Tawk.to and Smartsupp. Other widgets need a tested custom configuration. CAPTCHA, verification and unsupported forms require attention.' : "Crisp supports conversations. Chatwoot, Tawk.to and Smartsupp support sending only. See Settings for local tests of other widgets.",
   advanced: 'Advanced widget configuration', selectorsHelp: 'CSS selectors identify controls inside the widget only. Custom widgets require a root, composer, incoming and outgoing message selectors. Use stable message IDs when possible.',
   selectors: { frame: 'Widget iframe selector (optional)', root: 'Widget root', launcher: 'Open widget button', start: 'Start chat button', name: 'Name input', email: 'Email input', phone: 'Phone input', formSubmit: 'Submit details button', composer: 'Message input', send: 'Send button (blank: Enter)', inbound: 'Incoming message text', outbound: 'Outgoing message text', messageIdAttribute: 'Stable message ID attribute' },
   sites: 'Site contacts', openInbox: 'Open inbox', empty: 'No sites added yet.', toggleSite: 'Enable site connection', deleteSite: 'Delete site',
@@ -37,6 +43,12 @@ export const widgetBridgeEn = {
 };
 
 export const widgetBridgeFa: typeof widgetBridgeEn = {
+  localTests: {
+    title: 'آزمایش محلی سایر ویجت‌ها',
+    help: 'آزمایش‌ها با ویجت‌های شبیه‌سازی‌شده انجام شده‌اند. در این پنل امکان اتصال زنده و ارسال گروهی برای این سرویس‌ها وجود ندارد.',
+    online: 'ارسال در حالت آنلاین', draft: 'فقط پیش‌نویس', offline: 'فقط فرم آفلاین',
+    messaging: 'شروع یا پاسخ در Messaging', question: 'درج پرسش اولیه', newChat: 'پیش‌نویس یا شروع گفت‌وگو', open: 'فقط باز کردن ویجت',
+  },
   tabs: { lists: 'فهرست سایت‌ها', send: 'ارسال و نمای زنده', sites: 'کانتکت سایت‌ها', settings: 'تنظیمات' },
   route: { title: 'ارسال از', help: 'سایت‌ها از کجا باز و پیام‌ها از کجا فرستاده شوند. عوض‌کردنش چیزی را متوقف نمی‌کند: کمپینِ در حال اجرا از سایت بعدی با مسیر تازه ادامه می‌دهد.', auto: 'همین سرور', autoHelp: 'سایت‌هایی که از خارج جواب نمی‌دهند، مثل قبل از سرور ایران می‌روند.', iran: 'سرور ایران', iranHelp: 'همهٔ سایت‌ها از سرور ایران.', mac: 'مک', macHelp: 'همه چیز روی مک: مرورگر همان‌جا اجرا می‌شود و از اینترنت مک استفاده می‌کند. مک باید روشن، بیدار و وصل بماند؛ وقتی قطع است ارسال صبر می‌کند و چیزی ناموفق نمی‌شود.', connected: 'وصل است', notConnected: 'وصل نیست', save: 'استفاده از این مسیر', saved: 'مسیر ذخیره شد.', error: 'مسیر ذخیره نشد. اول تنظیمات را ذخیره کنید.' },
   inbox: { help: 'فقط سایت‌هایی که این صندوق به آن‌ها پیام داده یا به آن پیام داده‌اند، به ترتیب آخرین فعالیت.', filters: { all: 'همه', replied: 'پاسخ داده', unanswered: 'بی‌پاسخ', clicked: 'روی لینک کلیک کرده', ai: 'پاسخ هوش مصنوعی' }, search: 'جستجوی سایت', none: 'گفتگویی با این جستجو نیست.', empty: 'هنوز به هیچ سایتی پیام داده نشده. از تنظیمات ارتباط ویجت‌ها یک دسته را شروع کنید.', replied: 'پاسخ داده', replies: 'پاسخ', unanswered: 'هنوز بی‌پاسخ', uncertain: 'نتیجهٔ ارسال نامشخص', clicked: 'لینک کلیک شده', clickedAt: 'اولین کلیک', you: 'شما', site: 'سایت', sentAt: 'ارسال', replyAt: 'آخرین پاسخ', more: 'موارد بیشتر', error: 'گفتگوها دریافت نشد.', checking: 'در حال سرزدن به سایت برای دیدن پاسخ…', checkedAt: 'آخرین بررسی سایت', check: 'بررسی پاسخ' },
@@ -56,7 +68,7 @@ export const widgetBridgeFa: typeof widgetBridgeEn = {
   identity: { name: 'نام پیش‌فرض', email: 'ایمیل پیش‌فرض', phone: 'تلفن پیش‌فرض' },
   addSite: 'افزودن سایت', siteUrl: 'آدرس سایت (HTTPS)', siteName: 'نام کانتکت / سایت', domainDefault: 'پیش‌فرض: دامنه سایت',
   provider: 'سرویس ویجت', platformProvider: '{{brandLatin}}', auto: 'تشخیص خودکار', custom: 'ویجت دیگر (تنظیم اختصاصی)',
-  supported: SHIPS_IRAN_KIT ? 'رابط خودکار: ویجت خود این پلتفرم ({{brandLatin}})، Crisp، گفتینو، نسخه‌های سازگار SDK رایچت و (فقط ارسال) Gapify، Chatwoot، موچت، Tawk.to و Smartsupp. ویجت‌های دیگر به تنظیم اختصاصی و تست نیاز دارند. کپچا، تأیید هویت و فرم‌های پشتیبانی‌نشده نیاز به بررسی دارند.' : "در Crisp امکان گفت‌وگو وجود دارد. Chatwoot، Tawk.to و Smartsupp فقط ارسال را پشتیبانی می‌کنند. سایر ویجت‌های خارجی فقط در فهرست‌های واردشده نمایش داده می‌شوند.",
+  supported: SHIPS_IRAN_KIT ? 'رابط خودکار: ویجت خود این پلتفرم ({{brandLatin}})، Crisp، گفتینو، نسخه‌های سازگار SDK رایچت و (فقط ارسال) Gapify، Chatwoot، موچت، Tawk.to و Smartsupp. ویجت‌های دیگر به تنظیم اختصاصی و تست نیاز دارند. کپچا، تأیید هویت و فرم‌های پشتیبانی‌نشده نیاز به بررسی دارند.' : "در Crisp امکان گفت‌وگو وجود دارد. Chatwoot، Tawk.to و Smartsupp فقط ارسال را پشتیبانی می‌کنند. جزئیات آزمایش محلی سایر ویجت‌ها در تنظیمات آمده است.",
   advanced: 'تنظیمات پیشرفته ویجت', selectorsHelp: 'سلکتورهای CSS فقط کنترل‌های داخل ویجت را مشخص می‌کنند. ویجت اختصاصی به ریشه، کادر پیام و سلکتور متن پیام ورودی و خروجی نیاز دارد. در صورت امکان شناسه ثابت پیام را مشخص کنید.',
   selectors: { frame: 'سلکتور iframe ویجت (اختیاری)', root: 'ریشه ویجت', launcher: 'دکمه بازکردن ویجت', start: 'دکمه شروع چت', name: 'کادر نام', email: 'کادر ایمیل', phone: 'کادر تلفن', formSubmit: 'دکمه ثبت مشخصات', composer: 'کادر نوشتن پیام', send: 'دکمه ارسال (خالی: Enter)', inbound: 'متن پیام ورودی', outbound: 'متن پیام خروجی', messageIdAttribute: 'ویژگی شناسه ثابت پیام' },
   sites: 'کانتکت سایت‌ها', openInbox: 'بازکردن صندوق', empty: 'هنوز سایتی اضافه نشده است.', toggleSite: 'فعال‌سازی ارتباط سایت', deleteSite: 'حذف سایت',
@@ -73,6 +85,12 @@ export const widgetBridgeFa: typeof widgetBridgeEn = {
 };
 
 export const widgetBridgeTr: typeof widgetBridgeEn = {
+  localTests: {
+    title: 'Yerel olarak test edilen diğer widget’lar',
+    help: 'Testlerde simüle edilmiş widget’lar kullanıldı. Bu panelde bu sağlayıcılar için canlı bağlantı ve toplu gönderim kullanılamaz.',
+    online: 'Çevrimiçiyken gönderim', draft: 'Yalnızca taslak', offline: 'Yalnızca çevrimdışı form',
+    messaging: 'Sohbet başlatma veya yanıtlama (Messaging)', question: 'Soruyu önceden doldurma', newChat: 'Taslak veya yeni sohbet', open: 'Yalnızca açma',
+  },
   tabs: { lists: 'Site listeleri', send: 'Gönderim ve canlı görünüm', sites: 'Site kişileri', settings: 'Ayarlar' },
   route: { title: 'Şuradan gönder', help: 'Sitelerin nerede açılacağı ve mesajların nereden gideceği. Değiştirmek hiçbir şeyi durdurmaz: çalışan kampanya bir sonraki siteden yeni yolla devam eder.', auto: 'Bu sunucu', autoHelp: 'Yurt dışından yanıt vermeyen siteler, önceki gibi İran sunucusundan geçer.', iran: 'İran sunucusu', iranHelp: 'Tüm siteler İran’daki sunucudan.', mac: 'Mac', macHelp: 'Her şey sahibin Mac’inde: tarayıcı orada çalışır ve Mac’in internetini kullanır. Mac uyanık ve bağlı kalmalı; kapalıyken gönderim bekler ve hiçbir şey başarısız olmaz.', connected: 'Bağlı', notConnected: 'Bağlı değil', save: 'Bu yolu kullan', saved: 'Yol kaydedildi.', error: 'Yol kaydedilemedi. Önce ayarları kaydedin.' },
   inbox: { help: 'Yalnızca bu kutunun mesaj gönderdiği veya ona yazan siteler, en son etkinlik önce.', filters: { all: 'Tümü', replied: 'Yanıtladı', unanswered: 'Henüz yanıt yok', clicked: 'Bağlantıya tıkladı', ai: 'Yapay zekâ yanıtladı' }, search: 'Site ara', none: 'Eşleşen konuşma yok.', empty: 'Henüz hiçbir siteye mesaj gönderilmedi. Widget bağlantısı ayarlarından bir toplu gönderim başlatın.', replied: 'Yanıtladı', replies: 'yanıt', unanswered: 'Henüz yanıt yok', uncertain: 'Gönderim sonucu bilinmiyor', clicked: 'Bağlantı tıklandı', clickedAt: 'İlk tıklama', you: 'Siz', site: 'Site', sentAt: 'Gönderildi', replyAt: 'Son yanıt', more: 'Daha fazla', error: 'Konuşmalar yüklenemedi.', checking: 'Yanıt için site kontrol ediliyor…', checkedAt: 'Site kontrol edildi', check: 'Yanıtı kontrol et' },
@@ -92,7 +110,7 @@ export const widgetBridgeTr: typeof widgetBridgeEn = {
   identity: { name: 'Varsayılan ad', email: 'Varsayılan e-posta', phone: 'Varsayılan telefon' },
   addSite: 'Site ekle', siteUrl: 'Site adresi (HTTPS)', siteName: 'Kişi / site adı', domainDefault: 'Varsayılan: sitenin alan adı',
   provider: 'Widget hizmeti', platformProvider: '{{brandLatin}}', auto: 'Otomatik algıla', custom: 'Diğer widget (özel yapılandırma)',
-  supported: SHIPS_IRAN_KIT ? 'Otomatik bağdaştırıcılar: bu platformun kendi widget’ı ({{brandLatin}}), Crisp, Goftino, uyumlu Raychat ziyaretçi SDK’ları ve (yalnızca gönderim) Gapify, Chatwoot, Muchat, Tawk.to ve Smartsupp. Diğer widget’lar test edilmiş özel yapılandırma gerektirir. CAPTCHA, doğrulama ve desteklenmeyen formlar inceleme gerektirir.' : "Crisp ile karşılıklı mesajlaşabilirsiniz. Chatwoot, Tawk.to ve Smartsupp yalnızca gönderimi destekler. Diğer uluslararası widget’lar yalnızca içe aktarılan listelerde görünür.",
+  supported: SHIPS_IRAN_KIT ? 'Otomatik bağdaştırıcılar: bu platformun kendi widget’ı ({{brandLatin}}), Crisp, Goftino, uyumlu Raychat ziyaretçi SDK’ları ve (yalnızca gönderim) Gapify, Chatwoot, Muchat, Tawk.to ve Smartsupp. Diğer widget’lar test edilmiş özel yapılandırma gerektirir. CAPTCHA, doğrulama ve desteklenmeyen formlar inceleme gerektirir.' : "Crisp ile karşılıklı mesajlaşabilirsiniz. Chatwoot, Tawk.to ve Smartsupp yalnızca gönderimi destekler. Diğer widget’ların yerel testleri için Ayarlar’a bakın.",
   advanced: 'Gelişmiş widget yapılandırması', selectorsHelp: 'CSS seçicileri yalnızca widget içindeki kontrolleri belirler. Özel widget için kök, mesaj alanı, gelen ve giden mesaj seçicileri gereklidir. Mümkünse sabit mesaj kimlikleri kullanın.',
   selectors: { frame: 'Widget iframe seçicisi (isteğe bağlı)', root: 'Widget kökü', launcher: 'Widget açma düğmesi', start: 'Sohbet başlatma düğmesi', name: 'Ad alanı', email: 'E-posta alanı', phone: 'Telefon alanı', formSubmit: 'Bilgileri gönderme düğmesi', composer: 'Mesaj alanı', send: 'Gönder düğmesi (boş: Enter)', inbound: 'Gelen mesaj metni', outbound: 'Giden mesaj metni', messageIdAttribute: 'Sabit mesaj kimliği niteliği' },
   sites: 'Site kişileri', openInbox: 'Kutuyu aç', empty: 'Henüz site eklenmedi.', toggleSite: 'Site bağlantısını etkinleştir', deleteSite: 'Siteyi sil',

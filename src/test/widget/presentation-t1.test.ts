@@ -1649,15 +1649,15 @@ describe('t1: the rating after a close (t1-x csatHtml, Core\'s `view.csat`)', ()
 
 describe('t1: its extras (presentation-t1-x.js)', () => {
   it('registers as the renderer\'s extras, with the renderer\'s id and contract version', () => {
-    expect(T1_X_SRC).toContain("window.__gs_mod_extras = { id: 't1', v: 4, create: create };");
-    expect(T1_SRC).toContain("mod.id !== 't1' || mod.v !== 4");
+    expect(T1_X_SRC).toContain("window.__gs_mod_extras = { id: 't1', v: 5, create: create };");
+    expect(T1_SRC).toContain("mod.id !== 't1' || mod.v !== 5");
   });
 
   it('takes only its own file: another template\'s, another version or no module is refused', () => {
     const r = make();
     const extend = r.extend as unknown as (m: unknown, dry?: boolean) => number;
     const mod = EXTRAS();
-    for (const bad of [null, {}, { ...mod, id: 't2' }, { ...mod, v: 3 }, { ...mod, v: 5 }, { id: 't1', v: 4 }]) expect(extend(bad)).toBe(0);
+    for (const bad of [null, {}, { ...mod, id: 't2' }, { ...mod, v: 4 }, { ...mod, v: 6 }, { id: 't1', v: 5 }]) expect(extend(bad)).toBe(0);
     // Nothing taken: the grid is still the mark.
     expect(r.emojiPickerHtml()).toBe('<i data-emoji hidden></i>');
     // A dry run says yes and takes nothing.

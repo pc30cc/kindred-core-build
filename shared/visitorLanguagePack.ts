@@ -19,8 +19,11 @@
  * shared/aiFixedLines.ts) and `mail` (the visitor's reply e-mail,
  * shared/visitorMailWords.ts) are the server's alone. chatPackOf() names none
  * of the six, so no widget file carries them.
+ * `controls` (shared/widgetControlsWords.ts: the chat's menu, the separate
+ * window, "End chat", the printout) is sent like `form`, and in no widget
+ * file either.
  */
-export const PACK_SECTIONS = ['core', 't1', 't1x', 't2', 't2x', 'csat', 'loader', 'server', 'call', 'form', 'flow', 'shop', 'ticket', 'ai', 'mail'] as const;
+export const PACK_SECTIONS = ['core', 't1', 't1x', 't2', 't2x', 'csat', 'loader', 'server', 'call', 'controls', 'form', 'flow', 'shop', 'ticket', 'ai', 'mail'] as const;
 export type PackSection = (typeof PACK_SECTIONS)[number];
 export type PackWords = Record<string, string>;
 
@@ -75,6 +78,8 @@ export const COUNTED: Readonly<Record<string, string>> = {
   'call.err_message_short': 'n',
   'call.err_cooldown': 'n',
   'call.eta_value_minutes': 'n',
+  'controls.newReplies': 'n',
+  'controls.docOlder': 'n',
 };
 
 /**

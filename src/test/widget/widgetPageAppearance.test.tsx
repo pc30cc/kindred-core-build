@@ -14,6 +14,7 @@ import en from '@/i18n/locales/en';
 
 const WS = { id: 'ws-1', name: 'Acme', slug: 'acme' };
 const capabilityKeys = [
+  'widget_end_chat',
   'widget_appearance', 'widget_behavior', 'widget_smart_engagement', 'widget_prechat_form', 'widget_business_hours',
   'widget_domain_allowlist', 'chat', 'knowledge_base', 'visitor_tracking', 'widget_attachments', 'widget_voice_notes',
   'widget_emoji', 'widget_raw_ip_storage', 'widget_assignment_routing', 'widget_reply_time_text', 'widget_welcome_message',

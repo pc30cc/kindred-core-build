@@ -1223,14 +1223,19 @@
     return hashed ? { url: hashed, fallback: canonical } : { url: canonical, fallback: null };
   }
 
+  /** A file of the widget by its canonical name. */
+  function plainAsset(ctx, file) {
+    return ctx.assetBase + '/widget/' + file + '?v=' + encodeURIComponent(ctx.config.loaderVersion || ctx.config._loaderVersion || 'dev');
+  }
+
   /**
-   * A lazy module with its stylesheet (`attr` marks the link): the returned
-   * load(cb) gives the module once both are in, null when either did not come
+   * A lazy module with its stylesheet (`attr` marks the link; without it the
+   * module has none): load(cb) gives the module once both are in, null when either did not come
    * (the next call asks again). `styleUrl()`: the stylesheet by its content
    * hash, else it is asked for by its canonical name, as moduleSources does.
    */
   function lazyPart(ctx, name, attr, styleUrl) {
-    var styled = false;
+    var styled = !attr;
     var waits = null;
     return function (cb) {
       if (waits) { waits.push(cb); return; }
@@ -1242,20 +1247,22 @@
         waits = null;
         all.forEach(function (fn) { fn(styled ? mod : null); });
       }
-      var canonical = ctx.assetBase + '/widget/runtime-' + name + '.css?v=' + encodeURIComponent(ctx.config.loaderVersion || ctx.config._loaderVersion || 'dev');
-      var hashed = styleUrl();
-      if (!styled) (function link(href, retry) {
-        var el = document.createElement('link');
-        el.rel = 'stylesheet';
-        el.setAttribute(attr, '');
-        el.onload = function () { styled = true; done(); };
-        el.onerror = function () {
-          if (el.parentNode) el.parentNode.removeChild(el);
-          if (retry) link(retry); else done();
-        };
-        el.href = href;
-        ctx.shell.shadowRoot.appendChild(el);
-      })(hashed || canonical, hashed && canonical);
+      if (!styled) {
+        var canonical = plainAsset(ctx, 'runtime-' + name + '.css');
+        var hashed = styleUrl();
+        (function link(href, retry) {
+          var el = document.createElement('link');
+          el.rel = 'stylesheet';
+          el.setAttribute(attr, name);
+          el.onload = function () { styled = true; done(); };
+          el.onerror = function () {
+            if (el.parentNode) el.parentNode.removeChild(el);
+            if (retry) link(retry); else done();
+          };
+          el.href = href;
+          ctx.shell.shadowRoot.appendChild(el);
+        })(hashed || canonical, hashed && canonical);
+      }
       ModuleLoader.loadFor(ctx, name, 'runtime-' + name + '.js', function (m) {
         mod = m && m.v === 1 && typeof m.create === 'function' ? m : null;
         done();
@@ -3633,6 +3640,7 @@
           osc.start(t0 + n.at);
           osc.stop(t0 + n.at + n.dur + 0.02);
         }
+        return true; // it rang (createTabs: one ring for one message)
       } catch (_) { /* never break on audio */ }
     }
 
@@ -3646,7 +3654,9 @@
     // policy (no user gesture yet). Surfaces a "Tap to enable sound" hint
     // and starts the audio as soon as the visitor interacts with the page.
     var ringPendingUnlock = false;
-    function playRingtone() {
+    var ringFor = null; // the invitation it rings for
+    function playRingtone(id) {
+      ringFor = id ? String(id) : ringFor || '-';
       if (ringNodes) return; // already ringing
       if (!uiPrefsStore.get().soundEnabled) return;
       if (!userInteracted) {
@@ -3655,6 +3665,13 @@
         Util.log('[gs-widget] ringtone blocked: awaiting user gesture');
         return;
       }
+      ringPendingUnlock = false;
+      try { notifyStore.set({ ringPendingUnlock: false }); } catch (_) {}
+      // One of the visitor's tabs rings (createTabs).
+      if (ctx.tabs) ctx.tabs.ring(ringFor, startRing); else startRing();
+    }
+    function startRing() {
+      if (ringNodes || !ringFor) return; // (answered while it waited for its turn)
       var ctx = ensureAudioCtx();
       if (!ctx) return;
       function ringOnce() {
@@ -3690,11 +3707,13 @@
           ringNodes = null;
         },
       };
-      ringPendingUnlock = false;
-      try { notifyStore.set({ ringPendingUnlock: false }); } catch (_) {}
     }
-    function stopRingtone(reason) {
+    /** `heard`: another tab of the visitor's said so. `id`: only while it rings for that invitation (a frame may hold an older one beside it). */
+    function stopRingtone(reason, heard, id) {
+      if (id && ringFor && ringFor !== '-' && ringFor !== String(id)) return;
       if (ringNodes) ringNodes.stop();
+      if (ringFor && ctx.tabs && !heard) ctx.tabs.quiet(ringFor);
+      ringFor = null;
       ringPendingUnlock = false;
       try { notifyStore.set({ ringPendingUnlock: false }); } catch (_) {}
       Util.log('[gs-widget] ringtone stop', reason || 'unspecified');
@@ -4981,6 +5000,254 @@
   }
 
   // ════════════════════════════════════════════════════════════════════
+  // What a visitor can do with their chat (docs/visitor-widget/P6.md §6)
+  // ════════════════════════════════════════════════════════════════════
+  // The chat's ⋯ menu holds what the widget's parts offer: each pushes a
+  // provider on `ctx.menuItems`, a function (ctx) -> null, an item or a list
+  // of them: { id, order, label, icon, hint, danger, disabled, run(opener) }
+  // (and `checked`, runtime-menu.js's own: something that is on or off).
+  // Who draws the menu (runtime-late.js where the template has one of its
+  // own, else runtime-menu.js) asks `ctx.menuNow()` and is told through
+  // `ctx.menuChanged` that the answer is another one.
+  function createMenuItems(ctx, stores) {
+    ctx.menuItems = ctx.menuItems || [];
+    var draw = null; // who draws the menu
+    var told = ''; // the answer it heard of last
+    // (Through here, so that what a part told of itself is known when a store takes it away again.)
+    Object.defineProperty(ctx, 'menuChanged', {
+      configurable: true, enumerable: true,
+      get: function () { return draw && tell; },
+      set: function (fn) { draw = fn; },
+    });
+    /** What is offered now, in its order. A provider that throws offers nothing, and stops no other. */
+    ctx.menuNow = function () {
+      var all = [];
+      ctx.menuItems.forEach(function (ask) {
+        var got = null;
+        try { got = ask(ctx); } catch (_) { /* its own */ }
+        (Array.isArray(got) ? got : [got]).forEach(function (one) {
+          if (one && one.id && one.label && typeof one.run === 'function') all.push(one);
+        });
+      });
+      return all.sort(function (a, b) { return (a.order || 0) - (b.order || 0); });
+    };
+    function answer() {
+      return JSON.stringify(ctx.menuNow().map(function (one) { return [one.id, one.label, one.hint, !!one.disabled, !!one.danger, !!one.checked]; }));
+    }
+    function tell() { told = answer(); draw(); }
+    var asked = false;
+    function look() {
+      asked = false;
+      if (draw && answer() !== told) tell();
+    }
+    stores.forEach(function (store) {
+      store.subscribe(function () {
+        if (asked || !ctx.menuItems.length) return;
+        asked = true;
+        Promise.resolve().then(look);
+      });
+    });
+  }
+
+  /**
+   * `config.controls`: the menu of a template without one, End chat, the
+   * printout, the transcript and the rating's look are drawn by
+   * runtime-menu.js. What it may not do itself is done here: the requests,
+   * the visitor's stored choice, the conversation's own things.
+   */
+  function createControls(deps) {
+    var ctx = deps.ctx;
+    var soundKey = 'gs:sound:' + ctx.workspaceId;
+    var load = lazyPart(ctx, 'menu', 'data-gs-part', function () { return cfg().styleUrl; });
+    var loadPrint = lazyPart(ctx, 'print');
+    var ui = null;
+    var stands = ''; // '' | 'asked' | 'in' | 'failed'
+    var ending = false;
+
+    function cfg() { return ctx.config.controls || null; }
+    /** The visitor's first intent, a panel that opens: the module comes now (again, when it did not come before). It is told of every view after that. */
+    function wake() {
+      if (stands === 'in') { ui.refresh(); return; }
+      if (!cfg() || stands === 'asked') return;
+      stands = 'asked';
+      load(function (mod) {
+        try { ui = mod && mod.create(lend()); } catch (e) { Util.warn('Module failed: menu', e); ui = null; }
+        stands = ui ? 'in' : 'failed';
+        if (ctx.menuChanged) ctx.menuChanged();
+        // The rating's card waited for its look, and the transcript's link for who asks.
+        if (cfg() && (cfg().rating || cfg().transcript)) deps.repaint();
+      });
+    }
+    /** The rating's look in place of the template's own: null for none, false while it is on its way. */
+    function scale() {
+      if (!cfg() || !cfg().rating || stands === 'failed') return null;
+      return ui ? ui.scale || null : false;
+    }
+
+    /** done('closed' | 'busy' | 'call' | 'failed'). Nothing the visitor was writing goes before the server has ended it. */
+    function end(done) {
+      var cid = deps.thread().cid;
+      if (!cid || ending) return;
+      if (deps.pending()) { done('busy'); return; }
+      if (deps.calls()) { done('call'); return; }
+      ending = true;
+      deps.hold();
+      ctx.rating.call(cid, 'close', {}, function (status, j) {
+        ending = false;
+        deps.release(status === 200 && !!j.ok);
+        if (status === 200 && j.ok) deps.ended(cid);
+        done(status === 200 && j.ok ? 'closed' : j.error === 'call_active' ? 'call' : 'failed');
+      });
+    }
+
+    /** The conversation on screen in the browser's own print window: done('shown' | 'failed'). */
+    function print(done) {
+      var cid = deps.thread().cid;
+      var chat = null, mod = null, left = 2;
+      function ready() {
+        if (--left) return;
+        if (!chat || !mod) { done('failed'); return; }
+        try { mod.create(paper()).print(chat, done); } catch (e) { Util.warn('Module failed: print', e); done('failed'); }
+      }
+      if (!cid) { done('failed'); return; }
+      loadPrint(function (m) { mod = m; ready(); });
+      ctx.rating.call(cid, 'export', null, function (status, j) {
+        chat = status === 200 && Array.isArray(j.rows) ? j : null;
+        ready();
+      });
+    }
+    /** What the printed document needs besides the rows. */
+    function paper() {
+      var said = deps.speaks();
+      return {
+        words: cfg().words, locale: said.locale, dir: said.dir, dates: said.dates,
+        name: String(ctx.config.workspaceName || ctx.config.brandName || ''),
+        you: deps.t('you'), ai: deps.t('wyAiAssistant'),
+        /** A system row's sentence, as the thread says it. */
+        system: function (row) { return systemRowText(deps.t, ctx.locale, row.kind, row.meta); },
+        /** Its own stylesheet, and the page's for the widget's fonts: each by its address, and the one to try after it. */
+        sheets: [[cfg().printStyleUrl || plainAsset(ctx, 'runtime-print.css'), plainAsset(ctx, 'runtime-print.css')]]
+          .concat(ctx.config.presentationFontsUrl ? [[ctx.config.presentationFontsUrl, '']] : []),
+      };
+    }
+
+    /** What runtime-menu.js builds on (docs/visitor-widget/P6.md §6.3). */
+    function lend() {
+      return {
+        ctx: ctx,
+        conf: cfg,
+        t: deps.t,
+        speaks: deps.speaks,
+        say: deps.say,
+        panel: deps.panel,
+        header: deps.header,
+        own: deps.own,
+        thread: deps.thread,
+        pending: deps.pending,
+        unsaved: deps.unsaved,
+        calls: deps.calls,
+        sound: {
+          allowed: deps.soundAllowed,
+          on: deps.sound,
+          set: function (on) {
+            keepSound(on);
+            deps.sound(on);
+            if (ctx.tabs) ctx.tabs.tell({ v: 1, t: 'sound', on: on });
+          },
+        },
+        end: end,
+        print: print,
+      };
+    }
+    function keepSound(on) {
+      try { if (on) window.localStorage.removeItem(soundKey); else window.localStorage.setItem(soundKey, '0'); } catch (_) {}
+    }
+    // The visitor's own choice from an earlier visit (a template with a menu of its own reads it in runtime-late.js).
+    if (cfg() && cfg().menu && !deps.own && deps.soundAllowed) {
+      try { if (window.localStorage.getItem(soundKey) === '0') deps.sound(false); } catch (_) {}
+    }
+
+    return {
+      wake: wake,
+      scale: scale,
+      /** runtime-menu.js's part, once it is in: runtime-late.js asks for the transcript through it. */
+      ui: function () { return ui; },
+      /** Another view, or a closed panel: the menu and its question go. */
+      close: function () { if (ui) ui.close(); },
+      language: function () { if (ui) ui.language(); },
+    };
+  }
+
+  /**
+   * `controls.window`: the visitor's tabs keep in step, and the chat can
+   * stand in a window of its own (runtime-window.js). Off, every tab is by
+   * itself, as before: nothing is listened to, said or kept.
+   */
+  function createTabs(deps) {
+    var ctx = deps.ctx;
+    var load = lazyPart(ctx, 'window');
+    var ui = null;
+    var chimeKey = 'gs:chime:' + ctx.workspaceId;
+
+    function on() { return !!(ctx.config.controls && ctx.config.controls.window); }
+    /** fn(the module's part), or fn(null) while it is off or did not come. */
+    function withUi(fn) {
+      if (ui || !on()) { fn(ui); return; }
+      load(function (mod) {
+        if (!ui && mod) {
+          try { ui = mod.create(lend()); } catch (e) { Util.warn('Module failed: window', e); ui = null; }
+        }
+        fn(ui);
+      });
+    }
+    /** What runtime-window.js builds on (docs/visitor-widget/P6.md §7.2). */
+    function lend() {
+      return {
+        ctx: ctx,
+        conf: function () { return ctx.config.controls; },
+        speaks: deps.speaks,
+        say: deps.say,
+        note: deps.note,
+        here: deps.here,
+        heard: deps.heard,
+        draft: deps.draft,
+        show: deps.show,
+        hide: deps.hide,
+        hush: deps.hush,
+        // The last few messages a tab of this browser rang for: their ids, nothing else.
+        chimed: {
+          get: function () { try { return window.localStorage.getItem(chimeKey) || ''; } catch (_) { return ''; } },
+          set: function (id) { try { window.localStorage.setItem(chimeKey, id); } catch (_) {} },
+        },
+      };
+    }
+    return {
+      wake: function () { withUi(function () {}); },
+      here: deps.here,
+      language: function () { if (ui) ui.language(); },
+      /** One of shared/widgetControls.ts's TabMessage, to the visitor's other tabs. */
+      tell: function (message) { if (on()) withUi(function (w) { if (w) w.tell(message); }); },
+      /** One ring for one message, whichever tab is first. */
+      chime: function (id, play) {
+        if (!on() || !id) { play(); return; }
+        withUi(function (w) { if (w) w.chime(String(id), play); else play(); });
+      },
+      /** The visitor is reading the message here: none of their tabs rings for it. */
+      seen: function (id) { if (on() && id) withUi(function (w) { if (w && w.seen) w.seen(String(id)); }); },
+      /** play() a call invitation's ringtone, in one tab at a time for as long as it stands. */
+      ring: function (id, play) {
+        if (!on() || !id) { play(); return; }
+        withUi(function (w) { if (w && w.ring) w.ring(String(id), play); else play(); });
+      },
+      /** The invitation is answered, or over: no tab rings for it any more. */
+      quiet: function (id) { if (ui && ui.quiet) ui.quiet(String(id)); },
+      callElsewhere: function () { return !!ui && ui.callElsewhere(); },
+      /** The chat stands in a window of its own: this page does not open by itself for it. */
+      there: function () { return !!ui && !!ui.there && ui.there(); },
+    };
+  }
+
+  // ════════════════════════════════════════════════════════════════════
   // UI.Chat — renders chat thread + pre-chat into shadow root.
   // Consumes: chatStore, identityStore, transportStore (read-only) + transport (actions)
   // ════════════════════════════════════════════════════════════════════
@@ -5766,6 +6033,8 @@
       if (!action || !invitationId) return;
       // Where the card lives (the widget's shadow root), for a failure's line.
       var ciRoot = btn.getRootNode ? btn.getRootNode() : null;
+      // One call at a time: another tab of the visitor's is in one.
+      if (action === 'join' && ctx.tabs && ctx.tabs.callElsewhere()) { showCallInvitationError(invitationId, 'call_elsewhere', ciRoot); return; }
 
       btn.disabled = true;
       var prevText = btn.textContent;
@@ -5992,6 +6261,8 @@
         var label;
         if (message === 'call_runtime_timeout' || message === 'call_runtime_load_failed' || message === 'call_runtime_loaded_but_missing_api' || message === 'call_runtime_unavailable') {
           label = (t('ciErrCallRuntime') || 'Call service is starting. Please tap Join again.');
+        } else if (message === 'call_elsewhere') {
+          label = ctx.config.controls.words.callElsewhere;
         } else {
           label = (t('ciErrJoin') || 'Could not join the call. Please try again.');
         }
@@ -6279,6 +6550,9 @@
       rateAsk(cid);
       var srv = c.srv;
       if (!srv || srv.closed_id !== m.__id || (c.state !== 'done' && c.state !== 'gone' && !srv.rateable)) return null;
+      // The look the workspace chose (runtime-menu.js): the card waits for it, and has the template's own when it does not come.
+      var scale = ctx.controls ? ctx.controls.scale() : null;
+      if (scale === false) return null;
       // The AI's conversation names nobody (the workspace's mark), whoever closed it.
       var ai = srv.subject === 'ai';
       var op = (!ai && srv.operator) || {};
@@ -6298,6 +6572,7 @@
         state: c.state,
         subject: ai ? 'ai' : 'operator',
         transcript: null,
+        scale: scale,
       };
     }
     function rateSubmit(cid, c) {
@@ -6311,6 +6586,7 @@
         if (status === 200 || (status === 409 && j.error === 'already_rated')) {
           c.state = 'done';
           c.rating = +(j.rating && j.rating.score) || c.rating;
+          if (ctx.tabs) ctx.tabs.tell({ v: 1, t: 'changed', cid: String(cid) });
         } else c.state = status === 409 || status === 403 || status === 503 ? 'gone' : 'error';
         rateShow(cid);
       });
@@ -7066,7 +7342,14 @@
       var p = parkedAt(localId);
       return p < 0 ? null : parked.msgs[p];
     }
+    /**
+     * The visitor is ending the conversation: what of it failed and would go
+     * again waits for the answer (it would begin a new conversation once this
+     * one has ended). By localId: 1, or 2 when it came due meanwhile.
+     */
+    var held = null;
     function autoResend(localId, onChange, done) {
+      if (held && held[localId]) { held[localId] = 2; if (done) done(); return; }
       var msg = findByLocalId(localId);
       // Parked (a past conversation on screen): once its own is back.
       if (msg && parkedAt(localId) >= 0) { parked.due[localId] = 1; msg = null; }
@@ -7104,6 +7387,7 @@
      */
     var flushing = null; // { id }: the one on its way
     function flushQueued(onChange) {
+      if (held) return;
       var arr = chatStore.get().messages;
       // (One left in another conversation holds nothing here.)
       if ((flushing && arr.some(function (m) { return m.localId === flushing.id; })) || !canSendNow()) return;
@@ -7192,6 +7476,7 @@
     function resendMessage(localId, onChange) {
       // (Read, not written in: it would stay on its way.)
       if (ctx.convNav && ctx.convNav.past()) return;
+      if (held && held[localId]) { held[localId] = 2; return; }
       var cs = chatStore.get();
       var msg = null;
       for (var i = 0; i < cs.messages.length; i++) {
@@ -7626,6 +7911,31 @@
       takeBack: takeBack,
       flushQueued: flushQueued,
       canSend: canSendNow,
+      /** The visitor asked to end the conversation: see `held`. */
+      holdUnsent: function () {
+        held = {};
+        chatStore.get().messages.forEach(function (m) { if (m.sender === 'visitor' && m.status === 'failed') held[m.localId] = 1; });
+      },
+      /**
+       * The answer is here. It ended (`gone`): what was held goes with it; it
+       * did not: that goes on as before. (What was written meanwhile goes in
+       * both cases.)
+       */
+      releaseUnsent: function (gone, onChange) {
+        var was = held || {};
+        held = null;
+        function stays(m) {
+          if (!gone || !was[m.localId]) return true;
+          clearAutoResend(m.localId);
+          return false;
+        }
+        if (gone) {
+          chatStore.set({ messages: chatStore.get().messages.filter(stays) });
+          if (parked) parked.msgs = parked.msgs.filter(stays);
+          if (parked && !parked.msgs.length) parked = null;
+        } else Object.keys(was).forEach(function (id) { if (was[id] > 1) autoResend(id, onChange); });
+        flushQueued(onChange);
+      },
       applySeen: applySeen,
       bootstrapHistory: bootstrapHistory,
       // P0-C / P0-3 — explicit thread selection. Loads exactly `cid`, never
@@ -10134,7 +10444,10 @@
         chatTeam: function (p) { try { setChatTeam(p); } catch (_) {} },
         // A message of the visitor's opened this conversation: the read
         // marker covers the lines already on screen (markSeenSoon below).
-        threadStarted: function (cid) { markSeenSoon(cid, 1000); },
+        threadStarted: function (cid) {
+          markSeenSoon(cid, 1000);
+          ctx.tabs.tell({ v: 1, t: 'changed', cid: String(cid) });
+        },
         // The thread's rows that no live frame brought (loadThread).
         threadMissed: function (rows) { countIncoming(rows); },
         // A plain thread on screen (not a pre-chat, a form or another view):
@@ -10806,8 +11119,8 @@
     // panel closed with the launcher hidden keeps it). ext('autofocus')
     // takes no such control for the visitor's.
     var coreFocused = null;
-    /** The visitor was in a flow, a ticket or a form before the opening panel gave its focus: it stays there. */
-    function inFlow() { var at = shadowRoot && shadowRoot.activeElement; return !!at && !!at.closest('[data-gs-flow], [data-gs-ticket], [data-gs-form]'); }
+    /** The visitor was in a flow, a ticket or a form before the opening panel gave its focus: it stays there (so does one in the chat's menu or its question, runtime-menu.js). */
+    function inFlow() { var at = shadowRoot && shadowRoot.activeElement; return !!at && !!at.closest('[data-gs-flow], [data-gs-ticket], [data-gs-form], .gs-ctl'); }
     /** Parks focus on the panel's first real control, or the panel itself. */
     function focusFirstInPanel() {
       var candidates = panel.querySelectorAll(
@@ -12628,6 +12941,7 @@
               return c.id === conversationId ? Object.assign({}, c, { unreadCount: 0 }) : c;
             }),
           });
+          ctx.tabs.tell({ v: 1, t: 'read', cid: String(conversationId), at: shownAt });
         }).catch(function () {});
       } catch (_) {}
     }
@@ -13546,7 +13860,7 @@
     // What of /config is in a language, and nothing else of it.
     var LANG_KEYS = ['locale', 'widgetLanguage', 'language', 'launcherText', 'welcomeMessage', 'availability', 'teamMembers',
       'platformBrandName', 'platformName', 'poweredBy', 'templateOptions', 'homeCards', 'greetingMessage',
-      'replyTimeText', 'placeholderText', 'offlineMessage', 'fab', 'forms', 'flows', 'shop', 'tickets'];
+      'replyTimeText', 'placeholderText', 'offlineMessage', 'fab', 'forms', 'flows', 'shop', 'tickets', 'controls'];
     /** The workspace's words that are kept elsewhere: the engine's rules (it holds the list, so each is changed in place), the hand-over's line. */
     function speakContent(fresh) {
       if (config.aiAgent && fresh.aiAgent) config.aiAgent.handoffPrechatMessageLocalized = fresh.aiAgent.handoffPrechatMessageLocalized;
@@ -13633,6 +13947,8 @@
       chatUI.shop.language();
       flows.language();
       tickets.language();
+      ctx.controls.language();
+      ctx.tabs.language();
       // The questions the AI offers and the help list are asked for again.
       chatUI.x[0].loaded = false;
       kbUI.reread();
@@ -14508,12 +14824,13 @@
       };
 
       // ─── The ways in ───
+      var TICKET = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">' +
+        '<path d="M4 6h16v4a2 2 0 0 0 0 4v4H4v-4a2 2 0 0 0 0-4zM14 6v12" stroke-dasharray="none"/></svg>';
       /** The button of one place: the list when they have a ticket, else the form. */
       function door(name, mine, press) {
         var el = host(name);
         if (!el.firstChild) {
-          el.innerHTML = '<button type="button" class="gs-ticket-way"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">' +
-            '<path d="M4 6h16v4a2 2 0 0 0 0 4v4H4v-4a2 2 0 0 0 0-4zM14 6v12" stroke-dasharray="none"/></svg><span></span></button>';
+          el.innerHTML = '<button type="button" class="gs-ticket-way">' + TICKET + '<span></span></button>';
         }
         var b = el.firstChild;
         b.setAttribute('data-ticket-way', mine ? 'mine' : 'create');
@@ -14521,6 +14838,15 @@
         b.onclick = press || function () { (mine ? list : open)({ source: name }); };
         return el;
       }
+
+      // In the chat's menu (createMenuItems): a new one, except in a ticket's own thread, and theirs once there is one.
+      (ctx.menuItems = ctx.menuItems || []).push(function () {
+        if (!cfg()) return null;
+        var items = [];
+        if (!me.bar(chatStore.get().conversationId)) items.push({ id: 'ticket', order: 50, icon: TICKET, label: word('create'), run: function () { open({ source: 'chat' }); } });
+        if (has) items.push({ id: 'tickets', order: 55, icon: TICKET, label: word('mine'), run: function () { list({ source: 'list' }); } });
+        return items;
+      });
 
       shellStore.subscribe(function (s) {
         if (s.activeTab !== 'chat') { reads = lands = null; plain = false; }
@@ -14671,6 +14997,140 @@
       return me;
     }
     tickets = ctx.tickets = createTickets();
+
+    // ─── The chat's menu and the visitor's other tabs (docs/visitor-widget/P6.md §6, §7) ───
+    createMenuItems(ctx, [shellStore, chatStore, conversationsStore, identityStore, attachmentStore, uiPrefsStore, callSurfaceStore]);
+    function callHere() { return /^(connecting|connected|reconnecting)$/.test(callSurfaceStore.get().phase); }
+    /** The visitor's messages of the thread on screen that stand at one of `states`. */
+    function ownAt(states) {
+      return (chatStore.get().messages || []).some(function (m) { return m.sender === 'visitor' && states.test(m.status || ''); });
+    }
+    /** The conversation the visitor ended: what they had not sent goes, its closed line and its rating come, the other tabs hear of it. */
+    function chatEnded(cid) {
+      setPendingQuote(null);
+      finishRecording(false);
+      resetAttachment();
+      hideThinkingIndicator();
+      setDraftFor(cid, '');
+      restoreDraftToInput();
+      chatChanged(cid);
+      ctx.tabs.tell({ v: 1, t: 'changed', cid: String(cid) });
+    }
+    /** `cid` is not as this tab last read it (begun, ended or rated, here or in another tab): it, its rating and the list are read again. */
+    function chatChanged(cid) {
+      if (String(chatStore.get().conversationId) === String(cid)) {
+        chatUI.loadConversationHistory(cid, renderBody, isPastChat());
+        ctx.rating.again(cid);
+      }
+      (function list() {
+        if (conversationsStore.get().loading) { setTimeout(list, 500); return; }
+        loadConversations(function () { if (shellStore.get().activeTab !== 'chat') renderBody(); });
+      })();
+    }
+    /** Another tab read `cid` up to `at` (the server's time of its newest line there, 0: not known): its replies are not new here either, also those this tab has yet to hear of. */
+    function readElsewhere(cid, at) {
+      readTo[cid] = Math.max(readTo[cid] || 0, at);
+      delete readOwed[cid];
+      delete listedAt[cid];
+      if (convMeta[cid]) convMeta[cid].unreadReplies = 0;
+      conversationsStore.set({ items: convItems().map(function (c) { return String(c.id) === cid ? Object.assign({}, c, { unreadCount: 0 }) : c; }) });
+      var per = Object.assign({}, notifyStore.get().perConversation);
+      if (!per[cid]) return;
+      delete per[cid];
+      notifyStore.set({ perConversation: per, totalUnread: Object.keys(per).reduce(function (sum, id) { return sum + per[id]; }, 0) });
+    }
+    function speaks() { return Object.assign({ dates: localeTag(true) }, chatUI.forms.speaks()); }
+    ctx.tabs = createTabs({
+      ctx: ctx,
+      speaks: speaks,
+      say: say,
+      note: function (text) { var ui = ctx.controls.ui(); if (ui) ui.note(text); else say(text); },
+      /** This tab, for the window that is to take its place: the current conversation (never a past one) and what is typed. */
+      here: function () {
+        var cid = ownCid();
+        return {
+          loaded: !!conversationsStore.get().loaded,
+          cid: cid ? String(cid) : null,
+          knows: function (id) { return !!convItem(id); },
+          text: msgInput && !isPastChat() ? msgInput.value : '',
+          call: callHere(),
+          busy: callHere() || recordingActive || attachmentStore.get().status === 'uploading',
+          holds: attachmentStore.get().status !== 'idle' || !!pendingQuote,
+        };
+      },
+      hush: function () { notify.stopRingtone('other_tab', true); },
+      heard: function (m) {
+        if (m.t === 'read') readElsewhere(m.cid, m.at);
+        else if (m.t === 'changed') chatChanged(m.cid);
+        else if (m.t === 'sound') uiPrefsStore.set({ soundEnabled: m.on });
+      },
+      /** What was typed in the page this window came from, or in the window that is gone. */
+      draft: function (cid, text) { setDraftFor(cid || DRAFT_PENDING_KEY, text); restoreDraftToInput(); },
+      /** In the window: the current conversation, whatever view it opened on. */
+      show: function () { instance.setTab('chat'); },
+      /** The window has it all now: the panel goes from the page, and the typed `text` it took along. */
+      hide: function (text) {
+        if (text && msgInput && msgInput.value === text) { msgInput.value = ''; syncDraftFromInput(); restoreDraftToInput(); }
+        var has = ctx.tabs.here();
+        if (has.busy || has.holds) return; // (begun, or picked, while the window was starting: it stays in sight)
+        instance.close();
+        if (shell && typeof shell.onOpenState === 'function') { try { shell.onOpenState(); } catch (_) { /* its own */ } }
+      },
+    });
+    /** The conversation in `s` has ended: it closes with its closed line, unless the server's list, newer than that, has it live again (reopened, with nothing written since). */
+    function threadEnded(s) {
+      var line = ctx.rating.last(s);
+      var c = line && convItem(s.conversationId);
+      return !!line && !(liveConv(c) && Date.parse(metaOf(c).updatedAt) > line.serverAt);
+    }
+    ctx.controls = createControls({
+      ctx: ctx, t: t, say: say, speaks: speaks,
+      panel: panel,
+      header: chatQ('[data-chat-header]'),
+      own: !!(Presentation.features && Presentation.features.chatMenu),
+      /** The conversation on screen: `past` is history, `ended` closed, `wrote`: the visitor has, in it, `any`: anybody has. */
+      thread: function () {
+        var s = chatStore.get();
+        var cid = chatUI.isForcingNewConversation() ? null : s.conversationId;
+        return { cid: cid ? String(cid) : null, past: isPastChat(), ended: threadEnded(s), wrote: ownAt(/^(?!sending$|failed$)/), any: !!(s.messages || []).length };
+      },
+      /** What is on its way, and has to arrive before the conversation can end. */
+      pending: function () { return attachmentStore.get().status === 'uploading' ? 'upload' : ownAt(/^sending$/) ? 'sending' : ''; },
+      /** Something typed, quoted, attached, recorded or not gone yet: an end deletes it. */
+      unsaved: function () {
+        return !!(msgInput && msgInput.value.trim()) || !!pendingQuote || recordingActive || attachmentStore.get().status !== 'idle' || ownAt(/^failed$/);
+      },
+      hold: chatUI.holdUnsent,
+      release: function (gone) { chatUI.releaseUnsent(gone, renderBody); },
+      calls: function () { return callHere() || ctx.tabs.callElsewhere(); },
+      soundAllowed: !(config.features && config.features.notificationSound === false),
+      sound: function (on) {
+        if (typeof on === 'boolean') uiPrefsStore.set({ soundEnabled: on });
+        return !!uiPrefsStore.get().soundEnabled;
+      },
+      ended: chatEnded,
+      repaint: function () { if (shellStore.get().isOpen) renderBody(); },
+    });
+    // Their modules come with the visitor's first intent, a panel that opens;
+    // the tabs' also with something to share: a reply to be read, a call.
+    shellStore.subscribe(function (s) {
+      if (s.isOpen) { ctx.controls.wake(); ctx.tabs.wake(); }
+      if (!s.isOpen || s.activeTab !== 'chat') ctx.controls.close();
+    });
+    // Another thread: the menu and its question were about the one before.
+    var ctlCid = chatStore.get().conversationId;
+    chatStore.subscribe(function (s) {
+      if (String(s.conversationId) === String(ctlCid)) return;
+      ctlCid = s.conversationId;
+      ctx.controls.close();
+    });
+    notifyStore.subscribe(function (s) { if (s.totalUnread > 0) ctx.tabs.wake(); });
+    var callWas = false;
+    callSurfaceStore.subscribe(function () {
+      if (callHere() === callWas) return;
+      callWas = !callWas;
+      ctx.tabs.tell({ v: 1, t: 'call', on: callWas });
+    });
 
     // ─── The place in the queue (`modules.queue`: the option `queuePlace` of
     // a template without features; the others have it in runtime-late.js) ───
@@ -15238,11 +15698,15 @@
       if (changed) tickets.again();
       if (changed && shellStore.get().activeTab === 'chat') renderBody();
       if (allIncoming.length) countIncoming(allIncoming);
+      // A row under the closed line (a call invitation): the conversation may be live again, which its status says.
+      if (changed && ctx.config.controls && ctx.config.controls.end && !closedRow(chatStore.get().messages.slice(-1)[0]) && threadEnded(chatStore.get())) loadConversations();
     });
 
     // Per conversation, the newest message in the thread list's last unread
     // count of it (syncUnreadFromList), until the visitor has read it.
     var listedAt = {};
+    // Per conversation, the newest line the visitor has read in another tab.
+    var readTo = {};
     /** Steps 2 to 4 above, for a frame's rows and for those a reload brought instead of one (threadMissed). */
     function countIncoming(allIncoming) {
       var ns = notifyStore.get();
@@ -15291,12 +15755,13 @@
         var cid = m.conversation_id || m.conversationId || activeCid || '__default__';
         // Active conversation visible to the user → no unread bump.
         var isActiveVisible = panelOpen && activeTab === 'chat' && cid === activeCid && !pageHidden;
-        if (cid !== '__default__') readOwed[cid] = 1;
+        if (cid !== '__default__' && (isActiveVisible || !(Date.parse(m.time) <= readTo[cid]))) readOwed[cid] = 1;
         // Every new line of the thread on screen counts on its "jump to
         // latest" pill, which moves only while the visitor is scrolled away
         // from it; another conversation's never does.
         if (cid === (activeCid || '__default__')) { try { noteUnseenForJump(); } catch (_) {} }
         if (isActiveVisible) { lastVisible = m; continue; }
+        if (Date.parse(m.time) <= readTo[cid]) continue; // (read where the chat is, before it came here)
         // Read on the visitor's return to the page (the visibilitychange below).
         if (pageHidden && panelOpen && activeTab === 'chat' && cid === activeCid) unreadWhileHiddenCid = cid;
         // (The thread list, read again before this row came, may have counted it.)
@@ -15330,15 +15795,21 @@
           var rmMeta = rm.metadata || (rm.message && rm.message.metadata) || null;
           if (rmSender !== 'system' || !rmMeta || rmMeta.kind !== 'call_invitation') continue;
           if (invitationStatus(rmMeta) === 'pending') {
-            if (notify.playRingtone) notify.playRingtone();
+            if (notify.playRingtone) notify.playRingtone(rmMeta.invitation_id);
           } else if (notify.stopRingtone) {
-            notify.stopRingtone();
+            notify.stopRingtone('invitation_' + rmMeta.status, false, rmMeta.invitation_id);
           }
         }
       } catch (_) { /* never break on audio */ }
 
       // Read where it landed: the marker follows (a burst is one request).
-      if (lastVisible) markSeenSoon(activeCid, 1000);
+      if (lastVisible) {
+        markSeenSoon(activeCid, 1000);
+        // (Their other tabs hear of it at once; the server's marker may wait.)
+        ctx.tabs.tell({ v: 1, t: 'read', cid: String(activeCid), at: Date.parse(lastVisible.time) || 0 });
+        // In front of the visitor (a window behind another one is not): no other tab of theirs rings for it.
+        if (document.hasFocus()) ctx.tabs.seen(lastVisible.id);
+      }
       if (closedHeard && !lastVisible && !(newCount > 0)) announceIncoming('', systemRowText(t, ctx.locale, 'conversation_closed', closedHeard.metadata));
 
       if (!(newCount > 0 && lastIncoming) && lastVisible) {
@@ -15385,14 +15856,15 @@
           lastText,
         );
         // Toast only when the user can't see the message (panel closed or KB tab).
-        var canToast = !panelOpen || (activeTab !== 'chat');
+        // Nor beside the chat's own window, which has it.
+        var canToast = (!panelOpen || activeTab !== 'chat') && !ctx.tabs.there();
         // Silent only for a system row Core cannot write: an attachment
         // with no caption has no text either, and still toasts.
         if (canToast && (lastText || !lastIsSystem)) {
           var lastFile = lastIncoming.attachment;
           notify.showToast(lastSenderName || (ctx.config.brandName || ''), lastText || (lastFile ? attachmentPreviewText(lastFile.kind) : ''), lastIsSystem || !lastText);
         }
-        notify.playBeep();
+        ctx.tabs.chime(lastIncoming.id, notify.playBeep);
         // ─── Operator-initiated outreach: auto-open the panel ───
         // When the visitor receives an agent message but has never sent one
         // themselves, treat it as proactive outreach (operator clicked
@@ -15405,7 +15877,8 @@
         //     bootstrapHistory or polling's onConversation callback)
         // After the visitor replies once, this branch never fires again on
         // the same conversation (subsequent agent messages only buzz/toast).
-        if (!panelOpen) {
+        // Nor where the chat stands in a window of its own.
+        if (!panelOpen && !ctx.tabs.there()) {
           var msgsNow = chatStore.get().messages || [];
           var hasVisitorMsg = false;
           for (var vm = 0; vm < msgsNow.length; vm++) {
@@ -15793,7 +16266,7 @@
       for (var ck in per) if (Object.prototype.hasOwnProperty.call(per, ck)) total += per[ck];
       if (total !== ns.totalUnread) notifyStore.set({ perConversation: per, totalUnread: total });
       if (viewing && activeCid && readOwed[activeCid]) markSeenSoon(null, 0);
-      if (!newest || sh.isOpen) return;
+      if (!newest || sh.isOpen || ctx.tabs.there()) return;
       // One preview per reply, whatever page the visitor goes on to.
       var mark = newest.id + '|' + (newest.lastMessageAt || '');
       var seen = '';

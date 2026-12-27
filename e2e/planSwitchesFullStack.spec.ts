@@ -21,8 +21,10 @@ import fa from '../src/i18n/locales/fa';
 import { capabilityDescription, capabilityGroupLabel, capabilityLabel } from '../src/lib/capability-i18n';
 import { buildWidgetEmbedSnippet, resolveWidgetUrls } from '../src/lib/widgetEmbed';
 import { getCapability } from '../server/services/billing/capabilityRegistry';
+import { VISITOR_EMAIL_FEATURES_ENABLED } from '../shared/visitorEmail';
+import { CONTROL_COLUMNS, CONTROL_MAIL_COLUMNS, CONTROL_SWITCHES, RATING_STYLE_SWITCH } from '../shared/widgetControls';
 import { SHOP_SWITCHES } from '../shared/widgetShop';
-import { VISITOR_WIDGET_PLAN_KEYS, type VisitorWidgetPlanKey } from '../shared/visitorWidgetPlanKeys';
+import { VISITOR_MAIL_PLAN_KEYS, VISITOR_WIDGET_PLAN_KEYS, type VisitorWidgetPlanKey } from '../shared/visitorWidgetPlanKeys';
 import { API, buildWidgets, FILES, SITE, type LanguageBuild } from './harness/languageWidget';
 
 const ROOT = process.cwd();
@@ -35,6 +37,8 @@ const SLUG = 'plan-switches-e2e';
 /** What the plan had before the work. */
 const BEFORE = { chat: true, chat_widget: true, visitor_tracking: true, widget_appearance: true, widget_reply_time_text: true, knowledge_base: true, ai_assistant: true };
 const ALL = Object.fromEntries(VISITOR_WIDGET_PLAN_KEYS.map((key) => [key, true]));
+/** What the plan editor lists: the two mails to a visitor only while the platform sends visitors any (shared/visitorEmail.ts). */
+const OFFERED = VISITOR_WIDGET_PLAN_KEYS.filter((key) => VISITOR_EMAIL_FEATURES_ENABLED || !(VISITOR_MAIL_PLAN_KEYS as readonly string[]).includes(key));
 
 interface Runtime {
   ports: { gateway: number; proxy: number };
@@ -171,6 +175,8 @@ for (const side of [
     });
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
     await call('POST', `/api/widget-coupons/${ws}`, { code: COUPON, title: side.offer, terms: '', success: '', store_origin: null, starts_at: null, ends_at: null, enabled: true });
+    const tools = await settings({ chat_menu_enabled: true, chat_window_enabled: true, end_chat_enabled: true, chat_export_enabled: true, rating_style: 'numbers' });
+    expect(tools.status, JSON.stringify(tools.body)).toBe(200);
     // …and then it is a plan of before the work.
     await admin('PUT', `/api/plans/admin/${plan}`, { entitlements: BEFORE });
     owner = await panel(browser, rt.workspaceAdmin.token);
@@ -280,9 +286,9 @@ for (const side of [
 
   test('the plan editor shows all of them in one section, off, each with a line of words', async () => {
     const { section, toggle } = await openSection();
-    await expect(section.getByRole('switch')).toHaveCount(VISITOR_WIDGET_PLAN_KEYS.length);
+    await expect(section.getByRole('switch')).toHaveCount(OFFERED.length);
     await expect(section).toContainText(words.admin.plans.form.widgetWorkHint);
-    for (const key of VISITOR_WIDGET_PLAN_KEYS) {
+    for (const key of OFFERED) {
       await expect(toggle(key), key).toHaveAttribute('aria-checked', 'false');
       await expect(section).toContainText(capabilityDescription(key, side.main, getCapability(key)?.description)!);
     }
@@ -313,6 +319,7 @@ for (const side of [
     const v = await visitor(browser, 'de-DE');
     for (const key of ['homeCards', 'homeStyleUrl', 'replyEstimate', 'helpSearch', 'language', 'forms', 'flows', 'shop', 'tickets']) expect(v.config, key).not.toHaveProperty(key);
     expect(v.config.locale).toBe(side.main);
+    expect(v.config).not.toHaveProperty('controls');
     expect(JSON.stringify(v.config.templateOptions ?? {})).not.toMatch(/topics|queuePlace|book\.example/);
     await expect(v.card).toHaveCount(0);
     await expect(v.topic).toHaveCount(0);
@@ -463,6 +470,97 @@ for (const side of [
     await off.close();
     expect(await stored()).toEqual(kept);
     expect(await revisions()).toBe(2);
+    expect(owner.errors).toEqual([]);
+  });
+
+  /** Widget → Chat tools, as the owner sees it. */
+  async function toolsPage() {
+    await owner.page.goto(`http://localhost:${rt.ports.proxy}/${SLUG}/widget?tab=tools`, { waitUntil: 'domcontentloaded' });
+    const tools = owner.page.locator('[data-chat-controls]');
+    await tools.waitFor();
+    return {
+      tools,
+      part: (name: string) => tools.locator(`[data-control-part="${name}"]`),
+      look: (name: string) => tools.locator(`[data-rating-style="${name}"]`),
+      locked: tools.locator('[data-locked-widget-features]'),
+    };
+  }
+
+  test('the chat tools: each key alone brings its own part back as it was saved, the two mails bring none, and the owner changes them', async ({ browser }) => {
+    test.setTimeout(240_000);
+    const w = words.chatControls;
+    const PARTS = ['menu', 'window', 'end', 'export'] as const;
+    const KEYS = [...PARTS.map((name) => CONTROL_SWITCHES[name].planKey), RATING_STYLE_SWITCH.planKey];
+    const saved = async () => (await q(`SELECT ${CONTROL_COLUMNS.join(', ')} FROM public.widget_settings WHERE workspace_id = $1`, [ws]))[0];
+    /** What a new visitor's widget is told of them. */
+    const given = async () => { const v = await visitor(browser); await v.close(); return v.config.controls as Row | undefined; };
+    const kept = await saved();
+
+    // Without the plan: what is stored is seen, said to reach nobody, and can only be turned off.
+    let page = await toolsPage();
+    for (const name of PARTS) {
+      await expect(page.part(name).getByRole('switch'), name).toHaveAttribute('aria-checked', 'true');
+      await expect(page.part(name).locator('[data-control-note]'), name).toHaveText(w.lockedKept);
+    }
+    for (const key of KEYS) await expect(page.locked, key).toContainText(capabilityLabel(key, side.main));
+    await expect(page.look('numbers')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.look('faces')).toBeDisabled();
+    await expect(page.tools.locator('[data-menu-item]')).toHaveCount(0);
+    await shots('tools-locked');
+
+    const on: Row = Object.fromEntries(PARTS.map((name) => [name, false]));
+    for (const name of PARTS) {
+      await flip([CONTROL_SWITCHES[name].planKey], true);
+      on[name] = true;
+      const controls = await given();
+      expect(controls, name).toMatchObject(on);
+      expect(controls, name).not.toHaveProperty('rating');
+    }
+    await flip([RATING_STYLE_SWITCH.planKey], true);
+    expect(await given()).toMatchObject({ ...on, rating: 'numbers' });
+    expect(await saved()).toEqual(kept);
+    if (!VISITOR_EMAIL_FEATURES_ENABLED) {
+      // A plan that names the two mails gives none of them, and nobody turns one on.
+      await admin('PUT', `/api/plans/admin/${plan}`, { entitlements: { ...await entitlements(), ...Object.fromEntries(VISITOR_MAIL_PLAN_KEYS.map((key) => [key, true])) } });
+      expect(JSON.stringify(await given())).not.toMatch(/transcript|reminder/i);
+      for (const column of CONTROL_MAIL_COLUMNS) expect(await settings({ [column]: true }), column).toMatchObject({ status: 403, body: { error: 'visitor_email_disabled' } });
+    }
+
+    page = await toolsPage();
+    await expect(page.tools.locator('[data-control-part]')).toHaveCount(PARTS.length + (VISITOR_EMAIL_FEATURES_ENABLED ? CONTROL_MAIL_COLUMNS.length : 0));
+    await expect(page.tools.locator('[data-control-note]')).toHaveCount(0);
+    await expect(page.locked).toHaveCount(0);
+    for (const width of [390, 1440]) {
+      await owner.page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await owner.page.waitForTimeout(300);
+      // Nothing of it runs out of a phone's screen.
+      expect(await owner.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), String(width)).toBeLessThanOrEqual(1);
+      expect(await page.tools.evaluate((el) => el.scrollWidth - el.clientWidth), String(width)).toBeLessThanOrEqual(1);
+    }
+    await shots('tools');
+    // The menu they get is drawn beside it: an item goes with its part.
+    await expect(page.tools.locator('[data-menu-item="pdf"]')).toBeVisible();
+    await page.part('export').getByRole('switch').click();
+    await expect(page.tools.locator('[data-menu-item="pdf"]')).toHaveCount(0);
+    await page.look('faces').click();
+    const changed = { ...kept, chat_export_enabled: false, rating_style: 'faces' };
+    await expect.poll(saved).toEqual(changed);
+    expect(await given()).toMatchObject({ ...on, export: false, rating: 'faces' });
+
+    await flip(KEYS, false);
+    expect(await given()).toBeUndefined();
+    expect(await saved()).toEqual(changed);
+    // Without the plan each can be turned off, and not on again.
+    for (const { column, planKey } of PARTS.map((name) => CONTROL_SWITCHES[name])) {
+      expect((await settings({ [column]: false })).status, planKey).toBe(200);
+      expect(await settings({ [column]: true }), planKey).toMatchObject({ status: 403, body: { error: 'plan_upgrade_required', denied: [planKey] } });
+    }
+    expect((await settings({ rating_style: 'auto' })).status).toBe(200);
+    expect(await settings({ rating_style: 'stars' })).toMatchObject({ status: 403, body: { error: 'plan_upgrade_required', denied: [RATING_STYLE_SWITCH.planKey] } });
+    // Nothing of it is left on the page but its name in another plan.
+    page = await toolsPage();
+    await expect(page.locked).toBeVisible();
+    await expect(page.tools.locator('[data-control-part], [data-rating-style]')).toHaveCount(0);
     expect(owner.errors).toEqual([]);
   });
 

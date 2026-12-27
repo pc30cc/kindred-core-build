@@ -54,6 +54,14 @@ const FIELD_LABEL_KEYS: Record<string, string> = {
   shop_coupons_enabled: 'widgetShop.parts.coupons',
   ticket_mode: 'widgetTickets.labels.mode',
   ticket_form: 'widgetTickets.labels.form',
+  // Widget → Chat tools.
+  chat_menu_enabled: 'chatControls.parts.menu',
+  chat_window_enabled: 'chatControls.parts.window',
+  end_chat_enabled: 'chatControls.parts.end',
+  chat_export_enabled: 'chatControls.parts.export',
+  transcript_email_enabled: 'chatControls.parts.transcript',
+  rating_reminder_enabled: 'chatControls.parts.reminder',
+  rating_style: 'chatControls.rating.label',
   // Settings → Privacy requests → Visitor privacy (VisitorPrivacyCard).
   tracking_requires_consent: 'privacy.visitor.consentTitle',
   tracking_keep_query: 'privacy.visitor.keepQueryTitle',
@@ -72,6 +80,8 @@ export function widgetSaveErrorMessage(err: unknown, t: Translate): string {
   if (e.code === 'home_cards_migration_required') return t('homeCards.errors.home_cards_migration_required');
   if (e.code === 'shop_migration_required') return t('widgetShop.errors.shop_migration_required');
   if (e.code === 'tickets_migration_required') return t('widgetTickets.errors.tickets_migration_required');
+  if (e.code === 'chat_controls_migration_required') return t('chatControls.errors.chat_controls_migration_required');
+  if (e.code === 'visitor_email_disabled') return t('chatControls.errors.visitor_email_disabled');
   if (e.code === 'reply_estimate_migration_required') return t('replyEstimate.migration');
   // The booking link: before migration 449c, or an address the server does not take.
   const bookingCode = e.code === 'booking_migration_required' ? e.code : e.issues.find((issue) => issue.path === 'booking_url')?.message ?? '';

@@ -16,6 +16,8 @@ and 280b (`chat_route_claim` and its helpers) and 284 (the inactivity close;
 285 the App Review workspace, 286 every chat channel, 287 a pre-chat wait
 only while unassigned). 438 gives the Manual queue out once the workspace
 assigns automatically.
+A visitor who ends their own chat: `server/services/widget/controls/endChat.ts`
+and migration 453 ("A visitor ends their chat", below).
 
 ## How it works
 
@@ -632,6 +634,60 @@ per channel.
   gate (`docs/CONVERSATION_LIMIT_POLICY.md`).
 - **Out of scope** (owner, 2026-10-26; not built): a notice or a rating on a
   channel; WhatsApp templates; a window per channel.
+
+## A visitor ends their chat ("End chat")
+
+Where the plan has `widget_end_chat` and the workspace switched it on (Widget →
+Chat tools; both off by default), the visitor can end their own widget
+conversation from the chat's menu (migration 453,
+`POST /api/widget/conversations/:id/close`; contract:
+`docs/visitor-widget/P6.md`, §5.1). It is a third kind of end beside the
+team's and the quiet period's: `closed_reason` and `closed_by` are `visitor`,
+never `operator` or `inactivity`.
+
+- **Whose.** Only the signed visitor whose conversation it is, and only a widget
+  conversation: another channel's, or platform support's, answers as one that is
+  not theirs (403). No status of it has to be right first: open, pending and
+  resolved all end the same way, one the team owes an answer too (it is the
+  visitor's to end), and one with a form, a flow or an order in it.
+- **At once and once.** `conversation_close_by_visitor()` takes the
+  conversation's row lock and writes the status, the markers (`CLOSED_KEYS`), the
+  two thread-end stamps, the timeline event and the visitor's nameless closed
+  line together, or nothing. Whoever comes second, another tab, an operator's
+  close or the timer, finds it ended and writes nothing: one line, one rating
+  card, one event. The line is prepared before (as for the quiet close); when
+  that fails the visitor is told to try again (503) and nothing has changed.
+- **Not during a call** (409 `call_active`): one that rings or connects stops it
+  for ten minutes at most, a live one as long as the `call` guard above believes
+  it (12 h), a place in the call queue until it runs out. A call invitation
+  nobody took is withdrawn with the end.
+- **No grace.** The 60 seconds of the quiet close are its own. The visitor's next
+  message, a second later or a week, starts a new conversation (gated and
+  counted like any other). Only the team brings this one back: "Reopen", or an
+  operator's reply, which clears the markers. An AI answer that was on its way is
+  dropped (`conversation_closed`).
+- **What the team sees.** The lists move as for a close by an operator, with
+  nobody as the actor; the thread and the timeline say the visitor ended it.
+  `updated_at` moves (a person did it), unlike for the timer. A conversation the
+  AI alone held keeps that hold: it is in the web panel's Closed box and in no
+  working list. Nobody is mailed a transcript for it.
+- **An operator who presses something at that moment.** `PATCH
+  /api/conversations/:id` writes a new status only while the conversation has not
+  ended since the request read it; its other fields (labels, priority, the
+  assignee) are written either way. One its visitor ended takes only `open`:
+  "Resolve" from a list that is behind (the phones offer it on a closed
+  conversation) would put it back among the live ones, to be ended, and rated, a
+  second time.
+- **Reports.** `conversations_closed_by_visitor` in the operators' report is its
+  own number, and the weekly e-mail leaves such a conversation out of
+  "Resolved": it is nobody's resolve. One an operator had resolved before the
+  visitor ended it stays that operator's (`endedAfterResolve`,
+  `shared/inactivityClose.ts`). The rating is the same card and the same scale.
+- **Before 453** the switch cannot be saved (409
+  `chat_controls_migration_required`), nobody is offered it and the route answers
+  that it is off (403). To stop it: the workspace's switch, or the plan's key; a
+  widget that is open learns it from its next config, and the route refuses at
+  once.
 
 ## Rollout checklist
 

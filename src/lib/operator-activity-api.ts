@@ -25,6 +25,11 @@ export interface OperatorActivityRow {
    * not a resolve. Absent from older servers (0).
    */
   conversations_auto_closed?: number;
+  /**
+   * Ended by the visitor ("End chat", migration 453) while open or pending:
+   * not a resolve. Absent from older servers (0).
+   */
+  conversations_closed_by_visitor?: number;
   replies_sent: number;
   /** Visitors' average rating (1–5, one decimal) in the window; null without ratings. */
   csat_avg?: number | null;
@@ -63,6 +68,8 @@ export interface OperatorActivityStats {
     csat_count?: number;
     /** Closed by the inactivity timer while open or pending (newer servers). */
     conversations_auto_closed?: number;
+    /** Ended by the visitor while open or pending (newer servers). */
+    conversations_closed_by_visitor?: number;
     /**
      * Ratings of conversations only the AI answered (subject 'ai', no
      * operator): never in an operator's satisfaction. Newer servers.

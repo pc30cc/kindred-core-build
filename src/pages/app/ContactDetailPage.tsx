@@ -45,6 +45,7 @@ import { inboxAllowed } from '@/lib/inboxAccess';
 import { isReadOnlyRole } from '../../../shared/readOnlyRole';
 import { systemMessageText, type SystemMessageMeta } from '@/lib/systemMessageText';
 import { CONVERSATION_STATUS_BADGE, conversationStatusLabel, normalizeConversationStatus } from '@/lib/conversationStatus';
+import { endedByVisitor } from '@/features/chatControls/endedByVisitor';
 import { isPlaceholderSubject } from '../../../shared/conversationSubject';
 import { missingFilesText, type MissingFile } from '../../../shared/channels/missingFile';
 
@@ -544,6 +545,11 @@ export default function ContactDetailPage() {
                                   )}>
                                     {conversationStatusLabel(t, conv.status)}
                                   </span>
+                                  {endedByVisitor(conv) && (
+                                    <span data-ended-by-visitor className="text-[10px] px-1.5 py-0.5 rounded-full font-medium bg-muted text-muted-foreground">
+                                      {t('inbox.closedVisitor')}
+                                    </span>
+                                  )}
                                   <span className="text-[10px] text-muted-foreground">{formatRelative(conv.updated_at)}</span>
                                   <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
                                     <Clock className="w-3 h-3" />

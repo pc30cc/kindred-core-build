@@ -14,6 +14,7 @@ import { FORM_WORDS } from '../../../../shared/widgetFormWords';
 import { TICKET_WORDS } from '../../../../shared/widgetTicketWords';
 import { chatPackScript, readPack } from '../../../../scripts/build/widgetLocales.mjs';
 import { boot, click, flush, key, resetWindow, typeInto, type ApiAnswer, type BootOptions, type Dict, type Harness } from '../coreFeaturesHarness';
+import { controls, fresh, part, styled } from '../controls/chatControls';
 import { SALES, TECH, TicketServer, ticketsConfig } from './ticketServer';
 
 /** The pages of a test: closed after it, so that none of them reads a thread of the next one's. */
@@ -167,6 +168,27 @@ for (const renderer of TEMPLATES) {
       expect([...page(h)!.querySelectorAll('[data-ticket-row]')].map((r) => r.textContent)).toEqual([expect.stringContaining(SAID.subject)]);
       expect(page(h)!.textContent).toContain(W.busy);
       expect(h.q('[data-ticket-do="create"]')).toBeNull();
+    });
+
+    it('stands in the chat’s menu: a new one, theirs once there is one, and no new one in a ticket’s own thread', async () => {
+      fresh();
+      const server = new TicketServer();
+      const h = await up(server, { renderer, config: controls('fa') });
+      await chat(h);
+      await styled(h);
+      const { ctx } = part().lent;
+      const offered = () => ctx.menuNow().filter((one) => /^tickets?$/.test(one.id)).map((one) => [one.id, one.order, one.label]);
+      expect(offered()).toEqual([['ticket', 50, W.create]]);
+      ctx.menuNow().find((one) => one.id === 'ticket')!.run();
+      await settle(h);
+      expect(screen(h)).toBe('form');
+      fill(h);
+      await send(h);
+      await chat(h);
+      expect(offered()).toEqual([['tickets', 55, W.mine]]);
+      ctx.menuNow().find((one) => one.id === 'tickets')!.run();
+      await settle(h);
+      expect(screen(h)).toBe('list');
     });
 
     it('a thread opened from the list goes back to it, to the row it was opened from', async () => {

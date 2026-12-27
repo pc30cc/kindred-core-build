@@ -5,7 +5,7 @@ the list, and the rule for every later phase (§4).
 
 - **Where:** Super Admin → Plans → the plan → «امکانات جدید ویجت و گفتگو» ("New widget and chat features"). One section, one
   switch and one line of explanation each.
-- **State:** all seventeen are off, on no plan, and no migration names one. No price, limit, plan or existing key changed.
+- **State:** all twenty-four are off, on no plan, and no migration names one. No price, limit, plan or existing key changed.
 - **The list in code:** `shared/visitorWidgetPlanKeys.ts`. Its guard, with an on/off test of the server per key:
   `src/test/plans/visitorWidgetPlanKeys.test.ts`. The real panel and widget: `e2e/planSwitchesFullStack.spec.ts`.
 
@@ -30,6 +30,13 @@ the list, and the rule for every later phase (§4).
 | `ai_message_translation` | both sides of a chat translated for the operator and the visitor | P2B | own | off; what was translated stays readable | AI Assistant |
 | `ai_multilingual_answers` | the AI answers in the visitor languages | P2E | own | the region's languages | AI Assistant; languages Published |
 | `visitor_mail_languages` | the reply e-mail in the visitor's language | P2E | none (one switch for the whole edition) | the region's language | the Super Admin's edition switch; languages Published |
+| `widget_chat_menu` | a ⋯ menu in the chat's bar in `default` and `intl` (sound, past chats), and the language in every template's menu | P6 | own | `default`/`intl` have no menu of their own; t1 and t2 keep theirs, without the language | the workspace's switch (Widget → Chat tools, as for all seven); `widget_visitor_languages` for the language |
+| `widget_chat_window` | the chat in a window of its own, and the visitor's tabs kept in step | P6 | own | each tab by itself, as before | the workspace's switch |
+| `widget_end_chat` | "End chat" for the visitor, with a question first | P6 | own | not offered, and the route refuses; chats ended before stay ended | the workspace's switch |
+| `widget_chat_export` | print the visitor's own chat, or save it as PDF with the browser | P6 | own | not offered, and the route refuses | the workspace's switch |
+| `widget_rating_styles` | stars, faces or numbers for the rating | P6 | own | the template's own look, asked and stored as before | the workspace's choice |
+| `widget_transcript_email` | the transcript by e-mail to the visitor's confirmed address | P6 | `transcriptEmail` of t1/t2 (off with the platform's switch) | not offered, and the route refuses | the platform's visitor mail (`shared/visitorEmail.ts`, off: until it is on the plan editor does not list this key); the workspace's switch |
+| `widget_rating_reminder` | one e-mail a day later for a chat the AI solved that was not rated | P6 | own | none is noted or sent | as above; AI Assistant; the workspace's switch |
 
 "Needs too" is said in the switch's own line in the plan editor.
 
@@ -48,6 +55,7 @@ language and still answer in German. Content in several languages works without 
 | The AI's fixed lines and its fact check in the visitor's language (P2E) | parts of `ai_multilingual_answers`: never run without it |
 | An operator's reading language (P2B) | a preference that only `ai_message_translation` uses |
 | `consent_required` text of the call widget, the pre-chat privacy line, `__gs('consent')` | existed before; the consent question itself was dropped (decision 12) |
+| The menu of t1 and t2, the past chats and the sound in it; an unknown item of it no longer mails a transcript (P6) | there before; a repair |
 | File, date and phone fields, the agreement field, form answers in the Inbox and in an export (P3A) | parts of `advanced_forms`; a stored answer is always readable |
 
 ## 3. How an "off" is held
@@ -55,7 +63,7 @@ language and still answer in German. Content in several languages works without 
 - **Visitor:** `resolveWidgetEntitlements` reads the plan; the config, the bootstrap, the call widget, the mail and the AI turn
   leave the capability out. With every key off `/config` is byte for byte the one of `1608381a`, whatever the workspace
   and the Super Admin have set up, in all six templates (`src/test/widget/configBaseline.test.ts`).
-- **An unreadable plan:** a process that had read the config keeps its last good one; with none, all seventeen keys read as off, stored
+- **An unreadable plan:** a process that had read the config keeps its last good one; with none, all twenty-four keys read as off, stored
   home cards, booking link and languages included. The columns from before this work keep their look, as before. A save, a form being
   sent or answered and a translation answer 503, not "upgrade".
 - **Saving:** 403 `plan_upgrade_required` with the key in `denied`, only when the save turns the thing **on** or adds to it. Sending the

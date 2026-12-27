@@ -108,6 +108,13 @@ const EN_LABELS: Record<string, string> = {
   ai_message_translation: 'AI Message Translation',
   ai_multilingual_answers: 'AI Answers in Every Visitor Language',
   visitor_mail_languages: 'Reply E-mail in the Visitor\'s Language',
+  widget_chat_menu: 'Chat Menu',
+  widget_chat_window: 'Chat in a Separate Window',
+  widget_end_chat: '"End Chat" Button',
+  widget_chat_export: 'Print or Save the Chat',
+  widget_rating_styles: 'Look of the Rating',
+  widget_transcript_email: 'Chat Transcript by E-mail',
+  widget_rating_reminder: 'Rating Reminder by E-mail',
   inbox_ai_queue: 'Inbox AI Queue Tab',
   inbox_needs_human: 'Inbox "Needs Human" Tab',
   inbox_team_chat: 'Inbox Colleagues Chat',
@@ -423,6 +430,34 @@ const FA: Record<string, CapabilityText> = {
   visitor_mail_languages: {
     label: 'ایمیل پاسخ به زبان بازدیدکننده',
     description: 'ایمیل «به پیام شما پاسخ داده شد» به زبان خود بازدیدکننده فرستاده می‌شود. فقط وقتی کار می‌کند که همین گزینه در «تنظیمات ویجت ← زبان‌های بازدیدکننده» هم روشن باشد.',
+  },
+  widget_chat_menu: {
+    label: 'منوی گفتگو',
+    description: 'بالای گفتگو منویی می‌آید که صدای اعلان‌ها و گفتگوهای قبلی بازدیدکننده را دارد. این گزینه برای قالب «آشنا» است؛ قالب‌های دیگر این منو را از اول دارند. وقتی «ویجت چندزبانه» روشن باشد، زبان هم در همه‌ی قالب‌ها به همین منو اضافه می‌شود. هر فضای کاری باید آن را در «ویجت ← ابزارهای گفتگو» هم روشن کند.',
+  },
+  widget_chat_window: {
+    label: 'گفتگو در پنجره‌ی جدا',
+    description: 'بازدیدکننده گفتگو را در یک پنجره‌ی کوچک و جدا باز می‌کند و کنار سایت نگه می‌دارد. هر فضای کاری باید آن را در «ویجت ← ابزارهای گفتگو» هم روشن کند.',
+  },
+  widget_end_chat: {
+    label: 'دکمه‌ی پایان گفتگو',
+    description: 'بازدیدکننده از منوی گفتگو و بعد از یک پرسش، گفتگوی خودش را تمام می‌کند و همان‌جا می‌تواند امتیاز بدهد. هر فضای کاری باید آن را در «ویجت ← ابزارهای گفتگو» هم روشن کند.',
+  },
+  widget_chat_export: {
+    label: 'چاپ یا ذخیره‌ی گفتگو',
+    description: 'بازدیدکننده گفتگوی خودش را با مرورگرش چاپ می‌کند یا به‌صورت PDF ذخیره می‌کند. یادداشت‌های تیم هیچ‌وقت در آن نمی‌آید. هر فضای کاری باید آن را در «ویجت ← ابزارهای گفتگو» هم روشن کند.',
+  },
+  widget_rating_styles: {
+    label: 'شکل امتیازدهی',
+    description: 'فضای کاری برای امتیاز بعد از گفتگو، به‌جای شکل خود قالب، ستاره، چهره یا عدد را انتخاب می‌کند. این انتخاب در «ویجت ← ابزارهای گفتگو» است.',
+  },
+  widget_transcript_email: {
+    label: 'ارسال متن گفتگو با ایمیل',
+    description: 'متن گفتگو به نشانی ایمیل تأییدشده‌ی خود بازدیدکننده فرستاده می‌شود، هر وقت خودش بخواهد. هر فضای کاری باید آن را در «ویجت ← ابزارهای گفتگو» هم روشن کند.',
+  },
+  widget_rating_reminder: {
+    label: 'ایمیل یادآوری امتیاز',
+    description: 'بازدیدکننده‌ای که هوش مصنوعی گفتگویش را حل کرده و هنوز امتیاز نداده است، یک روز بعد فقط یک ایمیل می‌گیرد. به ماژول «دستیار هوش مصنوعی» نیاز دارد. هر فضای کاری باید آن را در «ویجت ← ابزارهای گفتگو» هم روشن کند.',
   },
   inbox_ai_queue: {
     label: 'تب صف هوش مصنوعی در صندوق ورودی',
@@ -952,6 +987,34 @@ const TR: Record<string, CapabilityText> = {
   visitor_mail_languages: {
     label: 'Ziyaretçinin dilinde yanıt e-postası',
     description: '“Mesajınıza yanıt var” e-postası ziyaretçinin kendi dilinde gönderilir. Yalnızca “Widget ayarları → Ziyaretçi dilleri” altındaki aynı ayar da açıkken çalışır.',
+  },
+  widget_chat_menu: {
+    label: 'Sohbet menüsü',
+    description: 'Sohbetin üstünde, bildirim seslerini ve ziyaretçinin önceki sohbetlerini içeren bir menü çıkar. “Tanıdık” şablonu içindir; diğer şablonlarda bu menü zaten vardır. “Çok dilli widget” açıkken dil de her şablonda bu menüye eklenir. Her çalışma alanı bunu Widget → Sohbet araçları altında da açmalıdır.',
+  },
+  widget_chat_window: {
+    label: 'Ayrı pencerede sohbet',
+    description: 'Ziyaretçi sohbeti küçük, ayrı bir pencerede açar ve sitenin yanında tutar. Her çalışma alanı bunu Widget → Sohbet araçları altında da açmalıdır.',
+  },
+  widget_end_chat: {
+    label: '“Sohbeti bitir” düğmesi',
+    description: 'Ziyaretçi, sohbet menüsünden ve bir sorudan sonra kendi sohbetini bitirir; hemen puan da verebilir. Her çalışma alanı bunu Widget → Sohbet araçları altında da açmalıdır.',
+  },
+  widget_chat_export: {
+    label: 'Sohbeti yazdırma veya kaydetme',
+    description: 'Ziyaretçi kendi sohbetini tarayıcısıyla yazdırır veya PDF olarak kaydeder. Ekibin notları hiçbir zaman içinde yer almaz. Her çalışma alanı bunu Widget → Sohbet araçları altında da açmalıdır.',
+  },
+  widget_rating_styles: {
+    label: 'Puanlamanın görünümü',
+    description: 'Çalışma alanı, sohbet sonrası puanlama için şablonun kendi görünümü yerine yıldız, yüz veya sayı seçer. Seçim Widget → Sohbet araçları altındadır.',
+  },
+  widget_transcript_email: {
+    label: 'E-posta ile sohbet dökümü',
+    description: 'Ziyaretçi istediğinde sohbetinin dökümü kendi doğrulanmış e-posta adresine gönderilir. Her çalışma alanı bunu Widget → Sohbet araçları altında da açmalıdır.',
+  },
+  widget_rating_reminder: {
+    label: 'E-posta ile puanlama hatırlatması',
+    description: 'Yapay zekânın çözdüğü bir sohbeti puanlamamış ziyaretçi bir gün sonra tek bir e-posta alır. “Yapay Zekâ Asistanı” modülü gerekir. Her çalışma alanı bunu Widget → Sohbet araçları altında da açmalıdır.',
   },
   inbox_ai_queue: {
     label: 'Gelen Kutusu Yapay Zekâ Kuyruğu Sekmesi',

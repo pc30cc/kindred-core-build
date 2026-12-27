@@ -36,6 +36,8 @@ vi.mock('../../../server/services/widget/aiNudge/evaluate.js', async (orig) => (
   ...(await orig<object>()),
   evaluateAiProactiveNudge: async (_c: unknown, input: { locale: string; ctx: { locale: string } }) => { state.asked.push(['nudge', input.locale]); return { decision: 'suppress' }; },
 }));
+// The transcript route answers 403 before anything else while the platform mails no visitors (visitorEmailSwitch.test.ts).
+vi.mock('../../../shared/visitorEmail', () => ({ VISITOR_EMAIL_FEATURES_ENABLED: true, VISITOR_EMAIL_TEMPLATE_OPTIONS: ['transcriptEmail'] }));
 vi.mock('../../../server/services/visitorTranscript.js', async (orig) => ({
   ...(await orig<object>()),
   emailVisitorTranscript: async (_c: unknown, input: { locale?: string }) => { state.asked.push(['transcript', input.locale]); return { to: 'v***@example.com' }; },

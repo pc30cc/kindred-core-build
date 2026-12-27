@@ -22,7 +22,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { Slider } from '@/components/ui/slider';
-import { SHOP_PLAN_KEYS, WIDGET_TABS } from '@/lib/widgetTabs';
+import { CONTROLS_PLAN_KEYS, PANEL_CONTROL_PARTS, SHOP_PLAN_KEYS, WIDGET_TABS } from '@/lib/widgetTabs';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Copy, Check, Code, ExternalLink, Globe, Info, Palette, Settings, Shield, Eye, MessageSquare, Link2, Clock, Sparkles, Plus, Paperclip, Mic, Smile, Lock, Mail } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
@@ -87,6 +87,8 @@ import { WidgetTicketsSection } from '@/features/widgetTickets/WidgetTicketsSect
 import { usePreviewTickets } from '@/features/widgetTickets/usePreviewTickets';
 import { useCoupons } from '@/features/widgetShop/useCoupons';
 import { useWidgetFlows } from '@/hooks/useWidgetFlows';
+import { ChatControlsSection } from '@/features/chatControls/ChatControlsSection';
+import { CONTROL_SWITCHES } from '../../../shared/widgetControls';
 import { SmartRulesTab } from '@/components/app/widget/smart/SmartRulesTab';
 import { TranslateLink } from '@/features/contentTranslation/TranslateLink';
 import { SkeletonForm, Skeleton } from '@/components/common/Skeletons';
@@ -389,6 +391,11 @@ function WidgetPageContent() {
   const { data: couponsRead } = useCoupons(workspace?.id, { enabled: typeof widget?.shop_coupons_enabled === 'boolean' });
   const shopTabShown = shopTabPlanned || shopOnSale || tab === 'shop' || !!couponsRead?.coupons.length
     || Object.values(SHOP_SWITCHES).some(({ column }) => widget?.[column] === true);
+  // Chat tools: the same rule, with what is stored of them (nothing before migration 453).
+  const toolsPlanned = CONTROLS_PLAN_KEYS.some(planGives);
+  const toolsOnSale = useKeysOnSale(CONTROLS_PLAN_KEYS).length > 0;
+  const toolsTabShown = toolsPlanned || toolsOnSale || tab === 'tools' || (widget?.rating_style ?? 'auto') !== 'auto'
+    || PANEL_CONTROL_PARTS.some((part) => widget?.[CONTROL_SWITCHES[part].column] === true);
   const optionsPlan = useMemo<TemplateOptionsPlan>(
     () => ({ quickTopics: quickTopicsPlanned, booking: bookingPlanned, queuePlace: queuePlacePlanned, flows: flowsPlanned }),
     [quickTopicsPlanned, bookingPlanned, queuePlacePlanned, flowsPlanned],
@@ -748,11 +755,14 @@ function WidgetPageContent() {
     tickets: WIDGET_TICKETS_KEY,
     // Three keys (SHOP_SWITCHES): its section says what each lacks.
     shop: null,
+    // One key for each part (CONTROLS_PLAN_KEYS), said by its section too.
+    tools: null,
   };
   const tabAllowed = (v: string): boolean => {
     if (v === 'flows') return flowsPlanned;
     if (v === 'tickets') return ticketsPlanned;
     if (v === 'shop') return shopTabPlanned;
+    if (v === 'tools') return toolsPlanned;
     const cap = TAB_CAPABILITY[v];
     return !cap || capAllowed(cap);
   };
@@ -817,7 +827,7 @@ function WidgetPageContent() {
           </div>
 
           <TabsList className="mt-4 flex h-auto w-full flex-wrap items-center justify-start gap-1 rounded-3xl border border-border/70 bg-secondary/40 p-1 sm:rounded-full">
-            {WIDGET_TABS.filter(({ v }) => (v !== 'flows' || flowsTabShown) && (v !== 'tickets' || ticketsTabShown) && (v !== 'shop' || shopTabShown)).map(({ v, icon: Icon }) => (
+            {WIDGET_TABS.filter(({ v }) => (v !== 'flows' || flowsTabShown) && (v !== 'tickets' || ticketsTabShown) && (v !== 'shop' || shopTabShown) && (v !== 'tools' || toolsTabShown)).map(({ v, icon: Icon }) => (
               <TabsTrigger
                 key={v}
                 value={v}
@@ -1589,6 +1599,14 @@ function WidgetPageContent() {
             {/* ─── Shopping in the chat ─── */}
             <TabsContent value="shop">
               {widget && <WidgetShopSection key={workspace?.id} workspaceId={workspace?.id} settings={widget} planned={shopPlanned} includes={capAllowed} onSave={saveNow} />}
+            </TabsContent>
+
+            {/* ─── Chat tools ─── */}
+            <TabsContent value="tools">
+              <ChatControlsSection
+                key={workspace?.id} settings={live} gives={planGives} includes={capAllowed} template={previewTemplate}
+                languages={!!visitorUi?.options.length} onChange={(patch) => setFields(patch, { delay: 300 })}
+              />
             </TabsContent>
 
             {/* ─── Availability ─── */}

@@ -30,8 +30,8 @@ owner are in Persian.
 | P3A Forms | done locally, reviewed twice (18 and 12 findings, all fixed), not deployed; the consent question taken out again (owner, 2026-12-26) | "Visitor widget P3A" | "P3A: state" below; `docs/visitor-widget/P3A.md` |
 | P3B Flows | done locally, reviewed (13 findings, all fixed), not deployed | "Visitor widget P3B" | "P3B: guided flows" below; `docs/visitor-widget/P3B.md` |
 | P4 Storefront | done locally, reviewed (12 findings, 10 without the repeats, all fixed), not deployed; the cart and WooCommerce prices on cards wait for the plugin releases | "Visitor widget P4" | "P4: shopping inside the chat" below; `docs/visitor-widget/P4.md` |
-| P5 Tickets | built, integrated and reviewed locally, not deployed | | "P5: visitor tickets" below; `docs/visitor-widget/P5.md` |
-| P6 Menu, window, PDF, close | not started | | |
+| P5 Tickets | built, integrated and reviewed locally (7 faults, all fixed), not deployed | "Visitor widget P5" | "P5: visitor tickets" below; `docs/visitor-widget/P5.md` |
+| P6 Menu, window, PDF, close | built, integrated and reviewed locally (7 findings, all fixed), joined to P5, not deployed | "Visitor widget P6" | `docs/visitor-widget/P6.md` |
 | P7 Calls, screen share | not started | | |
 | P8 Integration, handoff | not started | | |
 
@@ -567,7 +567,7 @@ the switch "tickets" on the departments page is older and nothing reads it: use 
 
 ### Plan switches (decision 13, 2026-12-26)
 
-Seventeen switches in one section (`visitor_flows` is P3B's, the three of the shop P4's, `widget_tickets` P5's) of the plan editor, seven of them new in P3A:
+Twenty-four switches (`visitor_flows` is P3B's, the three of the shop P4's, `widget_tickets` P5's, seven P6's, its two mail ones not shown while the platform sends visitors no mail) of the plan editor, seven of them new in P3A:
 `widget_quick_topics`, `widget_booking_page`, `widget_help_search`,
 `widget_reply_estimate`, `widget_queue_place`, `widget_visitor_languages`,
 `visitor_mail_languages`. Before, these parts sat under `widget_appearance`,

@@ -21,6 +21,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { boot, click, flush, key, resetWindow, typeInto, type ApiAnswer, type BootOptions, type Harness } from './coreFeaturesHarness';
 import { avatarFace } from './avatarFace';
+import { CONTROL_WORDS } from '../../../shared/widgetControlsWords';
 
 type Row = Record<string, unknown>;
 
@@ -45,6 +46,10 @@ const closeOf = (id: string, cid: string, min = 1): Row => ({
 });
 /** What GET …/csat answers: nothing to rate, the transcript offered (the ⋯'s item); `over` for a rateable close. */
 const CSAT = (over: Row = {}) => ({ closed_id: null, rateable: false, rating: null, operator: null, transcript: { available: true, to: 'a•••@example.com' }, ...over });
+/** The transcript by email switched on (its own switch, docs/visitor-widget/P6.md §6.6; runtime-menu.js asks and sends). */
+const MAILS = { controls: { menu: false, window: false, end: false, export: false, transcript: true, words: CONTROL_WORDS.fa, styleUrl: 'https://cdn.test/widget/runtime-menu.abc.css' } };
+/** Its stylesheet's answer (jsdom loads none). */
+async function styled(h: Harness) { h.shadow.querySelectorAll('link[data-gs-part]').forEach((l) => l.dispatchEvent(new Event('load'))); await flush(10); }
 /** A page of this tab left on home (the current one restored behind it, its answers still unseen). */
 const ON_HOME = { tab: 'home', conversationId: null };
 const WORKSPACE = 'فروشگاه نیلوفر';
@@ -141,9 +146,10 @@ describe('t2 home: the current conversation, and a link to the earlier ones', ()
 
 describe('t2: a past conversation is read, not written', () => {
   it('t2\'s bar in the composer\'s place; who answered and when, never a presence; the transcript alone in its ⋯; the way back', async () => {
-    const h = start({ conversations: [{ id: 'c-live', status: 'open', operatorName: 'سارا' }, { id: 'c-past', status: 'closed', operatorName: 'سارا' }] });
+    const h = start({ conversations: [{ id: 'c-live', status: 'open', operatorName: 'سارا' }, { id: 'c-past', status: 'closed', operatorName: 'سارا' }], config: MAILS });
     await flush(40);
     await online(h);
+    await styled(h);
     expect(cid(h)).toBe('c-live');
     await openPast(h, 'c-past');
     expect(cid(h)).toBe('c-past');
@@ -243,9 +249,10 @@ describe('t2: the ⋯ offers the earlier conversations', () => {
   });
 
   it('on a fresh thread too (no transcript before a message); no count, as an unseen answer would be the current one', async () => {
-    const h = start({ conversations: [{ id: 'c-past', status: 'closed' }, { id: 'c-older', status: 'closed', unreadCount: 0 }] });
+    const h = start({ conversations: [{ id: 'c-past', status: 'closed' }, { id: 'c-older', status: 'closed', unreadCount: 0 }], config: MAILS });
     await flush(40);
     await online(h);
+    await styled(h);
     h.runtime.setTab('chat');
     await flush(20);
     expect(cid(h)).toBeNull();

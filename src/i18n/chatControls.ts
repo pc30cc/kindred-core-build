@@ -1,0 +1,145 @@
+/**
+ * Copy of Widget → Chat tools (docs/visitor-widget/P6.md §10): what visitors
+ * can do with their chat. Mounted as `chatControls` in every locale. The
+ * items of the menu's preview say what the widget itself says
+ * (shared/widgetControlsWords.ts); `preview.history` and `preview.language`
+ * are Core's own words, kept equal by src/test/chatControls.
+ */
+export const chatControlsEn = {
+  updating: 'This part is being updated. Please try again shortly.',
+  none: 'Your plan has none of these chat tools.',
+  chatOff: 'Live chat is off (Widget → Behavior), so visitors have none of this now.',
+  lockedKept: 'Not in your plan, so visitors do not see it. You can turn it off.',
+  /** An option of the worn template, by its own label. */
+  optionOff: '“{{option}}” is off in your template’s settings (Widget → Appearance), so visitors do not see it.',
+  needs: 'It also needs “{{feature}}” in your plan.',
+  title: 'What visitors can do with their chat',
+  description: 'Each part is off until you turn it on.',
+  parts: {
+    menu: 'Chat menu',
+    menuHint: 'A menu at the top of the chat with the notification sound and the visitor’s previous conversations.',
+    menuOwn: 'Your template already has a menu with the notification sound and previous conversations. This adds the language to it.',
+    menuLanguage: 'The visitor can change the language there too.',
+    menuOneLanguage: 'Your widget offers one language now, so this changes nothing yet.',
+    window: 'Chat in a separate window',
+    windowHint: 'Visitors open the chat in a small window of its own and keep it beside your site. It is not offered on phones.',
+    end: '“End chat” button',
+    endHint: 'Visitors end their own chat from its menu, after a question. Nothing is deleted: they can still read it, and so can your team.',
+    export: 'Print or save as PDF',
+    exportHint: 'The visitor’s browser opens its print window, where they print their chat or save it as a PDF. Your team’s notes are never in it.',
+    transcript: 'Transcript by email',
+    transcriptHint: 'Visitors can have the transcript of their chat sent to their own confirmed email address.',
+    reminder: 'Rating reminder by email',
+    reminderHint: 'A visitor who has not rated a chat the AI assistant solved gets one email, a day later.',
+  },
+  preview: {
+    title: 'The menu visitors see',
+    empty: 'There is no menu yet. Turn on a part to see it here.',
+    note: 'Visitors read it in the language of your widget, and see an item only when they can use it.',
+    history: 'Previous conversations',
+    language: 'Language',
+  },
+  rating: {
+    title: 'Rating after a chat',
+    description: 'Visitors rate a chat that has ended with this look. Every look has five steps, so your reports stay the same.',
+    label: 'Look of the rating',
+    looks: { auto: 'Your template’s own', stars: 'Stars', faces: 'Faces', numbers: 'Numbers' },
+    lockedKept: 'Not in your plan, so visitors see your template’s own look. You can go back to it here.',
+  },
+  errors: {
+    chat_controls_migration_required: 'This part is being updated. Please try again shortly.',
+    visitor_email_disabled: 'This email cannot be sent to visitors now, so it was not turned on.',
+  },
+};
+
+export const chatControlsFa: typeof chatControlsEn = {
+  updating: 'این بخش در حال به‌روزرسانی است. کمی بعد دوباره سر بزنید.',
+  none: 'هیچ‌کدام از ابزارهای گفتگو در پلن شما نیست.',
+  chatOff: 'گفتگوی زنده خاموش است (ویجت ← رفتار)؛ پس بازدیدکننده فعلاً هیچ‌کدام از این‌ها را نمی‌بیند.',
+  lockedKept: 'در پلن شما نیست و بازدیدکننده آن را نمی‌بیند. می‌توانید خاموشش کنید.',
+  optionOff: '«{{option}}» در تنظیمات قالب شما خاموش است (ویجت ← ظاهر)؛ پس بازدیدکننده آن را نمی‌بیند.',
+  needs: '«{{feature}}» هم باید در پلن شما باشد.',
+  title: 'امکانات گفتگو برای بازدیدکننده',
+  description: 'هر بخش تا وقتی روشنش نکنید خاموش است.',
+  parts: {
+    menu: 'منوی گفتگو',
+    menuHint: 'بالای گفتگو یک منو می‌آید که صدای اعلان‌ها و گفتگوهای قبلی بازدیدکننده در آن است.',
+    menuOwn: 'قالب شما از اول منویی با صدای اعلان‌ها و گفتگوهای قبلی دارد. این گزینه زبان را هم به آن اضافه می‌کند.',
+    menuLanguage: 'بازدیدکننده زبان را هم از همین منو عوض می‌کند.',
+    menuOneLanguage: 'ویجت شما فعلاً فقط یک زبان دارد؛ پس با روشن کردن این گزینه هنوز چیزی عوض نمی‌شود.',
+    window: 'گفتگو در پنجره‌ی جدا',
+    windowHint: 'بازدیدکننده گفتگو را در یک پنجره‌ی کوچک و جدا باز می‌کند و کنار سایت شما نگه می‌دارد. در گوشی این گزینه نشان داده نمی‌شود.',
+    end: 'دکمه‌ی پایان گفتگو',
+    endHint: 'بازدیدکننده از منوی گفتگو و بعد از یک پرسش، گفتگوی خودش را تمام می‌کند. چیزی پاک نمی‌شود: هم خودش و هم تیم شما باز می‌توانند آن را بخوانند.',
+    export: 'چاپ یا ذخیره به‌صورت PDF',
+    exportHint: 'پنجره‌ی چاپ مرورگر باز می‌شود و بازدیدکننده همان‌جا گفتگوی خودش را چاپ می‌کند یا به‌صورت PDF ذخیره می‌کند. یادداشت‌های تیم شما هیچ‌وقت در آن نمی‌آید.',
+    transcript: 'ارسال متن گفتگو با ایمیل',
+    transcriptHint: 'هر وقت بازدیدکننده بخواهد، متن گفتگو به نشانی ایمیل تأییدشده‌ی خودش فرستاده می‌شود.',
+    reminder: 'ایمیل یادآوری امتیاز',
+    reminderHint: 'بازدیدکننده‌ای که دستیار هوشمند گفتگویش را حل کرده و هنوز امتیاز نداده است، یک روز بعد فقط یک ایمیل می‌گیرد.',
+  },
+  preview: {
+    title: 'منویی که بازدیدکننده می‌بیند',
+    empty: 'هنوز منویی نیست. یکی از بخش‌ها را روشن کنید تا این‌جا ببینیدش.',
+    note: 'بازدیدکننده آن را به زبان ویجت شما می‌خواند و هر گزینه را فقط وقتی می‌بیند که به کارش بیاید.',
+    history: 'گفتگوهای قبلی',
+    language: 'زبان',
+  },
+  rating: {
+    title: 'امتیاز بعد از گفتگو',
+    description: 'بازدیدکننده با همین شکل به گفتگویی که تمام شده امتیاز می‌دهد. همه‌ی شکل‌ها پنج درجه دارند؛ پس گزارش‌های شما عوض نمی‌شود.',
+    label: 'شکل امتیازدهی',
+    looks: { auto: 'شکل خود قالب', stars: 'ستاره', faces: 'چهره', numbers: 'عدد' },
+    lockedKept: 'در پلن شما نیست و بازدیدکننده شکل خود قالب را می‌بیند. می‌توانید این‌جا به همان برگردید.',
+  },
+  errors: {
+    chat_controls_migration_required: 'این بخش در حال به‌روزرسانی است. کمی بعد دوباره امتحان کنید.',
+    visitor_email_disabled: 'فعلاً نمی‌شود این ایمیل را برای بازدیدکننده فرستاد؛ برای همین روشن نشد.',
+  },
+};
+
+export const chatControlsTr: typeof chatControlsEn = {
+  updating: 'Bu bölüm güncelleniyor. Lütfen biraz sonra tekrar deneyin.',
+  none: 'Bu sohbet araçlarının hiçbiri planınızda yok.',
+  chatOff: 'Canlı sohbet kapalı (Widget → Davranış), bu yüzden ziyaretçiler şu anda bunların hiçbirini görmez.',
+  lockedKept: 'Planınızda yok; ziyaretçiler görmez. Kapatabilirsiniz.',
+  optionOff: '“{{option}}” şablonunuzun ayarlarında kapalı (Widget → Görünüm), bu yüzden ziyaretçiler bunu görmez.',
+  needs: 'Planınızda “{{feature}}” de olmalıdır.',
+  title: 'Ziyaretçiler sohbetleriyle neler yapabilir',
+  description: 'Her bölüm, siz açana kadar kapalıdır.',
+  parts: {
+    menu: 'Sohbet menüsü',
+    menuHint: 'Sohbetin üstünde, bildirim seslerini ve ziyaretçinin önceki sohbetlerini içeren bir menü çıkar.',
+    menuOwn: 'Şablonunuzda bildirim seslerini ve önceki sohbetleri içeren bir menü zaten var. Bu seçenek menüye dili de ekler.',
+    menuLanguage: 'Ziyaretçi dili de bu menüden değiştirebilir.',
+    menuOneLanguage: 'Widget’ınız şu anda tek dil sunuyor, bu yüzden henüz bir şey değişmez.',
+    window: 'Ayrı pencerede sohbet',
+    windowHint: 'Ziyaretçi sohbeti küçük, ayrı bir pencerede açar ve sitenizin yanında tutar. Telefonlarda sunulmaz.',
+    end: '“Sohbeti bitir” düğmesi',
+    endHint: 'Ziyaretçi, menüden ve bir sorudan sonra kendi sohbetini bitirir. Hiçbir şey silinmez: sohbeti hem kendisi hem de ekibiniz okumaya devam edebilir.',
+    export: 'Yazdırma veya PDF olarak kaydetme',
+    exportHint: 'Tarayıcının yazdırma penceresi açılır; ziyaretçi sohbetini orada yazdırır veya PDF olarak kaydeder. Ekibinizin notları hiçbir zaman içinde yer almaz.',
+    transcript: 'E-posta ile sohbet dökümü',
+    transcriptHint: 'Ziyaretçi istediğinde sohbetinin dökümü kendi doğrulanmış e-posta adresine gönderilir.',
+    reminder: 'E-posta ile puanlama hatırlatması',
+    reminderHint: 'Yapay zekâ asistanının çözdüğü bir sohbeti puanlamamış ziyaretçi, bir gün sonra tek bir e-posta alır.',
+  },
+  preview: {
+    title: 'Ziyaretçilerin gördüğü menü',
+    empty: 'Henüz menü yok. Burada görmek için bir bölümü açın.',
+    note: 'Ziyaretçiler menüyü widget’ınızın dilinde okur ve bir seçeneği yalnızca kullanabilecekleri zaman görür.',
+    history: 'Önceki sohbetler',
+    language: 'Dil',
+  },
+  rating: {
+    title: 'Sohbet sonrası puanlama',
+    description: 'Ziyaretçiler biten bir sohbeti bu görünümle puanlar. Her görünümde beş basamak vardır, bu yüzden raporlarınız değişmez.',
+    label: 'Puanlamanın görünümü',
+    looks: { auto: 'Şablonun kendi görünümü', stars: 'Yıldız', faces: 'Yüz', numbers: 'Sayı' },
+    lockedKept: 'Planınızda yok; ziyaretçiler şablonun kendi görünümünü görür. Buradan ona dönebilirsiniz.',
+  },
+  errors: {
+    chat_controls_migration_required: 'Bu bölüm güncelleniyor. Lütfen biraz sonra tekrar deneyin.',
+    visitor_email_disabled: 'Bu e-posta şu anda ziyaretçilere gönderilemiyor, bu yüzden açılmadı.',
+  },
+};

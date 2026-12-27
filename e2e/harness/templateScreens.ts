@@ -43,6 +43,7 @@
 import { chromium, type Browser, type BrowserContext, type Page, type Route } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import { CONTROL_WORDS } from '../../shared/widgetControlsWords';
 import { FAKE_MEDIA_ARGS, templateAssets } from './widgetHarness';
 
 const root = process.cwd();
@@ -1460,6 +1461,9 @@ export const SCREEN_STATES: Record<string, StateSpec> = {
       await page.locator('[data-csat-submit]').click();
       await pause(page, 500);
       await page.locator('[data-csat-transcript]').click();
+      await page.locator('[data-chat-sheet="transcript"] [data-sheet-go]').click();
+      await page.locator('[data-sheet-go]').waitFor({ state: 'hidden' });
+      await page.locator('[data-sheet-keep]').click();
       await pause(page, 500);
     },
   },
@@ -1967,6 +1971,10 @@ async function shoot(browser: Browser, name: string, spec: StateSpec, opts: Scre
   fixture.config.primaryColor = opts.accent || '#3B82F6';
   if (opts.templateOptions) fixture.config.templateOptions = { ...opts.templateOptions };
   if (spec.setup) spec.setup(fixture);
+  // Where the state's conversation offers its transcript, the workspace has that on (docs/visitor-widget/P6.md §6.7).
+  if (tpl.extras && (fixture.csat as { transcript?: { available?: boolean } } | undefined)?.transcript?.available) {
+    fixture.config.controls = { menu: false, window: false, end: false, export: false, transcript: true, words: CONTROL_WORDS[locale], styleUrl: '/widget/runtime-menu.css' };
+  }
   // The International edition: its logo direction on the shell (the loader
   // puts lg-thread / lg-open there), the RESPOK kit on the launcher.
   const direction = (opts.templateOptions || {}).logoDirection === 'open' ? 'open' : 'thread';

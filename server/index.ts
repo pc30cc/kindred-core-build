@@ -148,6 +148,7 @@ import { startAbandonedOperationsTicker } from './services/channels/operationFai
 import { startNotificationEmailTicker } from './services/notificationEmail/ticker.js';
 import { startChatRoutingTicker } from './services/chatRoutingTicker.js';
 import { startVisitorReplyEmailTicker } from './services/visitorReplyEmail.js';
+import { startVisitorRatingReminderTicker } from './services/visitorRatingReminder.js';
 import { visitorEmailUnsubscribeRouter } from './routes/visitorEmailUnsubscribe.js';
 import { startConversationIdleCloseTicker } from './services/conversationIdleCloseTicker.js';
 import { startAiHealthPersistence } from './services/ai/healthPersistence.js';
@@ -1087,6 +1088,12 @@ const httpServer = app.listen(config.port, () => {
   // reply, five minutes after it, unless they saw it (every 30 s; a no-op
   // before migration 310). See server/services/visitorReplyEmail.ts.
   startVisitorReplyEmailTicker(config);
+
+  // The one reminder to rate a chat the AI solved, a day after it ended
+  // (every 5 min). Not started while the platform sends visitors no such
+  // mail (shared/visitorEmail.ts), which is how it ships. See
+  // server/services/visitorRatingReminder.ts.
+  startVisitorRatingReminderTicker(config);
 
   // AI models (migration 307; docs/operations/AI_MODELS.md): the failover
   // loop's health marks are written to ai_model_health and fanned out on the

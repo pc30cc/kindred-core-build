@@ -42,6 +42,14 @@ export const COLUMNS_AT_DEFAULT: Record<string, unknown> = {
   // P5 (migration 452).
   ticket_mode: 'off',
   ticket_form: {},
+  // P6 (migration 453).
+  chat_menu_enabled: false,
+  chat_window_enabled: false,
+  end_chat_enabled: false,
+  chat_export_enabled: false,
+  transcript_email_enabled: false,
+  rating_reminder_enabled: false,
+  rating_style: 'auto',
 };
 
 /**
@@ -60,6 +68,13 @@ export const ROW_IN_USE: Record<string, unknown> = {
   shop_coupons_enabled: true,
   ticket_mode: 'prefer',
   ticket_form: { title: 'Tell us', fields: { phone: 'required' } },
+  chat_menu_enabled: true,
+  chat_window_enabled: true,
+  end_chat_enabled: true,
+  chat_export_enabled: true,
+  transcript_email_enabled: true,
+  rating_reminder_enabled: true,
+  rating_style: 'numbers',
 };
 /** Topics of the templates that had none, and every option that came later. */
 export const optionsInUse = (templateId: string): Record<string, unknown> => ({

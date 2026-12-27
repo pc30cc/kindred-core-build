@@ -93,6 +93,8 @@ import { isPackLanguage, resolveVisitorLanguage, visitorLanguage } from '../../s
 import { parseBookingUrl } from '../../shared/widgetBooking.js';
 import { cleanTicketForm, TICKET_MODES, TICKETS_MIGRATION_REQUIRED } from '../../shared/visitorTickets.js';
 import { SHOP_MIGRATION_REQUIRED, SHOP_SWITCHES } from '../../shared/widgetShop.js';
+import { CONTROL_COLUMNS, CONTROL_MAIL_COLUMNS, CONTROLS_MIGRATION_REQUIRED, RATING_STYLES } from '../../shared/widgetControls.js';
+import { VISITOR_EMAIL_FEATURES_ENABLED } from '../../shared/visitorEmail.js';
 import { isChosenTemplateUnavailable, isTemplateColumnMissing, TEMPLATE_CATALOG_MIGRATION_REQUIRED } from '../services/widget/templateCatalog.js';
 import {
   CHAT_TEMPLATE_LOCALES,
@@ -530,6 +532,16 @@ const widgetSettingsPatchSchema = z.object({
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: form.problem, path: form.at ? form.at.split('.') : [] });
     return z.NEVER;
   }).optional(),
+  // What a visitor can do with their chat (migration 453, shared/widgetControls.ts):
+  // the menu, the separate window, "End chat", the printout, the two mails
+  // (only while the platform sends visitors any) and the look of a rating.
+  chat_menu_enabled: z.boolean().optional(),
+  chat_window_enabled: z.boolean().optional(),
+  end_chat_enabled: z.boolean().optional(),
+  chat_export_enabled: z.boolean().optional(),
+  transcript_email_enabled: z.boolean().optional(),
+  rating_reminder_enabled: z.boolean().optional(),
+  rating_style: z.enum(RATING_STYLES).optional(),
   // The page "book a time" opens (migration 449c, shared/widgetBooking.ts);
   // '' and null clear it.
   booking_url: z.string().max(2000).nullable().transform((value, ctx) => {
@@ -624,6 +636,14 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
     const { data, error } = await sb.from('widget_settings').select('*').eq('workspace_id', workspaceId).maybeSingle();
     return error ? null : (data ?? {}) as Record<string, unknown>;
   };
+  // The two mails to a visitor are nobody's to turn on while the platform
+  // sends visitors none (shared/visitorEmail.ts), whatever the plan says.
+  if (!VISITOR_EMAIL_FEATURES_ENABLED) {
+    const asked = CONTROL_MAIL_COLUMNS.filter((column) => (parsed.data as Record<string, unknown>)[column] === true);
+    const stored = asked.length ? await storedRow() : {};
+    if (!stored) return res.status(500).json({ error: 'settings_unreadable' });
+    if (asked.some((column) => stored[column] !== true)) return res.status(403).json({ error: 'visitor_email_disabled' });
+  }
   let guard = guardWidgetSettingsPatch(parsed.data as Record<string, unknown>, entitlements);
   if (!guard.ok) {
     // What is stored already may be sent back, or made less of.
@@ -767,6 +787,8 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
         if (Object.values(SHOP_SWITCHES).some(({ column }) => column in patch && error.message.includes(column))) return res.status(409).json(SHOP_MIGRATION_REQUIRED);
         // Before migration 452 there are no tickets.
         if (['ticket_mode', 'ticket_form'].some((column) => column in patch && error.message.includes(column))) return res.status(409).json(TICKETS_MIGRATION_REQUIRED);
+        // Before migration 453 there is nothing a visitor can do with their chat.
+        if (CONTROL_COLUMNS.some((column) => column in patch && error.message.includes(column))) return res.status(409).json(CONTROLS_MIGRATION_REQUIRED);
         // Before migration 449c there is no booking link.
         if ('booking_url' in patch && isBookingColumnMissing(error)) return res.status(409).json(BOOKING_MIGRATION_REQUIRED);
         // Before migration 449 there is no list of offered languages.

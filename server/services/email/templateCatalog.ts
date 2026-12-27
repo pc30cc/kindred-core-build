@@ -152,6 +152,9 @@ export const EMAIL_TEMPLATE_CATALOG: readonly EmailTemplateCatalogEntry[] = [
   sent('visitor_conversation_transcript', 'transactional', ['workspace', 'workspace_name', 'date', 'transcript', 'transcript_text']),
   // visitorReplyEmail.ts: a visitor who left before the team answered (rows from migration 310).
   sent('visitor_reply_notice', 'notification', ['workspace', 'site', 'action_url'], { kind: 'notification' }),
+  // visitorRatingReminder.ts: one a day after a chat the AI solved; none while the platform sends visitors no mail
+  // (shared/visitorEmail.ts; rows from migration 453).
+  sent('visitor_rating_reminder', 'notification', ['workspace', 'site', 'action_url'], { kind: 'notification' }),
   // ai/healthAlerts.ts: a dead AI model, a rejected key or an empty quota,
   // to the platform admins (owner decision 8; rows from migration 307b).
   sent('ai_model_alert', 'transactional', ['alert_title', 'what', 'todo', 'last_error', 'action_url']),
@@ -238,6 +241,7 @@ export const REQUIRED_TEMPLATE_KEYS: Readonly<Record<string, string>> = {
   invite_member: 'action_url',
   invite_otp: 'code',
   visitor_reply_notice: 'action_url',
+  visitor_rating_reminder: 'action_url',
   visitor_conversation_transcript: 'transcript',
   [NOTIFICATION_EMAILS.transcripts.slug]: 'transcript',
   [NOTIFICATION_EMAILS.product_updates.slug]: 'body',
@@ -608,6 +612,9 @@ const SAMPLES: Record<string, Builder> = {
   },
   // The real link is the workspace's own site; a preview's stays on the platform.
   visitor_reply_notice: (words, ctx) => ({
+    data: { workspace: words.workspace, site: SAMPLE_VISITOR_SITE, action_url: `${ctx.appUrl}/` },
+  }),
+  visitor_rating_reminder: (words, ctx) => ({
     data: { workspace: words.workspace, site: SAMPLE_VISITOR_SITE, action_url: `${ctx.appUrl}/` },
   }),
   // A visitor's words reach the HTML part only, escaped (offlineNotice.ts).

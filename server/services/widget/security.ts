@@ -289,6 +289,11 @@ const RATE_LIMITS: Record<string, RateLimitCaps> = {
   // and after a change. POST /tickets writes to the team: it counts under
   // `message`. Both need a signed visitor.
   tickets:        { window: 60, visitor: 30, anonymous: 30, shared: 300 },
+  // POST /conversations/:id/close (the visitor ends their own chat) and GET
+  // /conversations/:id/export (up to 500 messages, read anew for each print).
+  // Both need a signed visitor.
+  chat_end:       { window: 60, visitor: 10, anonymous: 10, shared: 100 },
+  chat_export:    { window: 60, visitor: 6, anonymous: 6, shared: 60 },
   refresh:        { window: 60, visitor: 20, anonymous: 200, shared: 2000 },
   default:        { window: 60, visitor: 30, anonymous: 300, shared: 3000 },
 };

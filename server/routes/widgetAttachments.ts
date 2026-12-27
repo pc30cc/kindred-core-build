@@ -519,9 +519,10 @@ export async function enrichMessagesWithAttachments<T extends { id?: string; met
    * it (the widget's reads): a file is then described only when it is bound
    * to that conversation, so a visitor's message naming another file's id
    * (POST /message stores the id it is given) never shows its name, type
-   * and size (audit widgetapi-5).
+   * and size (audit widgetapi-5). `strict`: a failed read throws, for a caller
+   * that must not pass a part off as the whole (the visitor's printout).
    */
-  opts?: { conversationId?: string | null },
+  opts?: { conversationId?: string | null; strict?: boolean },
 ): Promise<Array<T | (T & { attachment: PublicAttachmentMeta })>> {
   const scopeConversationId = opts?.conversationId || null;
   const inScope = (r: { conversation_id?: string | null }) => !scopeConversationId || r.conversation_id === scopeConversationId;
@@ -542,11 +543,12 @@ export async function enrichMessagesWithAttachments<T extends { id?: string; met
 
   // Lookup by attachment id (from metadata)
   if (idsFromMeta.size > 0) {
-    const { data } = await sb
+    const { data, error } = await sb
       .from('conversation_attachments')
       .select('id, file_name, mime_type, size_bytes, message_id, status, workspace_id, conversation_id')
       .in('id', Array.from(idsFromMeta))
       .eq('workspace_id', workspaceId);
+    if (error && opts?.strict) throw new Error(`reading the files: ${error.message}`);
     for (const r of (data || [])) {
       if (r.status !== 'attached' && r.status !== 'uploaded') continue;
       if (!inScope(r)) continue;
@@ -564,12 +566,13 @@ export async function enrichMessagesWithAttachments<T extends { id?: string; met
 
   // Lookup by message_id (covers cases where metadata didn't carry it)
   if (messageIds.size > 0) {
-    const { data } = await sb
+    const { data, error } = await sb
       .from('conversation_attachments')
       .select('id, file_name, mime_type, size_bytes, message_id, status, workspace_id, conversation_id')
       .in('message_id', Array.from(messageIds))
       .eq('workspace_id', workspaceId)
       .eq('status', 'attached');
+    if (error && opts?.strict) throw new Error(`reading the files: ${error.message}`);
     for (const r of (data || [])) {
       if (!r.message_id || byMsgId[r.message_id]) continue;
       if (!inScope(r)) continue;

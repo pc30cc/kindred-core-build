@@ -40,11 +40,14 @@
  * operator: it counts for nobody's satisfaction, nor the team's csat_avg, and
  * is reported on its own line (`totals.csat_ai_avg` / `csat_ai_count`).
  *
- * RESOLVED and CLOSED AUTOMATICALLY (migration 284, shared/inactivityClose.ts
- * conversationEndOf): `conversations_resolved` counts an operator's resolve
- * or close, and a resolve the system closed later; `conversations_auto_closed`
- * the conversations the system closed from open or pending after the quiet
- * period. An older backend sends no conversations_auto_closed (read as 0).
+ * RESOLVED, CLOSED AUTOMATICALLY and ENDED BY THE VISITOR (migrations 284 and
+ * 453, shared/inactivityClose.ts conversationEndOf): `conversations_resolved`
+ * counts an operator's resolve or close, and a resolve the system or the
+ * visitor closed later; `conversations_auto_closed` the conversations the
+ * system closed from open or pending after the quiet period;
+ * `conversations_closed_by_visitor` the ones the visitor ended from open or
+ * pending ("End chat"), nobody's resolve. An older backend sends neither of
+ * the last two (read as 0).
  *
  * A TAB THAT GOES AWAY (R-11): the panel names its tab in every beat
  * (`source_id`, a random id per tab) and, when the tab goes away (pagehide;
@@ -91,7 +94,7 @@ import { recordOperatorActivity } from '../services/widget/operatorActivity.js';
 import { hiddenMembersFor } from '../services/teamVisibility.js';
 import { hydrateUserAvatars } from '../services/storage/urlResolver.js';
 import { isRelationMissing } from '../services/billing/entitlementParse.js';
-import { conversationEndOf } from '../../shared/inactivityClose.js';
+import { conversationEndOf, endedAfterResolve } from '../../shared/inactivityClose.js';
 
 export const operatorActivityRouter = Router();
 
@@ -469,14 +472,16 @@ operatorActivityRouter.get('/:workspaceId/stats', async (req, res) => {
 
       const assigned = (convs || []).filter((c) => c.assigned_to === m.user_id);
       // Resolved by them: resolved, closed by an operator (or before 284),
-      // or resolved by them and closed later by the system. Closed by the
-      // system from open or pending is "Closed automatically".
+      // or resolved by them and closed later by the system or its visitor.
+      // Closed by the system from open or pending is "Closed automatically",
+      // ended by its visitor from there "Ended by the visitor".
       const ends = assigned.map((c) => conversationEndOf(String(c.status), {
         closed_reason: (c as { closed_reason?: string | null }).closed_reason,
         closed_from: (c as { closed_from?: string | null }).closed_from,
       }));
-      const resolved = ends.filter((e) => e === 'resolved' || e === 'closed_operator' || e === 'closed_inactive_after_resolve').length;
+      const resolved = ends.filter((e) => e === 'resolved' || e === 'closed_operator' || endedAfterResolve(e)).length;
       const autoClosed = ends.filter((e) => e === 'closed_inactive').length;
+      const closedByVisitor = ends.filter((e) => e === 'closed_visitor').length;
 
       const live = computeOperatorState(prefsMap.get(m.user_id), now);
       const rated = ratings.get(m.user_id);
@@ -495,6 +500,7 @@ operatorActivityRouter.get('/:workspaceId/stats', async (req, res) => {
         conversations_assigned: assigned.length,
         conversations_resolved: resolved,
         conversations_auto_closed: autoClosed,
+        conversations_closed_by_visitor: closedByVisitor,
         replies_sent: replies.get(m.user_id) ?? 0,
         csat_avg: averageScore(rated?.sum ?? 0, rated?.count ?? 0),
         csat_count: rated?.count ?? 0,
@@ -519,6 +525,7 @@ operatorActivityRouter.get('/:workspaceId/stats', async (req, res) => {
         conversations_assigned: rows.reduce((s, r) => s + r.conversations_assigned, 0),
         conversations_resolved: rows.reduce((s, r) => s + r.conversations_resolved, 0),
         conversations_auto_closed: rows.reduce((s, r) => s + r.conversations_auto_closed, 0),
+        conversations_closed_by_visitor: rows.reduce((s, r) => s + r.conversations_closed_by_visitor, 0),
         // Connected right now (active or away), not merely "available" in
         // their settings.
         online_now: rows.filter((r) => r.presence_state === 'active' || r.presence_state === 'away').length,

@@ -32,6 +32,10 @@
  * short line without a link in it. The page the visitor was on only picks
  * which of the workspace's own sites is named.
  *
+ * A mail that waits for the provider is looked at once more when its turn
+ * comes: one whose reply was read since, or whose reader pressed "stop", is
+ * cancelled (noLongerWanted, email/deliveryChecks.ts).
+ *
  * It is separate from VISITOR_EMAIL_FEATURES_ENABLED (shared/visitorEmail.ts),
  * which stays off: the transcript and the away thread's email step.
  */
@@ -47,6 +51,7 @@ import { VISITOR_MAIL_WORDS } from '../../shared/visitorMailWords.js';
 import { resolveEmailScope, type EmailRequest } from './email/index.js';
 import { getPlatformAllowedLocales } from './platformRegion.js';
 import { enqueueEmail } from './email/outbox.js';
+import { registerDeliveryCheck } from './email/deliveryChecks.js';
 import { peekEmailQuota, takeEmailQuota } from './email/sendQuota.js';
 import { onProcessShutdown } from './jobs/processShutdown.js';
 import { registeredWebsiteDomains } from './callCenter/callWidgetDomains.js';
@@ -80,10 +85,12 @@ const GIVE_UP_MS = 6 * 60 * 60 * 1000;
 const REPLY_AGE_MAX_MS = DAY_SECONDS * 1000;
 /** How long a stopping backend waits for the conversation in hand. */
 const STOP_WAIT_MS = 20_000;
+/** One mail per reply: the queue's key is this and the reply's id. */
+const DEDUPE_PREFIX = 'visitor_reply:';
 
 export type VisitorMailLocale = 'fa' | 'en' | 'tr';
 
-function mailLocale(value: unknown): VisitorMailLocale {
+export function mailLocale(value: unknown): VisitorMailLocale {
   const base = String(value ?? '').toLowerCase().split(/[-_]/)[0];
   return base === 'fa' || base === 'tr' ? base : 'en';
 }
@@ -112,12 +119,15 @@ export interface VisitorOptOut {
   addressHash: string;
   /** The page's language: a registry id (shared/visitorLanguages.ts). */
   locale: string;
+  /** The link of the rating's reminder (visitorRatingReminder.ts); without it, the reply mail's. The list is one. */
+  about?: 'rating';
 }
 
 /** The link's token: the workspace, the address's hash (never the address) and the page's language. */
 export function signVisitorOptOut(input: VisitorOptOut, now: number = Date.now()): string | null {
   const body = Buffer.from(JSON.stringify({
     v: 1, w: input.workspaceId, h: input.addressHash, l: input.locale, x: Math.floor((now + TOKEN_TTL_MS) / 1000),
+    ...(input.about ? { a: input.about } : {}),
   })).toString('base64url');
   const sig = signature(body);
   return sig ? `${body}.${sig}` : null;
@@ -135,7 +145,10 @@ export function readVisitorOptOut(token: unknown, now: number = Date.now()): Vis
     const c = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Record<string, unknown>;
     if (c.v !== 1 || typeof c.w !== 'string' || !UUID.test(c.w) || typeof c.h !== 'string' || !HASH.test(c.h)) return null;
     if (typeof c.x !== 'number' || c.x * 1000 <= now) return null;
-    return { workspaceId: c.w, addressHash: c.h, locale: visitorMailWords(c.l) ? visitorLanguage(c.l)!.id : mailLocale(c.l) };
+    return {
+      workspaceId: c.w, addressHash: c.h, locale: visitorMailWords(c.l) ? visitorLanguage(c.l)!.id : mailLocale(c.l),
+      ...(c.a === 'rating' ? { about: 'rating' as const } : {}),
+    };
   } catch {
     return null;
   }
@@ -155,7 +168,7 @@ export async function recordVisitorOptOut(config: ServerConfig, input: VisitorOp
 // ─── A reply was written ──────────────────────────────────────────────────
 
 /** "Does not exist" (before migration 310): a function, a table, a column. */
-function isMissing(error: { code?: unknown } | null | undefined): boolean {
+export function isMissing(error: { code?: unknown } | null | undefined): boolean {
   return ['42883', 'PGRST202', '42P01', 'PGRST205', '42703', 'PGRST204'].includes(String(error?.code ?? ''));
 }
 
@@ -195,7 +208,7 @@ const timeOf = (value: unknown): number => {
 };
 
 /** A read's rows, or its error thrown: an outage is never read as "not seen". */
-function rowsOf<T>(res: { data: unknown; error: { message: string } | null }): T[] {
+export function rowsOf<T>(res: { data: unknown; error: { message: string } | null }): T[] {
   if (res.error) throw new Error(res.error.message);
   return (Array.isArray(res.data) ? res.data : res.data ? [res.data] : []) as T[];
 }
@@ -203,7 +216,7 @@ function rowsOf<T>(res: { data: unknown; error: { message: string } | null }): T
 /** Names kept for documentation and tests (RFC 2606): nobody reads mail there. */
 const RESERVED_DOMAIN = /(^|\.)(example\.(com|net|org)|example|test|invalid|localhost)$/i;
 
-function mailable(value: unknown): string | null {
+export function mailable(value: unknown): string | null {
   const address = parseEmailAddress(value);
   return address && !RESERVED_DOMAIN.test(address.slice(address.lastIndexOf('@') + 1)) ? address : null;
 }
@@ -229,7 +242,7 @@ const LINK = new RegExp([
  * The name a workspace gave itself, as the mail may carry it: one line, cut
  * short. Null for none, or for one a mail program would turn into a link.
  */
-function nameForMail(value: unknown): string | null {
+export function nameForMail(value: unknown): string | null {
   const name = String(value ?? '').replace(UNSEEN_TO_DROP, '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
   // Read as such a program does: without the unseen, full-width forms as the plain ones.
   const read = name.replace(UNSEEN, '').normalize('NFKC');
@@ -258,7 +271,7 @@ export function visitorSite(page: unknown, domains: readonly string[]): { site: 
   return { site: shownHost(own[0]), url: `https://${own[0]}/` };
 }
 
-async function workspaceDomains(config: ServerConfig, workspaceId: string): Promise<string[]> {
+export async function workspaceDomains(config: ServerConfig, workspaceId: string): Promise<string[]> {
   const [registered, rules] = await Promise.all([
     registeredWebsiteDomains(config, workspaceId),
     getWorkspaceOriginRules(config, workspaceId),
@@ -407,7 +420,7 @@ async function processNotice(config: ServerConfig, row: NoticeRow, now: number):
     locale,
     visitorLanguage: theirs,
     stopUrl: `${base}${VISITOR_UNSUBSCRIBE_PATH}/${token}`,
-  }), { dedupeKey: `visitor_reply:${unseen.id}`, expiresAt: new Date(Date.now() + GIVE_UP_MS) });
+  }), { dedupeKey: `${DEDUPE_PREFIX}${unseen.id}`, expiresAt: new Date(Date.now() + GIVE_UP_MS) });
   if (!queued.queued) {
     if (queued.error === 'outbox_unavailable') throw new Error('the mail could not be queued');
     console.warn('[visitor-reply-email] mail not queued:', queued.error);
@@ -420,6 +433,36 @@ async function processNotice(config: ServerConfig, row: NoticeRow, now: number):
   for (const limit of limits) await takeEmailQuota(config, limit);
   return 'queued';
 }
+
+/**
+ * The queue's last look at a mail that waited for the provider: the reason
+ * nobody wants it any longer, or null. Its reply (the dedupe key names it) is
+ * gone, or was read or answered since; or its reader pressed "stop".
+ */
+async function noLongerWanted(config: ServerConfig, request: EmailRequest, queued: { dedupeKey: string | null }): Promise<string | null> {
+  const replyId = queued.dedupeKey?.startsWith(DEDUPE_PREFIX) ? queued.dedupeKey.slice(DEDUPE_PREFIX.length) : '';
+  if (!request.workspaceId || !UUID.test(replyId)) return null;
+  const sb = getServiceClient(config);
+  const stopped = rowsOf(await sb.from('visitor_email_optouts').select('address_hash')
+    .eq('workspace_id', request.workspaceId).eq('address_hash', visitorAddressHash(request.to)).limit(1));
+  if (stopped.length) return 'opted_out';
+  const reply = rowsOf<{ conversation_id: string; created_at: unknown; metadata: unknown }>(
+    await sb.from('conversation_messages').select('conversation_id, created_at, metadata').eq('id', replyId).limit(1))[0];
+  if (!reply || !isVisitorVisibleMessageMeta(reply.metadata)) return 'gone';
+  const [wrote, read] = await Promise.all([
+    sb.from('conversation_messages').select('created_at').eq('conversation_id', reply.conversation_id).eq('sender_type', 'contact')
+      .order('created_at', { ascending: false }).limit(1),
+    sb.from('widget_conversation_reads').select('last_read_at').eq('conversation_id', reply.conversation_id)
+      .order('last_read_at', { ascending: false }).limit(1),
+  ]);
+  // unseenReply's rule: seen up to what they read last, or wrote last.
+  const seenUpTo = Math.max(
+    timeOf(rowsOf<{ created_at: unknown }>(wrote)[0]?.created_at),
+    timeOf(rowsOf<{ last_read_at: unknown }>(read)[0]?.last_read_at),
+  );
+  return timeOf(reply.created_at) <= seenUpTo ? 'seen' : null;
+}
+registerDeliveryCheck('visitor_reply_notice', noLongerWanted);
 
 /** The next due conversation, held for five minutes (migration 436; before it, 310's claim). */
 async function takeNotice(sb: ServiceClient): Promise<NoticeRow | null> {

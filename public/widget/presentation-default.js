@@ -732,10 +732,13 @@
           : '<button type="button" class="wy-star" data-csat-rate="' + i + '" aria-pressed="' + (r === i) + '"' + (busy ? ' disabled' : '') +
             ' aria-label="' + esc(cw(i + 1)) + '">' + starSvg(26) + '</button>';
       }
+      // The look the workspace chose (Core's `scale`), else the stars.
+      stars = c.scale ? c.scale({ rating: r, done: done, busy: busy, names: [2, 3, 4, 5, 6].map(function (n) { return cw(n); }) })
+        : '<span class="wy-stars"' + (done ? ' aria-hidden="true"' : '') + '>' + stars + '</span>';
       var html = '<div class="wy-rate' + (done ? ' is-done' : '') + '" data-csat role="group" tabindex="-1" aria-label="' + esc(title) + '"><p class="wy-rate-q">' + esc(title) + '</p>';
-      if (done) return html + '<span class="wy-stars" aria-hidden="true">' + stars + '</span><p class="wy-rate-note" role="status">' + esc(cw(9)) + (r ? ' ' + esc(cw(10, 'r', cw(r + 1))) : '') + '</p></div>';
+      if (done) return html + stars + '<p class="wy-rate-note" role="status">' + esc(cw(9)) + (r ? ' ' + esc(cw(10, 'r', cw(r + 1))) : '') + '</p></div>';
       if (c.state === 'gone') return html + '<p class="wy-rate-note is-error" role="status">' + esc(cw(11)) + '</p></div>';
-      return html + '<span class="wy-stars">' + stars + '</span>' +
+      return html + stars +
         '<textarea class="wy-rate-ta" data-csat-comment rows="2" maxlength="1000" dir="auto" aria-label="' + esc(cw(7)) + '" placeholder="' + esc(cw(7)) + '"' + (busy ? ' readonly' : '') + '>' + esc(c.comment || '') + '</textarea>' +
         (c.state === 'error' ? '<p class="wy-rate-note is-error" role="alert">' + esc(cw(12)) + '</p>' : '') +
         '<button type="button" class="wy-btn wy-btn-primary wy-rate-send" data-csat-submit' + (r && !busy ? '' : ' disabled') + (busy ? ' aria-busy="true"' : '') + '>' + esc(cw(8)) + '</button></div>';

@@ -1137,15 +1137,15 @@ describe('t2: review fixes', () => {
 describe('t2: its extras (presentation-t2-x.js)', () => {
 
   it('registers as the renderer\'s extras, with the renderer\'s id and contract version', () => {
-    expect(T2_X_SRC).toContain("window.__gs_mod_extras = { id: 't2', v: 3, create: create };");
-    expect(T2_SRC).toContain("mod.id !== 't2' || mod.v !== 3");
+    expect(T2_X_SRC).toContain("window.__gs_mod_extras = { id: 't2', v: 4, create: create };");
+    expect(T2_SRC).toContain("mod.id !== 't2' || mod.v !== 4");
   });
 
   it('takes only its own file: another template\'s, another version or no module is refused', () => {
     const extend = make().extend as unknown as (m: unknown, dry?: boolean) => number;
     const mod = extrasModule();
-    // v2 is the extras before one conversation (no history item, no past bar).
-    for (const bad of [null, {}, { ...mod, id: 't1' }, { ...mod, v: 2 }, { ...mod, v: 4 }, { id: 't2', v: 3 }]) expect(extend(bad)).toBe(0);
+    // v2 is the extras before one conversation (no history item, no past bar), v3 the ones whose menu drew an item it did not know as the transcript.
+    for (const bad of [null, {}, { ...mod, id: 't1' }, { ...mod, v: 2 }, { ...mod, v: 3 }, { ...mod, v: 5 }, { id: 't2', v: 4 }]) expect(extend(bad)).toBe(0);
     expect(extend(mod, true)).toBe(1);
     // Nothing was asked for before: taken, no repaint; taken again: the same.
     expect(extend(mod)).toBe(1);

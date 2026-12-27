@@ -11,18 +11,24 @@
  * and its markup is never drawn without it. Gated like runtime-ext.js: each
  * feature only for a renderer declaring it (`api.feat(name)`).
  *
- *   csat       the rating card's transcript link (POST
- *              /api/widget/conversations/:id/transcript, `view.csat.transcript`).
- *              The rating itself is Core's for every template (runtime.js
- *              `ctx.rating`: GET and POST …/csat, `view.csat`, the card's
- *              controls), whose answer the link and the menu read
- *   chatMenu   the chat bar's ⋯ (`vm.menu` for `chatHeaderHtml`): the
- *              transcript by email, when the server offers it, and the
- *              notification sounds on/off (Core's `uiPrefsStore.soundEnabled`,
- *              remembered for this visitor in localStorage `gs:sound:<workspace>`);
- *              one conversation (Core's `ctx.convNav`, the renderer's or its
- *              extras' `pastChats`): the earlier ones first, with their
- *              unseen answers (`n`), also on a fresh thread, never in one
+ *   csat       the rating card's transcript link (`view.csat.transcript`):
+ *              drawn while the workspace offers it (`config.controls.transcript`)
+ *              and the server does for this conversation; pressed, it asks
+ *              runtime-menu.js, which asks the visitor and sends. The rating
+ *              itself is Core's for every template (runtime.js `ctx.rating`:
+ *              GET and POST …/csat, `view.csat`, the card's controls), whose
+ *              answer the link and the menu read
+ *   chatMenu   the chat bar's ⋯ (`vm.menu` for `chatHeaderHtml`): what the
+ *              widget's parts offer (Core's registry, `ctx.menuNow()`,
+ *              docs/visitor-widget/P6.md §6: each is run by its id, and an id
+ *              nobody offers does nothing), and between them, by their order,
+ *              the pack's own: the notification sounds on/off (20; Core's
+ *              `uiPrefsStore.soundEnabled`, remembered for this visitor in
+ *              localStorage `gs:sound:<workspace>`), the transcript by email
+ *              (80, as the card's link), and with one conversation (Core's
+ *              `ctx.convNav`, the renderer's or its extras' `pastChats`) the
+ *              earlier ones (10), with their unseen answers (`n`), also on a
+ *              fresh thread, never in one
  *   reactions  a message's reactions (`metadata.reactions` for
  *              `messagesHtml`, `view.react`): GET …/conversations/:id/reactions
  *              when a thread shows (again after 60 s and after a reconnect),
@@ -106,7 +112,8 @@
     var a = api.panel.getRootNode().activeElement;
     if (threadShown(api) && !(a && a.hasAttribute && a.hasAttribute('data-prechat'))) api.renderBody();
   }
-  function focusOn(el) { if (el) { try { el.focus({ preventScroll: true }); } catch (_) {} } }
+  /** `scroll`: what `el` stands in may scroll to it (a long list). */
+  function focusOn(el, scroll) { if (el) { try { el.focus({ preventScroll: !scroll }); } catch (_) {} } }
   // The server's rule (zod's `.email()`), as Core's Util.isValidEmail.
   var EMAIL_RE = /^(?!\.)(?!.*\.\.)([A-Z0-9_'+\-\.]*)[A-Z0-9_+-]@([A-Z0-9][A-Z0-9\-]*\.)+[A-Z]{2,}$/i;
 
@@ -131,15 +138,30 @@
     // transcript, which reads the same answer, and the bar's menu.
     var R = ctx.rating;
     var convFor = R.of;
-    var call = R.call;
-    var ask = R.ask;
+    /** runtime-menu.js's part while the workspace offers the transcript by email: it asks the visitor and sends it. Else nothing of it is drawn. */
+    function mail() {
+      return config.controls && config.controls.transcript && opts().transcriptEmail !== false && ctx.controls ? ctx.controls.ui() : null;
+    }
+    /** What the server says of `cid`'s transcript comes with its rating's answer. */
+    function askOffer(cid) { if (cid && mail()) R.ask(cid); }
     /** The card's and the menu's transcript: null unless the server offers it (or it was asked for). */
     function transcriptVm(c) {
       var t = c.srv && c.srv.transcript;
-      if (opts().transcriptEmail === false || (c.tr || 'idle') === 'idle' && !(t && t.available)) return null;
+      if (!mail() || (c.tr || 'idle') === 'idle' && !(t && t.available && t.to)) return null;
       return { state: c.tr || 'idle', to: c.to || (t && t.to) || '' };
     }
-    function repaint(cid) { R.show(cid); }
+    /**
+     * `el` as an item's `run` gets it, the element the focus goes back to.
+     * The bar and the card are rewritten whole: a focus given to it later
+     * goes to what `now()` finds in its place.
+     */
+    function lasting(el, now) {
+      if (el) el.focus = function (how) {
+        var to = root.contains(el) ? el : now();
+        if (to) HTMLElement.prototype.focus.call(to, how);
+      };
+      return el;
+    }
     R.seen = function () { api.paintChatHeader(); };
     // A repaint gives the card's link its focus back (Core gives the card's
     // own controls theirs; a link gone, sent or refused: the card).
@@ -150,20 +172,6 @@
       keepLink = !!(a && a.hasAttribute && a.hasAttribute('data-csat-transcript'));
       return orig(s, extra, view);
     });
-    function sendTranscript(cid, c) {
-      if (c.tr === 'sending' || c.tr === 'sent' || c.tr === 'no') return;
-      c.tr = 'sending';
-      repaint(cid);
-      var tz = null;
-      try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (_) {}
-      call(cid, 'transcript', { locale: ctx.locale, tz: tz }, function (status, j) {
-        if (status === 200) { c.tr = 'sent'; c.to = String(j.to || ''); }
-        // A try later can work (the network, the mail provider, the pace);
-        // the limits, a missing address or a switched-off option cannot.
-        else c.tr = !status || status >= 500 && status !== 503 || status === 429 && j.error !== 'limit_reached' && j.error !== 'workspace_limit' ? 'failed' : 'no';
-        repaint(cid);
-      });
-    }
     // The card's transcript link, delegated on the thread's host (bound once).
     api.on('wired', function (host) {
       var link = keepLink && host.querySelector('[data-csat] [data-csat-transcript]');
@@ -173,8 +181,8 @@
       host.__gsLate = 1;
       host.addEventListener('click', function (ev) {
         var el = ev.target && ev.target.closest ? ev.target.closest('[data-csat-transcript]') : null;
-        var cid = chatStore.get().conversationId;
-        if (el && cid) sendTranscript(cid, convFor(cid));
+        var ui = el && mail();
+        if (ui) ui.transcript(lasting(el, function () { return host.querySelector('[data-csat-transcript]:not([disabled])') || host.querySelector('[data-csat]'); }));
       });
     });
 
@@ -189,25 +197,40 @@
     if (menuOn && soundAllowed) {
       try { if (window.localStorage.getItem(soundKey) === '0') uiPrefsStore.set({ soundEnabled: false }); } catch (_) {}
     }
+    function dots() { return header.querySelector('[data-chat-menu-toggle]'); }
+    /** What the widget's parts offer now (Core's registry). */
+    function offered() { return ctx.menuNow ? ctx.menuNow() : []; }
     function menuVm(vm) {
+      if (!menuOn || !header || !vm) return null;
       var cid = chatStore.get().conversationId;
-      // One conversation (`pastChats`): the earlier ones, first, from any
-      // thread but a past one (a fresh thread too).
-      var hist = histOn && vm && !vm.past ? Number(vm.pastCount) || 0 : 0;
-      var thread = !!cid && !(vm && vm.isNew);
-      if (!menuOn || !header || !vm || !thread && !hist) return null;
-      // Not while the bar stands for the team after a pre-chat, nobody
-      // assigned yet (`vm.prechat`, boards 08·a-c draw no ⋯).
-      if (vm.prechat && !(vm.operator && vm.operator.name)) return null;
-      var items = hist ? [{ action: 'history', n: Number(vm.pastUnread) || 0 }] : [];
-      var c = thread && convFor(cid);
-      // Without the sound item (none, or a past thread) only the transcript could fill the menu: ask now.
-      if (thread && (!soundAllowed || vm.past) && opts().transcriptEmail !== false) ask(cid);
-      var tr = c && transcriptVm(c);
-      if (tr) items.push({ action: 'transcript', state: tr.state, to: tr.to });
+      // [order, item]: the parts' items, with a thread or without one, and the pack's own among them.
+      var all = offered().map(function (it) {
+        return [it.order || 0, { action: it.id, label: it.label, icon: it.icon, hint: it.hint, danger: !!it.danger, disabled: !!it.disabled }];
+      });
+      // One conversation (`pastChats`): the earlier ones, from any thread
+      // but a past one (a fresh thread too).
+      var hist = histOn && !vm.past ? Number(vm.pastCount) || 0 : 0;
+      var thread = !!cid && !vm.isNew;
+      // Of the pack's own alone there is no ⋯ without a thread, nor while the
+      // bar stands for the team after a pre-chat, nobody assigned yet
+      // (`vm.prechat`, boards 08·a-c draw none).
+      if (!all.length && (!thread && !hist || vm.prechat && !(vm.operator && vm.operator.name))) return null;
+      if (hist) all.push([10, { action: 'history', n: Number(vm.pastUnread) || 0 }]);
       // A past thread (history) is read, not followed: no sound there.
-      if (soundAllowed && !vm.past) items.push({ action: 'sound', on: !!uiPrefsStore.get().soundEnabled });
-      return items.length ? { open: menuOpen && menuCid === cid, items: items } : null;
+      if (soundAllowed && !vm.past) all.push([20, { action: 'sound', on: !!uiPrefsStore.get().soundEnabled }]);
+      // Without the sound item the transcript may be all there is, and a menu
+      // that is not there is never opened: its offer is asked for now.
+      else if (thread) askOffer(cid);
+      var tr = thread && transcriptVm(convFor(cid));
+      if (tr) all.push([80, { action: 'transcript', state: tr.state, to: tr.to }]);
+      all.sort(function (a, b) { return a[0] - b[0]; });
+      return all.length ? { open: menuOpen && menuCid === cid, items: all.map(function (a) { return a[1]; }) } : null;
+    }
+    /** A list longer than the panel has room for scrolls in it (and is no stop for Tab, which what scrolls is). */
+    function fit() {
+      var list = menuOpen && header.querySelector('[data-chat-menu]');
+      var room = list ? Math.floor(panel.getBoundingClientRect().bottom - list.getBoundingClientRect().top) - 12 : 0;
+      if (room > 0 && list.offsetHeight > room) { list.style.maxHeight = room + 'px'; list.style.overflowY = 'auto'; list.tabIndex = -1; }
     }
     /** The behaviour hook that finds `el` again in a repainted bar (its first `data-*`), or null. */
     function hookOf(el) {
@@ -225,11 +248,12 @@
       // button, the ⋯, an item) gets it back; an item gone, the ⋯.
       var el = active();
       keepHead = el && header && header.contains(el) ? hookOf(el) : null;
-      if (keepHead) {
+      if (keepHead || menuOpen) {
         Promise.resolve().then(function () {
           var sel = keepHead;
           keepHead = null;
-          if (sel && header) focusOn(header.querySelector(sel) || (sel.indexOf('data-chat-menu') > 0 ? header.querySelector('[data-chat-menu-toggle]') : null));
+          fit();
+          if (sel && header) focusOn(header.querySelector(sel) || (sel.indexOf('data-chat-menu') > 0 ? dots() : null), menuOpen);
         });
       }
       return orig(vm);
@@ -238,29 +262,40 @@
       if (!open === !menuOpen) return;
       menuOpen = !!open;
       menuCid = chatStore.get().conversationId;
-      if (open && menuCid && opts().transcriptEmail !== false) ask(menuCid);
+      if (open) askOffer(menuCid);
       api.paintChatHeader();
+      fit();
       if (!focusIt) return;
       keepHead = null;
-      focusOn(header.querySelector(open ? '[data-chat-menu-action]' : '[data-chat-menu-toggle]'));
+      focusOn(open ? header.querySelector('[data-chat-menu-action]') : dots());
     }
     if (menuOn && header) {
       header.addEventListener('click', function (ev) {
         var t = ev.target && ev.target.closest ? ev.target : null;
         if (t && t.closest('[data-chat-menu-toggle]')) { setMenu(!menuOpen, true); return; }
         var item = t && t.closest('[data-chat-menu-action]');
-        var cid = chatStore.get().conversationId;
-        if (item && item.getAttribute('data-chat-menu-action') === 'history') {
+        if (!item || item.getAttribute('aria-disabled') === 'true') return;
+        var id = item.getAttribute('data-chat-menu-action');
+        if (id === 'history') {
           setMenu(false);
           if (ctx.convNav) ctx.convNav.openHistory('chat');
           return;
         }
-        if (!item || !cid) return;
-        if (item.getAttribute('data-chat-menu-action') === 'sound') {
+        if (id === 'sound') {
           var on = !uiPrefsStore.get().soundEnabled;
           uiPrefsStore.set({ soundEnabled: on });
           try { if (on) window.localStorage.removeItem(soundKey); else window.localStorage.setItem(soundKey, '0'); } catch (_) {}
-        } else if (item.getAttribute('aria-disabled') !== 'true') sendTranscript(cid, convFor(cid));
+          if (ctx.tabs) ctx.tabs.tell({ v: 1, t: 'sound', on: on });
+          return;
+        }
+        // Every other item is run by its id, inside this press; one that
+        // nobody offers (any more) does nothing, and goes.
+        var ui = id === 'transcript' && mail();
+        var part = !ui && offered().filter(function (it) { return it.id === id && !it.disabled; })[0];
+        if (!ui && !part) { api.paintChatHeader(); return; }
+        setMenu(false, true);
+        var from = lasting(dots(), dots);
+        if (ui) ui.transcript(from); else part.run(from);
       });
       // Arrows move through the items (from the ⋯ too), Home and End to the ends.
       header.addEventListener('keydown', function (ev) {
@@ -272,7 +307,7 @@
         var up = k === 'ArrowUp' || k === 'End';
         var to = k === 'Home' ? 0 : k === 'End' ? n - 1 : i < 0 ? (up ? n - 1 : 0) : (i + (up ? n - 1 : 1)) % n;
         ev.preventDefault();
-        focusOn(items[to]);
+        focusOn(items[to], true);
       });
       // Tab (or anything else) taking the focus out of the bar closes it.
       header.addEventListener('focusout', function () {
@@ -295,6 +330,12 @@
       }, true);
       // The sound item follows Core's preference, whoever changes it (the host page too).
       uiPrefsStore.subscribe(function () { if (menuOpen) api.paintChatHeader(); });
+      // What the parts offer is another answer now (Core's registry says so).
+      ctx.menuChanged = function () {
+        var ui = ctx.controls && ctx.controls.ui();
+        if (ui) ui.refresh();
+        api.paintChatHeader();
+      };
     }
 
     // Another thread, another view or a closed panel closes the menu; a
@@ -1410,5 +1451,5 @@
     return {};
   }
 
-  window.__gs_mod_late = { v: 3, create: create };
+  window.__gs_mod_late = { v: 4, create: create };
 })();

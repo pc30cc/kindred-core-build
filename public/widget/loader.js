@@ -37,6 +37,12 @@
   }
   window.__gs_loaded = true;
 
+  // The chat in a window of its own: runtime-window.js wrote this page and
+  // says so before this file runs. There is no launcher then, no tracking and
+  // no store link of its own; the panel is open at once and fills the window
+  // (docs/visitor-widget/P6.md §7.4). Everywhere else this is null.
+  var ALONE = window.__gs_window && window.__gs_window.v === 1 ? window.__gs_window : null;
+
   var LOADER_VERSION = "2026-08-06-smart-engagement-v1";
   var ELEMENT_TAG = "gs-widget";
 
@@ -449,6 +455,8 @@
     });
   }
   function bindCommerceIdentity(apiBase, workspaceId, token, lazyAssertion) {
+    // (This page carries no store's mark: that would read as "signed out".)
+    if (ALONE) return;
     if (!lazyAssertion) _commerceSession = { apiBase: apiBase, workspaceId: workspaceId, token: token };
     if (_commerceBound) return;   // defence in depth; bootstrap() is not re-entered today
     var assertion = lazyAssertion || attr("data-commerce-assertion");
@@ -870,7 +878,7 @@
   // given back.
   var resumePresence = null;
   function tracks() {
-    return consent != null ? consent : !(navigator.globalPrivacyControl || (configData.privacy || {}).consent);
+    return !ALONE && (consent != null ? consent : !(navigator.globalPrivacyControl || (configData.privacy || {}).consent));
   }
   function setConsent(v) {
     consent = v === true || v === "granted";
@@ -933,7 +941,7 @@
     shadowRoot.appendChild(style);
 
     var shellDiv = document.createElement("div");
-    shellDiv.className = "shell pos-bottom-right";
+    shellDiv.className = "shell pos-bottom-right" + (ALONE ? " gs-window no-anim" : "");
     shellContentEl = shellDiv;
     // Do NOT set a brand color here — that would cause a blue-flash before
     // the workspace's real color arrives via /config. The launcher itself
@@ -1070,6 +1078,15 @@
   }
 
   function showShellError(message) {
+    if (ALONE) {
+      // The page that opened it hears of it and closes it; with that page
+      // left meanwhile, the window says so itself.
+      ALONE.state = "failed";
+      injectPresentationFonts(ALONE.fonts);
+      document.body.style.cssText = "margin:0;padding:40px 24px;text-align:center;color:#1c2024;font:15px/1.8 var(" + fontVar() + ",system-ui)";
+      document.body.textContent = ALONE.stale || message;
+      return;
+    }
     if (!errorToastEl) return;
     errorToastEl.textContent = message;
     errorToastEl.classList.add("visible");
@@ -1672,7 +1689,7 @@
         // there is no in-flight conversation context yet.
         try {
           var av = data && data.availability;
-          if (av && av.state === 'offline' && av.offline_mode === 'hide_widget') {
+          if (!ALONE && av && av.state === 'offline' && av.offline_mode === 'hide_widget') {
             // We can't read HttpOnly dvsid, so use a non-identity hint
             // cookie set by the runtime when a conversation is active.
             var hasActive = (document.cookie || '').indexOf('gs_active=') !== -1;
@@ -1747,15 +1764,23 @@
         });
       })
       .then(function (config) {
-        if (!config || !config.enabled) return;
+        if (!config || !config.enabled || (ALONE && !(config.controls || {}).window)) {
+          if (ALONE) showShellError("");
+          return;
+        }
         configData = config;
         configData._sessionToken = sessionToken;
         configData._apiBase = apiBase;
         configData._assetBase = assetBase;
         configData._loaderVersion = LOADER_VERSION;
+        // What the chat's own window is begun with (runtime-window.js).
+        if (_loaderScript && config.controls && config.controls.window) {
+          configData._loader = { src: _loaderScript.src, nonce: _loaderScript.nonce || "" };
+        }
         if (config.debugMode) DEBUG = true;
 
         settlePickedLang();
+        if (ALONE) applyMobileFullScreen(true); // (before the launcher would be seen)
         applyConfigToShell(config);
         attachLauncherClick({ launcherOnly: false });
         // A conversation is going on in this browser (the runtime's
@@ -1803,6 +1828,13 @@
 
   function attachLauncherClick(opts) {
     if (!launcherEl) return;
+    if (ALONE) {
+      if (opts.launcherOnly) { showShellError(opts.errorMessage || lt("notConfigured")); return; }
+      wantRuntimeOpen = true;
+      quietOpen = !!ALONE.root; // (begun again beside the old one, which has the focus)
+      loadRuntimeAssets();
+      return;
+    }
     // Idempotent — never bind the click handler more than once even if
     // bootstrap() is somehow re-entered.
     if (launcherEl.__gsClickBound) return;
@@ -1965,6 +1997,7 @@
   var PHONE_MQ = "(max-width:640px),(max-height:500px) and (pointer:coarse)";
   var mobileLockState = null;
   function isPhoneViewport() {
+    if (ALONE) return true; // the panel fills the window as it fills a phone
     try { return window.matchMedia(PHONE_MQ).matches; } catch (_) { return false; }
   }
   function onViewportTurn() { if (isOpen) applyMobileFullScreen(true); }
@@ -2057,6 +2090,7 @@
     onLauncherClick(quiet);
   }
   function triggerClose() {
+    if (ALONE) { window.top.close(); return; }
     var inst = runtimeInstanceRef();
     var wasOpen = isOpen || !!(launcherEl && launcherEl.classList.contains("open"));
     if (runtimeLoaded && inst) {
@@ -2138,10 +2172,12 @@
 
   // The stylesheet's `--gs-presentation-font`, on the shell: its `-system`
   // form for a language read in the device's own fonts.
+  function fontVar() {
+    return "--gs-presentation-font" + (/^(ar|ur|he|hi|zh|ja|ko)\b/.test(widgetLang()) ? "-system" : "");
+  }
   function syncFontVar() {
     try {
-      var v = getComputedStyle(document.documentElement).getPropertyValue("--gs-presentation-font" +
-        (/^(ar|ur|he|hi|zh|ja|ko)\b/.test(widgetLang()) ? "-system" : ""));
+      var v = getComputedStyle(document.documentElement).getPropertyValue(fontVar());
       if (!v || !v.trim()) return false;
       var shell = shadowRoot && shadowRoot.querySelector(".shell");
       if (!shell) return false;

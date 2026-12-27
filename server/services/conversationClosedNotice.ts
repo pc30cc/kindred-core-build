@@ -1,11 +1,11 @@
 /**
  * THE VISITOR-VISIBLE "CLOSED" LINE (issue #340, g1; the inactivity close,
- * migration 284).
+ * migration 284; the visitor's own end, migration 453).
  *
  * When a widget conversation is closed, the thread gets ONE system message
  * the visitor sees, and under it, in a template that draws one, the rating
  * card (conversationRatings.ts). It is an ordinary conversation_messages row,
- * published live like the join notice. Two kinds of close write it:
+ * published live like the join notice. Three kinds of close write it:
  *
  *   an operator's (the inbox PATCH to `closed`): «Sara closed the conversation»
  *     sender_type 'system', body '<name> closed the conversation' (frozen
@@ -23,10 +23,13 @@
  *     draws the nameless sentence because agent_name is empty
  *     (presentation-default.js, presentation-t1-x.js and presentation-t2-x.js
  *     read `metadata.agent_name`), and every native localizer prints its
- *     nameless one.
+ *     nameless one;
+ *   the visitor's own ("End chat", widget/controls/endChat.ts): the system's
+ *     row with by and closed_reason 'visitor', inserted the same way by
+ *     conversation_close_by_visitor (migration 453) and published at once.
  *
- * `agent_*` is who closed it (nobody, for the system), `operator_*` the one a
- * rating is about (ratedOperatorOf, the same for both kinds): the assignee if
+ * `agent_*` is who closed it (nobody, for the last two), `operator_*` the one
+ * a rating is about (ratedOperatorOf, the same for every kind): the assignee if
  * they wrote in the conversation, else the newest person who wrote, else (an
  * operator's close only) the closer, else nobody (an AI-only conversation:
  * its card asks about the conversation, with the workspace mark). The
@@ -80,7 +83,7 @@ import { isRelationMissing } from './billing/entitlementParse.js';
 
 export const CONVERSATION_CLOSED_KIND = 'conversation_closed';
 
-/** The system close's frozen English body (shared/systemMessageText.ts's nameless sentence). */
+/** The frozen English body of a close with no closer, the system's and the visitor's (shared/systemMessageText.ts's nameless sentence). */
 export const SYSTEM_CLOSED_BODY = 'The conversation was closed';
 
 /** How many of the newest rows latestClosedRow looks through. */
@@ -231,13 +234,14 @@ export interface PreparedClosedLine {
  * THROWS, never reads as "none due": the system's close would otherwise go
  * ahead without its line, and a closed conversation never gets one later, so
  * the ticker leaves that conversation for its next pass
- * (conversationIdleCloseTicker.ts). The operator's close inserts the line
- * below (writeClosedLine logs a failure and writes none); the system's hands
- * it to conversation_close_if_idle.
+ * (conversationIdleCloseTicker.ts), and "End chat" answers 503. The operator's
+ * close inserts the line below (writeClosedLine logs a failure and writes
+ * none); the system's hands it to conversation_close_if_idle, the visitor's
+ * to conversation_close_by_visitor.
  */
 export async function prepareClosedLine(
   config: ServerConfig,
-  input: { workspaceId: string; conversationId: string; actorId?: string | null; by: 'agent' | 'system' },
+  input: { workspaceId: string; conversationId: string; actorId?: string | null; by: 'agent' | 'system' | 'visitor' },
 ): Promise<PreparedClosedLine | null> {
   const sb = getServiceClient(config);
   const { data: conv, error: convErr } = await sb
@@ -259,20 +263,19 @@ export async function prepareClosedLine(
   const resolveLine = latestResolveLine(recent);
   const ratedLineId = resolveLine && await lineWasRated(sb, input.conversationId, resolveLine.id) ? resolveLine.id : null;
 
-  const system = input.by === 'system';
-  const actorId = system ? null : input.actorId ?? null;
+  const actorId = input.by === 'agent' ? input.actorId ?? null : null;
   const operatorId = await ratedOperatorOf(sb, conv as { id: string; assigned_to?: string | null }, actorId);
   const people = await resolveOperatorIdentities(config, sb, [actorId, operatorId]);
   const agentName = (actorId && people.get(actorId)?.name) || null;
   const operatorName = (operatorId && people.get(operatorId)?.name) || null;
   const carried = ratedLineId ? { rated_line_id: ratedLineId } : {};
-  if (system) {
+  if (input.by !== 'agent') {
     return {
       body: SYSTEM_CLOSED_BODY,
       metadata: {
         kind: CONVERSATION_CLOSED_KIND,
-        by: 'system',
-        closed_reason: 'inactivity',
+        by: input.by,
+        closed_reason: input.by === 'visitor' ? 'visitor' : 'inactivity',
         agent_id: null,
         agent_name: null,
         operator_id: operatorId,

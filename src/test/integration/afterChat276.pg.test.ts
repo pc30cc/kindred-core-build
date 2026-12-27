@@ -14,8 +14,9 @@
  *       `rated` event; Operator Activity counts it for the named operator;
  *   A3  the transcript: sent with the seeded `visitor_conversation_transcript`
  *       template in Persian (Iranian edition), escaped, to the contact's
- *       address; the ledger counts it; the 10-minute pause, the 3 per
- *       conversation and the 100 per workspace a day hold on real rows;
+ *       address the visitor said yes to (`confirm`, migration 453); the ledger
+ *       counts it; the 10-minute pause, the 3 per conversation and the 100 per
+ *       workspace a day hold on real rows;
  *   A4  before 276 (the tables renamed away) every read answers "nothing to
  *       rate" / unavailable and a write 503: the engine's 42P01 is recognised;
  *   A5  three closes of one conversation at once write one line; a workspace
@@ -118,7 +119,7 @@ suite('after-chat features on a real database (276)', () => {
     await q(`INSERT INTO public.widget_edition_settings (edition, chat_templates) VALUES ('iran', $1::jsonb)
              ON CONFLICT (edition) DO UPDATE SET chat_templates = EXCLUDED.chat_templates`,
     [JSON.stringify({ default: 't2', items: { t2: { enabled: true } } })]);
-    await q(`INSERT INTO public.widget_settings (workspace_id, enabled, brand_name) VALUES ($1, true, 'فروشگاه <آبی>')`, [ws]);
+    await q(`INSERT INTO public.widget_settings (workspace_id, enabled, brand_name, transcript_email_enabled) VALUES ($1, true, 'فروشگاه <آبی>', true)`, [ws]);
     await q(`INSERT INTO public.widget_settings (workspace_id, enabled) VALUES ($1, true)`, [wsDefault]);
     await q(
       `INSERT INTO public.app_runtime_config (key, value) VALUES ('default_email_provider', $1::jsonb)
@@ -133,6 +134,8 @@ suite('after-chat features on a real database (276)', () => {
       SUPABASE_ANON_KEY: 'legacy-anon-key-value',
       SUPABASE_SERVICE_ROLE_KEY: 'legacy-service-role-key-value-at-least-32',
       CORS_ORIGINS: 'http://127.0.0.1',
+      // Every plan key on (the transcript has one of its own, migration 453).
+      SELF_HOST_BILLING_MODE: 'unlimited',
     });
     delete process.env.DATABASE_MODE;
     config = (await import('../../../server/config.js')).loadConfig();
@@ -245,10 +248,11 @@ suite('after-chat features on a real database (276)', () => {
     await message(cid, 'agent', 'سلام علی', sara);
     await close(ws, cid);
     const conv = { id: cid, contact_id: contactId };
-    expect(await transcript.transcriptAvailability(config, { workspaceId: ws, conversation: conv }))
-      .toEqual({ available: true, to: 'a•••@example.com' });
+    const offer = await transcript.transcriptAvailability(config, { workspaceId: ws, conversation: conv });
+    expect(offer).toEqual({ available: true, to: 'a•••@example.com', confirm: expect.any(String) });
+    const { confirm } = offer;
 
-    const out = await transcript.emailVisitorTranscript(config, { workspaceId: ws, conversation: conv, locale: 'en', tz: 'Asia/Tehran' });
+    const out = await transcript.emailVisitorTranscript(config, { workspaceId: ws, conversation: conv, confirm, locale: 'en', tz: 'Asia/Tehran' });
     expect(out).toEqual({ ok: true, to: 'a•••@example.com' });
     const mail = sent[sent.length - 1];
     expect(mail.to).toMatch(/^ali\d+@example\.com$/);
@@ -262,12 +266,12 @@ suite('after-chat features on a real database (276)', () => {
     expect(mail.text).toContain('قیمت $& و {brand} <b>؟</b>');
     expect(await q(`SELECT status FROM public.conversation_transcript_emails WHERE conversation_id = $1`, [cid])).toEqual([{ status: 'sent' }]);
 
-    expect(await transcript.emailVisitorTranscript(config, { workspaceId: ws, conversation: conv }))
+    expect(await transcript.emailVisitorTranscript(config, { workspaceId: ws, conversation: conv, confirm }))
       .toMatchObject({ ok: false, status: 429, error: 'rate_limited' });
     await q(`UPDATE public.conversation_transcript_emails SET created_at = now() - interval '1 hour' WHERE conversation_id = $1`, [cid]);
     await q(`INSERT INTO public.conversation_transcript_emails (workspace_id, conversation_id, status, created_at)
              VALUES ($1, $2, 'sent', now() - interval '2 hours'), ($1, $2, 'sent', now() - interval '3 hours')`, [ws, cid]);
-    expect(await transcript.emailVisitorTranscript(config, { workspaceId: ws, conversation: conv }))
+    expect(await transcript.emailVisitorTranscript(config, { workspaceId: ws, conversation: conv, confirm }))
       .toMatchObject({ ok: false, status: 429, error: 'limit_reached' });
     expect((await transcript.transcriptAvailability(config, { workspaceId: ws, conversation: conv })).available).toBe(false);
 
@@ -275,8 +279,10 @@ suite('after-chat features on a real database (276)', () => {
     await message(other, 'agent', 'hi', sara);
     await q(`INSERT INTO public.conversation_transcript_emails (workspace_id, conversation_id, status)
              SELECT $1, $2, 'failed' FROM generate_series(1, 100)`, [ws, other]);
-    expect(await transcript.emailVisitorTranscript(config, { workspaceId: ws, conversation: { id: other, contact_id: otherContact } }))
-      .toMatchObject({ ok: false, status: 429, error: 'workspace_limit' });
+    const second = { id: other, contact_id: otherContact };
+    expect(await transcript.emailVisitorTranscript(config, {
+      workspaceId: ws, conversation: second, confirm: (await transcript.transcriptAvailability(config, { workspaceId: ws, conversation: second })).confirm,
+    })).toMatchObject({ ok: false, status: 429, error: 'workspace_limit' });
 
     await vi.waitFor(async () => {
       const ev = await one(`SELECT payload FROM public.conversation_events WHERE conversation_id = $1 AND event_type = 'transcript_emailed'`, [cid]);
@@ -310,6 +316,7 @@ suite('after-chat features on a real database (276)', () => {
     const { cid, contactId } = await conversation(ws);
     await message(cid, 'agent', 'hi', sara);
     await close(ws, cid);
+    const { confirm } = await transcript.transcriptAvailability(config, { workspaceId: ws, conversation: { id: cid, contact_id: contactId } });
     await q(`ALTER TABLE public.conversation_ratings RENAME TO conversation_ratings_away`);
     await q(`ALTER TABLE public.conversation_transcript_emails RENAME TO conversation_transcript_emails_away`);
     try {
@@ -319,7 +326,7 @@ suite('after-chat features on a real database (276)', () => {
         .rejects.toMatchObject({ status: 503, code: 'csat_unavailable' });
       const conv = { id: cid, contact_id: contactId };
       expect(await transcript.transcriptAvailability(config, { workspaceId: ws, conversation: conv })).toMatchObject({ available: false });
-      expect(await transcript.emailVisitorTranscript(config, { workspaceId: ws, conversation: conv }))
+      expect(await transcript.emailVisitorTranscript(config, { workspaceId: ws, conversation: conv, confirm }))
         .toMatchObject({ ok: false, status: 503, error: 'email_unavailable' });
       const byOperator = await activity.ratingsByOperator((await import('../../../server/supabase.js')).getServiceClient(config), ws, new Date(0).toISOString());
       expect(byOperator.size).toBe(0);

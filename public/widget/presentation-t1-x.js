@@ -11,7 +11,7 @@
  * these surfaces is the template's own (presentation-t1.css).
  *
  * CONTRACT (docs/operations/WIDGET_TEMPLATE_RULES.md §1)
- *   window.__gs_mod_extras = { id: 't1', v: 4, create: function (H) { return { <surface>: fn, … }; } }
+ *   window.__gs_mod_extras = { id: 't1', v: 5, create: function (H) { return { <surface>: fn, … }; } }
  *   H = the renderer's helpers: esc, t, tf, L, fill, svg, P, D, SEND, digits,
  *       fmtNum, avatarHtml, systemPillHtml, config, lang, fa.
  *   `id` is the RENDERER's (a skin over t1 wears this file too) and `v` the
@@ -26,9 +26,11 @@
  *                       it) with the "no emoji found" line under the groups ([data-emoji-none],
  *                       hidden)
  *   chatMenuHtml(menu)  the chat bar's ⋯ and its menu (feature `chatMenu`): menu = { open, items },
- *                       item { action: 'history', n } (one conversation, `pastChats`: the earlier
+ *                       items in their order: { action: 'history', n } (one conversation, `pastChats`: the earlier
  *                       ones, `n` their unseen answers) | { action: 'transcript', state ('idle' | 'sending' | 'sent' |
- *                       'failed' | 'no'), to } | { action: 'sound', on }. Hooks:
+ *                       'failed' | 'no'), to } | { action: 'sound', on } | what another part of the widget
+ *                       offers (docs/visitor-widget/P6.md §6): { action (its id), label, icon (its own SVG),
+ *                       hint, danger, disabled }, any of them drawn the same way. Hooks:
  *                       [data-chat-menu-toggle][aria-expanded], [data-chat-menu][role=menu],
  *                       [data-chat-menu-action].
  *   prechatStepsHtml(vm) the pre-chat asked one question at a time, as thread rows (feature
@@ -52,7 +54,9 @@
  *                       (feature `csat`) when Core passes one for this row (`csat.closedId ===
  *                       m.__id`): csat = { closedId, name ('' for nobody: the AI's chat, the
  *                       workspace's mark), avatar, rating (1..5 | 0), comment, state ('ask' |
- *                       'sending' | 'error' | 'done' | 'gone'), subject ('operator' | 'ai') }.
+ *                       'sending' | 'error' | 'done' | 'gone'), subject ('operator' | 'ai'), scale (the look
+ *                       the workspace chose, drawn in the stars' place: scale({ rating, done, busy,
+ *                       names: [the five words] }) -> HTML; null: the stars) }.
  *                       Hooks: [data-csat] (the card), [data-csat-rate=1..5][aria-pressed],
  *                       [data-csat-comment], [data-csat-submit].
  *   pastBarHtml(vm)     a past conversation's bar in the composer's place (feature
@@ -128,6 +132,12 @@
         }).join('') + '<p class="ep-none" data-emoji-none role="status" hidden>' + esc(XL('emojiNoResults')) + '</p></div>';
     }
 
+    /** What another part of the widget put in the menu: its icon, its words and a line under them; '' without words. */
+    function partHtml(it) {
+      return !it.label ? '' : '<button type="button" role="menuitem" data-chat-menu-action="' + esc(it.action) + '" tabindex="-1"' +
+        (it.disabled ? ' aria-disabled="true"' : '') + (it.danger ? ' data-danger' : '') + '>' + (it.icon || '') +
+        '<span>' + esc(it.label) + (it.hint ? ' <small>' + esc(it.hint) + '</small>' : '') + '</span></button>';
+    }
     // The chat bar's ⋯ (before the shell's close) and its menu.
     function chatMenuHtml(menu) {
       var items = (menu && menu.items) || [];
@@ -147,6 +157,7 @@
               svg(P('M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5h4') + (it.on ? '' : P('M4 4l16 16')), 18) +
               '<span>' + esc(XL('menuSound')) + '</span><i class="sw" aria-hidden="true"></i></button>';
           }
+          if (it.action !== 'transcript') return partHtml(it);
           var st = it.state;
           var text;
           if (st === 'sent') {
@@ -191,14 +202,17 @@
           : '<button type="button" data-csat-rate="' + i + '" aria-pressed="' + (r === i) + '"' + (busy ? ' disabled' : '') +
             ' aria-label="' + esc(XL('csat' + i)) + '">' + svg(STAR, 28, 1.6) + '</button>';
       }
+      // The look the workspace chose (Core's `scale`), else the stars.
+      stars = c.scale ? c.scale({ rating: r, done: done, busy: busy, names: [1, 2, 3, 4, 5].map(function (n) { return XL('csat' + n); }) })
+        : '<div class="stars"' + (done ? ' aria-hidden="true"' : '') + '>' + stars + '</div>';
       var html = '<div class="msg-row rt"><div class="cd rate' + (done ? ' done' : '') + '" data-csat role="group" tabindex="-1" aria-label="' + esc(title) + '">' +
         H.avatarHtml(name ? { name: name, avatar: c.avatar } : null, 's44') + '<h3>' + esc(title) + '</h3>';
       if (done) {
-        return html + '<div class="stars" aria-hidden="true">' + stars + '</div><p role="status">' + esc(XL('csatThanks')) +
+        return html + stars + '<p role="status">' + esc(XL('csatThanks')) +
           (r ? ' ' + esc(XL('csatRated', { r: XL('csat' + r) })) : '') + '</p></div></div>';
       }
       if (c.state === 'gone') return html + '<p class="er" role="status">' + esc(XL('csatGone')) + '</p></div></div>';
-      return html + '<p>' + esc(XL('csatSub')) + '</p><div class="stars">' + stars + '</div>' +
+      return html + '<p>' + esc(XL('csatSub')) + '</p>' + stars +
         '<textarea class="inp ta" data-csat-comment rows="2" maxlength="1000" dir="auto" aria-label="' + esc(XL('csatComment')) +
           '" placeholder="' + esc(XL('csatComment')) + '"' + (busy ? ' readonly' : '') + '>' + esc(c.comment || '') + '</textarea>' +
         (c.state === 'error' ? '<p class="er" role="alert">' + esc(XL('csatFailed')) + '</p>' : '') +
@@ -342,7 +356,7 @@
     };
   }
 
-  window.__gs_mod_extras = { id: 't1', v: 4, create: create };
+  window.__gs_mod_extras = { id: 't1', v: 5, create: create };
   // There from the start (the late module looks for it before the renderer
   // takes this file); draws once created.
   window.__gs_mod_extras.placeHomeTopics = function (el, what) { if (place) place(el, what); };

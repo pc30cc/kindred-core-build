@@ -137,7 +137,7 @@ export interface BootOptions {
    * releaseEmoji()) or 'fail' (onerror for both names).
    */
   emoji?: 'load' | 'hold' | 'fail';
-  /** runtime-home.js, -queue.js, -lang.js, -form.js, -flow.js, -shop.js and -ticket.js: the shipped file after a tick (default), or 'fail'. */
+  /** runtime-home.js, -queue.js, -lang.js, -form.js, -flow.js, -shop.js, -ticket.js, -menu.js, -window.js and -print.js: the shipped file after a tick (default), or 'fail'. */
   home?: 'load' | 'fail';
   queue?: 'load' | 'fail';
   lang?: 'load' | 'fail';
@@ -145,6 +145,9 @@ export interface BootOptions {
   flow?: 'load' | 'fail';
   shop?: 'load' | 'fail';
   ticket?: 'load' | 'fail';
+  menu?: 'load' | 'fail';
+  window?: 'load' | 'fail';
+  print?: 'load' | 'fail';
   /** The visitor languages' own files (runtime-i18n-<file>.js): the script `pack(id-file)` gives after a tick, or 'fail'. */
   pack?: ((file: string) => string) | 'fail';
   config?: Record<string, unknown>;
@@ -428,9 +431,9 @@ export function boot(opts: BootOptions = {}): Harness {
       }
       // The home cards, the queue's place, the language selector, the forms, a flow, the shopping cards and the tickets: the shipped files (or an error,
       // the canonical retry included).
-      const lazy = /\/runtime-(home|queue|lang|form|flow|shop|ticket)\b[^/]*\.js/.exec(script.src);
+      const lazy = /\/runtime-(home|queue|lang|form|flow|shop|ticket|menu|window|print)\b[^/]*\.js/.exec(script.src);
       if (lazy) {
-        const name = lazy[1] as 'home' | 'queue' | 'lang' | 'form' | 'flow' | 'shop' | 'ticket';
+        const name = lazy[1] as 'home' | 'queue' | 'lang' | 'form' | 'flow' | 'shop' | 'ticket' | 'menu' | 'window' | 'print';
         setTimeout(() => {
           if (opts[name] === 'fail') { if (typeof script.onerror === 'function') script.onerror(new Event('error')); return; }
           new Function(read(`public/widget/runtime-${name}.js`)).call(window);

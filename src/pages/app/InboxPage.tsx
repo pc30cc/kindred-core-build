@@ -31,6 +31,7 @@ import { useSendableCoupons } from '@/features/widgetShop/useCoupons';
 import { couponErrorWords, isCouponError, shopWords } from '@/features/widgetShop/words';
 import type { WidgetForm } from '@/lib/widget-forms-api';
 import { FLOW_SUMMARY_KIND } from '../../../shared/widgetFlows';
+import { endedByVisitor } from '@/features/chatControls/endedByVisitor';
 import { FORM_ANSWERS_KIND } from '../../../shared/widgetForms';
 import {
   canSeeAllConversations, effectiveInboxScope, isAssignmentConflict, readStoredInboxScope, writeStoredInboxScope, type InboxScope,
@@ -200,7 +201,7 @@ interface ConversationMeta {
   ai_handoff_reason?: string;
   channel?: string;
   client_platform?: string;
-  /** Why a closed conversation was closed: 'inactivity' (the timer) or 'operator'. */
+  /** Why a closed conversation was closed: 'inactivity' (the timer), 'operator' or 'visitor' ("End chat"). */
   closed_reason?: string;
   [key: string]: unknown;
 }
@@ -2131,6 +2132,11 @@ export default function InboxPage() {
                         {conv.status === 'closed' && metaOf(conv).closed_reason === 'inactivity' && (
                           <span data-inbox="row-closed-auto" className="text-[11px] px-2 py-0.5 rounded-md font-medium bg-secondary/60 text-muted-foreground">
                             {t('inbox.closedAuto') || 'Automatic'}
+                          </span>
+                        )}
+                        {endedByVisitor(conv) && (
+                          <span data-inbox="row-closed-visitor" className="text-[11px] px-2 py-0.5 rounded-md font-medium bg-secondary/60 text-muted-foreground">
+                            {t('inbox.closedVisitor')}
                           </span>
                         )}
                         {conv.priority && conv.priority !== 'normal' && (

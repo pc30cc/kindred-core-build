@@ -473,7 +473,7 @@ describe('the email template catalog', () => {
     for (const entry of SENT) {
       const notice = entry.slug.startsWith('operator_') || entry.slug.startsWith('offline_');
       // A visitor's notice has its own way out (visitorReplyEmail.ts), not an operator's switch.
-      const visitor = entry.slug === 'visitor_reply_notice';
+      const visitor = entry.slug === 'visitor_reply_notice' || entry.slug === 'visitor_rating_reminder';
       expect(entry.footer !== null, entry.slug).toBe(notice);
       expect(entry.kind, entry.slug).toBe(entry.slug === 'operator_product_update' ? 'marketing' : notice || visitor ? 'notification' : 'transactional');
     }

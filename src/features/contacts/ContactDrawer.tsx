@@ -34,6 +34,7 @@ import { resolveClientPlatform } from '@/components/inbox/clientPlatform';
 import { formatDateTime } from '@/lib/date';
 import { typedTags } from '@/lib/typedTags';
 import { CONVERSATION_STATUS_BADGE, conversationStatusLabel, normalizeConversationStatus } from '@/lib/conversationStatus';
+import { endedByVisitor } from '@/features/chatControls/endedByVisitor';
 import { isPlaceholderSubject } from '../../../shared/conversationSubject';
 
 interface Props {
@@ -361,6 +362,11 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
                           )}>
                             {conversationStatusLabel(t, conv.status)}
                           </span>
+                          {endedByVisitor(conv) && (
+                            <span data-ended-by-visitor className="text-[10px] px-1.5 py-0.5 rounded-full font-medium bg-muted text-muted-foreground">
+                              {t('inbox.closedVisitor')}
+                            </span>
+                          )}
                         </div>
                       </div>
                     ))

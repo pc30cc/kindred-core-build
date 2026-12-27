@@ -184,11 +184,11 @@ test('t1: one conversation per visitor (the one-* states)', async () => {
     expect(f['one-20-home-resolved']).toMatchObject({ caption: 'گفتگوی شما', team: false, more: 'گفتگوهای قبلی' });
     // An unseen answer in history: the link and the ⋯ item count it.
     expect(f['one-21-home-history-unread']).toMatchObject({ caption: 'گفتگوی شما', more: 'گفتگوهای قبلی۱', moreBadge: '۱' });
-    expect(f['one-22-thread-menu-history-unread']).toMatchObject({ menu: 'history,transcript,sound', menuBadge: '۱' });
+    expect(f['one-22-thread-menu-history-unread']).toMatchObject({ menu: 'history,sound,transcript', menuBadge: '۱' });
     expect(f['one-03-home-returning']).toMatchObject({ caption: null, team: true, more: 'گفتگوهای قبلی', newCard: false });
     expect(f['one-04-home-unread-closed']).toMatchObject({ caption: 'گفتگوی شما', badge: '۱' });
     // The thread's ⋯ offers history; a fresh thread's too.
-    expect(f['one-05-thread-menu-open'].menu).toBe('history,transcript,sound');
+    expect(f['one-05-thread-menu-open'].menu).toBe('history,sound,transcript');
     expect(f['one-18-fresh-thread-menu'].menu).toBe('history,sound');
     // A close while the visitor reads: the line, its hint, the composer; writing goes on under it.
     expect(f['one-06-thread-closed-line']).toMatchObject({ closed: 'سارا گفتگو را به پایان رساند', hint: true, composer: true });
@@ -289,9 +289,9 @@ test('t2: one conversation per visitor (the one-* and t2-one-* states)', async (
     expect(f['one-12-home-live-away']).toMatchObject({ continue: 'c-sara', more: 'گفتگوهای قبلی' });
     // An unseen answer in history: the link and the ⋯ item count it.
     expect(f['one-21-home-history-unread']).toMatchObject({ more: 'گفتگوهای قبلی۱', moreBadge: '۱' });
-    expect(f['one-22-thread-menu-history-unread']).toMatchObject({ menu: 'history,transcript,sound', menuBadge: '۱' });
+    expect(f['one-22-thread-menu-history-unread']).toMatchObject({ menu: 'history,sound,transcript', menuBadge: '۱' });
     // The thread's ⋯ offers history first; a fresh thread's too; a past one's the transcript alone.
-    expect(f['one-05-thread-menu-open'].menu).toBe('history,transcript,sound');
+    expect(f['one-05-thread-menu-open'].menu).toBe('history,sound,transcript');
     expect(f['one-18-fresh-thread-menu'].menu).toBe('history,sound');
     expect(f['t2-one-past-thread-menu'].menu).toBe('transcript');
     // A close while the visitor reads: the line, the composer; writing goes on under it.

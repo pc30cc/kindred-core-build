@@ -132,6 +132,10 @@ async function main() {
     const [{ loadConfig }, outbox] = await Promise.all([
       import('../server/config.js'),
       import('../server/services/email/outbox.js'),
+      // Each registers the last look at its waiting mails
+      // (server/services/email/deliveryChecks.ts), which this process asks.
+      import('../server/services/visitorReplyEmail.js'),
+      import('../server/services/visitorRatingReminder.js'),
     ]);
     outbox.startEmailOutboxWorker(loadConfig());
   }

@@ -203,8 +203,9 @@ templates: `docs/operations/EDITIONS.md`.
   A renderer only draws `view.csat` (`default`'s `csatHtml`, t1's and t2's
   extras) and never fetches or wires the rating. runtime-late.js keeps the
   card's transcript link and the ⋯, reading Core's answer; its `v` and
-  runtime-ext's `LATE_V` are 3, so a late module that still runs a rating
-  of its own is refused with its extras. Sizes on 2026-10-26 (gzip 5, as
+  runtime-ext's `LATE_V` are 4 (4 with P6: the ⋯ runs an item by its id,
+  and the transcript is sent by runtime-menu.js after it asked), so an older
+  late module is refused with its extras. Sizes on 2026-10-26 (gzip 5, as
   shipped, both brands): runtime.js 66,188 → 67,720 B (no budget),
   runtime-late.js 10,783 → 9,687 B, presentation-t1-x.js 5,364 → 6,387 B
   (extras contract v4), t1 19,420 / 19,340 B, `default` 15,410 B; t2's
@@ -297,6 +298,17 @@ templates: `docs/operations/EDITIONS.md`.
   frame and the bar above such a thread; the form's fields are
   `runtime-form.js`'s and the thread is the template's own. No renderer is told
   of it, and its colours follow the forms' rule.
+- The chat's ⋯ menu (`docs/visitor-widget/P6.md` §6) is one list for every
+  template: a part of the widget pushes a provider on `ctx.menuItems`, and
+  never draws a menu of its own. `t1` and `t2` draw it in `runtime-late.js`
+  and their extras, as before; the others get it from `runtime-menu.js`
+  (`runtime-menu.css`, `config.modules.menu`), which also draws the question
+  before an end and the rating's look (stars, faces, numbers) in all of them.
+  The window of its own (`runtime-window.js`) and the printed chat
+  (`runtime-print.js`, `runtime-print.css`: a document, not the widget) are
+  Core's too. All four exist only with `config.controls`, load when the panel
+  opens or an item is pressed, and make no request; a menu's words are the
+  visitor's language, its icons constants of the module.
 - A language runs longer than the three the designs were drawn with (up to a
   half again in German or Russian). A line that must stay one line in `en` and
   `fa` is let wrap in the others (`:not(:lang(en), :lang(fa))`), never cut.
@@ -595,7 +607,8 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
     with `subject: 'ai'` the card names nobody and, where it has a face,
     wears the workspace mark (never a letter, §4 avatars);
   - a menu that draws the history item declares `features.pastChats`
-    (t1, t2: runtime-late.js reads it; `default` has no menu).
+    (t1, t2: runtime-late.js reads it; `default` declares none, its ⋯ is
+    runtime-menu.js's own).
 - The first impression (P1 of the visitor widget brief,
   `docs/visitor-widget/P1.md`; `presentationFirstImpression.test.ts`):
   - the workspace's topics are `[data-topic]` buttons, only while a chat can
@@ -658,6 +671,9 @@ one is a decision, with the reason in the commit and here.
 | chat `runtime-flow.js` / `runtime-flow.css` | 7 KB / 2 KB | a guided flow the visitor started |
 | chat `runtime-shop.js` / `runtime-shop.css` | 9 KB / 2 KB | a message with a product or a coupon card |
 | chat `runtime-ticket.js` / `runtime-ticket.css` | 7 KB / 2 KB | the visitor opens their tickets, the ticket form or a ticket's thread |
+| chat `runtime-menu.js` / `runtime-menu.css` | 6 KB / 1.8 KB | the panel opens in a workspace with a control of the chat on (`config.controls`) |
+| chat `runtime-window.js` | 5 KB | the panel opens, or a reply or a call to tell the other tabs of (`controls.window`) |
+| chat `runtime-print.js` / `runtime-print.css` | 4.2 KB / 0.8 KB | the visitor prints the chat |
 | one language's words (`runtime-i18n-<file>.js`) | 9 KB | a switch of language in the page (a pack language's first paint: the same words inside its `runtime-<file>.js`) |
 | call `l.js` (built) | 2.6 KB | every page view |
 | call `runtime-i18n-content.js` (the workspace's own texts on a switch) | 1 KB | page views of a workspace with published translations only |

@@ -1921,7 +1921,7 @@
     }
     /** 0: refused; 1: taken (with `dry`: would be); 2: taken, and a surface was asked for before. */
     function extend(mod, dry) {
-      if (!mod || mod.id !== 't2' || mod.v !== 3 || typeof mod.create !== 'function') return 0;
+      if (!mod || mod.id !== 't2' || mod.v !== 4 || typeof mod.create !== 'function') return 0;
       if (dry) return 1;
       X = X || mod.create(H);
       var m = missed;

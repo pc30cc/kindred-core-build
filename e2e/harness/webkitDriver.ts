@@ -47,7 +47,8 @@ export class WebKit {
   private session = '';
   private constructor(private readonly proc: ChildProcess, private readonly base: string) {}
 
-  static async start(display: string, size: readonly [number, number]): Promise<WebKit> {
+  /** `more`: further capabilities of the session (`acceptInsecureCerts` for a site of this machine's own). */
+  static async start(display: string, size: readonly [number, number], more: Record<string, unknown> = {}): Promise<WebKit> {
     const binary = miniBrowser();
     const free = createServer();
     await new Promise<void>((ready) => { free.listen(0, '127.0.0.1', ready); });
@@ -58,7 +59,7 @@ export class WebKit {
     const w = new WebKit(spawn(DRIVER, [`--port=${port}`], { env, stdio: 'ignore' }), `http://127.0.0.1:${port}`);
     try {
       for (let i = 0; i < 100 && !(await fetch(`${w.base}/status`).then((r) => r.ok, () => false)); i++) await sleep(100);
-      const made = await w.ask('POST', '/session', { capabilities: { alwaysMatch: { 'webkitgtk:browserOptions': { binary, args: ['--automation'] } } } }) as { sessionId: string; capabilities: Record<string, unknown> };
+      const made = await w.ask('POST', '/session', { capabilities: { alwaysMatch: { ...more, 'webkitgtk:browserOptions': { binary, args: ['--automation'] } } } }) as { sessionId: string; capabilities: Record<string, unknown> };
       w.session = made.sessionId;
       w.about = `${String(made.capabilities.browserName)} ${String(made.capabilities.browserVersion)}`;
       await w.command('POST', '/window/rect', { x: 0, y: 0, width: size[0], height: size[1] });
@@ -107,6 +108,16 @@ export class WebKit {
   async type(text: string): Promise<void> {
     await this.command('POST', '/actions', { actions: [{ type: 'key', id: 'keys', actions: [...text].flatMap((value) => [{ type: 'keyDown', value }, { type: 'keyUp', value }]) }] });
   }
+  /** The browser's windows. What follows is said to the one `use` names: to its page or, with `frame`, to that frame of it. */
+  windows() { return this.command('GET', '/window/handles') as Promise<string[]>; }
+  window() { return this.command('GET', '/window') as Promise<string>; }
+  async use(window: string, frame?: number): Promise<void> {
+    await this.command('POST', '/window', { handle: window });
+    await this.command('POST', '/frame', { id: null });
+    if (frame !== undefined) await this.command('POST', '/frame', { id: frame });
+  }
+  /** One more window, not yet the one in use. */
+  async another(): Promise<string> { return (await this.command('POST', '/window/new', { type: 'window' }) as { handle: string }).handle; }
   async screenshot(file: string): Promise<void> { writeFileSync(file, Buffer.from(await this.command('GET', '/screenshot') as string, 'base64')); }
   async stop(): Promise<void> {
     if (this.session) await this.command('DELETE', '').catch(() => undefined);

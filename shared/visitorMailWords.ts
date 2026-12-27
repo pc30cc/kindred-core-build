@@ -77,7 +77,7 @@ export interface VisitorMailTemplateRow { subject: string; html: string; text: s
  * to left language keeps the site's address and the workspace's name whole (`isolate`): <bdi> in the
  * HTML, isolates in the subject and the plain text.
  */
-export function visitorReplyTemplateRow(words: VisitorMailWords, isolate = false): VisitorMailTemplateRow {
+export function visitorReplyTemplateRow(words: Pick<VisitorMailWords, 'subject' | 'heading' | 'body' | 'action' | 'note'>, isolate = false): VisitorMailTemplateRow {
   const html = (text: string) => (isolate ? text.replace(/\{(?:site|workspace)\}/g, '<bdi>$&</bdi>') : text);
   const plain = (text: string) => (isolate ? text.replace(/\{(?:site|workspace)\}/g, '\u2068$&\u2069') : text);
   return {

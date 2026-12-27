@@ -264,6 +264,14 @@ export interface WidgetSettings {
   /** Visitor tickets (shared/visitorTickets.ts; migration 452, absent before it): how they are offered, what the form asks. */
   ticket_mode?: import('../../shared/visitorTickets').TicketMode;
   ticket_form?: Record<string, unknown>;
+  /** What a visitor can do with their chat (shared/widgetControls.ts; migration 453, absent before it): the menu, a window of its own, "End chat", printing it, the two mails, the rating's look. */
+  chat_menu_enabled?: boolean;
+  chat_window_enabled?: boolean;
+  end_chat_enabled?: boolean;
+  chat_export_enabled?: boolean;
+  transcript_email_enabled?: boolean;
+  rating_reminder_enabled?: boolean;
+  rating_style?: 'auto' | 'stars' | 'faces' | 'numbers';
   allowed_domains: string[];
   allow_subdomains: boolean;
   chat_enabled: boolean;

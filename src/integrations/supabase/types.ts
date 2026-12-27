@@ -16299,6 +16299,54 @@ export type Database = {
           },
         ]
       }
+      visitor_rating_reminders: {
+        Row: {
+          claimed_until: string | null
+          closed_message_id: string
+          conversation_id: string
+          created_at: string
+          due_at: string
+          outcome: string | null
+          settled_at: string | null
+          workspace_id: string
+        }
+        Insert: {
+          claimed_until?: string | null
+          closed_message_id: string
+          conversation_id: string
+          created_at?: string
+          due_at: string
+          outcome?: string | null
+          settled_at?: string | null
+          workspace_id: string
+        }
+        Update: {
+          claimed_until?: string | null
+          closed_message_id?: string
+          conversation_id?: string
+          created_at?: string
+          due_at?: string
+          outcome?: string | null
+          settled_at?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "visitor_rating_reminders_conversation_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "visitor_rating_reminders_workspace_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       visitor_sessions: {
         Row: {
           browser: string | null
@@ -17386,11 +17434,15 @@ export type Database = {
           brand_name: string | null
           business_hours: Json
           chat_enabled: boolean | null
+          chat_export_enabled: boolean
+          chat_menu_enabled: boolean
+          chat_window_enabled: boolean
           created_at: string | null
           debug_mode: boolean
           default_mode: string | null
           emoji_enabled: boolean
           enabled: boolean | null
+          end_chat_enabled: boolean
           fab_animation: boolean | null
           fab_chat_label: string | null
           fab_help_icon: string | null
@@ -17419,6 +17471,8 @@ export type Database = {
           placeholder_text: string | null
           position: string | null
           primary_color: string | null
+          rating_reminder_enabled: boolean
+          rating_style: string
           read_receipts_enabled: boolean
           reply_time_estimate_enabled: boolean
           reply_time_text: string | null
@@ -17436,6 +17490,7 @@ export type Database = {
           theme: string | null
           ticket_form: Json
           ticket_mode: string
+          transcript_email_enabled: boolean
           updated_at: string | null
           visitor_reply_email: boolean
           visitor_tracking_enabled: boolean | null
@@ -17458,11 +17513,15 @@ export type Database = {
           brand_name?: string | null
           business_hours?: Json
           chat_enabled?: boolean | null
+          chat_export_enabled?: boolean
+          chat_menu_enabled?: boolean
+          chat_window_enabled?: boolean
           created_at?: string | null
           debug_mode?: boolean
           default_mode?: string | null
           emoji_enabled?: boolean
           enabled?: boolean | null
+          end_chat_enabled?: boolean
           fab_animation?: boolean | null
           fab_chat_label?: string | null
           fab_help_icon?: string | null
@@ -17491,6 +17550,8 @@ export type Database = {
           placeholder_text?: string | null
           position?: string | null
           primary_color?: string | null
+          rating_reminder_enabled?: boolean
+          rating_style?: string
           read_receipts_enabled?: boolean
           reply_time_estimate_enabled?: boolean
           reply_time_text?: string | null
@@ -17508,6 +17569,7 @@ export type Database = {
           theme?: string | null
           ticket_form?: Json
           ticket_mode?: string
+          transcript_email_enabled?: boolean
           updated_at?: string | null
           visitor_reply_email?: boolean
           visitor_tracking_enabled?: boolean | null
@@ -17530,11 +17592,15 @@ export type Database = {
           brand_name?: string | null
           business_hours?: Json
           chat_enabled?: boolean | null
+          chat_export_enabled?: boolean
+          chat_menu_enabled?: boolean
+          chat_window_enabled?: boolean
           created_at?: string | null
           debug_mode?: boolean
           default_mode?: string | null
           emoji_enabled?: boolean
           enabled?: boolean | null
+          end_chat_enabled?: boolean
           fab_animation?: boolean | null
           fab_chat_label?: string | null
           fab_help_icon?: string | null
@@ -17563,6 +17629,8 @@ export type Database = {
           placeholder_text?: string | null
           position?: string | null
           primary_color?: string | null
+          rating_reminder_enabled?: boolean
+          rating_style?: string
           read_receipts_enabled?: boolean
           reply_time_estimate_enabled?: boolean
           reply_time_text?: string | null
@@ -17580,6 +17648,7 @@ export type Database = {
           theme?: string | null
           ticket_form?: Json
           ticket_mode?: string
+          transcript_email_enabled?: boolean
           updated_at?: string | null
           visitor_reply_email?: boolean
           visitor_tracking_enabled?: boolean | null
@@ -21540,6 +21609,26 @@ export type Database = {
           new_status: string
         }[]
       }
+      conversation_close_by_visitor: {
+        Args: {
+          p_conversation_id: string
+          p_line_body?: string | null
+          p_line_metadata?: Json | null
+          p_thread_end?: Json | null
+          p_workspace_id: string
+        }
+        Returns: {
+          closed_at: string | null
+          closed_outcome: string | null
+          event_created_at: string | null
+          event_id: string | null
+          event_type: string | null
+          from_status: string | null
+          line_created_at: string | null
+          line_id: string | null
+          outcome: string
+        }[]
+      }
       conversation_close_if_idle: {
         Args: {
           p_conversation_id: string
@@ -22349,6 +22438,24 @@ export type Database = {
       show_trgm: { Args: { "": string }; Returns: string[] }
       sla_reliability_rollup_and_prune: { Args: never; Returns: Json }
       user_phone_verified: { Args: { _user_id: string }; Returns: boolean }
+      visitor_rating_reminder_schedule: {
+        Args: {
+          p_after_seconds: number
+          p_closed_message_id: string
+          p_conversation_id: string
+          p_workspace_id: string
+        }
+        Returns: boolean
+      }
+      visitor_rating_reminder_take: {
+        Args: { p_hold_seconds: number; p_limit: number }
+        Returns: {
+          closed_message_id: string
+          conversation_id: string
+          due_at: string
+          workspace_id: string
+        }[]
+      }
       visitor_ticket_create: {
         Args: {
           p_body: string
@@ -22382,6 +22489,20 @@ export type Database = {
           matched: boolean
           page_changed: boolean
           wrote: boolean
+        }[]
+      }
+      visitor_transcript_claim: {
+        Args: {
+          p_conversation_id: string
+          p_cooldown_seconds: number
+          p_per_conversation: number
+          p_per_workspace_day: number
+          p_workspace_id: string
+        }
+        Returns: {
+          claim_id: string | null
+          outcome: string
+          retry_after: number | null
         }[]
       }
       widget_flow_advance: {

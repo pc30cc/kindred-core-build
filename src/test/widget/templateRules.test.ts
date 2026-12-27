@@ -88,6 +88,16 @@ export const BUDGETS = {
     ticket: 7_000,
     /** Their stylesheet (runtime-ticket.css), likewise. */
     ticketCss: 2_000,
+    /** The chat's menu, its questions and the rating's scale (runtime-menu.js), only for a workspace with `config.controls`, on the first open. */
+    menu: 6_000,
+    /** Their stylesheet (runtime-menu.css), likewise. */
+    menuCss: 1_800,
+    /** The separate window and the tabs in step (runtime-window.js), only where `controls.window` is on, once a tab has something to share. */
+    window: 5_000,
+    /** The printed conversation (runtime-print.js), only once a visitor asks for it. */
+    print: 4_200,
+    /** Its document's stylesheet (runtime-print.css), likewise. */
+    printCss: 800,
     /** One language on its own (runtime-i18n-<file>.js), on a switch in the page; a pack language's first paint carries the same bytes in its runtime-<file>.js. */
     languagePack: 9_000,
   },
@@ -251,6 +261,8 @@ describe('template stylesheets carry no fonts and fetch nothing', () => {
     `${CHAT_DIR}/runtime-flow.css`,
     `${CHAT_DIR}/runtime-shop.css`,
     `${CHAT_DIR}/runtime-ticket.css`,
+    `${CHAT_DIR}/runtime-menu.css`,
+    `${CHAT_DIR}/runtime-print.css`,
   ]);
   for (const sheet of sheets) {
     it(sheet, () => {
@@ -318,6 +330,8 @@ describe('template stylesheets: a :has() selector never shares a rule with other
     `${CHAT_DIR}/runtime-flow.css`,
     `${CHAT_DIR}/runtime-shop.css`,
     `${CHAT_DIR}/runtime-ticket.css`,
+    `${CHAT_DIR}/runtime-menu.css`,
+    `${CHAT_DIR}/runtime-print.css`,
   ]);
   for (const sheet of sheets) {
     it(sheet, () => {
@@ -423,6 +437,8 @@ describe('fonts: one document-level stylesheet per template, each face fetched o
       `${CHAT_DIR}/runtime-flow.css`,
       `${CHAT_DIR}/runtime-shop.css`,
       `${CHAT_DIR}/runtime-ticket.css`,
+      `${CHAT_DIR}/runtime-menu.css`,
+      `${CHAT_DIR}/runtime-print.css`,
     ]);
     let named = 0;
     for (const sheet of sheets) {
@@ -601,6 +617,10 @@ describe('renderers reach no network, no storage and no other host', () => {
     `${CHAT_DIR}/runtime-flow.js`,
     `${CHAT_DIR}/runtime-shop.js`,
     `${CHAT_DIR}/runtime-ticket.js`,
+    // The chat's menu, the separate window and the printout (Core asks, keeps and sends).
+    `${CHAT_DIR}/runtime-menu.js`,
+    `${CHAT_DIR}/runtime-window.js`,
+    `${CHAT_DIR}/runtime-print.js`,
   ]);
   for (const script of scripts) {
     it(script, () => {
@@ -689,6 +709,17 @@ describe('size budgets (minified as shipped, gzip level 5)', () => {
     for (const brand of ['iran', 'respok'] as const) {
       expect(shippedGzip(`${CHAT_DIR}/runtime-ticket.js`, brand), `runtime-ticket.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.ticket);
       expect(shippedGzip(`${CHAT_DIR}/runtime-ticket.css`, brand), `runtime-ticket.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.ticketCss);
+    }
+  });
+
+  // What a visitor can do with their chat: only the workspaces that turned a part of it on.
+  it(`chat runtime-menu.js ≤ ${BUDGETS.chat.menu} B and .css ≤ ${BUDGETS.chat.menuCss} B, runtime-window.js ≤ ${BUDGETS.chat.window} B, runtime-print.js ≤ ${BUDGETS.chat.print} B and .css ≤ ${BUDGETS.chat.printCss} B, in both builds`, () => {
+    for (const brand of ['iran', 'respok'] as const) {
+      expect(shippedGzip(`${CHAT_DIR}/runtime-menu.js`, brand), `runtime-menu.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.menu);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-menu.css`, brand), `runtime-menu.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.menuCss);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-window.js`, brand), `runtime-window.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.window);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-print.js`, brand), `runtime-print.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.print);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-print.css`, brand), `runtime-print.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.printCss);
     }
   });
 

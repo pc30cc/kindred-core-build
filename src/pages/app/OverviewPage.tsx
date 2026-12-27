@@ -34,7 +34,7 @@ import {
 } from 'recharts';
 import {
   MessageSquare, Users, BookOpen, Eye, Inbox, Bot, ArrowUpRight, ArrowRight,
-  Phone, Sparkles, CheckCircle2, Clock, ShieldCheck, CreditCard, Radio, HardDrive, Timer,
+  Phone, Sparkles, CheckCircle2, Clock, ShieldCheck, CreditCard, Radio, HardDrive, Timer, MessageSquareX,
 } from 'lucide-react';
 import { AI_ACCENT, type AiAccent } from '@/components/ai-agent/AiPageHeader';
 import { valueAxisWidth } from '@/lib/chartAxis';
@@ -175,11 +175,12 @@ export default function OverviewPage() {
   const openConvos = list.filter((c) => c.status === 'open').length;
   const needsReplyConvos = list.filter((c) => c.status === 'open' && c.needs_reply === true).length;
   // How each one ended (shared/inactivityClose.ts): the timer's close of an
-  // open or pending conversation is no resolve; its close of a resolved one
-  // stays the operator's.
+  // open or pending conversation is no resolve, and neither is its visitor's
+  // end; a close of a resolved one stays the operator's.
   const ends = list.map((c) => conversationEndOf(c.status ?? '', c.metadata));
-  const resolved = ends.filter((e) => e !== null && e !== 'closed_inactive').length;
+  const resolved = ends.filter((e) => e !== null && e !== 'closed_inactive' && e !== 'closed_visitor').length;
   const autoClosed = ends.filter((e) => e === 'closed_inactive').length;
+  const visitorClosed = ends.filter((e) => e === 'closed_visitor').length;
   // Truly online right now: presence status online AND seen in the last 5 minutes
   const onlineVisitors = ((visitors ?? []) as Array<{ status?: string; updated_at?: string | null; last_seen_at?: string | null }>).filter((v) => {
     if (v.status !== 'online') return false;
@@ -399,6 +400,17 @@ export default function OverviewPage() {
                 >
                   <Timer className="h-3.5 w-3.5" />
                   {tr('dashboard.autoClosedConversations')}: <b className="text-foreground">{fmt(autoClosed)}</b>
+                </span>
+              )}
+              {visitorClosed > 0 && (
+                <span
+                  data-panel-stat
+                  data-closed-by-visitor
+                  title={tr('dashboard.visitorClosedHint')}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-muted-foreground ring-1 ring-border"
+                >
+                  <MessageSquareX className="h-3.5 w-3.5" />
+                  {tr('dashboard.visitorClosedConversations')}: <b className="text-foreground">{fmt(visitorClosed)}</b>
                 </span>
               )}
               <span data-panel-stat className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/10 px-2.5 py-1 text-amber-600 ring-1 ring-amber-500/20 dark:text-amber-300">

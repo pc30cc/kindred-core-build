@@ -1,15 +1,15 @@
 {
  "en": {
-  "print": "950ae5ff0a2f",
+  "print": "7765f5cd76f2",
   "words": {
-   "total": 801,
+   "total": 808,
    "sameAsEnglish": 0,
    "problems": []
   },
   "fit": {
    "at": "2026-12-27",
-   "print": "ae297b961657",
-   "words": "950ae5ff0a2f",
+   "print": "5ff632ab8f5f",
+   "words": "7765f5cd76f2",
    "chat": [
     320,
     390,
@@ -27,16 +27,16 @@
   }
  },
  "fa": {
-  "print": "9e9713cf5118",
+  "print": "06ad50cde029",
   "words": {
-   "total": 801,
+   "total": 808,
    "sameAsEnglish": 0,
    "problems": []
   },
   "fit": {
    "at": "2026-12-27",
-   "print": "ae297b961657",
-   "words": "9e9713cf5118",
+   "print": "5ff632ab8f5f",
+   "words": "06ad50cde029",
    "chat": [
     320,
     390,
@@ -54,16 +54,16 @@
   }
  },
  "tr": {
-  "print": "bc16df4ce76b",
+  "print": "a549bec2cfff",
   "words": {
-   "total": 801,
+   "total": 808,
    "sameAsEnglish": 0,
    "problems": []
   },
   "fit": {
    "at": "2026-12-27",
-   "print": "ae297b961657",
-   "words": "bc16df4ce76b",
+   "print": "5ff632ab8f5f",
+   "words": "a549bec2cfff",
    "chat": [
     320,
     390,
@@ -81,16 +81,16 @@
   }
  },
  "ar": {
-  "print": "4cd5ff62cc93",
+  "print": "7ec1e8d2b6bf",
   "words": {
-   "total": 801,
+   "total": 808,
    "sameAsEnglish": 0,
    "problems": []
   },
   "fit": {
    "at": "2026-12-27",
-   "print": "ae297b961657",
-   "words": "4cd5ff62cc93",
+   "print": "5ff632ab8f5f",
+   "words": "7ec1e8d2b6bf",
    "chat": [
     320,
     390,
@@ -108,16 +108,16 @@
   }
  },
  "de": {
-  "print": "0c7d47c207c3",
+  "print": "1833e29c296e",
   "words": {
-   "total": 801,
-   "sameAsEnglish": 17,
+   "total": 808,
+   "sameAsEnglish": 16,
    "problems": []
   },
   "fit": {
    "at": "2026-12-27",
-   "print": "ae297b961657",
-   "words": "0c7d47c207c3",
+   "print": "5ff632ab8f5f",
+   "words": "1833e29c296e",
    "chat": [
     320,
     390,
@@ -135,16 +135,16 @@
   }
  },
  "fr": {
-  "print": "0833d11ca48f",
+  "print": "7e1d2eea0cf3",
   "words": {
-   "total": 801,
-   "sameAsEnglish": 6,
+   "total": 808,
+   "sameAsEnglish": 5,
    "problems": []
   },
   "fit": {
    "at": "2026-12-27",
-   "print": "ae297b961657",
-   "words": "0833d11ca48f",
+   "print": "5ff632ab8f5f",
+   "words": "7e1d2eea0cf3",
    "chat": [
     320,
     390,
@@ -162,16 +162,16 @@
   }
  },
  "es": {
-  "print": "a5ab2867bb36",
+  "print": "83d366c87b1d",
   "words": {
-   "total": 801,
+   "total": 808,
    "sameAsEnglish": 7,
    "problems": []
   },
   "fit": {
    "at": "2026-12-27",
-   "print": "ae297b961657",
-   "words": "a5ab2867bb36",
+   "print": "5ff632ab8f5f",
+   "words": "83d366c87b1d",
    "chat": [
     320,
     390,
@@ -189,16 +189,16 @@
   }
  },
  "it": {
-  "print": "55f090d6d0b1",
+  "print": "c4e93351c39a",
   "words": {
-   "total": 801,
-   "sameAsEnglish": 17,
+   "total": 808,
+   "sameAsEnglish": 15,
    "problems": []
   },
   "fit": {
    "at": "2026-12-27",
-   "print": "ae297b961657",
-   "words": "55f090d6d0b1",
+   "print": "5ff632ab8f5f",
+   "words": "c4e93351c39a",
    "chat": [
     320,
     390,
@@ -216,16 +216,16 @@
   }
  },
  "pt-BR": {
-  "print": "f18be9666e24",
+  "print": "ab1777335c59",
   "words": {
-   "total": 801,
+   "total": 808,
    "sameAsEnglish": 8,
    "problems": []
   },
   "fit": {
    "at": "2026-12-27",
-   "print": "ae297b961657",
-   "words": "f18be9666e24",
+   "print": "5ff632ab8f5f",
+   "words": "ab1777335c59",
    "chat": [
     320,
     390,
@@ -243,16 +243,16 @@
   }
  },
  "nl": {
-  "print": "f9a6ada3ca9f",
+  "print": "ddebdae447e6",
   "words": {
-   "total": 801,
+   "total": 808,
    "sameAsEnglish": 14,
    "problems": []
   },
   "fit": {
    "at": "2026-12-27",
-   "print": "ae297b961657",
-   "words": "f9a6ada3ca9f",
+   "print": "5ff632ab8f5f",
+   "words": "ddebdae447e6",
    "chat": [
     320,
     390,
@@ -270,16 +270,16 @@
   }
  },
  "ru": {
-  "print": "9085afd5994f",
+  "print": "cdfc41b465eb",
   "words": {
-   "total": 801,
+   "total": 808,
    "sameAsEnglish": 0,
    "problems": []
   },
   "fit": {
    "at": "2026-12-27",
-   "print": "ae297b961657",
-   "words": "9085afd5994f",
+   "print": "5ff632ab8f5f",
+   "words": "cdfc41b465eb",
    "chat": [
     320,
     390,
@@ -297,16 +297,16 @@
   }
  },
  "uk": {
-  "print": "b70cf1e59977",
+  "print": "fc35545f77bc",
   "words": {
-   "total": 801,
+   "total": 808,
    "sameAsEnglish": 0,
    "problems": []
   },
   "fit": {
    "at": "2026-12-27",
-   "print": "ae297b961657",
-   "words": "b70cf1e59977",
+   "print": "5ff632ab8f5f",
+   "words": "fc35545f77bc",
    "chat": [
     320,
     390,
@@ -324,16 +324,16 @@
   }
  },
  "pl": {
-  "print": "a3168110e1d4",
+  "print": "fc40d423ca64",
   "words": {
-   "total": 801,
+   "total": 808,
    "sameAsEnglish": 6,
    "problems": []
   },
   "fit": {
    "at": "2026-12-27",
-   "print": "ae297b961657",
-   "words": "a3168110e1d4",
+   "print": "5ff632ab8f5f",
+   "words": "fc40d423ca64",
    "chat": [
     320,
     390,
@@ -351,16 +351,16 @@
   }
  },
  "hi": {
-  "print": "789de9928607",
+  "print": "2b3494ac6fce",
   "words": {
-   "total": 801,
+   "total": 808,
    "sameAsEnglish": 2,
    "problems": []
   },
   "fit": {
    "at": "2026-12-27",
-   "print": "ae297b961657",
-   "words": "789de9928607",
+   "print": "5ff632ab8f5f",
+   "words": "2b3494ac6fce",
    "chat": [
     320,
     390,
@@ -378,16 +378,16 @@
   }
  },
  "zh-Hans": {
-  "print": "74cc676e89a0",
+  "print": "9672b4e96f07",
   "words": {
-   "total": 801,
+   "total": 808,
    "sameAsEnglish": 1,
    "problems": []
   },
   "fit": {
    "at": "2026-12-27",
-   "print": "ae297b961657",
-   "words": "74cc676e89a0",
+   "print": "5ff632ab8f5f",
+   "words": "9672b4e96f07",
    "chat": [
     320,
     390,
@@ -405,16 +405,16 @@
   }
  },
  "ja": {
-  "print": "df5d1cc002b0",
+  "print": "0421af4a4efe",
   "words": {
-   "total": 801,
+   "total": 808,
    "sameAsEnglish": 3,
    "problems": []
   },
   "fit": {
    "at": "2026-12-27",
-   "print": "ae297b961657",
-   "words": "df5d1cc002b0",
+   "print": "5ff632ab8f5f",
+   "words": "0421af4a4efe",
    "chat": [
     320,
     390,
@@ -432,16 +432,16 @@
   }
  },
  "ko": {
-  "print": "d2fae89f26e7",
+  "print": "cc3f22e7eb1e",
   "words": {
-   "total": 801,
+   "total": 808,
    "sameAsEnglish": 3,
    "problems": []
   },
   "fit": {
    "at": "2026-12-27",
-   "print": "ae297b961657",
-   "words": "d2fae89f26e7",
+   "print": "5ff632ab8f5f",
+   "words": "cc3f22e7eb1e",
    "chat": [
     320,
     390,
@@ -459,16 +459,16 @@
   }
  },
  "he": {
-  "print": "3563412d4243",
+  "print": "0eea58274ff9",
   "words": {
-   "total": 801,
+   "total": 808,
    "sameAsEnglish": 1,
    "problems": []
   },
   "fit": {
    "at": "2026-12-27",
-   "print": "ae297b961657",
-   "words": "3563412d4243",
+   "print": "5ff632ab8f5f",
+   "words": "0eea58274ff9",
    "chat": [
     320,
     390,
@@ -486,16 +486,16 @@
   }
  },
  "id": {
-  "print": "0212390b5efd",
+  "print": "e0d1cfaff542",
   "words": {
-   "total": 801,
-   "sameAsEnglish": 13,
+   "total": 808,
+   "sameAsEnglish": 12,
    "problems": []
   },
   "fit": {
    "at": "2026-12-27",
-   "print": "ae297b961657",
-   "words": "0212390b5efd",
+   "print": "5ff632ab8f5f",
+   "words": "e0d1cfaff542",
    "chat": [
     320,
     390,
@@ -513,16 +513,16 @@
   }
  },
  "ur": {
-  "print": "e2c6fece2e8f",
+  "print": "8a63ffaa84af",
   "words": {
-   "total": 801,
+   "total": 808,
    "sameAsEnglish": 0,
    "problems": []
   },
   "fit": {
    "at": "2026-12-27",
-   "print": "ae297b961657",
-   "words": "e2c6fece2e8f",
+   "print": "5ff632ab8f5f",
+   "words": "8a63ffaa84af",
    "chat": [
     320,
     390,

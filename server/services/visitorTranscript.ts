@@ -1,27 +1,32 @@
 /**
- * THE TRANSCRIPT BY EMAIL (issue #340 g1; migration 276).
+ * THE TRANSCRIPT BY EMAIL (issue #340 g1; migrations 276 and 453).
  *
- * A visitor asks, from the rating card or the chat header's menu, for their
- * conversation to be mailed to them. Rules (owner, 2026-10-17):
+ * A visitor asks, from the rating card or the chat's menu, for their
+ * conversation to be mailed to them. Rules (owner, 2026-10-17;
+ * docs/visitor-widget/P6.md §9.1):
  *
- *   - Only to the email already on the conversation's contact (the pre-chat
- *     form, the email card, the away form, a signed identify). The request
- *     never names an address, and the address is shown back masked
+ *   - Only to the address of the conversation's own contact, and never to one
+ *     a visitor only typed: that is a claim, anybody may type somebody else's
+ *     (claimedIdentity.ts). Never one that bounced, complained or pressed
+ *     "stop". The request never names an address; it is shown back masked
  *     (a•••@example.com).
- *   - Only once a human operator answered in the conversation. Visitor
- *     addresses are claims, not verified: without this an AI-only thread
- *     would mail anybody's address whatever text it was fed.
+ *   - Only after the visitor said yes to that address: `confirm`, good for
+ *     this conversation, contact and address and a few minutes. When any of
+ *     them is another one now, nothing is sent and the visitor is asked again
+ *     (409 recipient_changed). Everything is read once more before the send.
+ *   - Only once a human operator answered in the conversation.
  *   - Only while visitor email is switched on (shared/visitorEmail.ts; off
- *     since 2026-10-21, owner), the workspace's effective template offers it
- *     and its `transcriptEmail` option is on, and the platform has an email
- *     provider.
+ *     since 2026-10-21, owner), the plan and the workspace have the
+ *     transcript (controlParts.ts), the template's own `transcriptEmail`
+ *     option is not off, and the platform has an email provider.
  *   - At most 3 sent per conversation, one per 10 minutes, and 100 attempts
- *     per workspace per 24 hours, counted in the ledger
- *     `conversation_transcript_emails` (sent and failed; a failed send does
- *     not use up the conversation's 3), plus the widget's per-visitor burst
- *     limit (security.ts, category `transcript`).
- *   - Every plan; the platform's default provider (platform mail on the
- *     visitor's request, like the offline-message notice).
+ *     per workspace per 24 hours: taken before the send, for every backend at
+ *     once (visitor_transcript_claim), in the ledger
+ *     `conversation_transcript_emails` (a failed one does not use up the
+ *     conversation's 3; one a crash left `sending` does), plus the widget's
+ *     per-visitor burst limit (security.ts, category `transcript`).
+ *   - The platform's default provider (platform mail on the visitor's
+ *     request, like the offline-message notice).
  *
  * The mail is the running edition's Super Admin template
  * `visitor_conversation_transcript` in the visitor's language
@@ -34,18 +39,25 @@
  * code never names an email template (src/test/widget/noTemplateSystem.test.ts).
  */
 
+import crypto from 'node:crypto';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient, type ServiceClient } from '../supabase.js';
+import { platformSigningSecret } from '../lib/platformSecret.js';
 import { isEmailProviderConfigured, resolveEmailScope, sendEmail, type SendResult } from './email/index.js';
+import { isEmailSuppressed } from './email/suppressions.js';
 import { recordConversationEvent } from './conversationEvents.js';
 import { humanOperatorAnswered } from './conversationRatings.js';
 import { isRelationMissing } from './billing/entitlementParse.js';
+import { isMissing, rowsOf, visitorAddressHash } from './visitorReplyEmail.js';
+import { isClaimOnly } from './widget/claimedIdentity.js';
 import { getWorkspaceWidgetSnapshot, workspaceChatTemplate } from './widget/configSnapshot.js';
+import { controlPartNow } from './widget/controls/controlParts.js';
 import { enrichMessagesWithSender } from './widget/senderIdentity.js';
 import { enrichMessagesWithAttachments, isVisitorVisibleMessageMeta } from '../routes/widgetAttachments.js';
 import { chatTemplateOptionKeys } from '../../shared/chatTemplateCatalog.js';
 import { VISITOR_EMAIL_FEATURES_ENABLED } from '../../shared/visitorEmail.js';
+import { CONTROL_LIMITS } from '../../shared/widgetControls.js';
 import type { Edition } from '../../shared/edition.js';
 import { escapeTranscriptText, keptRowsFrom, transcriptRow } from './transcriptEmailRows.js';
 
@@ -124,11 +136,16 @@ function intlLocale(locale: TranscriptLocale, edition: Edition | null): string {
   return locale === 'tr' ? 'tr-TR' : 'en-US';
 }
 
+/** Why nobody is mailed. `no_email`: no address, one a visitor only typed, or one that may not be mailed. */
+type NotNow = 'disabled' | 'no_provider' | 'no_email' | 'no_human_reply' | 'unavailable';
+
 export interface TranscriptAvailability {
   available: boolean;
   /** The masked address, when available. */
   to: string | null;
-  reason?: 'disabled' | 'no_provider' | 'no_email' | 'no_human_reply' | 'limit_reached' | 'unavailable';
+  /** The visitor's "yes" to that address, when available. */
+  confirm?: string;
+  reason?: NotNow | 'limit_reached';
 }
 
 interface OwnedConversation {
@@ -136,75 +153,111 @@ interface OwnedConversation {
   contact_id?: string | null;
 }
 
-/** The contact's email, when it is one. */
-async function contactEmail(sb: ServiceClient, workspaceId: string, contactId: string | null | undefined): Promise<string | null> {
-  if (!contactId) return null;
-  const { data, error } = await sb
-    .from('contacts')
-    .select('email')
-    .eq('workspace_id', workspaceId)
-    .eq('id', contactId)
-    .maybeSingle();
-  if (error) throw error;
-  const parsed = emailSchema.safeParse((data as { email?: unknown } | null)?.email);
-  return parsed.success ? parsed.data : null;
-}
-
 /**
- * Whether the workspace's effective template offers the transcript and has it
- * on; never while visitor email is switched off (shared/visitorEmail.ts).
+ * Whether the platform sends visitors such mail (shared/visitorEmail.ts) and
+ * the workspace's effective template, where it has the option, has it on.
  */
 async function transcriptOptionOn(config: ServerConfig, workspaceId: string): Promise<boolean> {
   if (!VISITOR_EMAIL_FEATURES_ENABLED) return false;
   const template = await workspaceChatTemplate(config, workspaceId);
-  return chatTemplateOptionKeys(template.id).includes('transcriptEmail') && template.options.transcriptEmail !== false;
+  return !chatTemplateOptionKeys(template.id).includes('transcriptEmail') || template.options.transcriptEmail !== false;
 }
 
-interface LedgerState {
-  /** Sent transcripts of the conversation (up to the limit). */
-  sent: number;
-  /** When the newest one was sent (ms), or 0. */
-  lastSentAt: number;
+interface Recipient {
+  to: string;
+  contactId: string;
+  addressHash: string;
 }
 
-/** The conversation's sent transcripts; null before migration 276. */
-async function conversationLedger(sb: ServiceClient, conversationId: string): Promise<LedgerState | null> {
+/**
+ * Where the transcript of this conversation goes now, or why nowhere. Asked
+ * for the offer, for the request and once more before the send. Throws for a
+ * failed read. `humanAnswered`: what the caller already counted.
+ */
+async function recipientNow(
+  config: ServerConfig,
+  input: { workspaceId: string; conversation: OwnedConversation; humanAnswered?: boolean },
+): Promise<Recipient | { reason: NotNow }> {
+  const { workspaceId, conversation } = input;
+  if (!(await transcriptOptionOn(config, workspaceId))) return { reason: 'disabled' };
+  const part = await controlPartNow(config, workspaceId, 'transcript');
+  if (part !== 'on') return { reason: part === 'off' ? 'disabled' : 'unavailable' };
+  if (!(await isEmailProviderConfigured(config))) return { reason: 'no_provider' };
+
+  const contactId = conversation.contact_id;
+  if (!contactId) return { reason: 'no_email' };
+  const sb = getServiceClient(config);
+  const contact = rowsOf<{ email: unknown; metadata: Record<string, unknown> | null }>(
+    await sb.from('contacts').select('email, metadata').eq('workspace_id', workspaceId).eq('id', contactId).limit(1))[0];
+  const address = emailSchema.safeParse(contact?.email);
+  if (!address.success || isClaimOnly(contact, 'email')) return { reason: 'no_email' };
+  const to = address.data;
+  const addressHash = visitorAddressHash(to);
+  const stopped = rowsOf(await sb.from('visitor_email_optouts').select('address_hash')
+    .eq('workspace_id', workspaceId).eq('address_hash', addressHash).limit(1));
+  if (stopped.length || await isEmailSuppressed(config, to)) return { reason: 'no_email' };
+
+  if (!(input.humanAnswered ?? await humanOperatorAnswered(sb, conversation.id))) return { reason: 'no_human_reply' };
+  return { to, contactId, addressHash };
+}
+
+function confirmSignature(until: number, conversationId: string, who: Recipient): string | null {
+  const root = platformSigningSecret(process.env);
+  if (!root) return null;
+  const key = crypto.createHash('sha256').update(`visitor-transcript-confirm:${root}`).digest();
+  return crypto.createHmac('sha256', key).update(JSON.stringify([until, conversationId, who.contactId, who.addressHash])).digest('base64url');
+}
+
+/** The visitor's "yes, to this address", for this conversation and a few minutes. The address is not in it. */
+function signConfirm(conversationId: string, who: Recipient, now: number): string | null {
+  const until = Math.floor(now / 1000) + CONTROL_LIMITS.transcriptConfirmMinutes * 60;
+  const signature = confirmSignature(until, conversationId, who);
+  return signature ? `${until}.${signature}` : null;
+}
+
+function isConfirmed(confirm: unknown, conversationId: string, who: Recipient, now: number): boolean {
+  if (typeof confirm !== 'string' || confirm.length > 128) return false;
+  const [until, signature, extra] = confirm.split('.');
+  if (!/^\d{1,12}$/.test(until) || !signature || extra !== undefined || Number(until) * 1000 <= now) return false;
+  const expected = Buffer.from(confirmSignature(Number(until), conversationId, who) ?? '');
+  const given = Buffer.from(signature);
+  return expected.length > 0 && expected.length === given.length && crypto.timingSafeEqual(expected, given);
+}
+
+/** The conversation's transcripts that went or are on their way (up to the limit); null before migration 276. */
+async function transcriptsSent(sb: ServiceClient, conversationId: string): Promise<number | null> {
   const { data, error } = await sb
     .from(LEDGER)
-    .select('created_at')
+    .select('id')
     .eq('conversation_id', conversationId)
-    .eq('status', 'sent')
-    .order('created_at', { ascending: false })
+    .in('status', ['sent', 'sending'])
     .limit(TRANSCRIPTS_PER_CONVERSATION);
   if (error) {
     if (isRelationMissing(error, LEDGER)) return null;
     throw error;
   }
-  const rows = (data || []) as Array<{ created_at: string }>;
-  return { sent: rows.length, lastSentAt: rows.length ? Date.parse(rows[0].created_at) || 0 : 0 };
+  return (data || []).length;
 }
 
 /**
- * Whether the visitor may ask for the transcript now, and where it would go
- * (masked). For GET …/csat (the card's link and the menu item are drawn only
- * when available). `humanAnswered` may be passed when the caller already
- * counted it.
+ * Whether the visitor may ask for the transcript now, where it would go
+ * (masked), and their "yes" to it. For GET …/csat (the card's link and the
+ * menu item are drawn only when available). `humanAnswered` may be passed
+ * when the caller already counted it.
  */
 export async function transcriptAvailability(
   config: ServerConfig,
   input: { workspaceId: string; conversation: OwnedConversation; humanAnswered?: boolean },
+  now: number = Date.now(),
 ): Promise<TranscriptAvailability> {
   const off = (reason: TranscriptAvailability['reason']): TranscriptAvailability => ({ available: false, to: null, reason });
-  if (!(await transcriptOptionOn(config, input.workspaceId))) return off('disabled');
-  if (!(await isEmailProviderConfigured(config))) return off('no_provider');
-  const sb = getServiceClient(config);
-  const email = await contactEmail(sb, input.workspaceId, input.conversation.contact_id);
-  if (!email) return off('no_email');
-  if (!(input.humanAnswered ?? await humanOperatorAnswered(sb, input.conversation.id))) return off('no_human_reply');
-  const ledger = await conversationLedger(sb, input.conversation.id);
-  if (!ledger) return off('unavailable');
-  if (ledger.sent >= TRANSCRIPTS_PER_CONVERSATION) return off('limit_reached');
-  return { available: true, to: maskEmail(email) };
+  const who = await recipientNow(config, input);
+  if ('reason' in who) return off(who.reason);
+  const sent = await transcriptsSent(getServiceClient(config), input.conversation.id);
+  if (sent !== null && sent >= TRANSCRIPTS_PER_CONVERSATION) return off('limit_reached');
+  const confirm = signConfirm(input.conversation.id, who, now);
+  if (sent === null || !confirm) return off('unavailable');
+  return { available: true, to: maskEmail(who.to), confirm };
 }
 
 interface TranscriptMessage {
@@ -294,18 +347,61 @@ export async function buildVisitorTranscript(
   };
 }
 
+type TranscriptRefusal = {
+  ok: false;
+  status: number;
+  error: 'transcript_disabled' | 'no_email' | 'nothing_to_send' | 'limit_reached' | 'workspace_limit'
+    | 'rate_limited' | 'send_failed' | 'email_unavailable';
+  retryAfter?: number;
+};
+
 export type TranscriptSendResult =
   | { ok: true; to: string }
-  | {
-    ok: false;
-    status: number;
-    error: 'transcript_disabled' | 'no_email' | 'nothing_to_send' | 'limit_reached' | 'workspace_limit'
-      | 'rate_limited' | 'send_failed' | 'email_unavailable';
-    retryAfter?: number;
-  };
+  | TranscriptRefusal
+  /** Nothing was sent: the visitor is asked again, about `to`. */
+  | { ok: false; status: 409; error: 'recipient_changed'; to: string; confirm: string };
 
-/** Conversations with a transcript being built or sent in this process (a double click). */
-const inFlight = new Set<string>();
+const REFUSALS: Record<NotNow, TranscriptRefusal> = {
+  disabled: { ok: false, status: 403, error: 'transcript_disabled' },
+  no_provider: { ok: false, status: 503, error: 'email_unavailable' },
+  unavailable: { ok: false, status: 503, error: 'email_unavailable' },
+  no_email: { ok: false, status: 409, error: 'no_email' },
+  no_human_reply: { ok: false, status: 409, error: 'nothing_to_send' },
+};
+
+function recipientChanged(conversationId: string, who: Recipient, now: number): TranscriptSendResult {
+  const confirm = signConfirm(conversationId, who, now);
+  return confirm ? { ok: false, status: 409, error: 'recipient_changed', to: maskEmail(who.to), confirm } : REFUSALS.unavailable;
+}
+
+/** The right to one mail (visitor_transcript_claim), or the limit that refuses it. */
+async function claimTranscript(sb: ServiceClient, workspaceId: string, conversationId: string): Promise<{ id: string } | TranscriptRefusal> {
+  const { data, error } = await sb.rpc('visitor_transcript_claim', {
+    p_workspace_id: workspaceId,
+    p_conversation_id: conversationId,
+    p_per_conversation: TRANSCRIPTS_PER_CONVERSATION,
+    p_cooldown_seconds: TRANSCRIPT_COOLDOWN_MS / 1000,
+    p_per_workspace_day: TRANSCRIPTS_PER_WORKSPACE_DAY,
+  });
+  if (error) {
+    if (isMissing(error)) return REFUSALS.unavailable;
+    throw error;
+  }
+  const claim = (Array.isArray(data) ? data[0] : data) as { outcome: string; claim_id: string | null; retry_after: number | null } | null;
+  if (claim?.outcome === 'claimed' && claim.claim_id) return { id: claim.claim_id };
+  switch (claim?.outcome) {
+    case 'rate_limited': return { ok: false, status: 429, error: 'rate_limited', retryAfter: Math.max(1, claim.retry_after ?? 1) };
+    case 'limit_reached': return { ok: false, status: 429, error: 'limit_reached' };
+    case 'workspace_limit': return { ok: false, status: 429, error: 'workspace_limit' };
+    default: return REFUSALS.no_human_reply;
+  }
+}
+
+/** What became of a claim. Not written, it stays `sending`, which counts as sent. */
+async function settleClaim(sb: ServiceClient, claimId: string, status: 'sent' | 'failed'): Promise<void> {
+  const { error } = await sb.from(LEDGER).update({ status }).eq('id', claimId);
+  if (error) console.warn('[visitorTranscript] outcome not recorded:', error.message);
+}
 
 /**
  * POST …/transcript: checks every rule above, builds the transcript and mails
@@ -317,62 +413,54 @@ export async function emailVisitorTranscript(
   input: {
     workspaceId: string;
     conversation: OwnedConversation;
+    /** What GET …/csat (or the last 409) gave with the address the visitor said yes to. */
+    confirm?: unknown;
     locale?: string;
     tz?: string;
   },
   now: number = Date.now(),
 ): Promise<TranscriptSendResult> {
+  const { workspaceId } = input;
   const conversationId = input.conversation.id;
-  if (!(await transcriptOptionOn(config, input.workspaceId))) {
-    return { ok: false, status: 403, error: 'transcript_disabled' };
-  }
-  if (!(await isEmailProviderConfigured(config))) return { ok: false, status: 503, error: 'email_unavailable' };
+  const who = await recipientNow(config, { workspaceId, conversation: input.conversation });
+  if ('reason' in who) return REFUSALS[who.reason];
+  if (!isConfirmed(input.confirm, conversationId, who, now)) return recipientChanged(conversationId, who, now);
+
   const sb = getServiceClient(config);
-  const to = await contactEmail(sb, input.workspaceId, input.conversation.contact_id);
-  if (!to) return { ok: false, status: 409, error: 'no_email' };
-  if (!(await humanOperatorAnswered(sb, conversationId))) return { ok: false, status: 409, error: 'nothing_to_send' };
-
-  if (inFlight.has(conversationId)) return { ok: false, status: 429, error: 'rate_limited', retryAfter: 10 };
-  inFlight.add(conversationId);
+  const claim = await claimTranscript(sb, workspaceId, conversationId);
+  if ('error' in claim) return claim;
+  let outcome: 'sent' | 'failed' = 'failed';
   try {
-    const ledger = await conversationLedger(sb, conversationId);
-    if (!ledger) return { ok: false, status: 503, error: 'email_unavailable' };
-    if (ledger.sent >= TRANSCRIPTS_PER_CONVERSATION) return { ok: false, status: 429, error: 'limit_reached' };
-    const wait = ledger.lastSentAt + TRANSCRIPT_COOLDOWN_MS - now;
-    if (wait > 0) return { ok: false, status: 429, error: 'rate_limited', retryAfter: Math.ceil(wait / 1000) };
-    const { count: today, error: dayErr } = await sb
-      .from(LEDGER)
-      .select('id', { count: 'exact', head: true })
-      .eq('workspace_id', input.workspaceId)
-      .gte('created_at', new Date(now - 24 * 60 * 60 * 1000).toISOString());
-    if (dayErr) {
-      if (isRelationMissing(dayErr, LEDGER)) return { ok: false, status: 503, error: 'email_unavailable' };
-      throw dayErr;
-    }
-    if ((today ?? 0) >= TRANSCRIPTS_PER_WORKSPACE_DAY) return { ok: false, status: 429, error: 'workspace_limit' };
-
     const scope = await resolveEmailScope(config, input.locale);
-    if (!scope) return { ok: false, status: 503, error: 'email_unavailable' };
+    if (!scope) return REFUSALS.unavailable;
     const locale = transcriptLocale(scope.locales[0]);
-    const snap = await getWorkspaceWidgetSnapshot(config, input.workspaceId);
+    const snap = await getWorkspaceWidgetSnapshot(config, workspaceId);
     const brandName = typeof snap.settings?.brand_name === 'string' ? snap.settings.brand_name.trim() : '';
     const workspaceName = brandName || snap.workspace?.name || '';
     const transcript = await buildVisitorTranscript(config, {
-      workspaceId: input.workspaceId,
+      workspaceId,
       conversationId,
       workspaceName,
       locale,
       timeZone: transcriptTimeZone(input.tz, scope.edition),
       edition: scope.edition,
     });
-    if (!transcript.count) return { ok: false, status: 409, error: 'nothing_to_send' };
+    if (!transcript.count) return REFUSALS.no_human_reply;
+
+    // Once more, from the conversation's row on: its contact, that contact's
+    // address and every switch, as they are now.
+    const conversation = rowsOf<OwnedConversation>(
+      await sb.from('conversations').select('id, contact_id').eq('id', conversationId).eq('workspace_id', workspaceId).limit(1))[0];
+    const again = await recipientNow(config, { workspaceId, conversation: conversation ?? { id: conversationId } });
+    if ('reason' in again) return REFUSALS[again.reason];
+    if (again.contactId !== who.contactId || again.addressHash !== who.addressHash) return recipientChanged(conversationId, again, now);
 
     const copy = COPY[locale];
     // A provider that throws (a network error) has failed like one that
     // says so: a 502, a 'failed' row the workspace's daily cap counts.
     const result = await sendEmail(config, {
-      workspaceId: input.workspaceId,
-      to,
+      workspaceId,
+      to: again.to,
       templateSlug: TRANSCRIPT_TEMPLATE_SLUG,
       locale,
       // Sent as it is only when the template is missing.
@@ -396,27 +484,22 @@ export async function emailVisitorTranscript(
       error: (err as { message?: string } | null)?.message || String(err),
     }));
 
-    const status = result.success ? 'sent' : 'failed';
-    const { error: ledgerErr } = await sb.from(LEDGER).insert({
-      workspace_id: input.workspaceId,
-      conversation_id: conversationId,
-      status,
-    });
-    if (ledgerErr) console.warn('[visitorTranscript] ledger insert failed:', ledgerErr.message);
+    if (result.success) outcome = 'sent';
+    const to = maskEmail(again.to);
     void recordConversationEvent(config, {
-      workspaceId: input.workspaceId,
+      workspaceId,
       conversationId,
       eventType: 'transcript_emailed',
       actorType: 'visitor',
       actorId: null,
-      payload: { status, to: maskEmail(to), messages: transcript.count, source: 'widget' },
+      payload: { status: outcome, to, messages: transcript.count, source: 'widget' },
     });
     if (!result.success) {
       console.warn('[visitorTranscript] send failed:', result.provider, result.error);
       return { ok: false, status: 502, error: 'send_failed' };
     }
-    return { ok: true, to: maskEmail(to) };
+    return { ok: true, to };
   } finally {
-    inFlight.delete(conversationId);
+    await settleClaim(sb, claim.id, outcome);
   }
 }

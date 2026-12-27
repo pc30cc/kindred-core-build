@@ -40,6 +40,21 @@ export const WIDGET_VISITOR_LANGUAGES_KEY = 'widget_visitor_languages';
 /** The reply e-mail beyond the region's languages; the Super Admin's own switch for the edition is needed too. */
 export const VISITOR_MAIL_LANGUAGES_KEY = 'visitor_mail_languages';
 
+/** The menu of the chat's bar where a template had none (sound, past chats), and the language in every template's (shared/widgetControls.ts). */
+export const WIDGET_CHAT_MENU_KEY = 'widget_chat_menu';
+/** The chat in a window of its own, and the visitor's tabs in step with each other. */
+export const WIDGET_CHAT_WINDOW_KEY = 'widget_chat_window';
+/** "End chat": the visitor closes their own conversation. */
+export const WIDGET_END_CHAT_KEY = 'widget_end_chat';
+/** The visitor's own conversation in the browser's print window. */
+export const WIDGET_CHAT_EXPORT_KEY = 'widget_chat_export';
+/** Stars, faces or numbers instead of the template's own look of a rating. */
+export const WIDGET_RATING_STYLES_KEY = 'widget_rating_styles';
+/** The transcript by e-mail; nothing without the platform's visitor mail (shared/visitorEmail.ts), and not in the plan editor until it is on. */
+export const WIDGET_TRANSCRIPT_EMAIL_KEY = 'widget_transcript_email';
+/** The one reminder of a rating, a day after a chat the AI solved; as the transcript, only with the platform's visitor mail. */
+export const WIDGET_RATING_REMINDER_KEY = 'widget_rating_reminder';
+
 /** In the plan editor's order. */
 export const VISITOR_WIDGET_PLAN_KEYS = [
   'widget_home_cards',
@@ -59,8 +74,23 @@ export const VISITOR_WIDGET_PLAN_KEYS = [
   'ai_message_translation',
   'ai_multilingual_answers',
   VISITOR_MAIL_LANGUAGES_KEY,
+  WIDGET_CHAT_MENU_KEY,
+  WIDGET_CHAT_WINDOW_KEY,
+  WIDGET_END_CHAT_KEY,
+  WIDGET_CHAT_EXPORT_KEY,
+  WIDGET_RATING_STYLES_KEY,
+  WIDGET_TRANSCRIPT_EMAIL_KEY,
+  WIDGET_RATING_REMINDER_KEY,
 ] as const;
 export type VisitorWidgetPlanKey = (typeof VISITOR_WIDGET_PLAN_KEYS)[number];
+
+/**
+ * The keys of the two mails to a visitor. While the platform sends visitors
+ * none (shared/visitorEmail.ts) the plan editor and the billing page leave
+ * them out, and a plan that names one gives nothing.
+ */
+export const VISITOR_MAIL_PLAN_KEYS = [WIDGET_TRANSCRIPT_EMAIL_KEY, WIDGET_RATING_REMINDER_KEY] as const;
+export type VisitorMailPlanKey = (typeof VISITOR_MAIL_PLAN_KEYS)[number];
 
 /** The handoff templates had topics and a search over their help before the work: both stay theirs. */
 const HANDOFF: readonly string[] = ['t1', 't2', 't1-intl', 't2-intl'];

@@ -15,6 +15,8 @@ import { clearContinuityCookie } from '../services/widget/continuity.js';
  *  - GET  /conversations/:id/csat       — The closed line's rating state, transcript availability
  *  - POST /conversations/:id/csat       — Rate the closed line
  *  - POST /conversations/:id/transcript — Mail the transcript to the contact's email (403 while visitor email is off)
+ *  - POST /conversations/:id/close      — The visitor ends their own chat (widgetControls.ts)
+ *  - GET  /conversations/:id/export     — The visitor's own thread for a printout (widgetControls.ts)
  *  - GET  /conversations/:id/reactions  — Message reactions of the thread (counts, the visitor's own)
  *  - POST /conversations/:id/reactions  — Set or take back the visitor's ❤️ on a team message
  *  - GET  /queue            — The conversation's place in the manual queue and the wait
@@ -146,6 +148,7 @@ import {
   upsertVisitorPresence,
 } from '../services/widget/crossWidgetIdentity.js';
 import { widgetIdentityRouter } from './widgetIdentity.js';
+import { widgetControlsRouter } from './widgetControls.js';
 import { widgetVisitorFormsRouter } from './widgetVisitorForms.js';
 import { widgetVisitorFlowsRouter } from './widgetVisitorFlows.js';
 import { widgetShopRouter } from './widgetShop.js';
@@ -202,7 +205,8 @@ import {
   rateClosedConversation,
   RatingError,
 } from '../services/conversationRatings.js';
-import { emailVisitorTranscript, transcriptAvailability } from '../services/visitorTranscript.js';
+import { emailVisitorTranscript, transcriptAvailability, type TranscriptAvailability } from '../services/visitorTranscript.js';
+import { VISITOR_EMAIL_FEATURES_ENABLED } from '../../shared/visitorEmail.js';
 import {
   REACTIONS_MIGRATION_REQUIRED,
   publishMessageReactions,
@@ -647,6 +651,11 @@ widgetRouter.use((req: Request, res: Response, next: NextFunction) => {
   }
   return next();
 });
+
+// The visitor ends or prints their own chat (docs/visitor-widget/P6.md §5).
+// Mounted below the token, the origin and the cookie, which it relies on.
+widgetRouter.use('/conversations', widgetControlsRouter);
+
 // ═══════════════════════════════════════════════
 // GET /config — Full widget configuration
 // ═══════════════════════════════════════════════
@@ -1539,8 +1548,10 @@ async function ownedConversation(config: ServerConfig, req: Request, workspaceId
 // GET /conversations/:id/csat — the closed line the thread ends with:
 // { closed_id, rateable, rating: {score, comment, rated_at} | null,
 //   operator: {name, avatar} | null, subject: 'operator' | 'ai' | null,
-//   transcript: {available, to} }. An AI-only conversation is rated too
-// (subject 'ai', no operator); its transcript stays unavailable.
+//   transcript: {available, to, confirm?} }. An AI-only conversation is rated
+// too (subject 'ai', no operator); its transcript stays unavailable.
+// `confirm` is the visitor's "yes" to the masked address, sent back with
+// POST …/transcript.
 widgetRouter.get('/conversations/:id/csat', widgetRateLimit('poll'), async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const workspaceId = resolveWorkspaceId(req, res, req.query.workspace_id as string);
@@ -1560,12 +1571,16 @@ widgetRouter.get('/conversations/:id/csat', widgetRateLimit('poll'), async (req:
     const [state, transcript] = await Promise.all([
       csatState(config, { workspaceId, conversationId: conversation.id, csatEnabled: csatEnabledFor(template), answered }),
       // The link is the card's extra: a failed read hides it, never the card.
-      transcriptAvailability(config, { workspaceId, conversation, humanAnswered }).catch((err: unknown) => {
+      transcriptAvailability(config, { workspaceId, conversation, humanAnswered }).catch((err: unknown): TranscriptAvailability => {
         console.warn('[widget-csat] transcript availability failed:', (err as { message?: string } | null)?.message || err);
         return { available: false, to: null };
       }),
     ]);
-    return res.json({ ...state, transcript: { available: transcript.available, to: transcript.to } });
+    if (transcript.confirm) res.set('Cache-Control', 'no-store');
+    return res.json({
+      ...state,
+      transcript: { available: transcript.available, to: transcript.to, ...(transcript.confirm ? { confirm: transcript.confirm } : {}) },
+    });
   } catch (err) {
     console.error('[widget-csat] Error:', err?.message || err);
     return res.status(500).json({ error: 'Internal error' });
@@ -1619,13 +1634,18 @@ widgetRouter.post('/conversations/:id/csat', widgetRateLimit('message'), async (
 });
 
 const transcriptBodySchema = z.object({
+  confirm: z.unknown().optional(),
   locale: z.unknown().optional(),
   tz: z.unknown().optional(),
 }).passthrough();
 
-// POST /conversations/:id/transcript {locale?, tz?} — mails the transcript
-// to the email on the conversation's contact (never one from the request):
-// 200 {ok, to: masked} | 403 transcript_disabled (code TRANSCRIPT_DISABLED) | 409 no_email |
+// POST /conversations/:id/transcript {confirm, locale?, tz?} — mails the
+// transcript to the email on the conversation's contact (never one from the
+// request, nor one a visitor only typed), when `confirm` (GET …/csat) is a yes
+// to it:
+// 200 {ok, to: masked} | 403 transcript_disabled (code TRANSCRIPT_DISABLED;
+// before any read while the platform mails no visitors) | 409
+// recipient_changed (+ code, to, confirm: ask again) | 409 no_email |
 // 409 nothing_to_send | 429 rate_limited (+ retry_after) | limit_reached |
 // workspace_limit | 502 send_failed | 503 email_unavailable.
 widgetRouter.post('/conversations/:id/transcript', widgetRateLimit('transcript'), async (req: Request, res: Response) => {
@@ -1633,6 +1653,7 @@ widgetRouter.post('/conversations/:id/transcript', widgetRateLimit('transcript')
   const workspaceId = resolveWorkspaceId(req, res, (req.body && req.body.workspace_id) || (req.query.workspace_id as string));
   if (res.headersSent) return;
   if (!workspaceId) return res.status(400).json({ error: 'workspace_id required' });
+  if (!VISITOR_EMAIL_FEATURES_ENABLED) return res.status(403).json({ error: 'transcript_disabled', code: 'TRANSCRIPT_DISABLED' });
   const body = transcriptBodySchema.safeParse(req.body ?? {});
   const raw = body.success ? body.data : {};
   const locale = typeof raw.locale === 'string' && /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(raw.locale) && raw.locale.length <= 10
@@ -1645,10 +1666,13 @@ widgetRouter.post('/conversations/:id/transcript', widgetRateLimit('transcript')
     }
     // The mail has the region's languages only: a widget in another one is mailed in the workspace's.
     const result = await emailVisitorTranscript(config, {
-      workspaceId, conversation, tz,
+      workspaceId, conversation, tz, confirm: raw.confirm,
       locale: locale ? await visitorTextLocale(config, workspaceId, locale, req.headers['accept-language']) ?? locale : undefined,
     });
     if (!('error' in result)) return res.json({ ok: true, to: result.to });
+    if (result.error === 'recipient_changed') {
+      return res.status(409).json({ error: result.error, code: 'RECIPIENT_CHANGED', to: result.to, confirm: result.confirm });
+    }
     if (result.retryAfter) {
       res.setHeader('Retry-After', String(result.retryAfter));
       return res.status(result.status).json({ error: result.error, code: 'RATE_LIMITED', retry_after: result.retryAfter });

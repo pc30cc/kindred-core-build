@@ -578,8 +578,9 @@ const MESSAGE_COUNT_BATCH = 500;
  * "Resolved" is the team's resolves (shared/inactivityClose.ts
  * conversationEndOf, as operatorActivity.ts counts them): resolved, closed by
  * an operator, or resolved and then closed by the timer (which never moves
- * updated_at, so the resolve stays in its week). A conversation the timer
- * closed from open or pending is nobody's resolve and is left out.
+ * updated_at, so the resolve stays in its week) or by its visitor. A
+ * conversation the timer closed, or the visitor ended, from open or pending is
+ * nobody's resolve and is left out.
  *
  * `conversation_messages` carries no workspace of its own — it belongs to a
  * conversation, which belongs to a workspace — so the message count goes
@@ -595,7 +596,7 @@ export async function weekCounts(
   const client = sb(config);
   const iso = (d: Date) => d.toISOString();
 
-  const [opened, ended, autoClosed, touched] = await Promise.all([
+  const [opened, ended, nobodys, touched] = await Promise.all([
     client
       .from('conversations')
       .select('id', { count: 'exact', head: true })
@@ -609,13 +610,13 @@ export async function weekCounts(
       .in('status', ['resolved', 'closed'])
       .gte('updated_at', iso(since))
       .lt('updated_at', iso(until)),
-    // conversationEndOf's closed_inactive: closed by the timer, not from resolved.
+    // conversationEndOf's closed_inactive and closed_visitor: by the timer or the visitor, not from resolved.
     client
       .from('conversations')
       .select('id', { count: 'exact', head: true })
       .eq('workspace_id', workspaceId)
       .eq('status', 'closed')
-      .eq('metadata->>closed_reason', 'inactivity')
+      .in('metadata->>closed_reason', ['inactivity', 'visitor'])
       .or('metadata->>closed_from.is.null,metadata->>closed_from.neq.resolved')
       .gte('updated_at', iso(since))
       .lt('updated_at', iso(until)),
@@ -644,7 +645,7 @@ export async function weekCounts(
 
   return {
     conversations: opened.count ?? 0,
-    resolved: Math.max(0, (ended.count ?? 0) - (autoClosed.count ?? 0)),
+    resolved: Math.max(0, (ended.count ?? 0) - (nobodys.count ?? 0)),
     messages,
   };
 }

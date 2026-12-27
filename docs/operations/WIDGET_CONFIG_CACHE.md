@@ -167,6 +167,8 @@ cannot rotate through its own /64. Per minute:
 | `shop` | POST /shop/products, /shop/coupon (cards in a chat) | 60 | 60 | 600 |
 | `shop_cart` | POST /shop/cart/authorize (opening and adding; prices share the last one for 90 s) | 30 | 30 | 300 |
 | `tickets` | GET /tickets (a visitor's own tickets and the form); POST /tickets counts under `message` | 30 | 30 | 300 |
+| `chat_end` | POST /conversations/:id/close (the visitor ends their own chat) | 10 | 10 | 100 |
+| `chat_export` | GET /conversations/:id/export (the chat, to be printed) | 6 | 6 | 60 |
 
 GET /kb-suggest (instant answers while a first message is written) has its own
 bucket and its own process ceiling: the help center's `/api/widget/kb/*` routes

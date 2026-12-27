@@ -90,7 +90,7 @@ async function sendContext(config: ServerConfig, edition: Edition, slug: string,
     const settings = await resolveWorkspaceAppUrl(config, null, '/settings/notifications').catch(() => null);
     const lang: OperatorLocale = locale === 'fa' || locale === 'tr' ? locale : 'en';
     footer = notificationFooter(lang, entry.footer, { unsubscribe: null, settings });
-  } else if (slug === 'visitor_reply_notice') {
+  } else if (slug === 'visitor_reply_notice' || slug === 'visitor_rating_reminder') {
     // The visitor's own closing line; its link goes where the sample's button goes.
     footer = visitorMailFooter(locale, SAMPLE_VISITOR_SITE, sample.data.action_url ?? null);
   }

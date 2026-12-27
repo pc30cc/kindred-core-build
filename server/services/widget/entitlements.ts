@@ -21,6 +21,7 @@ import { normalizeDomain } from '../../utils/domain.js';
 import { isPackLanguage } from '../../../shared/visitorLanguages.js';
 import { CAPABILITY_REGISTRY } from '../billing/capabilityRegistry.js';
 import { SHOP_SWITCHES } from '../../../shared/widgetShop.js';
+import { CONTROL_SWITCHES, RATING_STYLE_SWITCH } from '../../../shared/widgetControls.js';
 import {
   VISITOR_FLOWS_KEY,
   VISITOR_MAIL_LANGUAGES_KEY,
@@ -55,6 +56,8 @@ export const WIDGET_SETTING_CAPABILITY: Record<string, string> = {
   reply_time_estimate_enabled: WIDGET_REPLY_ESTIMATE_KEY,
   // Shopping in the chat (migration 451): one switch per part.
   ...Object.fromEntries(Object.values(SHOP_SWITCHES).map(({ column, planKey }) => [column, planKey])),
+  // What a visitor can do with their chat (migration 453): one switch per part.
+  ...Object.fromEntries(Object.values(CONTROL_SWITCHES).map(({ column, planKey }) => [column, planKey])),
 };
 
 /**
@@ -118,6 +121,8 @@ export const WIDGET_CUSTOMIZATION_CAPABILITY: Record<string, { capability: strin
   // Tickets (migration 452): kept as stored, offered to nobody.
   ticket_mode: { capability: WIDGET_TICKETS_KEY, reset: 'off' },
   ticket_form: { capability: WIDGET_TICKETS_KEY, reset: {} },
+  // The look of a rating (migration 453): the template's own.
+  [RATING_STYLE_SWITCH.column]: { capability: RATING_STYLE_SWITCH.planKey, reset: 'auto' },
 };
 
 const MODULE_KEYS = new Set(['chat', 'knowledge_base', 'visitor_tracking']);
@@ -198,6 +203,14 @@ export const WIDGET_CAPABILITY_KEYS = [
   WIDGET_COUPONS_KEY,
   // Tickets (services/widget/tickets), beside `ticket_mode`.
   WIDGET_TICKETS_KEY,
+  // What a visitor can do with their chat (shared/widgetControls.ts), each with a column above.
+  CONTROL_SWITCHES.menu.planKey,
+  CONTROL_SWITCHES.window.planKey,
+  CONTROL_SWITCHES.end.planKey,
+  CONTROL_SWITCHES.export.planKey,
+  RATING_STYLE_SWITCH.planKey,
+  CONTROL_SWITCHES.transcript.planKey,
+  CONTROL_SWITCHES.reminder.planKey,
   // Grants the workspace switch that may hide the powered-by footer. Never
   // mapped in WIDGET_SETTING_CAPABILITY: denial forces `show_powered_by` ON.
   'widget_powered_by_toggle',

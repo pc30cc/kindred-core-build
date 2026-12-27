@@ -9,6 +9,10 @@
  *
  * A key added to the list without a line in ENFORCED does not compile, and a
  * registry key of the group that is not in the list fails here.
+ *
+ * The keys of the two mails to a visitor give nothing while the platform's
+ * switch is off (shared/visitorEmail.ts), and no plan editor offers them:
+ * that is held here, and with the switch on in visitorMailPlanKeys.test.ts.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -19,7 +23,9 @@ import fa from '@/i18n/locales/fa';
 import tr from '@/i18n/locales/tr';
 import { capabilityDescription, capabilityGroupLabel, capabilityLabel } from '@/lib/capability-i18n';
 import { listCapabilities } from '../../../server/services/billing/capabilityRegistry';
-import { templateHasWithoutKey, VISITOR_WIDGET_PLAN_GROUP, VISITOR_WIDGET_PLAN_KEYS, type VisitorWidgetPlanKey } from '../../../shared/visitorWidgetPlanKeys';
+import { templateHasWithoutKey, VISITOR_MAIL_PLAN_KEYS, VISITOR_WIDGET_PLAN_GROUP, VISITOR_WIDGET_PLAN_KEYS, type VisitorMailPlanKey, type VisitorWidgetPlanKey } from '../../../shared/visitorWidgetPlanKeys';
+import { VISITOR_EMAIL_FEATURES_ENABLED } from '../../../shared/visitorEmail';
+import { CONTROL_COLUMNS, CONTROL_SWITCHES, type ControlPart, type PublicControls } from '../../../shared/widgetControls';
 import { allowAllRpc, createFakeDb, SHOP_ORIGIN, USER_A, widgetScenarioTables, WS, type FakeDb, type Row } from '../widget/widgetConfigFakeDb';
 
 const holder = vi.hoisted(() => ({ db: null as unknown as FakeDb }));
@@ -80,6 +86,8 @@ function world(without: VisitorWidgetPlanKey | null, row: Row = {}, templateId =
     shop_cart_enabled: true,
     shop_coupons_enabled: true,
     ticket_mode: 'both',
+    ...Object.fromEntries(CONTROL_COLUMNS.map((column) => [column, true])),
+    rating_style: 'numbers',
   }, row);
   tables.widget_edition_settings = [{
     edition: 'international',
@@ -115,7 +123,7 @@ function world(without: VisitorWidgetPlanKey | null, row: Row = {}, templateId =
 /** The plan's reads answer with an error. */
 const unread = { on: false };
 
-interface Body extends Row { templateOptions?: { topics?: unknown[]; queuePlace?: boolean }; shop?: { products: boolean; cart: boolean; coupons: boolean }; tickets?: { mode: string } }
+interface Body extends Row { templateOptions?: { topics?: unknown[]; queuePlace?: boolean }; shop?: { products: boolean; cart: boolean; coupons: boolean }; tickets?: { mode: string }; controls?: PublicControls }
 async function configOf(): Promise<Body> {
   const req = { query: {}, headers: { origin: SHOP_ORIGIN }, protocol: 'https', get: () => 'api.test', socket: { remoteAddress: '127.0.0.1' } };
   const out = await snapshotMod.resolveWidgetConfigBody(CONFIG, req as never, WS, { edition: 'international', quotaFull: null });
@@ -134,7 +142,13 @@ interface Enforced {
   turnOn?: { from?: Row; ask: () => request.Test };
 }
 
-const ENFORCED: Record<VisitorWidgetPlanKey, Enforced> = {
+/** One part of what a visitor can do with their chat (shared/widgetControls.ts): its own switch, its own key. */
+const control = (part: Exclude<ControlPart, 'reminder'>): Enforced => ({
+  works: async () => (await configOf()).controls?.[part] === true,
+  turnOn: { from: { [CONTROL_SWITCHES[part].column]: false }, ask: () => patch({ [CONTROL_SWITCHES[part].column]: true }) },
+});
+
+const ENFORCED: Record<Exclude<VisitorWidgetPlanKey, VisitorMailPlanKey>, Enforced> = {
   widget_home_cards: {
     works: async () => Array.isArray((await configOf()).homeCards),
     turnOn: { from: { home_cards: [] }, ask: () => patch({ home_cards: [{ id: 'c2', type: 'contact', title: { en: 'Hello' } }] }) },
@@ -203,7 +217,16 @@ const ENFORCED: Record<VisitorWidgetPlanKey, Enforced> = {
   visitor_mail_languages: {
     works: async () => (await visitorMailLanguage(CONFIG, { workspaceId: WS, slug: 'visitor_reply_notice', candidates: ['de'] })) === 'de',
   },
+  widget_chat_menu: control('menu'),
+  widget_chat_window: control('window'),
+  widget_end_chat: control('end'),
+  widget_chat_export: control('export'),
+  widget_rating_styles: {
+    works: async () => (await configOf()).controls?.rating === 'numbers',
+    turnOn: { from: { rating_style: 'auto' }, ask: () => patch({ rating_style: 'numbers' }) },
+  },
 };
+const MAIL_KEYS: readonly string[] = VISITOR_MAIL_PLAN_KEYS;
 
 beforeEach(() => { unread.on = false; world(null); });
 afterAll(() => { vi.restoreAllMocks(); });
@@ -219,7 +242,9 @@ describe('the plan switches of the visitor-widget work', () => {
 
   it.each([...VISITOR_WIDGET_PLAN_KEYS])('%s: a switch, off, with a name and a line of words in every language', (key) => {
     const cap = group.find((c) => c.key === key)!;
-    expect(cap).toMatchObject({ type: 'feature', defaultValue: false, planConfigurable: true, userVisible: true });
+    // The two mails to a visitor are offered on no plan while the platform sends none.
+    const offered = !MAIL_KEYS.includes(key) || VISITOR_EMAIL_FEATURES_ENABLED;
+    expect(cap).toMatchObject({ type: 'feature', defaultValue: false, planConfigurable: offered, userVisible: offered });
     for (const locale of ['en', 'fa', 'tr'] as const) {
       const words = capabilityDescription(key, locale, cap.description)!;
       expect(words, locale).toBeTruthy();
@@ -237,7 +262,7 @@ describe('the plan switches of the visitor-widget work', () => {
     }
   });
 
-  describe.each([...VISITOR_WIDGET_PLAN_KEYS])('%s is held by the server', (key) => {
+  describe.each(Object.keys(ENFORCED) as Array<keyof typeof ENFORCED>)('%s is held by the server', (key) => {
     const { works, turnOn } = ENFORCED[key];
     it('there with the key, absent without it', async () => {
       expect(await works(), 'with it').toBe(true);
@@ -255,6 +280,20 @@ describe('the plan switches of the visitor-widget work', () => {
     });
   });
 
+  it.each([...VISITOR_MAIL_PLAN_KEYS])('%s gives nothing and is turned on by nobody while the platform sends visitors no mail', async (key) => {
+    expect(VISITOR_EMAIL_FEATURES_ENABLED).toBe(false);
+    const { column } = Object.values(CONTROL_SWITCHES).find((s) => s.planKey === key)!;
+    expect(JSON.stringify((await configOf()).controls)).not.toMatch(/transcript|reminder/i);
+    // What is stored may be sent back or turned off; nothing turns it on, plan or not.
+    expect((await patch({ [column]: true })).status).toBe(200);
+    expect((await patch({ [column]: false })).status).toBe(200);
+    for (const without of [null, key]) {
+      world(without, { [column]: false });
+      const refused = await patch({ [column]: true });
+      expect([refused.status, refused.body.error]).toEqual([403, 'visitor_email_disabled']);
+    }
+  });
+
   it('a stored setting outlives the plan\'s "off": re-sent as it is, it is kept, and turning it off is always allowed', async () => {
     const stored = { topics: [{ label: 'Orders', icon: 'box' }], queuePlace: true };
     for (const key of ['widget_quick_topics', 'widget_queue_place'] as const) {
@@ -267,6 +306,13 @@ describe('the plan switches of the visitor-widget work', () => {
     expect((await patch({ widget_language: 'auto' })).status).toBe(200);
     world('widget_reply_estimate');
     expect((await patch({ reply_time_estimate_enabled: false })).status).toBe(200);
+    world('widget_end_chat');
+    expect([(await patch({ end_chat_enabled: true })).status, (await patch({ end_chat_enabled: false })).status]).toEqual([200, 200]);
+    world('widget_rating_styles');
+    expect((await patch({ rating_style: 'numbers' })).status).toBe(200);
+    // Another look is a choice of the plan's; the template's own never is.
+    expect((await patch({ rating_style: 'faces' })).body).toMatchObject({ error: 'plan_upgrade_required', denied: ['widget_rating_styles'] });
+    expect((await patch({ rating_style: 'auto' })).status).toBe(200);
   });
 
   it('without quick topics, the plain topics of the templates that always had them stay editable', async () => {
@@ -331,6 +377,7 @@ describe('the plan switches of the visitor-widget work', () => {
     expect(body).not.toHaveProperty('forms');
     expect(body).not.toHaveProperty('flows');
     expect(body).not.toHaveProperty('shop');
+    expect(body).not.toHaveProperty('controls');
     expect(body.helpSearch).not.toBe(true);
     expect(JSON.stringify(body)).not.toMatch(/book\.example\.com|queuePlace":true/);
     const save = await patch({ booking_url: 'https://book.example.com/other' });
@@ -360,6 +407,9 @@ describe('the plan switches of the visitor-widget work', () => {
       for (const needed of ['commerce', 'commerce_catalog', 'ai_assistant']) expect(words('widget_product_cards')[i]).toContain(capabilityLabel(needed, l));
       expect(words('widget_cart')[i]).toContain(capabilityLabel('widget_product_cards', l));
       expect(words('widget_coupons')[i]).toContain(capabilityLabel('ai_assistant', l));
+      expect(words('widget_chat_menu')[i]).toContain(t.widgetCatalog.names.default);
+      expect(words('widget_chat_menu')[i]).toContain(capabilityLabel('widget_visitor_languages', l));
+      expect(words('widget_rating_reminder')[i]).toContain(capabilityLabel('ai_assistant', l));
     });
   });
 });

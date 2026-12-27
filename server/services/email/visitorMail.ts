@@ -8,8 +8,8 @@
  */
 import { visitorLanguage } from '../../../shared/visitorLanguages.js';
 
-/** Mails a visitor gets: the reply notice, and the transcript (switched off, shared/visitorEmail.ts). */
-export const VISITOR_EMAIL_SLUGS: readonly string[] = ['visitor_reply_notice', 'visitor_conversation_transcript'];
+/** Mails a visitor gets: the reply notice, and the transcript and the rating reminder (switched off, shared/visitorEmail.ts). */
+export const VISITOR_EMAIL_SLUGS: readonly string[] = ['visitor_reply_notice', 'visitor_conversation_transcript', 'visitor_rating_reminder'];
 
 /** The registry's id of `value`, for a visitor's mail; null for any other mail and any other language. */
 export function visitorMailLocale(slug: unknown, value: unknown): string | null {

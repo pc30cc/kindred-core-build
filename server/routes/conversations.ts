@@ -65,7 +65,7 @@ import {
   takeOverConversation,
 } from '../services/conversationAssignment.js';
 import { continueConversationThread, endConversationThread } from '../services/conversationLifecycle.js';
-import { reopenForOperator } from '../services/conversationReopen.js';
+import { clearEndOfConversation, reopenForOperator } from '../services/conversationReopen.js';
 import { withdrawInvitationsOfConversations } from '../services/calls/invitations.js';
 import { findLiveVisitorConversation, resolveVisitorConversationScope, type LiveVisitorConversation, type VisitorConversationScope } from '../services/widget/visitorConversations.js';
 import {
@@ -77,7 +77,7 @@ import {
   type ReplyJoinRow,
 } from '../services/operatorReplyJoin.js';
 import { patchConversationMetadata } from '../services/conversationMetadata.js';
-import { clearedClosedMarkers, operatorCloseMarkers } from '../../shared/inactivityClose.js';
+import { operatorCloseMarkers } from '../../shared/inactivityClose.js';
 import { readVisitorLastRead } from '../services/visitorReadReceipts.js';
 import { channelOutboundStop, channelStoppedBody, dispatchOutboundIfChannelConversation } from '../services/channels/outbound.js';
 import { dispatchOutboundFileIfChannelConversation, FILE_NOT_SENT } from '../services/channels/mediaOutbound.js';
@@ -746,11 +746,18 @@ conversationsRouter.post('/send-message', async (req, res) => {
     const past = duplicate && !heldBack;
     const storedMeta = (inserted?.metadata ?? {}) as Record<string, unknown>;
     // Bump conversation timestamp (and reopen if needed).
+    let ended = (conv as { status?: string | null }).status === 'closed';
     if (!past) {
-      await sb
+      const { data: now } = await sb
         .from('conversations')
         .update({ updated_at: new Date().toISOString() })
-        .eq('id', parsed.data.conversation_id);
+        .eq('id', parsed.data.conversation_id)
+        .select('status, closed_reason:metadata->>closed_reason')
+        .maybeSingle();
+      // Ended while the reply was on its way, by its visitor ("End chat") or
+      // the quiet period: neither knew of it. (A close by the team stands.)
+      const row = now as { status?: string | null; closed_reason?: string | null } | null;
+      if (row?.status === 'closed' && (row.closed_reason === 'visitor' || row.closed_reason === 'inactivity')) ended = true;
     }
 
     // A reply into a CLOSED conversation reopens it (I-05): a closed thread
@@ -758,7 +765,7 @@ conversationsRouter.post('/send-message', async (req, res) => {
     // conversation, without this context and maybe with someone else. The
     // operator who writes is continuing it. (A resolved one reopens by itself
     // when the visitor answers.)
-    if (!past && (conv as { status?: string | null }).status === 'closed') {
+    if (!past && ended) {
       await reopenForOperator(config, {
         workspaceId: conv.workspace_id,
         conversationId: conv.id,
@@ -1258,7 +1265,7 @@ conversationsRouter.patch('/:id', async (req, res) => {
     // Load current row to verify workspace ownership AND compute the diff.
     const { data: before, error: loadErr } = await sb
       .from('conversations')
-      .select('id, workspace_id, status, priority, assigned_to, tags, ai_state, created_at, updated_at')
+      .select('id, workspace_id, status, priority, assigned_to, tags, ai_state, created_at, updated_at, closed_reason:metadata->>closed_reason, closed_at:metadata->>closed_at')
       .eq('id', conversationId)
       .maybeSingle();
     if (loadErr) return res.status(500).json({ error: loadErr.message });
@@ -1266,6 +1273,10 @@ conversationsRouter.patch('/:id', async (req, res) => {
       return res.status(404).json({ error: 'Conversation not found in workspace' });
     }
     if (await refuseLockedConversation(res, config, before.workspace_id, before)) return;
+    // Its visitor ended it ("End chat", migration 453): it is reopened, or stays
+    // ended. "Resolve", pressed at the same moment, would put it back among the
+    // live ones, to end a second time with a second question for a rating.
+    if (before.status === 'closed' && before.closed_reason === 'visitor' && parsed.data.status !== 'open') parsed.data.status = undefined;
 
     const heldBy: string | null = before.assigned_to ?? null;
     const assignTo: string | null | undefined = parsed.data.assigned_to;
@@ -1302,32 +1313,41 @@ conversationsRouter.patch('/:id', async (req, res) => {
       update.tags = normalizedTags;
     }
 
-    let after: { id: string; workspace_id: string; status: string; priority: string; assigned_to: string | null; tags: string[] | null; updated_at: string } | null;
-    if (assignmentChanges) {
-      // One conditional write: the other fields land only with the assignee.
-      const moved = await compareAndAssign(config, {
-        workspaceId: parsed.data.workspace_id,
-        conversationId,
-        from: heldBy,
-        to: assignTo ?? null,
-        extra: update,
-      });
-      if ('conflict' in moved) return res.status(409).json({ error: 'assignment_changed', assigned_to: moved.assignedTo });
-      if ('error' in moved) return res.status(500).json({ error: moved.error });
-      after = moved.row as typeof after;
-    } else {
-      const { data, error: updErr } = await sb
-        .from('conversations')
-        .update(update)
-        .eq('id', conversationId)
-        .select('id, workspace_id, status, priority, assigned_to, tags, updated_at')
-        .single();
-      if (updErr || !data) {
-        return res.status(500).json({ error: updErr?.message || 'Update failed' });
+    // A new status is about the conversation as this request read it. One that
+    // ended since, by its visitor or the quiet period, stays as that end left
+    // it (status, markers, timeline, closed line); only the other fields of the
+    // request are written.
+    const save = async (unlessEnded: boolean): ReturnType<typeof compareAndAssign> => {
+      if (assignmentChanges) {
+        // One conditional write: the other fields land only with the assignee.
+        return compareAndAssign(config, {
+          workspaceId: parsed.data.workspace_id,
+          conversationId,
+          from: heldBy,
+          to: assignTo ?? null,
+          extra: update,
+          unlessEnded,
+        });
       }
-      after = data as typeof after;
+      let write = sb.from('conversations').update(update).eq('id', conversationId);
+      if (unlessEnded) write = write.neq('status', 'closed');
+      const { data, error: updErr } = await write
+        .select('id, workspace_id, status, priority, assigned_to, tags, updated_at')
+        .maybeSingle();
+      if (updErr) return { error: updErr.message || 'Update failed' };
+      if (data) return { row: data };
+      return unlessEnded ? { conflict: true, assignedTo: heldBy, ended: true } : { error: 'Update failed' };
+    };
+    let saved = await save(parsed.data.status !== undefined && before.status !== 'closed');
+    if ('conflict' in saved && saved.ended) {
+      before.status = 'closed';
+      parsed.data.status = undefined;
+      delete update.status;
+      saved = await save(false);
     }
-    if (!after) return res.status(500).json({ error: 'Update failed' });
+    if ('conflict' in saved) return res.status(409).json({ error: 'assignment_changed', assigned_to: saved.assignedTo });
+    if ('error' in saved) return res.status(500).json({ error: saved.error });
+    const after = saved.row as { id: string; workspace_id: string; status: string; priority: string; assigned_to: string | null; tags: string[] | null; updated_at: string };
 
     // ─── Record events + audit per changed field ───
     const ip = getClientIp(req);
@@ -1387,11 +1407,16 @@ conversationsRouter.patch('/:id', async (req, res) => {
       // close it was in, so a later close is never read as an earlier one.
       if (parsed.data.status === 'closed') {
         await patchConversationMetadata(config, conversationId, operatorCloseMarkers(new Date().toISOString(), String(before.status)), parsed.data.workspace_id);
-      } else if (before.status === 'closed') {
-        await patchConversationMetadata(config, conversationId, clearedClosedMarkers(), parsed.data.workspace_id);
+      } else if (before.status === 'closed' || statusEvType === 'reopened') {
+        await clearEndOfConversation(config, {
+          workspaceId: parsed.data.workspace_id,
+          conversationId,
+          closedAt: (before as { closed_at?: string | null }).closed_at ?? null,
+          from: String(before.status),
+          continues: statusEvType === 'reopened',
+        });
       }
       if (statusEvType === 'reopened') {
-        await continueConversationThread(config, { workspaceId: parsed.data.workspace_id, conversationId });
         // Its operator continues it: a person has it, so the AI (whose state
         // the resolve reset) does not answer over them, and it stays in
         // their lists rather than the AI's.
@@ -2212,12 +2237,12 @@ async function listConversationRows(
     // unless a human has already touched the thread. Decided from what was
     // read, never from its absence: before migration 303 the summaries come
     // from one window for the whole list, so an older row may have none read
-    // (the Closed box lists many AI rows). An inactivity close recorded the
-    // answer itself (closed_outcome, migration 284), so a closed row goes by
-    // that.
+    // (the Closed box lists many AI rows). An inactivity close and a visitor's
+    // own end recorded the answer themselves (closed_outcome, migrations 284
+    // and 453), so a closed row goes by that.
     result = convos.filter((c) => {
       const meta = c?.metadata || {};
-      const closedOutcome = (c.status === 'closed' && meta.closed_reason === 'inactivity'
+      const closedOutcome = (c.status === 'closed' && (meta.closed_reason === 'inactivity' || meta.closed_reason === 'visitor')
         && typeof meta.closed_outcome === 'string') ? meta.closed_outcome : null;
       const introOnly = meta.source === 'ai_agent_intro' && !c.last_visitor_message
         && (closedOutcome ? closedOutcome === 'no_visitor_message' : !!c.last_message);

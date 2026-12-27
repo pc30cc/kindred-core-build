@@ -63,6 +63,16 @@ describe('config.tickets', () => {
     expect(body.tickets!.formWords.send).toBeTruthy();
   });
 
+  it('bring the chat’s menu to a template without one, every part of the visitor’s own controls off; the others draw it themselves', async () => {
+    const parts = { menu: false, window: false, end: false, export: false };
+    const body = await configOf({ row: ON }) as Body & { controls?: Row };
+    expect(body.controls).toMatchObject(parts);
+    expect(body.modules.menu).toMatch(/\/widget\/runtime-menu\./);
+    expect(body.modules).not.toHaveProperty('window');
+    expect(await configOf({ row: ON, id: 't2' })).not.toHaveProperty('controls');
+    expect(await configOf({ row: { ...ON, ticket_mode: 'off' } })).not.toHaveProperty('controls');
+  });
+
   it('says nothing of the form, the departments or a ticket', async () => {
     const text = JSON.stringify(await configOf({ row: ON }));
     expect(text).not.toContain('Tell us');

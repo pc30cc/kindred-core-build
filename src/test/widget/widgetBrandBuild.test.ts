@@ -112,12 +112,12 @@ describe('the shipped files', () => {
       expect(typeof win.__gs_smart_start).toBe('function');
       expect(win.CallWidgetPresentations).toBeTruthy();
       // The late pack: each renderer's extras (handshake intact) and Core's late module.
-      for (const [id, v] of [['t1', 4], ['t2', 3]] as const) {
+      for (const [id, v] of [['t1', 5], ['t2', 4]] as const) {
         win.eval(shipped('public/widget', `presentation-${id}-x.js`, brand));
         expect(win.__gs_mod_extras, `${id} (${brand})`).toMatchObject({ id, v });
       }
       win.eval(shipped('public/widget', 'runtime-late.js', brand));
-      expect(win.__gs_mod_late).toMatchObject({ v: 3 });
+      expect(win.__gs_mod_late).toMatchObject({ v: 4 });
     }
   });
 });

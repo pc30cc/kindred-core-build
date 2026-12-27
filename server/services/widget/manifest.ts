@@ -55,6 +55,13 @@ export interface WidgetManifest {
   'runtime-shop.css'?: string;
   'runtime-ticket.js'?: string;
   'runtime-ticket.css'?: string;
+  // What a visitor can do with their chat (docs/visitor-widget/P6.md): the
+  // menu, the separate window and the tabs beside it, the printout.
+  'runtime-menu.js'?: string;
+  'runtime-menu.css'?: string;
+  'runtime-window.js'?: string;
+  'runtime-print.js'?: string;
+  'runtime-print.css'?: string;
   'runtime-call.js'?: string;
   'runtime-rt-centrifugo.js'?: string;
   'runtime-rt-supabase.js'?: string;
@@ -101,6 +108,11 @@ type WidgetCoreAssetKey =
   | 'runtime-shop.css'
   | 'runtime-ticket.js'
   | 'runtime-ticket.css'
+  | 'runtime-menu.js'
+  | 'runtime-menu.css'
+  | 'runtime-window.js'
+  | 'runtime-print.js'
+  | 'runtime-print.css'
   | 'runtime-call.js'
   | 'runtime-rt-centrifugo.js'
   | 'runtime-rt-supabase.js'
@@ -328,6 +340,11 @@ function fallbackManifest(): WidgetManifest {
     'runtime-shop.css': 'runtime-shop.css',
     'runtime-ticket.js': 'runtime-ticket.js',
     'runtime-ticket.css': 'runtime-ticket.css',
+    'runtime-menu.js': 'runtime-menu.js',
+    'runtime-menu.css': 'runtime-menu.css',
+    'runtime-window.js': 'runtime-window.js',
+    'runtime-print.js': 'runtime-print.js',
+    'runtime-print.css': 'runtime-print.css',
     'runtime-call.js': 'runtime-call.js',
     'runtime-rt-centrifugo.js': 'runtime-rt-centrifugo.js',
     'runtime-rt-supabase.js': 'runtime-rt-supabase.js',

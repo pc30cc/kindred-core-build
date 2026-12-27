@@ -62,6 +62,141 @@ async function run() {
         assert.equal((await s.probe()).status,'unavailable');
         assert.deepEqual(await calls(),[]);
       });
+      await test('probe waits for a late SDK global','ok',async s=>{
+        await page.evaluate(name=>{
+          const host=globalThis as Host;
+          // Remove the requested SDK and leave an unrelated widget on the page.
+          host.installFake(name==='olark'?'tidio':'olark','unready');
+          const before=host.calls;
+          setTimeout(()=>{
+            if (host.calls!==before) return;
+            host.installFake(name,'ok');
+            host.calls.unshift(...before);
+          },50);
+        },provider);
+        assert.equal((await s.probe()).status,provider==='jivochat'?'offline':'ready');
+        assert.deepEqual(await calls(),[]);
+      },{timeoutMs:600});
+      if (provider==='tidio'||provider==='freshchat') {
+        await test('existing SDK becomes ready without a replayed event','unready',async s=>{
+          await page.evaluate(name=>{
+            if (name==='tidio') {
+              const tidio=Reflect.get(globalThis,'tidioChatApi');
+              setTimeout(()=>Object.assign(tidio,{getStatus(){return 'online';}}),50);
+            } else {
+              const fresh=Reflect.get(globalThis,'fcWidget');
+              setTimeout(()=>Object.assign(fresh,{isLoaded(){return true;}}),50);
+            }
+          },provider);
+          assert.equal((await s.probe()).status,'ready');
+          assert.deepEqual(await calls(),[]);
+        },{timeoutMs:600});
+      }
+      if (provider==='livechat') {
+        await test('legacy button without the modern SDK','ok',async s=>{
+          try {
+            await page.evaluate(()=>{
+              Reflect.deleteProperty(globalThis,'LiveChatWidget');
+              let expanded=false;
+              Object.assign(globalThis,{LC_API:{
+                chat_window_maximized(){return expanded;},
+                open_chat_window(...args:unknown[]){
+                  expanded=true;
+                  (globalThis as Host).calls.push({name:'open_chat_window',args});
+                },
+              }});
+            });
+            assert.equal((await s.probe()).status,'ready');
+            assert.deepEqual(await calls(),[]);
+            assert.equal((await s.open()).status,'open_requested');
+            assert.equal((await s.draft(body)).status,'manual_required');
+            assert.deepEqual(await calls(),[{name:'open_chat_window',args:[]}]);
+          } finally {
+            await page.evaluate(()=>Reflect.deleteProperty(globalThis,'LC_API'));
+          }
+        });
+        await test('preloaded state without a ready event replay','ok',async s=>{
+          await page.evaluate(()=>{
+            Object.assign(Reflect.get(globalThis,'LiveChatWidget'),{on(){},once(){}});
+          });
+          assert.equal((await s.probe()).status,'ready');
+          assert.deepEqual(await calls(),[]);
+          assert.equal((await s.open()).status,'open_requested');
+          assert.deepEqual(await calls(),[{name:'maximize',args:[]}]);
+        });
+      }
+      if (provider==='zoho-salesiq') await test('chat window without visitor methods','ok',async s=>{
+        await page.evaluate(()=>{
+          Object.assign(globalThis,{$zoho:{salesiq:{chatwindow:{
+            visible(...args:unknown[]){(globalThis as Host).calls.push({name:'chatwindow.visible',args});},
+          }}}});
+        });
+        assert.equal((await s.probe()).status,'ready');
+        assert.deepEqual(await calls(),[]);
+        assert.equal((await s.open()).status,'open_requested');
+        assert.equal((await s.draft(body)).status,'manual_required');
+        assert.deepEqual(await calls(),[{name:'chatwindow.visible',args:['show']}]);
+      });
+      if (provider==='intercom') await test('open uses the API installed in place of the boot queue','ok',async s=>{
+        await page.evaluate(()=>{
+          const loaded=Reflect.get(globalThis,'Intercom');
+          Object.assign(globalThis,{Intercom(command:string,callback:()=>void){
+            if (command!=='ready') {
+              (globalThis as Host).calls.push({name:'stale queue',args:[command]});
+              return;
+            }
+            setTimeout(()=>{
+              Reflect.set(globalThis,'Intercom',loaded);
+              callback();
+            },0);
+          }});
+        });
+        // Probing first would resolve the queue before the open call.
+        assert.equal((await s.open()).status,'open_requested');
+        assert.deepEqual(await calls(),[{name:'show',args:[]}]);
+      });
+      if (provider==='drift') {
+        for (const payloadOnly of [true,false]) await test(
+          payloadOnly?'ready callback supplies the only API':'preloaded API without ready replay','ok',async s=>{
+            await page.evaluate(onlyPayload=>{
+              const sdk=Reflect.get(globalThis,'drift');
+              if (onlyPayload) Reflect.deleteProperty(sdk,'api');
+              else Object.assign(sdk,{on(){}});
+            },payloadOnly);
+            assert.equal((await s.probe()).status,'ready');
+            assert.deepEqual(await calls(),[]);
+            assert.equal((await s.open()).status,'open_requested');
+            assert.deepEqual(await calls(),[{name:'api.openChat',args:[]}]);
+          });
+      }
+      if (provider==='olark'||provider==='drift') await test('one-shot readiness is scoped to this session','ok',async s=>{
+        await page.evaluate(name=>{
+          if(name==='olark'){
+            const original=Reflect.get(globalThis,'olark');
+            let announced=false;
+            Object.assign(globalThis,{olark(command:string,cb:()=>void){
+              if(command==='api.chat.onReady'){
+                if(!announced)cb();
+                announced=true;
+              } else original(command);
+            }});
+          }else{
+            const sdk=Reflect.get(globalThis,'drift');
+            const api=sdk.api;
+            Reflect.deleteProperty(sdk,'api');
+            let announced=false;
+            sdk.on=function(event:string,cb:(payload:unknown)=>void){
+              if(!announced&&event==='ready')cb(api);
+              announced=true;
+            };
+          }
+        },provider);
+        assert.equal((await s.probe()).status,'ready');
+        assert.equal((await s.open()).status,'open_requested');
+        await page.evaluate(p=>(globalThis as Host).installFake(p,'unready'),provider);
+        assert.equal((await s.open()).status,'unavailable');
+        assert.deepEqual(await calls(),[]);
+      });
       await test('open does not send','ok',async s=>{
         assert.equal((await s.open()).status,'open_requested');
         const actions=await calls();
@@ -141,6 +276,47 @@ async function run() {
         await test('no inference from ambiguous zE','classic',async s=>{
           assert.equal((await s.submit(body)).status,'unavailable');assert.deepEqual(await calls(),[]);
         });
+        await test('unspecified Zendesk version permits inspection only','classic',async s=>{
+          assert.equal((await s.probe()).status,'ready');
+          assert.equal((await s.draft(body)).status,'manual_required');
+          assert.equal((await s.submit(body)).status,'manual_required');
+          assert.deepEqual(await calls(),[]);
+        },{zendesk:undefined});
+        await test('minimized classic launcher has a second UI signal','classic',async s=>{
+          await page.evaluate(()=>{
+            const original = Reflect.get(globalThis,'zE');
+            Object.assign(globalThis,{zE(scope:string,method:string,...args:unknown[]){
+              if (scope==='webWidget:get'&&method==='display') return 'launcher';
+              return original(scope,method,...args);
+            }});
+          });
+          assert.equal((await s.probe()).status,'ready');
+          assert.deepEqual(await calls(),[]);
+          assert.equal((await s.open()).status,'open_requested');
+          assert.deepEqual(await calls(),[{name:'webWidget',args:['open']}]);
+        },{zendesk:'auto'});
+        await test('ambiguous launcher is never opened','unready',async s=>{
+          await page.evaluate(()=>{
+            Object.assign(globalThis,{zE(scope:string,method:string){
+              if (scope==='webWidget:get'&&method==='display') return 'launcher';
+              if(scope==='webWidget'||scope==='messenger') (globalThis as Host).calls.push({name:method,args:[]});
+            }});
+          });
+          assert.equal((await s.open()).status,'unavailable');
+          assert.deepEqual(await calls(),[]);
+        },{zendesk:'auto'});
+        for (const variant of ['ok','classic']) {
+          await test('read-only Zendesk detection '+variant, variant,async s=>{
+            assert.equal((await s.probe()).status,'ready');
+            assert.deepEqual(await calls(),[]);
+            assert.equal((await s.open()).status,'open_requested');
+            assert.equal((await s.submit(body)).status,'manual_required');
+            const bridge = connectWidget(page,{...defaults,zendesk:'auto'},()=>{});
+            try {await assert.rejects(bridge.relay.prepare(identity),/send_unavailable/);}
+            finally {bridge.dispose();}
+            assert.deepEqual(await calls(),[{name:variant==='ok'?'messenger':'webWidget',args:['open']}]);
+          },{zendesk:'auto'});
+        }
         await test('classic is never counted as confirmed','classic',async s=>{
           assert.equal((await s.submit(body)).status,'uncertain');
           assert.deepEqual(await calls(),[{name:'webWidget',args:['chat:send',body]}]);

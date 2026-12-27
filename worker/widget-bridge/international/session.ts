@@ -1,13 +1,14 @@
-import type { Page } from '@playwright/test';
+import type { JSHandle, Page } from '@playwright/test';
 import type { BridgeIdentity } from '../../../shared/widgetBridge.js';
-import { invokeWidget, providers, type Provider, type Result, type Input } from './sdk.js';
+import { hasVisitorSdk, invokeWidget, providers, type Provider, type Result, type Input, type Readiness } from './sdk.js';
 
 export interface VisitorSessionOptions {
   appId: 'respok';
   provider: Provider;
   /** Explicit HTTPS origin of a site under the operator's control. No wildcard or auto-discovery. */
   origin: string;
-  zendesk?: 'classic' | 'messaging';
+  /** Defaults to read-only detection. Only explicit versions can submit. */
+  zendesk?: Input['zendesk'];
   conversationId?: string;
   topic?: string;
   timeoutMs?: number;
@@ -23,32 +24,39 @@ export class VisitorSession {
   private closed = false;
   private used = false;
   private busy = false;
+  // Some SDKs announce readiness once and do not replay it on open.
+  private memory?: JSHandle<Readiness>;
   private readonly onNav = (frame: ReturnType<Page['mainFrame']>) => {
     if (frame === this.page.mainFrame()) this.dispose();
   };
-  constructor(private readonly page: Page, options: VisitorSessionOptions) {
+  constructor(private readonly page: Page, options: VisitorSessionOptions, private readonly guard?: () => void) {
     const url = new URL(options.origin);
     if (options.appId !== 'respok' || !providers.includes(options.provider) ||
         url.origin !== options.origin || url.protocol !== 'https:' ||
         new URL(page.url()).origin !== options.origin ||
-        (options.provider === 'zendesk' && !['classic','messaging'].includes(options.zendesk ?? ''))) {
+        (options.provider === 'zendesk' && !['classic','messaging','auto'].includes(options.zendesk ?? 'auto'))) {
       throw new Error('provider_not_allowed');
     }
     this.options = Object.freeze({
-      appId:'respok', origin:options.origin, provider:options.provider, zendesk:options.zendesk,
+      appId:'respok', origin:options.origin, provider:options.provider,
+      zendesk:options.provider === 'zendesk' ? options.zendesk ?? 'auto' : undefined,
       conversationId:options.conversationId, topic:options.topic, timeoutMs:options.timeoutMs,
     });
     page.on('framenavigated', this.onNav);
   }
   get provider() { return this.options.provider; }
+  get inspectOnly() { return this.options.provider === 'zendesk' && this.options.zendesk === 'auto'; }
   dispose(): void {
     if (!this.closed) this.page.off('framenavigated', this.onNav);
     this.closed = true;
+    void this.memory?.dispose().catch(() => undefined);
+    this.memory = undefined;
   }
   private async run(action: Input['action'], body?: string, identity?: BridgeIdentity): Promise<Result> {
     if (this.closed || this.page.isClosed() || new URL(this.page.url()).origin !== this.options.origin) {
       return {status:'wrong_origin'};
     }
+    if (this.inspectOnly && (action === 'submit' || action === 'draft')) return {status:'manual_required'};
     if (this.busy || (this.used && (action === 'submit' || action === 'draft'))) return {status:'duplicate'};
     if ((action === 'submit' || action === 'draft') &&
         (typeof body !== 'string' || !body.trim() || body.length > 2000 || body.includes('\0'))) return {status:'invalid'};
@@ -63,10 +71,35 @@ export class VisitorSession {
     // also submit it behind their back. Fence before crossing the page boundary.
     if (action === 'submit' || action === 'draft') this.used = true;
     try {
-      const result = await this.page.evaluate(invokeWidget, request);
+      if (action === 'probe' || action === 'open') {
+        // One deadline includes SDK loading and readiness. Never poll or
+        // replay an action that contains text.
+        const budget = Number.isFinite(timeoutMs) ? Math.max(50, Math.min(15000, timeoutMs!)) : 8000;
+        const deadline = Date.now() + budget;
+        const loaded = await this.page.waitForFunction(hasVisitorSdk, {provider,origin}, {
+          polling: Math.min(100, Math.ceil(budget/4)), timeout:budget,
+        });
+        await loaded.dispose();
+        if (this.closed || this.page.isClosed() || new URL(this.page.url()).origin !== origin) return {status:'wrong_origin'};
+        if ((provider === 'olark' || provider === 'drift') && !this.memory) {
+          const handle = await this.page.evaluateHandle(() => ({}));
+          if (this.closed) {
+            await handle.dispose();
+            return {status:'wrong_origin'};
+          }
+          this.memory = handle;
+        }
+        this.guard?.();
+        request.timeoutMs = deadline - Date.now();
+        if (request.timeoutMs <= 0) return {status:'unavailable'};
+      }
+      const result = this.memory && (action === 'open' || action === 'probe')
+        ? await this.page.evaluate<Result, Omit<Input, 'memory'> & {memory: JSHandle<Readiness>}>(invokeWidget, {...request, memory:this.memory})
+        : await this.page.evaluate(invokeWidget, request);
       if (this.closed) return {status: action === 'submit' ? 'uncertain' : 'wrong_origin'};
       return result;
     } catch {
+      if (this.closed && action !== 'submit') return {status:'wrong_origin'};
       return {status:action === 'submit' ? 'uncertain' : 'unavailable'};
     } finally { this.busy = false; }
   }

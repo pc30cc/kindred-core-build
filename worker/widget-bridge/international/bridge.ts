@@ -17,6 +17,7 @@ class SupervisedAdapter implements BridgeAdapter<Provider> {
   get provider() { return this.session.provider; }
 
   async prepare(identity: BridgeIdentity) {
+    if (this.session.inspectOnly) throw new Error('send_unavailable');
     const check = await this.session.probe();
     if (check.status === 'offline' && this.provider !== 'jivochat') throw new Error('widget_offline');
     if (check.status !== 'ready' && check.status !== 'offline') throw new Error('send_unavailable');
@@ -45,7 +46,7 @@ class SupervisedAdapter implements BridgeAdapter<Provider> {
  */
 export function connectWidget(page: Page, options: VisitorSessionOptions, guard: () => void) {
   guard();
-  const session = new VisitorSession(page, options);
+  const session = new VisitorSession(page, options, guard);
   const adapter = new SupervisedAdapter(session);
   const relay = new SessionRelay<Provider>(adapter, guard);
   return {

@@ -20,31 +20,68 @@ export interface Input {
   action: Action;
   body?: string;
   timeoutMs?: number;
+  // A Playwright handle kept in this session only, never set on window.
+  memory?: Readiness;
   identity?: {name: string; email: string; phone: string};
-  zendesk?: 'classic' | 'messaging';
+  // Automatic version detection is for read-only sessions only.
+  zendesk?: 'classic' | 'messaging' | 'auto';
   conversationId?: string;
   topic?: string;
 }
 type Callback = (...args: unknown[]) => unknown;
 // The worker is typechecked without the DOM library. Describe only the
 // browser fields used by the callback that Playwright runs inside the page.
+type DriftApi = {openChat(): void};
+type DriftSdk = {on(event: string, cb: Callback): void; api?: DriftApi};
+export type Readiness = {drift?: {sdk: DriftSdk; api: DriftApi}; olark?: Callback};
+type SalesWindow = {visible(mode: string): void};
 type LocalWindow = {
   readonly top: unknown;
   readonly location: { protocol: string; origin: string; href: string };
   tidioChatApi?: { getStatus(): unknown; open(): void; on(event: string, cb: Callback): void; messageFromVisitor(body: string): void };
-  LiveChatWidget?: { on(event: string, cb: Callback): void; call(name: string, data?: object): void };
+  LC_API?: { open_chat_window?(): void; agents_are_available?(): boolean; chat_window_maximized?(): boolean };
+  LiveChatWidget?: { get?(key: 'state'): {availability?: string; visibility?: string} | undefined; on(event: string, cb: Callback): void; call(name: string, data?: object): void };
   jivo_api?: { chatMode(): string; open(opts: {start: string}): {result: string};
     sendOfflineMessage(data: object): {result: string} };
   zE?: Callback;
-  $zoho?: {salesiq?: {visitor: {question(body: string): void}; floatwindow: {visible(mode: string): void};
+  $zoho?: {salesiq?: {visitor?: {question(body: string): void}; floatwindow?: SalesWindow; chatwindow?: SalesWindow;
     chat?: {start(): void}}};
   Intercom?: Callback;
   LiveAgent?: {createButton: Callback};
   chatButton?: {onClick(): void};
-  drift?: {on(event: string, cb: Callback): void; api?: {openChat(): void}};
+  drift?: DriftSdk;
+  driftt?: DriftSdk;
   fcWidget?: {isLoaded(): boolean; open(opts?: object): void};
   olark?: Callback;
 };
+
+/**
+ * Bounded Playwright predicate. Never initialize a widget or overwrite the
+ * host's callbacks. A global may be an empty queue until loading completes.
+ */
+export function hasVisitorSdk(input: Pick<Input, 'provider' | 'origin'>): boolean {
+  const w = globalThis as unknown as LocalWindow;
+  if (w !== w.top || w.location.origin !== input.origin) return false;
+  try {
+    switch (input.provider) {
+      case 'tidio': return typeof w.tidioChatApi?.open === 'function'
+        && ['online','offline'].includes(String(w.tidioChatApi.getStatus()));
+      case 'livechat': return (typeof w.LiveChatWidget?.on === 'function' && typeof w.LiveChatWidget.call === 'function')
+        || (typeof w.LC_API?.open_chat_window === 'function' && typeof w.LC_API.chat_window_maximized === 'function');
+      case 'jivochat': return typeof w.jivo_api?.open === 'function'
+        && ['online','offline'].includes(w.jivo_api.chatMode());
+      case 'zendesk': return typeof w.zE === 'function';
+      case 'zoho-salesiq': return typeof w.$zoho?.salesiq?.floatwindow?.visible === 'function'
+        || typeof w.$zoho?.salesiq?.chatwindow?.visible === 'function';
+      case 'intercom': return typeof w.Intercom === 'function';
+      case 'liveagent': return typeof w.LiveAgent?.createButton === 'function' && typeof w.chatButton?.onClick === 'function';
+      case 'drift': return [w.drift, w.driftt].some(sdk => typeof sdk?.api?.openChat === 'function' || typeof sdk?.on === 'function');
+      case 'freshchat': return typeof w.fcWidget?.open === 'function' && w.fcWidget.isLoaded() === true;
+      case 'olark': return typeof w.olark === 'function';
+      default: return false;
+    }
+  } catch { return false; } // Some stubs throw before their ready event.
+}
 
 export async function invokeWidget(input: Input): Promise<Result> {
   const w = globalThis as unknown as LocalWindow;
@@ -107,13 +144,36 @@ export async function invokeWidget(input: Input): Promise<Result> {
         }, true);
       }
       case 'livechat': {
-        const lc = w.LiveChatWidget;
-        if (!lc || typeof lc.on !== 'function' || typeof lc.call !== 'function') return unavailable;
         if (submitting) return manual;
-        const state = await helpers.event(done => lc.on('ready', () => done(ready)));
-        if (state.status !== 'ready' || action === 'probe') return state;
+        const lc = w.LiveChatWidget;
+        const legacy = w.LC_API;
+        const modern = typeof lc?.on === 'function' && typeof lc.call === 'function';
+        // Only the embedded legacy API can be verified with its getters.
+        if (!modern && typeof legacy?.open_chat_window === 'function'
+            && typeof legacy.chat_window_maximized === 'function') {
+          if (drafting) return manual;
+          const expanded = legacy.chat_window_maximized();
+          if (typeof expanded !== 'boolean') return unavailable;
+          if (action === 'probe') return legacy.agents_are_available?.() === false ? {status:'offline'} : ready;
+          if (!expanded) legacy.open_chat_window();
+          return opened;
+        }
+        if (!modern || !lc) return unavailable;
+        let state: Result | undefined;
+        try {
+          const current = lc.get?.('state');
+          if (current?.availability === 'online') state = ready;
+          if (current?.availability === 'offline') state = {status:'offline'};
+        } catch { /* A queue stub can throw before its ready event. */ }
+        state ??= await helpers.event(done => lc.on('ready', raw => {
+          const payload = raw as {state?:{availability?: string}} | undefined;
+          done(payload?.state?.availability === 'offline' ? {status:'offline'} : ready);
+        }));
+        if (action === 'probe' || !['ready','offline'].includes(state.status)) return state;
         if (helpers.wrongOrigin()) return wrong;
-        if (drafting) lc.call('maximize', {messageDraft:body}); else lc.call('maximize');
+        const live = w.LiveChatWidget;
+        if (typeof live?.call !== 'function') return unavailable;
+        if (drafting) live.call('maximize', {messageDraft:body}); else live.call('maximize');
         return drafting ? draft : opened;
       }
       case 'jivochat': {
@@ -132,8 +192,23 @@ export async function invokeWidget(input: Input): Promise<Result> {
       case 'zendesk': {
         // zE is also a bootstrap queue. Never infer the generation from that function.
         const ze = w.zE;
-        if (typeof ze !== 'function' || !['messaging','classic'].includes(input.zendesk ?? '')) return unavailable;
-        if (drafting) return manual;
+        if (typeof ze !== 'function' || !['messaging','classic','auto'].includes(input.zendesk ?? '')) return unavailable;
+        if (drafting || (submitting && input.zendesk === 'auto')) return manual;
+        // A returning Classic widget may already have fired chat:connected.
+        // Display is evidence of a UI only, never authority to submit.
+        if (!submitting && input.zendesk !== 'messaging') {
+          let display: unknown;
+          try { display = ze('webWidget:get','display'); } catch { /* Different API on Messaging. */ }
+          // Minimized Classic can return "launcher". Confirm this observed
+          // value with a second Classic getter before choosing a namespace.
+          const launcher = display === 'launcher' && typeof ze('webWidget:get','chat:isChatting') === 'boolean';
+          if (launcher || (typeof display === 'string' &&
+              ['helpCenter','chat','contactForm','talk','contactOptions','answerBot','hidden'].includes(display))) {
+            if (action === 'probe') return ready;
+            if (helpers.wrongOrigin()) return wrong;
+            ze('webWidget','open'); return opened;
+          }
+        }
         if (input.zendesk === 'classic') {
           if (action === 'open') { ze('webWidget','open'); return opened; }
           const state = await helpers.event(done => ze('webWidget:on','chat:connected', () => done(ready)));
@@ -167,20 +242,27 @@ export async function invokeWidget(input: Input): Promise<Result> {
       }
       case 'zoho-salesiq': {
         const api = w.$zoho?.salesiq;
-        if (typeof api?.floatwindow?.visible !== 'function' || typeof api.visitor?.question !== 'function') return unavailable;
+        const panel = typeof api?.floatwindow?.visible === 'function' ? api.floatwindow : api?.chatwindow;
+        if (typeof panel?.visible !== 'function') return unavailable;
         if (action === 'probe') return ready;
         // chat.start is restricted to the host site's click handler.
         if (submitting) return manual;
-        if (drafting) api.visitor.question(body);
-        api.floatwindow.visible('show');
+        if (drafting) {
+          if (typeof api?.visitor?.question !== 'function') return manual;
+          api.visitor.question(body);
+        }
+        panel.visible('show');
         return drafting ? draft : opened;
       }
       case 'intercom': {
-        const ic = w.Intercom;
-        if (typeof ic !== 'function') return unavailable;
-        const state = await helpers.event(done => ic('ready', () => done(ready)));
+        const queue = w.Intercom;
+        if (typeof queue !== 'function') return unavailable;
+        const state = await helpers.event(done => queue('ready', () => done(ready)));
         if (state.status !== 'ready' || action === 'probe') return state;
         if (helpers.wrongOrigin()) return wrong;
+        // The loader can replace the queue function during boot.
+        const ic = w.Intercom;
+        if (typeof ic !== 'function') return unavailable;
         if (action === 'open') { ic('show'); return opened; }
         if (drafting) { ic('showNewMessage',body); return draft; }
         if (conversationId !== undefined) return manual;
@@ -201,14 +283,25 @@ export async function invokeWidget(input: Input): Promise<Result> {
         return opened;
       }
       case 'drift': {
-        const sdk = w.drift;
-        if (typeof sdk?.on !== 'function') return unavailable;
         if (drafting || submitting) return manual;
-        const state = await helpers.event(done => sdk.on('ready', () => done(
-          typeof sdk.api?.openChat === 'function' ? ready : unavailable)));
-        if (state.status !== 'ready' || action === 'probe') return state;
+        const sdk = w.drift ?? w.driftt;
+        if (!sdk) return unavailable;
+        const previous = input.memory?.drift;
+        let api = sdk.api ?? (previous?.sdk === sdk ? previous.api : undefined);
+        if (typeof api?.openChat !== 'function') {
+          if (typeof sdk.on !== 'function') return unavailable;
+          const state = await helpers.event(done => sdk.on('ready', raw => {
+            const loaded = raw as DriftApi | undefined;
+            api = typeof loaded?.openChat === 'function' ? loaded : (w.drift ?? w.driftt)?.api;
+            done(typeof api?.openChat === 'function' ? ready : unavailable);
+          }));
+          if (state.status !== 'ready') return state;
+        }
         if (helpers.wrongOrigin()) return wrong;
-        sdk.api!.openChat();
+        if (typeof api?.openChat !== 'function' || (w.drift ?? w.driftt) !== sdk) return unavailable;
+        if (input.memory) input.memory.drift = {sdk,api};
+        if (action === 'probe') return ready;
+        api.openChat();
         return opened;
       }
       case 'freshchat': {
@@ -224,10 +317,14 @@ export async function invokeWidget(input: Input): Promise<Result> {
         const olark = w.olark;
         if (typeof olark !== 'function') return unavailable;
         if (drafting || submitting) return manual;
-        const state = await helpers.event(done => olark('api.chat.onReady', () => done(ready)));
-        if (state.status !== 'ready' || action === 'probe') return state;
+        const state = input.memory?.olark === olark ? ready
+          : await helpers.event(done => olark('api.chat.onReady', () => done(ready)));
+        if (state.status !== 'ready') return state;
         if (helpers.wrongOrigin()) return wrong;
-        olark('api.box.expand');
+        if (typeof w.olark !== 'function') return unavailable;
+        if (input.memory) input.memory.olark = w.olark;
+        if (action === 'probe') return ready;
+        w.olark('api.box.expand');
         return opened;
       }
       default: return unavailable;

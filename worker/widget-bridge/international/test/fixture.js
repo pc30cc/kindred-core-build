@@ -124,6 +124,7 @@
             if (classic && command === 'chat:connected') later(args[0]);
             return on(command, args[0]);
           }
+          if (classic && scope === 'webWidget:get' && command === 'display') return 'hidden';
           if (classic && scope === 'webWidget:get' && command === 'chat:isChatting') {
             return active;
           }

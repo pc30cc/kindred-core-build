@@ -216,6 +216,7 @@ export default function AdminCallCenterPage() {
         {hint && <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>}
       </div>
       <Switch
+        aria-label={label}
         checked={!!draftFields[k]}
         disabled={disabled}
         onCheckedChange={disabled ? () => {} : (v) => setDraft({ ...draft, [k]: v } as Partial<CallCenterPlatformSettings>)}
@@ -315,11 +316,11 @@ export default function AdminCallCenterPage() {
                 {toggleRow('voice_calls_enabled', t('callCenter.adminPage.featureToggles.voiceCalls'))}
                 {toggleRow('video_calls_enabled', t('callCenter.adminPage.featureToggles.videoCalls'))}
                 {toggleRow('callback_requests_enabled', t('callCenter.adminPage.featureToggles.callbackRequests'))}
+                {toggleRow('screen_share_enabled', t('callCenter.adminPage.featureToggles.screenShare'), t('widgetCalls.adminHint'))}
               </div>
             </AdminPanel>
             <AdminPanel icon={Sparkles} tone="neutral" title={t('callCenter.admin.comingSoon')}>
               <div className="divide-y">
-                {toggleRow('screen_share_enabled', t('callCenter.adminPage.featureToggles.screenShare'), undefined, true, t('callCenter.admin.comingSoon'))}
                 {toggleRow('call_transfer_enabled', t('callCenter.adminPage.featureToggles.callTransfer'), undefined, true, t('callCenter.admin.comingSoon'))}
                 {toggleRow('advanced_routing_enabled', t('callCenter.adminPage.featureToggles.advancedRouting'), undefined, true, t('callCenter.admin.comingSoon'))}
               </div>

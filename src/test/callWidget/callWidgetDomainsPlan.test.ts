@@ -223,7 +223,8 @@ describe('where the call widget runs', () => {
     const src = readFileSync(join(process.cwd(), 'server/routes/callWidget.ts'), 'utf8');
     expect(src).not.toContain('isWorkspaceOriginAllowed');
     expect(src).toContain('return callWidgetOriginAllowed(config, ws, origin);');
-    expect((src.match(/await callOriginAllowed\(/g) || []).length).toBe(4);
+    // The bootstrap, a call request, the join token, a screen shown in the call, a callback request.
+    expect((src.match(/await callOriginAllowed\(/g) || []).length).toBe(5);
   });
 });
 

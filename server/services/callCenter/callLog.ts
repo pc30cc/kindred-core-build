@@ -7,6 +7,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { asciiDigits } from '../../../shared/asciiDigits.js';
 import { CALL_CENTER_ENTRY_SOURCES } from '../../../shared/callCenter/entrySources.js';
+import { callRowForClient } from '../calls/callRowView.js';
 
 export interface CallLogQuery {
   status?: string | null;
@@ -85,5 +86,5 @@ export async function listCallLog(
   }
   const { data, error } = await q;
   if (error) throw error;
-  return (data || []) as Array<Record<string, unknown> & { id: string }>;
+  return (data || []).map((call) => callRowForClient(call)) as Array<Record<string, unknown> & { id: string }>;
 }

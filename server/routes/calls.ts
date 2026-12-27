@@ -15,6 +15,7 @@
  *   GET  /api/calls/:id/state
  *   POST /api/calls/:id/recording/start
  *   POST /api/calls/:id/recording/stop
+ *   GET, POST /api/calls/:id/screen-share, POST …/stop (callScreenShare.ts)
  */
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
@@ -86,6 +87,11 @@ import {
 } from '../services/callCenter/callOwnership.js';
 import { isCallCenterEntrySource } from '../../shared/callCenter/entrySources.js';
 import { canUseInbox } from '../../shared/chatRoles.js';
+import { SCREEN_SHARE_ACTIVE } from '../../shared/callScreenShare.js';
+import { endStaleShare, shareForToken } from '../services/calls/screenShare.js';
+import { callRowForClient } from '../services/calls/callRowView.js';
+import { mountScreenShare } from './callScreenShare.js';
+import { routeParam } from '../lib/routeParams.js';
 
 export const callsRouter = Router();
 
@@ -723,6 +729,8 @@ const tokenSchema = z.object({
   participant_id: z.string().uuid().optional(),
   display_name: z.string().max(100).optional(),
   ttl_seconds: z.number().int().min(60).max(3600).optional(),
+  /** What this client can do with a shown screen; one that says nothing is answered as before there was any (screenShare.ts). */
+  screen_share: z.unknown().optional(),
 });
 callsRouter.post('/:id/token', async (req, res) => {
   const ctx = await loadSessionWithMembership(req, res, (req as unknown as ReqWithConfig).serverConfig, req.params.id);
@@ -747,14 +755,18 @@ callsRouter.post('/:id/token', async (req, res) => {
     // never the name a client asks for (the desktop apps send the e-mail when
     // there is no name).
     const displayName = await publicMemberName(config, participantId);
+    const share = await shareForToken(config, ctx.session, { side: 'operator', userId: ctx.userId }, body.screen_share);
     const answer = await issueParticipantToken(config, ctx.session, {
       participantType: body.participant_type,
       participantId,
       displayName,
       ttlSeconds: body.ttl_seconds,
+      attributes: share?.attributes,
       req,
     });
-    res.status(answer.status).json(answer.body);
+    res.status(answer.status).json(
+      share && answer.status === 200 ? { ...answer.body, screen_share: await share.view(ctx.session) } : answer.body,
+    );
   } catch (err) {
     if (err instanceof z.ZodError) return handleProviderError(res, err);
     try {
@@ -787,7 +799,7 @@ callsRouter.get('/:id/state', async (req, res) => {
     const { data: participants } = await ctx.sb
       .from('call_participants').select('*').eq('call_session_id', ctx.session.id);
     // `server_time`: a panel that comes back to the call counts from `connected_at` on its own clock.
-    res.json({ session: ctx.session, participants: participants ?? [], provider_state: providerState, server_time: new Date().toISOString() });
+    res.json({ session: callRowForClient(ctx.session), participants: participants ?? [], provider_state: providerState, server_time: new Date().toISOString() });
   } catch (err) {
     return handleProviderError(res, err);
   }
@@ -934,7 +946,7 @@ callsRouter.post('/:id/recording/start', async (req, res) => {
         // issuing the Twirp call, so a thrown error here means Egress is
         // never started with no durable intent on record. It is also the
         // claim: of two starts at once, one goes on to the provider.
-        await claimRecordingStart(ctx.sb, ctx.session.id);
+        await claimRecordingStart(ctx.sb, ctx.session.id, (row) => endStaleShare((req as unknown as ReqWithConfig).serverConfig, row));
         claimed = true;
       },
       onStarted: persistRecordingStart,
@@ -964,8 +976,10 @@ callsRouter.post('/:id/recording/start', async (req, res) => {
     // back: a start that failed before it never touches the state.
     if (claimed && !(err instanceof CallProviderNotReadyError && err.needsReconciliation)) {
       try {
+        // From the claim's own state only: LiveKit's event may have said by
+        // now that it records, and then only the answer was lost.
         await ctx.sb.from('call_sessions').update({ recording_state: 'failed' }).eq('id', ctx.session.id)
-          .in('recording_state', [...RECORDING_RUNNING_STATES]);
+          .eq('recording_state', 'pending');
       } catch { /* */ }
     }
     try {
@@ -981,12 +995,12 @@ callsRouter.post('/:id/recording/start', async (req, res) => {
   }
 });
 
-/** A start that found a recording already there: 200 with that one while it runs, 409 while it is being saved. */
+/** A start that found a recording already there: 200 with that one while it runs, 409 while it is being saved. A call that shows a screen starts none. */
 function answerRecordingStartRefused(res: Response, refused: RecordingStartRefused) {
   if (isRecordingRunning(refused.state)) {
     return res.json({ recording_id: refused.recordingId, status: refused.state, idempotent: true });
   }
-  return res.status(409).json({ error: 'recording_finalizing' });
+  return res.status(409).json({ error: refused.state === SCREEN_SHARE_ACTIVE ? SCREEN_SHARE_ACTIVE : 'recording_finalizing' });
 }
 
 /** Whether `recordingId` is a recording of this call: the one its start stored, or one of its call_recordings rows. */
@@ -1053,6 +1067,13 @@ callsRouter.post('/:id/recording/stop', async (req, res) => {
     } catch { /* */ }
     return handleProviderError(res, err);
   }
+});
+
+// ─── A screen shown in the call, of the chat and of the call center ───────
+mountScreenShare(callsRouter, '/:id/screen-share', [], async (req, res, action) => {
+  const config = (req as unknown as ReqWithConfig).serverConfig;
+  const ctx = await loadSessionWithMembership(req, res, config, routeParam(req.params.id) ?? '', action === 'read' ? 'read' : 'operate');
+  return ctx && { config, call: ctx.session, who: { side: 'operator', userId: ctx.userId } };
 });
 
 // ─── GET /api/calls/diagnostics ───────────────────────────────────────────

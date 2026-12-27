@@ -90,6 +90,7 @@ import { readLiveFlowIds } from './flows/store.js';
 import { publicShopConfig } from './shop/publicShop.js';
 import { publicTicketsConfig } from './tickets/publicTickets.js';
 import { publicControlsConfig } from './controls/controlParts.js';
+import { publicCallsConfig } from './calls/publicCalls.js';
 import { publicHomeCards, readHomeCards } from '../../../shared/widgetHomeCards.js';
 import { INTL_BRAND } from '../../../shared/internationalMode.js';
 import { resolveLauncherStyle } from '../../../shared/launcherStyles.js';
@@ -209,6 +210,9 @@ export const DEFAULT_WIDGET_SETTINGS = {
   transcript_email_enabled: false,
   rating_reminder_enabled: false,
   rating_style: 'auto',
+  // Migration 454: no calls from the chat, and no screen shown in a call.
+  call_actions_enabled: false,
+  call_screen_share_enabled: false,
   // Migration 449c: no page to book a time on.
   booking_url: null as string | null,
   fab_text_color: '#ffffff',
@@ -1541,6 +1545,15 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     styleUrl: widgetAssetUrl(assetBase, getWidgetAssetName('runtime-ticket.css'), loaderVersion),
     formStyleUrl: widgetAssetUrl(assetBase, getWidgetAssetName('runtime-form.css'), loaderVersion),
   });
+  const calls = await publicCallsConfig(config, {
+    entitlements: widgetEntitlements,
+    settings: ws,
+    language: effectiveLocale,
+    styleUrls: {
+      actions: widgetAssetUrl(assetBase, getWidgetAssetName('runtime-calls.css'), loaderVersion),
+      share: widgetAssetUrl(assetBase, getWidgetAssetName('runtime-share.css'), loaderVersion),
+    },
+  });
   const controls = publicControlsConfig({
     entitlements: widgetEntitlements,
     settings: ws,
@@ -1646,6 +1659,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
         contact: packServer?.topicContact,
         booking: await bookingUrlFor(config, { platform, edition, workspaceId, settings: ws, topics: optionsInLanguage.topics }),
         flows: startable,
+        callback: calls?.actions === true,
       }),
     }
     : optionsInLanguage;
@@ -1857,6 +1871,10 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     // Additive, only while the workspace turned one of the chat's own controls
     // on and its plan has it (docs/visitor-widget/P6.md §4), with `modules.menu`.
     ...(controls ? { controls } : {}),
+    // Additive, only while the workspace turned calls from the chat or a shown
+    // screen on and its plan has it (docs/visitor-widget/P7.md §5.1), with
+    // `modules.calls` and `modules.share`.
+    ...(calls ? { calls } : {}),
     // Additive, only for a plan with it: the help list's search field in the
     // templates that had none (t1 and t2 always draw theirs).
     ...(!templateDescriptor?.coreFeatures && planGives(widgetEntitlements, WIDGET_HELP_SEARCH_KEY) ? { helpSearch: true } : {}),
@@ -1915,6 +1933,8 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
       ...(controls ? { menu: assetUrl(getWidgetAssetName('runtime-menu.js')) } : {}),
       ...(controls?.window ? { window: assetUrl(getWidgetAssetName('runtime-window.js')) } : {}),
       ...(controls?.export ? { print: assetUrl(getWidgetAssetName('runtime-print.js')) } : {}),
+      ...(calls?.actions ? { calls: assetUrl(getWidgetAssetName('runtime-calls.js')) } : {}),
+      ...(calls?.share ? { share: assetUrl(getWidgetAssetName('runtime-share.js')) } : {}),
       rt_resolver: assetUrl(getWidgetAssetName('runtime-rt-resolver.js')),
       rt_centrifugo: assetUrl(getWidgetAssetName('runtime-rt-centrifugo.js')),
       rt_supabase: assetUrl(getWidgetAssetName('runtime-rt-supabase.js')),

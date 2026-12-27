@@ -887,5 +887,33 @@
     "callElsewhere": "Você já tem uma ligação em outra aba.",
     "scaleItem": "{n} de 5: {name}",
     "cancel": "Cancelar"
+  },
+  "callx": {
+    "region": "Chamadas",
+    "voice": "Chamada de voz",
+    "video": "Videochamada",
+    "callback": "Solicitar retorno de ligação",
+    "resume": "Voltar à chamada",
+    "away": "Ninguém pode atender uma chamada agora.",
+    "missed": "Sua chamada não foi atendida.",
+    "oneCall": "Você já está em uma chamada. Encerre-a primeiro.",
+    "share": "Compartilhar minha tela",
+    "stop": "Parar de compartilhar",
+    "warn": "Todos na chamada veem o que você escolher, inclusive as notificações.",
+    "live": "Você está compartilhando sua tela",
+    "viewing": "Tela do atendente",
+    "asked": "O atendente gostaria de ver sua tela.",
+    "decline": "Agora não",
+    "starting": "Iniciando…",
+    "notStarted": "Sua tela não foi compartilhada.",
+    "ended": "O compartilhamento de tela terminou.",
+    "interrupted": "O compartilhamento de tela foi interrompido. Você pode iniciá-lo de novo.",
+    "failed": "Não foi possível compartilhar sua tela. Tente novamente.",
+    "full": "Tela cheia",
+    "preview": "O que você está mostrando",
+    "call_recording": "Esta chamada está sendo gravada, por isso não é possível compartilhar a tela.",
+    "screen_share_busy": "A outra pessoa está compartilhando a tela agora.",
+    "nobody_there": "Você poderá compartilhar sua tela quando alguém entrar na chamada.",
+    "viewer_cannot_show": "O aplicativo da outra pessoa não consegue mostrar uma tela compartilhada."
   }
 }

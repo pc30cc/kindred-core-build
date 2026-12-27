@@ -19,7 +19,8 @@
 import { test, expect, type Browser, type Page } from '@playwright/test';
 import path from 'node:path';
 import { VISITOR_LANGUAGE_IDS, visitorLanguage } from '../shared/visitorLanguages';
-import { atOnce, buildWidgets, cutWords, DEMO_FLOW, DEMO_FORM, DEMO_SHOP, demoThread, LanguageSite, word, wordsOf, type LanguageBuild, type SiteOptions } from './harness/languageWidget';
+import { atOnce, buildWidgets, cutWords, DEMO_FLOW, DEMO_FORM, DEMO_SHOP, demoThread, LanguageSite, word, wordsOf, WS, type LanguageBuild, type SiteOptions } from './harness/languageWidget';
+import { callInvitation, ChatCallPage, standInCallWidget } from './harness/chatCall';
 import { CHAT_TEMPLATES as TEMPLATES, CHAT_WIDTHS, faultLine, recordFit, type Fault } from './harness/layoutMatrix';
 import { resolveChromium } from './harness/widgetHarness';
 import { TicketServer } from '../src/test/widget/tickets/ticketServer';
@@ -85,12 +86,15 @@ for (const template of TEMPLATES) {
     await atOnce(VISITOR_LANGUAGE_IDS, async (id) => {
       const { dir, name } = visitorLanguage(id)!;
       const offered = [id, ...VISITOR_LANGUAGE_IDS.filter((x) => x !== id)];
-      const look = async (s: LanguageSite, view: string) => {
+      const look = async (s: LanguageSite, view: string, ...beside: string[]) => {
         await atEachWidth(s.page, async (width) => {
           await shot(s.page, `${template}--${id}--${view}--${width}`);
           if (view === 'languages') await expect(s.page.locator('gs-widget .gs-lang-list')).toBeVisible();
-          cut.push(...(await cutWords(s.page, view)).filter((c) => !OWN_TEXT.test(c.text))
-            .map(({ text, over, what }) => ({ lang: id, where: `${view} · ${width}`, text, over, what })));
+          // The panel, and what stands beside it over the page.
+          for (const frame of ['.panel', ...beside]) {
+            cut.push(...(await cutWords(s.page, view, ['gs-widget', frame])).filter((c) => !OWN_TEXT.test(c.text) && !DESIGNED(view, c.what))
+              .map(({ text, over, what }) => ({ lang: id, where: `${view} · ${width}`, text, over, what })));
+          }
         });
         for (const word of await leftoverWords(s.page, id, s.told)) left.add(word);
         expect(s.errors, `${template} ${id} ${view}`).toEqual([]);
@@ -261,6 +265,52 @@ for (const template of TEMPLATES) {
       await expect(unknown.page.locator('gs-widget .home-root:not(.wy-skeleton)')).toContainText(word(id, 'homeReplyUnknown'));
       await look(unknown, 'home-unknown');
       await close(unknown);
+
+      // The call center's calls in the chat (docs/visitor-widget/P7.md §7.2): nobody there; one that runs, so that another is refused; all three after one nobody answered.
+      const says = wordsOf(id, 'callx');
+      const calls = await site(browser, {
+        template, offered, calls: { actions: true }, conversations: [row('c1')], threads: { c1: [...demoThread(), callInvitation('video')] },
+      }, PHONE, 'c1');
+      await calls.page.addInitScript(standInCallWidget, WS);
+      await calls.visit();
+      await calls.open();
+      const calling = async (state: string, staffed: boolean, does: string[], line = '') => {
+        await calls.page.evaluate((now) => { Object.assign((window as unknown as { CallCenterWidget: object }).CallCenterWidget, now); }, { state, staffed });
+        await expect(calls.page.locator('gs-widget [data-calls-do]')).toHaveText(does.map((kind) => says[kind]));
+        await expect(calls.page.locator('gs-widget [data-calls-say]')).toHaveText(line && says[line]);
+      };
+      await calling('offline', false, ['callback'], 'away');
+      await look(calls, 'calls-away');
+      await calling('in_call', true, ['resume']);
+      await calls.page.locator('gs-widget [data-ci-action="join"]').click();
+      await expect(calls.page.locator('gs-widget .ci-err')).toHaveText(says.oneCall);
+      await look(calls, 'calls-running');
+      await calling('error', true, ['voice', 'video', 'callback'], 'missed');
+      await look(calls, 'calls');
+      await close(calls);
+
+      // A screen in the chat's own call (§7.3): the operator's question; the visitor's own, over the page too; over, and why not again; the operator's.
+      const shared = await ChatCallPage.open(browser, buildFor(template), { template, offered, viewport: PHONE, invitation: 'video', calls: { share: true } });
+      const share = (part: string) => shared.chat(`[data-share-${part}]:visible`);
+      await shared.openChat();
+      await shared.join();
+      await expect(share('start')).toHaveText(says.share);
+      await shared.room((room) => room.ask());
+      await expect(share('decline')).toHaveText(says.decline);
+      await look(shared.site, 'share-asked', '.gs-share-bar');
+      await share('accept').click();
+      await expect(share('line')).toHaveText(says.live);
+      await expect(share('preview')).toHaveText(says.preview);
+      await look(shared.site, 'share-own', '.gs-share-bar');
+      await shared.room((room) => { room.stopNatively(); });
+      await expect(share('say')).toHaveText(says.ended);
+      await shared.room((room) => room.record(true));
+      await expect(share('why')).toHaveText(says.call_recording);
+      await look(shared.site, 'share-not');
+      await shared.room((room) => { room.record(false); room.show(); });
+      await expect(share('full')).toHaveText(says.full);
+      await look(shared.site, 'share-theirs');
+      await shared.close();
 
       // The team away: a message to leave.
       const closed: SiteOptions = { template, offered, config: { availability: { state: 'offline', offlineMode: 'capture_message', offline_mode: 'capture_message', liveChatEnabled: true, next_open_at: new Date(Date.now() + 15 * 3600_000).toISOString() } } };

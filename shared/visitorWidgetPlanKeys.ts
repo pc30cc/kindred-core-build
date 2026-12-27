@@ -39,6 +39,10 @@ export const WIDGET_TICKETS_KEY = 'widget_tickets';
 export const WIDGET_VISITOR_LANGUAGES_KEY = 'widget_visitor_languages';
 /** The reply e-mail beyond the region's languages; the Super Admin's own switch for the edition is needed too. */
 export const VISITOR_MAIL_LANGUAGES_KEY = 'visitor_mail_languages';
+/** Voice, video and callback of the workspace's own call center, offered inside the chat (shared/callScreenShare.ts). */
+export const WIDGET_CALL_ACTIONS_KEY = 'widget_call_actions';
+/** Showing a screen in a live call, of the chat and of the call center; the Super Admin's own switch is needed too. */
+export const CALL_SCREEN_SHARE_KEY = 'call_screen_share';
 
 /** The menu of the chat's bar where a template had none (sound, past chats), and the language in every template's (shared/widgetControls.ts). */
 export const WIDGET_CHAT_MENU_KEY = 'widget_chat_menu';
@@ -74,6 +78,8 @@ export const VISITOR_WIDGET_PLAN_KEYS = [
   'ai_message_translation',
   'ai_multilingual_answers',
   VISITOR_MAIL_LANGUAGES_KEY,
+  WIDGET_CALL_ACTIONS_KEY,
+  CALL_SCREEN_SHARE_KEY,
   WIDGET_CHAT_MENU_KEY,
   WIDGET_CHAT_WINDOW_KEY,
   WIDGET_END_CHAT_KEY,

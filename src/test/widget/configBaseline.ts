@@ -50,6 +50,9 @@ export const COLUMNS_AT_DEFAULT: Record<string, unknown> = {
   transcript_email_enabled: false,
   rating_reminder_enabled: false,
   rating_style: 'auto',
+  // P7 (migration 454).
+  call_actions_enabled: false,
+  call_screen_share_enabled: false,
 };
 
 /** The guided flow of tablesInUse(), and what starts it. */
@@ -78,6 +81,8 @@ export const ROW_IN_USE: Record<string, unknown> = {
   transcript_email_enabled: true,
   rating_reminder_enabled: true,
   rating_style: 'numbers',
+  call_actions_enabled: true,
+  call_screen_share_enabled: true,
 };
 /** Topics of the templates that had none, and every option that came later. */
 export const optionsInUse = (templateId: string): Record<string, unknown> => ({

@@ -164,6 +164,11 @@ export interface VisitorTopic {
   departmentId?: string;
   /** Starts this guided flow instead of the conversation. */
   flowId?: string;
+  /**
+   * "Book a time" without a page: the label it wears, asking for a callback,
+   * while the call widget on the visitor's page takes one (P7.md §7.4).
+   */
+  callback?: string;
 }
 
 /** What the panel offers for a topic, and which of them it is. */
@@ -371,6 +376,8 @@ export function visitorTopics(
     booking?: string | null;
     /** The flows a visitor can start now; none: a topic that names one is the way to the team. */
     flows?: ReadonlySet<string>;
+    /** Whether the chat may offer the call center's callback (`config.calls.actions`). */
+    callback?: boolean;
   },
 ): VisitorTopic[] {
   const base = String(now.locale || '').toLowerCase().split('-')[0];
@@ -382,7 +389,7 @@ export function visitorTopics(
     const kept = !topic.kind || (topic.kind === 'ai' ? now.aiAnswers : !!page || !!flow);
     const label = kept ? topic.label : topic.fallback || contact;
     if (topic.kind && out.some((t) => t.label === label)) continue;
-    out.push({ label, icon: topic.icon, ...(flow ? { flowId: flow } : page ? { url: page } : topic.booking && topic.departmentId ? { departmentId: topic.departmentId } : {}) });
+    out.push({ label, icon: topic.icon, ...(flow ? { flowId: flow } : page ? { url: page } : topic.booking && topic.departmentId ? { departmentId: topic.departmentId } : {}), ...(topic.booking && !page && now.callback ? { callback: topic.label } : {}) });
   }
   return out;
 }

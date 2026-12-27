@@ -13,7 +13,7 @@ import path from 'node:path';
 import { VISITOR_LANGUAGE_IDS, visitorLanguage } from '../shared/visitorLanguages';
 import { LiveRenderer } from './harness/callScreens';
 import { BRAND_INFO, BRANDS, DEMO, callStates, mergeJson, type Brand, type JsonObject } from './harness/callScreensFixture';
-import { inCall, live, minimise, openCallSession, type CallSession } from './harness/callSession';
+import { inCall, live, minimise, openCallSession, type CallSession, type CallWin } from './harness/callSession';
 import { atOnce, buildWidgets, cutWords, wordsOf, type LanguageBuild } from './harness/languageWidget';
 import { CALL_DESKTOP_WIDTHS, CALL_PHONE_WIDTHS, FULL_MATRIX, faultLine, recordFit, type Fault } from './harness/layoutMatrix';
 import { FAKE_MEDIA_ARGS, resolveChromium } from './harness/widgetHarness';
@@ -91,6 +91,82 @@ for (const brand of BRANDS) {
     recordFit(`call ${brand}`, cut);
     expect(cut.map(faultLine)).toEqual([]);
     expect([...left]).toEqual([]);
+  });
+}
+
+for (const brand of BRANDS) {
+  test(`${brand}: a screen shown in a call, by either side and asked for, in twenty languages`, async ({ browser }) => {
+    test.setTimeout(900_000);
+    const cut: Fault[] = [];
+    const wrong: string[] = [];
+    const { dist, manifest } = buildFor(brand);
+    const files = { script: manifest['runtime-share.js'], style: manifest['runtime-share.css'] };
+    const looks = VISITOR_LANGUAGE_IDS.flatMap((id) => (['voice', 'video'] as const).flatMap((type) => [false, true].map((mobile) => ({ id, type, mobile }))));
+    await atOnce(looks, async ({ id, type, mobile }) => {
+      const words = wordsOf(id, 'callx'), dir = visitorLanguage(id)!.dir;
+      const options = inCall(brand, type, { mode: 'built', dist, mobile, share: { files } });
+      options.boot = mergeJson(options.boot as JsonObject, { i18n: i18n(id) });
+      const s = await openCallSession(browser, options);
+      const room = (act: 'ask' | 'show') => s.page.evaluate((a) => {
+        const lk = (window as unknown as CallWin).__lk;
+        if (a === 'ask') lk.say('operator:ref-a', '{"v":1,"t":"ask"}'); else lk.show('operator:ref-a');
+      }, act);
+      const look = async (view: string, said: string[]) => {
+        const at = `${id} ${type} ${view} ${mobile ? 'phone' : 'desktop'}`;
+        cut.push(...await faultsAt(s.page, brand, id, `${type}-${view}`, '.ccw-root', mobile ? CALL_PHONE_WIDTHS : CALL_DESKTOP_WIDTHS, async (width) => {
+          // Each part inside its own box, and off the call's buttons and the cameras.
+          const out = await s.w('.ccw-root').evaluate((root) => {
+            const shown = (el: Element) => el.checkVisibility();
+            const faults: string[] = [];
+            for (const box of root.querySelectorAll('.gs-share, .gs-share-bar')) {
+              if (!shown(box)) continue;
+              const b = box.getBoundingClientRect();
+              if (b.left < 0 || b.right > innerWidth || b.top < 0 || b.bottom > innerHeight) faults.push('out of the screen');
+              for (const it of box.querySelectorAll('button, p, figure')) {
+                if (!shown(it) || !it.textContent) continue;
+                const r = it.getBoundingClientRect();
+                if (r.left < b.left - 1 || r.right > b.right + 1 || r.top < b.top - 1 || r.bottom > b.bottom + 1) faults.push(`"${it.textContent}" sticks out`);
+              }
+              if (box.matches('.gs-share-bar')) continue;
+              for (const near of root.querySelectorAll('.scr.on > :is(.dock, .vdock)')) if (b.bottom > near.getBoundingClientRect().top + 1) faults.push('on the buttons');
+              for (const cam of root.querySelectorAll('.scr.on > :is(.feed, .pip)')) {
+                const c = cam.getBoundingClientRect();
+                if (c.width > 200 || !shown(cam)) continue; // (The operator's camera over the whole stage.)
+                for (const it of box.querySelectorAll('button, p, figcaption')) {
+                  const r = it.getBoundingClientRect();
+                  if (shown(it) && it.textContent && r.left < c.right - 1 && c.left < r.right - 1 && r.top < c.bottom - 1 && c.top < r.bottom - 1) faults.push(`"${it.textContent}" on a camera`);
+                }
+              }
+            }
+            return faults;
+          });
+          wrong.push(...out.map((f) => `${at} ${width}: ${f}`));
+          if (process.env.SHOTS_DIR && SHOWN.includes(id)) await s.page.screenshot({ path: path.join(process.env.SHOTS_DIR, `share-${brand}--${id}--${type}-${view}--${width}.png`) });
+        }));
+        const text = await s.w('.ccw-root').evaluate((el) => (el as HTMLElement).innerText);
+        for (const key of said) if (!text.includes(words[key])) wrong.push(`${at}: "${words[key]}" is not there`);
+        for (const it of await s.w('.gs-share, .gs-share-bar').all()) {
+          if ((await it.getAttribute('lang')) !== id || (await it.getAttribute('dir')) !== dir) wrong.push(`${at}: lang/dir`);
+        }
+      };
+      try {
+        await live(s, type);
+        await expect(s.w('.gs-share [data-share-start]')).toHaveText(words.share);
+        await look('ready', ['share', 'warn']);
+        await room('ask');
+        await look('asked', ['asked', 'warn', 'share', 'decline']);
+        await s.w('.gs-share-bar [data-share-accept]').click();
+        await s.w('.gs-share-bar[data-mode="live"]').waitFor();
+        await look('live', ['live', 'stop', 'preview']);
+        await s.w('.gs-share-bar [data-share-stop]').click();
+        await look('ended', ['ended', 'share']);
+        await room('show');
+        await look('theirs', ['viewing', 'full']);
+        for (const e of [...s.log.errors, ...s.log.foreign]) wrong.push(`${id} ${type}: ${e}`);
+      } finally { await s.close(); }
+    });
+    expect(wrong).toEqual([]);
+    expect(cut.map(faultLine)).toEqual([]);
   });
 }
 

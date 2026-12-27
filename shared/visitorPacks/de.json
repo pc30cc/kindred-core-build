@@ -897,5 +897,33 @@
     "callElsewhere": "Sie haben bereits einen Anruf in einem anderen Tab.",
     "scaleItem": "{n} von 5: {name}",
     "cancel": "Abbrechen"
+  },
+  "callx": {
+    "region": "Anrufe",
+    "voice": "Sprachanruf",
+    "video": "Videoanruf",
+    "callback": "Rückruf anfordern",
+    "resume": "Zurück zum Anruf",
+    "away": "Gerade kann niemand einen Anruf annehmen.",
+    "missed": "Ihr Anruf wurde nicht angenommen.",
+    "oneCall": "Sie sind bereits in einem Anruf. Bitte beenden Sie ihn zuerst.",
+    "share": "Bildschirm teilen",
+    "stop": "Teilen beenden",
+    "warn": "Alle im Anruf sehen, was Sie auswählen, auch Benachrichtigungen.",
+    "live": "Sie teilen Ihren Bildschirm",
+    "viewing": "Bildschirm unseres Teams",
+    "asked": "Unser Team möchte Ihren Bildschirm sehen.",
+    "decline": "Nicht jetzt",
+    "starting": "Wird gestartet…",
+    "notStarted": "Ihr Bildschirm wurde nicht geteilt.",
+    "ended": "Die Bildschirmfreigabe ist beendet.",
+    "interrupted": "Die Bildschirmfreigabe wurde unterbrochen. Sie können sie neu starten.",
+    "failed": "Ihr Bildschirm konnte nicht geteilt werden. Bitte versuchen Sie es erneut.",
+    "full": "Vollbild",
+    "preview": "Das zeigen Sie gerade",
+    "call_recording": "Dieser Anruf wird aufgezeichnet, daher kann kein Bildschirm geteilt werden.",
+    "screen_share_busy": "Die andere Seite teilt gerade ihren Bildschirm.",
+    "nobody_there": "Sie können Ihren Bildschirm teilen, sobald jemand beigetreten ist.",
+    "viewer_cannot_show": "Die App der anderen Seite kann keinen geteilten Bildschirm anzeigen."
   }
 }

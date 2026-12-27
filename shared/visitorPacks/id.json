@@ -889,5 +889,33 @@
     "callElsewhere": "Anda sudah memiliki panggilan di tab lain.",
     "scaleItem": "{n} dari 5: {name}",
     "cancel": "Batal"
+  },
+  "callx": {
+    "region": "Panggilan",
+    "voice": "Panggilan suara",
+    "video": "Panggilan video",
+    "callback": "Minta telepon balik",
+    "resume": "Kembali ke panggilan",
+    "away": "Saat ini tidak ada yang dapat menerima panggilan.",
+    "missed": "Panggilan Anda tidak dijawab.",
+    "oneCall": "Anda sedang dalam panggilan. Silakan akhiri dulu.",
+    "share": "Bagikan layar saya",
+    "stop": "Berhenti berbagi",
+    "warn": "Semua orang dalam panggilan melihat yang Anda pilih, termasuk notifikasinya.",
+    "live": "Anda sedang membagikan layar",
+    "viewing": "Layar petugas",
+    "asked": "Petugas ingin melihat layar Anda.",
+    "decline": "Nanti saja",
+    "starting": "Memulai…",
+    "notStarted": "Layar Anda tidak dibagikan.",
+    "ended": "Berbagi layar telah berakhir.",
+    "interrupted": "Berbagi layar terputus. Anda dapat memulainya lagi.",
+    "failed": "Layar Anda tidak dapat dibagikan. Silakan coba lagi.",
+    "full": "Layar penuh",
+    "preview": "Yang sedang Anda tampilkan",
+    "call_recording": "Panggilan ini direkam, jadi layar tidak dapat dibagikan.",
+    "screen_share_busy": "Pihak lain sedang membagikan layarnya.",
+    "nobody_there": "Anda dapat membagikan layar setelah ada yang bergabung.",
+    "viewer_cannot_show": "Aplikasi pihak lain tidak dapat menampilkan layar yang dibagikan."
   }
 }

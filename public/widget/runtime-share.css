@@ -1,0 +1,77 @@
+/*
+ * A screen shown in a call (runtime-share.js), in both widgets. The call's own
+ * screen is dark in every template and skin, and so are these. Requested with
+ * the module (config.calls.shareStyleUrl, or the call widget's bootstrap
+ * assets.share_style_url).
+ *
+ * Three parts, each with its own owner (docs/visitor-widget/P7.md §13): the
+ * module's own, what the chat's call screen gives up for a shown screen, and
+ * what the call widget's does.
+ */
+
+/* ---------- the module ---------- */
+[class^="gs-share"] { box-sizing: border-box; color: #fff; text-align: start; }
+[class^="gs-share"][hidden], [class^="gs-share"] [hidden] { display: none; }
+[class^="gs-share"] :is(figure, p) { margin: 0; }
+.gs-share { display: flex; flex-flow: wrap; align-items: center; gap: 8px 12px; font-size: 12px; line-height: 1.5; }
+.gs-share :is(figure, p) { flex: 1 1 170px; }
+/* What has just happened has a line of its own, and stays in the page while it says nothing. */
+.gs-share [data-share-say], .gs-share-bar[data-mode="asked"] p { flex-basis: 100%; }
+.gs-share [data-share-say]:empty, .gs-share[data-mini] [data-share-say] { position: absolute; clip-path: inset(50%); }
+/* A screen: whole, on black. One's own is small, with its line beside it, or under it; the other side's takes the room there is. */
+.gs-share figure { display: flex; flex-flow: wrap; flex-basis: 96px; align-items: center; gap: 8px; }
+.gs-share figcaption { flex: 1 0 76px; }
+.gs-share video { width: 96px; height: 54px; border-radius: 12px; background: #000; object-fit: contain; }
+.gs-share[data-shown="theirs"] { flex: 1; flex-flow: column; align-items: stretch; }
+.gs-share figure[data-share-shown]:not([hidden]) { display: grid; flex: 1; grid-template: minmax(0, 1fr) auto / 1fr auto; min-height: 0; }
+.gs-share [data-share-video] { grid-column: 1 / -1; width: 100%; height: auto; max-height: 100%; }
+[class^="gs-share"] button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 4px 16px; border: 0; border-radius: 22px; background: #ffffff29; color: #fff; font: inherit; font-weight: 600; }
+[class^="gs-share"] button:focus-visible { outline: 2px solid #fff !important; }
+[class^="gs-share"] svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.gs-share [aria-disabled] { opacity: .55; }
+[class^="gs-share"] [data-share-stop] { background: #d92d37; }
+/* Over the page and the panel, wherever the visitor is (the chat's templates lay out every [data-call-surface]). */
+.gs-share-bar[data-mode] { position: fixed; z-index: 2147483647; top: calc(12px + env(safe-area-inset-top)); inset-inline: 12px; display: flex; flex-flow: wrap; align-items: center; gap: 8px 12px; width: fit-content; max-width: 420px; margin-inline: auto; padding: 6px 14px; border: 2px solid #ffffff29; border-radius: 30px; background: #14161a; box-shadow: 0 8px 32px #0008; font-size: 13px; }
+.gs-share-bar[data-mode="live"] { border-color: #ff5a62; }
+.gs-share-bar[data-mode="asked"] { padding-block: 14px; }
+.gs-share-bar [data-share-line] { font-weight: 600; }
+.gs-share-bar [data-share-accept] { background: #fff; color: #14161a; }
+
+/* ---------- in the chat ---------- */
+/* Between the stage and the call's buttons, which keep their size: in a short panel it scrolls. */
+.gs-call-surface > .gs-share { margin: 8px 20px 0; overflow: hidden auto; }
+/* The operator's screen takes the room: what the call is and its time stay in a line, the camera pictures small under it. */
+.gs-shows > .gs-call-voice-stage { flex: none; flex-flow: row; padding: 12px 44px 0; }
+.gs-shows .gs-call-eq { align-items: center; margin: 0; }
+.gs-shows > .gs-call-stage { flex: 0 0 126px; background: none; }
+.gs-shows > .gs-call-stage > :not(.gs-call-topbar) { width: 96px; height: 66px; border-radius: 14px; top: 54px; margin-inline-start: 14px; }
+.gs-shows :is(.gs-call-voice-orb, .gs-call-stage-msg), .is-mini .gs-shows > .gs-call-voice-stage { display: none; }
+/* A phone on its side: the cameras stand beside the picture, which has their height. */
+@media (max-height: 440px) { .gs-mobile-open .gs-shows > .gs-call-stage { z-index: 3; flex-basis: 48px; overflow: visible; } }
+/* The small card is the picture, that line over it. */
+.is-mini .gs-shows > .gs-call-stage { z-index: 3; flex-basis: 34px; margin-bottom: -34px; overflow: hidden; }
+.is-mini .gs-shows > .gs-share { margin: 0; }
+/* In a narrow window the chat fills the page: all of it stands below the bar. */
+.gs-mobile-open:has(.gs-share-bar[data-mode="live"]) .panel { border-top: 112px solid #14161a; }
+
+/* ---------- in the call widget ---------- */
+/* Between what the stage says and its buttons, which stay in view: in a short window this scrolls. */
+.scr > .gs-share { margin: 8px 20px 0; overflow: hidden auto; }
+/* The visitor's camera stands at the end of the same row. */
+.pip:not([hidden]) ~ .gs-share { margin-inline-end: 136px; }
+.vid > .gs-share { position: absolute; z-index: 3; bottom: calc(136px + env(safe-area-inset-bottom)); inset-inline: 0; margin-inline: 16px; padding: 10px 12px; border-radius: 16px; background: #0a0c0e99; }
+/* A shown screen takes the operator's face's room, their name and the time one row; the cameras stand small under it. */
+.gs-shows > .sb { flex: 0 1 auto; gap: 8px; }
+.gs-shows :is(.orb, .pill) { display: none; }
+.gs-shows .who-c { flex-flow: wrap; justify-content: center; gap: 0 12px; }
+.gs-shows .ctw { margin: 0; }
+.scr.gs-shows > .gs-share { margin-inline: 12px; }
+.vid.gs-shows > .gs-share { top: calc(124px + env(safe-area-inset-top)); margin-top: 0; padding: 0; background: none; }
+.gs-shows > .bnr:not([hidden]) ~ .gs-share { margin-top: 70px; }
+.gs-shows > :is(.feed, .pip) { width: min(96px, 25vw); height: 66px; border-radius: 14px; }
+.gs-shows > .feed { z-index: 3; top: auto; bottom: calc(136px + env(safe-area-inset-bottom)); inset-inline: 16px auto; }
+.scr.gs-shows figure > :is(figcaption, button) { grid-column: 1 / -1; justify-self: center; max-width: calc(52% - 30px); text-align: center; }
+/* In a short window the face is small, so that the name and the time stay in view above the button. */
+@media (max-height: 760px) {
+  .sb:has(~ .gs-share:not([hidden])) .orb { zoom: .5; }
+}

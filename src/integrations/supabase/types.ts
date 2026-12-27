@@ -7048,6 +7048,7 @@ export type Database = {
           provider_room_id: string | null
           recording_enabled: boolean
           recording_state: Database["public"]["Enums"]["call_recording_state"]
+          screen_share: Json | null
           started_at: string | null
           state: Database["public"]["Enums"]["call_state"]
           subject: string | null
@@ -7089,6 +7090,7 @@ export type Database = {
           provider_room_id?: string | null
           recording_enabled?: boolean
           recording_state?: Database["public"]["Enums"]["call_recording_state"]
+          screen_share?: Json | null
           started_at?: string | null
           state?: Database["public"]["Enums"]["call_state"]
           subject?: string | null
@@ -7130,6 +7132,7 @@ export type Database = {
           provider_room_id?: string | null
           recording_enabled?: boolean
           recording_state?: Database["public"]["Enums"]["call_recording_state"]
+          screen_share?: Json | null
           started_at?: string | null
           state?: Database["public"]["Enums"]["call_state"]
           subject?: string | null
@@ -17436,6 +17439,8 @@ export type Database = {
           booking_url: string | null
           brand_name: string | null
           business_hours: Json
+          call_actions_enabled: boolean
+          call_screen_share_enabled: boolean
           chat_enabled: boolean | null
           chat_export_enabled: boolean
           chat_menu_enabled: boolean
@@ -17515,6 +17520,8 @@ export type Database = {
           booking_url?: string | null
           brand_name?: string | null
           business_hours?: Json
+          call_actions_enabled?: boolean
+          call_screen_share_enabled?: boolean
           chat_enabled?: boolean | null
           chat_export_enabled?: boolean
           chat_menu_enabled?: boolean
@@ -17594,6 +17601,8 @@ export type Database = {
           booking_url?: string | null
           brand_name?: string | null
           business_hours?: Json
+          call_actions_enabled?: boolean
+          call_screen_share_enabled?: boolean
           chat_enabled?: boolean | null
           chat_export_enabled?: boolean
           chat_menu_enabled?: boolean

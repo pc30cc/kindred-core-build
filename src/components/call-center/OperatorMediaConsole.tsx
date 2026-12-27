@@ -25,6 +25,9 @@
  *     page as well (deskCallMemory.ts).
  *   - The time shown is the call's own (`connectedAt`), wherever and whenever
  *     the operator joined it.
+ *   - A screen can be shown in the call, by either side (useScreenShare), when
+ *     the accept's answer says so. It has a place of its own above the people,
+ *     and what is there is always a person's camera.
  *
  * STRICT:
  *   - Never renders or logs the operator token.
@@ -47,6 +50,10 @@ import { consoleErrorMessage } from '@/features/calls/callLabels';
 import { deskCallMedia, keepDeskCallMedia } from '@/features/calls/deskCallMemory';
 import { DEVICES_UNKNOWN, remoteDevices, useDeviceOff, type RemoteDevices } from '@/features/calls/remoteDevices';
 import { isTeamIdentity, remoteTileFace } from '@/features/calls/remoteTileFace';
+import { publicationOf, trackRole, type SourcedTrack } from '@/features/calls/trackSources';
+import { screenShareApi, useScreenShare } from '@/features/calls/useScreenShare';
+import { OwnScreen, ScreenShareControls, ScreenShareLiveBar, SharedScreen } from '@/features/calls/ScreenShareParts';
+import type { ScreenShareView } from '../../../shared/callScreenShare';
 
 export interface OperatorConnectInfo {
   supported: boolean;
@@ -61,6 +68,8 @@ export interface OperatorConnectInfo {
    */
   turn?: { urls?: string[]; username?: string | null; credential?: string | null } | null;
   ice_policy?: 'all' | 'relay' | string | null;
+  /** Only when a screen may be shown in this call. */
+  screen_share?: ScreenShareView;
 }
 
 /**
@@ -117,9 +126,12 @@ export interface OperatorMediaConsoleProps {
    * camera and end-call buttons — recording and transfer live here so an
    * operator has ONE toolbar for the call instead of separate cards scattered
    * down the page. The parent owns the API calls; the console only positions
-   * them. `isLive` tells the parent whether media is actually up.
+   * them. `isLive` tells the parent whether media is actually up, `sharing`
+   * whether a screen is shown in the call, which is not recorded meanwhile.
    */
-  toolbarSlot?: (state: { isLive: boolean }) => React.ReactNode;
+  toolbarSlot?: (state: { isLive: boolean; sharing: boolean }) => React.ReactNode;
+  /** The call is recorded, or about to be, as far as the parent knows: no screen is shown meanwhile. */
+  recording?: boolean;
   /** Rendered as a full-width strip under the control bar (recording status). */
   statusSlot?: React.ReactNode;
 }
@@ -197,7 +209,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
   const {
     callId, callType, connect, token, visitorName, connectedAt,
     onEnd, onReconnect, externalEndedReason, onEndedConfirmed, onElsewhere, onError, onAttention,
-    toolbarSlot, statusSlot,
+    toolbarSlot, recording, statusSlot,
   } = props;
   const { t } = useTranslation();
   const fieldId = useId();
@@ -254,6 +266,12 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
   // Map of trackSid -> attached HTMLElements
   const attachedElsRef = useRef<Map<string, HTMLElement[]>>(new Map());
   const micAnalyserRef = useRef<{ ctx: AudioContext; analyser: AnalyserNode; raf: number; src: MediaStreamAudioSourceNode } | null>(null);
+
+  // A shared screen lives in the room this console is in: a new one with each Reconnect.
+  const [joinedRoom, setJoinedRoom] = useState<Room | null>(null);
+  const shareApi = useMemo(() => screenShareApi(callId), [callId]);
+  const share = useScreenShare({ room: joinedRoom, view: activeConnect?.screen_share ?? null, api: shareApi, recording });
+  const stopSharing = share.stop;
 
   // Re-sync token/connect props when parent re-accepts
   useEffect(() => { setActiveToken(token); }, [token]);
@@ -392,8 +410,10 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
     syncRemoteVideo();
   }, [syncRemoteVideo]);
 
-  const attachTrack = useCallback((track: SdkTrack, participant: Participant) => {
+  const attachTrack = useCallback((track: SdkTrack, participant: Participant, pub?: SourcedTrack) => {
     try {
+      // A screen they show has its own place above the stage; what is here is the person.
+      if (trackRole({ kind: track?.kind, source: pub?.source ?? track?.source }) === 'screen') return;
       const sid = track?.sid || track?.trackSid || `${participant?.identity || 'p'}-${track?.kind}-${Date.now()}`;
       // Avoid duplicate attach
       if (attachedElsRef.current.has(sid)) return;
@@ -454,8 +474,8 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
 
   const meterMic = useCallback((room: Room) => {
     try {
-      const pubs = Array.from(room.localParticipant.audioTrackPublications?.values?.() || []);
-      const t = pubs[0]?.track || pubs[0]?.audioTrack;
+      const pub = publicationOf(room.localParticipant.audioTrackPublications?.values?.(), 'microphone');
+      const t = pub?.track || pub?.audioTrack;
       const ms = t?.mediaStream || (t?.mediaStreamTrack ? new MediaStream([t.mediaStreamTrack]) : null);
       if (ms) startMicAnalyser(ms);
     } catch { /* noop */ }
@@ -518,13 +538,13 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
           const pubs = participant.trackPublications || participant.tracks;
           if (!pubs?.forEach) return;
           pubs.forEach((pub) => {
-            if (pub?.track && pub?.isSubscribed !== false) attachTrack(pub.track, participant);
+            if (pub?.track && pub?.isSubscribed !== false) attachTrack(pub.track, participant, pub);
           });
         } catch { /* noop */ }
       };
 
-      room.on(RoomEvent.TrackSubscribed, (track, _pub, participant) => {
-        attachTrack(track, participant);
+      room.on(RoomEvent.TrackSubscribed, (track, pub, participant) => {
+        attachTrack(track, participant, pub);
         syncRemoteDevices(room);
       });
       room.on(RoomEvent.TrackUnsubscribed, (track) => {
@@ -566,6 +586,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
         setRemoteSpeaking(!!remote);
       });
       room.on(RoomEvent.Disconnected, (reason) => {
+        setJoinedRoom((now) => (now === room ? null : now));
         if (cancelled) return;
         const r = String(reason || '').toLowerCase();
         if (r.includes('expired') || r.includes('token')) {
@@ -595,7 +616,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
           try {
             const pubs = p.trackPublications || p.tracks;
             pubs?.forEach?.((pub) => {
-              if (pub?.track && pub?.isSubscribed !== false) attachTrack(pub.track, p);
+              if (pub?.track && pub?.isSubscribed !== false) attachTrack(pub.track, p, pub);
             });
           } catch { /* noop */ }
         });
@@ -655,7 +676,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
         try {
           const pub = await publishPrecaptured(room, precaptured, 'video', LK.Track.Source.Camera);
           if (!pub && !left()) await room.localParticipant.setCameraEnabled(true, selectedCam ? { deviceId: selectedCam } : undefined);
-          const vpub = Array.from(room.localParticipant.videoTrackPublications?.values?.() || [])[0];
+          const vpub = publicationOf(room.localParticipant.videoTrackPublications?.values?.(), 'camera');
           const t = vpub?.track || vpub?.videoTrack;
           if (t && localVideoRef.current) t.attach(localVideoRef.current);
           setCamOn(true);
@@ -678,6 +699,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       syncRemoteDevices(room);
       if (selectedSpeaker) void room.switchActiveDevice?.('audiooutput', selectedSpeaker).catch(() => { /* heard where the system says */ });
       setRemoteIdentities(existingRemotes.map((p) => p.identity).filter(Boolean));
+      setJoinedRoom(room);
       setPhase(phaseByVisitor());
     })();
 
@@ -686,6 +708,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       stopMicAnalyser();
       const room = roomRef.current;
       roomRef.current = null;
+      setJoinedRoom(null);
       try {
         attachedElsRef.current.forEach((els) => els.forEach((el) => { try { el.remove(); } catch { /* noop */ } }));
         attachedElsRef.current.clear();
@@ -721,7 +744,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       setCamOn(next);
       setCamNotice(null);
       if (next) {
-        const pub = Array.from(room.localParticipant.videoTrackPublications?.values?.() || [])[0];
+        const pub = publicationOf(room.localParticipant.videoTrackPublications?.values?.(), 'camera');
         const t = pub?.track || pub?.videoTrack;
         if (t && localVideoRef.current) t.attach(localVideoRef.current);
       } else if (localVideoRef.current) {
@@ -765,6 +788,8 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
   const handleEnd = useCallback(async () => {
     setPhase('ending');
     setEndRetrying(true);
+    // Nobody sees this side's screen from here on, however long the server takes.
+    stopSharing();
     let backendOk = false;
     try {
       await Promise.race([
@@ -778,7 +803,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
     stopMicAnalyser();
     setPhase(backendOk ? 'ended_by_operator' : 'backend_end_failed');
     if (!backendOk) setErrorCode('backend_end_failed');
-  }, [onEnd, stopMicAnalyser]);
+  }, [onEnd, stopMicAnalyser, stopSharing]);
 
   const retryBackendEnd = useCallback(async () => {
     setEndRetrying(true);
@@ -911,13 +936,15 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
         </div>
       </div>
 
-      {/* Stage */}
+      <SharedScreen share={share} className="m-2" />
+
+      {/* Stage: the people. Under a shared screen it is low, and shows them whole, the visitor clear of the operator's own picture. */}
       <div
         className={cn(
           'relative w-full',
           wantVideo
-            ? 'bg-black aspect-video'
-            : 'bg-gradient-to-br from-call-stage-muted/40 via-call-stage to-call-stage px-6 py-8',
+            ? cn('bg-black', share.theirs ? 'h-32 [&_video]:!object-contain [&_video]:!object-left' : 'aspect-video')
+            : cn('bg-gradient-to-br from-call-stage-muted/40 via-call-stage to-call-stage px-6 py-8', share.preview && 'pe-40'),
         )}
       >
         {/* Remote media container is always present so attachTrack() can append audio
@@ -1036,6 +1063,9 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
           </div>
         )}
 
+        {/* On the stage: under it, the controls of the small window would cover it. */}
+        <OwnScreen share={share} className={cn('absolute w-32', wantVideo ? 'bottom-3 left-3' : 'end-3 top-3')} />
+
         {/* End/Status overlay */}
         {showEndedOverlay && (
           <div className="absolute inset-0 flex items-center justify-center bg-black/75 p-6">
@@ -1080,6 +1110,8 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
           </div>
         )}
       </div>
+
+      <ScreenShareLiveBar share={share} />
 
       {/* Local mic level bar */}
       <div className="px-4 pt-2 bg-call-stage/60">
@@ -1138,11 +1170,12 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
           {camOn ? <VideoIcon className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
           <span className="ms-1.5">{camOn ? t('callCenter.console.cameraOn') : t('callCenter.console.cameraOff')}</span>
         </Button>
+        {isLive && <ScreenShareControls share={share} look="toolbar" />}
         <Button type="button" variant="ghost" size="sm" onClick={() => setShowDevices((v) => !v)}>
           {showDevices ? <ChevronUp className="h-3.5 w-3.5 me-1" /> : <ChevronDown className="h-3.5 w-3.5 me-1" />}
           {t('callCenter.console.devices')}
         </Button>
-        {toolbarSlot?.({ isLive })}
+        {toolbarSlot?.({ isLive, sharing: share.holder !== null })}
         <Button type="button" variant="destructive" size="sm" onClick={handleEnd}
           disabled={phase === 'ending' || phase === 'ended_by_operator'}>
           {phase === 'ending' ? <Loader2 className="h-4 w-4 animate-spin" /> : <PhoneOff className="h-4 w-4" />}

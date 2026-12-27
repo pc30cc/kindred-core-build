@@ -12,7 +12,7 @@
  * STRICT: never renders a storage path or signed URL. Playback is reached
  * through the existing Recordings surfaces, which mint their own tokens.
  */
-import { useCallback, useState } from 'react';
+import { useCallback, useId, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Disc, Loader2, RefreshCw, Square, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -168,9 +168,14 @@ export function useOperatorRecording(
   };
 }
 
-/** The record / stop button that sits in the media console's control bar. */
-export function RecordingToolbarButton({ rec }: { rec: OperatorRecording }) {
+/**
+ * The record / stop button that sits in the media console's control bar.
+ * `sharing`: a screen is shown in the call, which cannot be recorded meanwhile
+ * (the server answers `screen_share_active`): said on a line under the bar.
+ */
+export function RecordingToolbarButton({ rec, sharing = false }: { rec: OperatorRecording; sharing?: boolean }) {
   const { t } = useTranslation();
+  const id = useId();
   if (!rec.effective) return null;
 
   if (rec.canStop || rec.isRecording) {
@@ -192,20 +197,26 @@ export function RecordingToolbarButton({ rec }: { rec: OperatorRecording }) {
     );
   }
 
+  // Said only where nothing else is in the way.
+  const why = sharing && rec.canStart ? t('callShare.recordBlocked') : null;
   return (
-    <Button
-      type="button"
-      size="sm"
-      variant="secondary"
-      onClick={rec.start}
-      disabled={!rec.canStart}
-      title={rec.reason || t('callCenter.rec.start')}
-    >
-      {rec.busy === 'start'
-        ? <Loader2 className="h-4 w-4 animate-spin" />
-        : <Disc className={cn('h-4 w-4', rec.isBusyState && 'animate-pulse')} />}
-      <span className="ms-1.5">{t('callCenter.rec.start')}</span>
-    </Button>
+    <>
+      <Button
+        type="button"
+        size="sm"
+        variant="secondary"
+        onClick={rec.start}
+        disabled={!rec.canStart || sharing}
+        title={why || rec.reason || t('callCenter.rec.start')}
+        aria-describedby={why ? id : undefined}
+      >
+        {rec.busy === 'start'
+          ? <Loader2 className="h-4 w-4 animate-spin" />
+          : <Disc className={cn('h-4 w-4', rec.isBusyState && 'animate-pulse')} />}
+        <span className="ms-1.5">{t('callCenter.rec.start')}</span>
+      </Button>
+      {why && <p id={id} data-record-blocked="" className="order-last basis-full px-2 text-center text-[11px] leading-snug text-call-stage-foreground/70">{why}</p>}
+    </>
   );
 }
 

@@ -896,5 +896,33 @@
     "callElsewhere": "Ha già una chiamata in un’altra scheda.",
     "scaleItem": "{n} su 5: {name}",
     "cancel": "Annulla"
+  },
+  "callx": {
+    "region": "Chiamate",
+    "voice": "Chiamata vocale",
+    "video": "Videochiamata",
+    "callback": "Richiedi una richiamata",
+    "resume": "Torna alla chiamata",
+    "away": "Al momento nessuno può rispondere a una chiamata.",
+    "missed": "Nessuno ha risposto alla Sua chiamata.",
+    "oneCall": "È già in una chiamata. La termini prima.",
+    "share": "Condividi lo schermo",
+    "stop": "Interrompi condivisione",
+    "warn": "Tutti nella chiamata vedono ciò che sceglie, notifiche comprese.",
+    "live": "Sta condividendo lo schermo",
+    "viewing": "Schermo dell’operatore",
+    "asked": "L’operatore vorrebbe vedere il Suo schermo.",
+    "decline": "Non ora",
+    "starting": "Avvio…",
+    "notStarted": "Lo schermo non è stato condiviso.",
+    "ended": "La condivisione dello schermo è terminata.",
+    "interrupted": "La condivisione dello schermo si è interrotta. Può riavviarla.",
+    "failed": "Non è stato possibile condividere lo schermo. Riprovi.",
+    "full": "Schermo intero",
+    "preview": "Ciò che sta mostrando",
+    "call_recording": "Questa chiamata è registrata, quindi non si può condividere lo schermo.",
+    "screen_share_busy": "L’altra parte sta condividendo lo schermo in questo momento.",
+    "nobody_there": "Potrà condividere lo schermo quando qualcuno si sarà unito.",
+    "viewer_cannot_show": "L’app dell’altra parte non può mostrare uno schermo condiviso."
   }
 }

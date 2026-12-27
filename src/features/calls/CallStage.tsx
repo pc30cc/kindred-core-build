@@ -374,9 +374,9 @@ export function LocalVideoPiP({
 /**
  * Simple audio-only stage — stable orb + dedicated <audio> per remote.
  * `face` replaces the orb's dot (a colleague call shows the colleague's
- * photo or the person silhouette there).
+ * photo or the person silhouette there). `small`: beside a shared screen.
  */
-export function AudioCallStage({ remote, face }: { remote: Remote; face?: ReactNode }) {
+export function AudioCallStage({ remote, face, small = false }: { remote: Remote; face?: ReactNode; small?: boolean }) {
   const audioRefs = useRef<Record<string, HTMLAudioElement | null>>({});
   const boundRef = useRef<Record<string, string>>({});
   useLayoutEffect(() => {
@@ -401,16 +401,16 @@ export function AudioCallStage({ remote, face }: { remote: Remote; face?: ReactN
     }
   }, [remote]);
   return (
-    <div className="relative h-full w-full overflow-hidden bg-gradient-to-br from-call-stage via-call-stage to-primary/20 flex flex-col items-center justify-center gap-6 px-6">
-      <div className="relative flex h-32 w-32 items-center justify-center rounded-full bg-primary/15 ring-1 ring-primary/30">
+    <div className={cn('relative w-full overflow-hidden bg-gradient-to-br from-call-stage via-call-stage to-primary/20 flex flex-col items-center justify-center', small ? 'gap-2 rounded-xl border border-call-stage-foreground/20 p-3' : 'h-full gap-6 px-6')}>
+      <div className={cn('relative flex items-center justify-center rounded-full bg-primary/15 ring-1 ring-primary/30', small ? 'h-10 w-10' : 'h-32 w-32')}>
         <div className="absolute inset-0 rounded-full bg-primary/20 animate-ping" aria-hidden="true" />
         {face ?? (
-          <div className="relative h-20 w-20 rounded-full bg-gradient-to-br from-primary/70 to-primary flex items-center justify-center text-2xl font-bold text-primary-foreground shadow-elevated">
+          <div className={cn('relative rounded-full bg-gradient-to-br from-primary/70 to-primary flex items-center justify-center font-bold text-primary-foreground shadow-elevated', small ? 'h-6 w-6 text-xs' : 'h-20 w-20 text-2xl')}>
             ●
           </div>
         )}
       </div>
-      <RemoteMuted entry={remote[0]} quiet={<div className="flex items-end gap-1 h-8" aria-hidden="true">
+      <RemoteMuted entry={remote[0]} quiet={small ? null : <div className="flex items-end gap-1 h-8" aria-hidden="true">
         {[0, 1, 2, 3, 4, 5, 6].map((i) => (
           <span
             key={i}

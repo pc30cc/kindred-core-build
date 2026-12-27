@@ -116,6 +116,7 @@ export function readWidgetWords(root = ROOT) {
     server: serverWords(read),
     call: blocksOf(read('public/call-widget/runtime.js')),
     controls: tableWords(read, 'shared/widgetControlsWords.ts', 'CONTROL_WORDS: Readonly<Record<ControlWordLocale, Readonly<Record<ControlWordKey, string>>>> = '),
+    callx: tableWords(read, 'shared/widgetCallWords.ts', 'CALL_WORDS: Readonly<Record<CallWordLocale, Readonly<Record<CallWordKey, string>>>> = '),
     form: tableWords(read, 'shared/widgetFormWords.ts', 'FORM_WORDS: Readonly<Record<FormWordLocale, Readonly<Record<FormWordKey, string>>>> = '),
     flow: tableWords(read, 'shared/widgetFlowWords.ts', 'FLOW_WORDS: Readonly<Record<FlowWordLocale, Readonly<Record<FlowWordKey, string>>>> = '),
     shop: tableWords(read, 'shared/widgetShopWords.ts', 'SHOP_WORDS: Readonly<Record<ShopWordLocale, Readonly<Record<ShopWordKey, string>>>> = '),

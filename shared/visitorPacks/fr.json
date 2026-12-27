@@ -886,5 +886,33 @@
     "callElsewhere": "Vous avez déjà un appel dans un autre onglet.",
     "scaleItem": "{n} sur 5 : {name}",
     "cancel": "Annuler"
+  },
+  "callx": {
+    "region": "Appels",
+    "voice": "Appel vocal",
+    "video": "Appel vidéo",
+    "callback": "Demander un rappel",
+    "resume": "Revenir à l’appel",
+    "away": "Personne ne peut prendre d’appel pour le moment.",
+    "missed": "Personne n’a répondu à votre appel.",
+    "oneCall": "Vous êtes déjà en appel. Veuillez d’abord y mettre fin.",
+    "share": "Partager mon écran",
+    "stop": "Arrêter le partage",
+    "warn": "Tous les participants voient ce que vous choisissez, notifications comprises.",
+    "live": "Vous partagez votre écran",
+    "viewing": "Écran du conseiller",
+    "asked": "Le conseiller souhaite voir votre écran.",
+    "decline": "Pas maintenant",
+    "starting": "Démarrage…",
+    "notStarted": "Votre écran n’a pas été partagé.",
+    "ended": "Le partage d’écran est terminé.",
+    "interrupted": "Le partage d’écran a été interrompu. Vous pouvez le relancer.",
+    "failed": "Votre écran n’a pas pu être partagé. Veuillez réessayer.",
+    "full": "Plein écran",
+    "preview": "Ce que vous montrez",
+    "call_recording": "Cet appel est enregistré, le partage d’écran n’est donc pas possible.",
+    "screen_share_busy": "L’autre participant partage son écran en ce moment.",
+    "nobody_there": "Vous pourrez partager votre écran dès que quelqu’un aura rejoint l’appel.",
+    "viewer_cannot_show": "L’application de l’autre participant ne peut pas afficher un écran partagé."
   }
 }

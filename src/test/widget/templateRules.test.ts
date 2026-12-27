@@ -100,6 +100,14 @@ export const BUDGETS = {
     printCss: 800,
     /** One language on its own (runtime-i18n-<file>.js), on a switch in the page; a pack language's first paint carries the same bytes in its runtime-<file>.js. */
     languagePack: 9_000,
+    /** The call center's calls in the chat (runtime-calls.js), at the first open of a workspace that turned them on. */
+    calls: 2_500,
+    /** Their stylesheet (runtime-calls.css), likewise. */
+    callsCss: 850,
+    /** A screen shown in a call (runtime-share.js), in both widgets: only for a call of a workspace that shares them. */
+    share: 5_000,
+    /** Its stylesheet (runtime-share.css), likewise. */
+    shareCss: 1_400,
   },
   /**
    * The call widget, after its 2026-10 redesign (the owner approved raising
@@ -255,6 +263,9 @@ describe('template stylesheets carry no fonts and fetch nothing', () => {
     `${CHAT_DIR}/runtime.css`,
     // The launcher styles (the loader's shadow root, like runtime.css).
     FAB,
+    // The call center's calls in the chat, and a screen shown in a call of either widget.
+    `${CHAT_DIR}/runtime-calls.css`,
+    `${CHAT_DIR}/runtime-share.css`,
     // The home cards' (Core links it into the same root) and the forms'.
     `${CHAT_DIR}/runtime-home.css`,
     `${CHAT_DIR}/runtime-form.css`,
@@ -324,6 +335,8 @@ describe('template stylesheets: a :has() selector never shares a rule with other
     ...callTemplates.flatMap((t) => [`${CALL_DIR}/${t.style}`, `${CALL_DIR}/${t.panel.style}`]),
     `${CALL_DIR}/runtime.css`,
     `${CHAT_DIR}/runtime.css`,
+    `${CHAT_DIR}/runtime-calls.css`,
+    `${CHAT_DIR}/runtime-share.css`,
     `${CHAT_DIR}/runtime-fab.css`,
     `${CHAT_DIR}/runtime-home.css`,
     `${CHAT_DIR}/runtime-form.css`,
@@ -432,6 +445,7 @@ describe('fonts: one document-level stylesheet per template, each face fetched o
       ...fontsStylesheets.map((s) => `${CHAT_DIR}/${s}`),
       ...chatTemplates.flatMap((t) => [t.style, t.skin].filter(Boolean).map((f) => `${CHAT_DIR}/${f}`)),
       ...callTemplates.flatMap((t) => [`${CALL_DIR}/${t.style}`, `${CALL_DIR}/${t.panel.style}`]),
+      `${CHAT_DIR}/runtime-calls.css`, `${CHAT_DIR}/runtime-share.css`,
       `${CALL_DIR}/runtime.css`, `${CHAT_DIR}/runtime.css`, `${CHAT_DIR}/runtime-fab.css`, `${CHAT_DIR}/runtime-home.css`, `${CHAT_DIR}/runtime-lang.css`,
       `${CHAT_DIR}/runtime-form.css`,
       `${CHAT_DIR}/runtime-flow.css`,
@@ -607,6 +621,9 @@ describe('renderers reach no network, no storage and no other host', () => {
     `${CALL_DIR}/presentation-registry.js`,
     // Core's emoji keywords: pure data, held to the same rules.
     `${CHAT_DIR}/runtime-emoji.js`,
+    // The bridge to the call widget of the page, and a shown screen (the host asks the server).
+    `${CHAT_DIR}/runtime-calls.js`,
+    `${CHAT_DIR}/runtime-share.js`,
     // The home cards' markup, and the queue's place (Core asks for it).
     `${CHAT_DIR}/runtime-home.js`,
     `${CHAT_DIR}/runtime-queue.js`,
@@ -685,6 +702,16 @@ describe('size budgets (minified as shipped, gzip level 5)', () => {
   it(`chat runtime-fab.css ≤ ${BUDGETS.chat.fab} B, in both builds`, () => {
     for (const brand of ['iran', 'respok'] as const) {
       expect(shippedGzip(`${CHAT_DIR}/runtime-fab.css`, brand)).toBeLessThanOrEqual(BUDGETS.chat.fab);
+    }
+  });
+
+  // Calls: the bridge for the workspaces that offer them in the chat, the shown screen for a live call that may share one (both widgets).
+  it(`chat runtime-calls.js ≤ ${BUDGETS.chat.calls} B and .css ≤ ${BUDGETS.chat.callsCss} B, runtime-share.js ≤ ${BUDGETS.chat.share} B and .css ≤ ${BUDGETS.chat.shareCss} B, in both builds`, () => {
+    for (const brand of ['iran', 'respok'] as const) {
+      expect(shippedGzip(`${CHAT_DIR}/runtime-calls.js`, brand), `runtime-calls.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.calls);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-calls.css`, brand), `runtime-calls.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.callsCss);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-share.js`, brand), `runtime-share.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.share);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-share.css`, brand), `runtime-share.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.shareCss);
     }
   });
 

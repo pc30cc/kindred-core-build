@@ -148,6 +148,9 @@ export interface BootOptions {
   menu?: 'load' | 'fail';
   window?: 'load' | 'fail';
   print?: 'load' | 'fail';
+  /** runtime-calls.js and runtime-share.js (docs/visitor-widget/P7.md): the shipped file after a tick (default), the script given, or 'fail'. */
+  calls?: 'load' | 'fail' | (() => void);
+  share?: 'load' | 'fail' | (() => void);
   /** The visitor languages' own files (runtime-i18n-<file>.js): the script `pack(id-file)` gives after a tick, or 'fail'. */
   pack?: ((file: string) => string) | 'fail';
   config?: Record<string, unknown>;
@@ -437,6 +440,18 @@ export function boot(opts: BootOptions = {}): Harness {
         setTimeout(() => {
           if (opts[name] === 'fail') { if (typeof script.onerror === 'function') script.onerror(new Event('error')); return; }
           new Function(read(`public/widget/runtime-${name}.js`)).call(window);
+          load();
+        }, 0);
+        return node;
+      }
+      // The call center's calls in the chat, and a screen shown in a call.
+      const ofCalls = /\/runtime-(calls|share)\b[^/]*\.js/.exec(script.src);
+      if (ofCalls) {
+        const name = ofCalls[1] as 'calls' | 'share';
+        const how = opts[name];
+        setTimeout(() => {
+          if (how === 'fail') { if (typeof script.onerror === 'function') script.onerror(new Event('error')); return; }
+          if (typeof how === 'function') how(); else new Function(read(`public/widget/runtime-${name}.js`)).call(window);
           load();
         }, 0);
         return node;

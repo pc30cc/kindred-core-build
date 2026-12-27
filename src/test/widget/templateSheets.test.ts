@@ -31,7 +31,7 @@ const DIR = 'public/widget';
 const read = (p: string) => readFileSync(resolve(process.cwd(), p), 'utf8');
 const templates = (Object.values(CHAT_WIDGET_TEMPLATES) as Array<{ id: string; style: string; skin: string | null }>)
   .map((t) => ({ id: t.id, sheets: [t.style, ...(t.skin ? [t.skin] : [])] }));
-const sheets = [...new Set(templates.flatMap((t) => t.sheets)), 'runtime.css', 'runtime-fab.css', 'runtime-home.css', 'runtime-form.css', 'runtime-flow.css', 'runtime-shop.css', 'runtime-ticket.css', 'runtime-menu.css'];
+const sheets = [...new Set(templates.flatMap((t) => t.sheets)), 'runtime.css', 'runtime-fab.css', 'runtime-home.css', 'runtime-form.css', 'runtime-flow.css', 'runtime-shop.css', 'runtime-ticket.css', 'runtime-menu.css', 'runtime-calls.css', 'runtime-share.css'];
 
 /** The declarations the stylesheets give `selector` itself, outside any at-rule; a later one wins. */
 function declared(files: string[], selector: string): Record<string, string> {

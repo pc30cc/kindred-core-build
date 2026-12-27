@@ -309,6 +309,15 @@ templates: `docs/operations/EDITIONS.md`.
   Core's too. All four exist only with `config.controls`, load when the panel
   opens or an item is pressed, and make no request; a menu's words are the
   visitor's language, its icons constants of the module.
+- The call center's calls in the chat (`runtime-calls.js`, `runtime-calls.css`,
+  `config.modules.calls`) and a screen shown in a call (`runtime-share.js`,
+  `runtime-share.css`, `config.modules.share`; `config.calls` names what is on;
+  `docs/visitor-widget/P7.md` §7) are Core's in every template too. The first
+  is a bridge to the call widget of the same page and draws one row above the
+  composer. The second is one file for both widgets: the call widget gets its
+  name from the bootstrap (`assets.share_script_url`), never from `l.js`. No
+  renderer is told of either; the row's colours follow the forms' rule, the
+  shown screen's are the call's own dark ones.
 - A language runs longer than the three the designs were drawn with (up to a
   half again in German or Russian). A line that must stay one line in `en` and
   `fa` is let wrap in the others (`:not(:lang(en), :lang(fa))`), never cut.
@@ -674,6 +683,8 @@ one is a decision, with the reason in the commit and here.
 | chat `runtime-menu.js` / `runtime-menu.css` | 6 KB / 1.8 KB | the panel opens in a workspace with a control of the chat on (`config.controls`) |
 | chat `runtime-window.js` | 5 KB | the panel opens, or a reply or a call to tell the other tabs of (`controls.window`) |
 | chat `runtime-print.js` / `runtime-print.css` | 4.2 KB / 0.8 KB | the visitor prints the chat |
+| chat `runtime-calls.js` / `runtime-calls.css` | 2.5 KB / 0.85 KB | the panel's first open in a workspace that offers the call center's calls in the chat |
+| `runtime-share.js` / `runtime-share.css`, both widgets | 5 KB / 1.4 KB | a call of a workspace whose calls may show a screen |
 | one language's words (`runtime-i18n-<file>.js`) | 9 KB | a switch of language in the page (a pack language's first paint: the same words inside its `runtime-<file>.js`) |
 | call `l.js` (built) | 2.6 KB | every page view |
 | call `runtime-i18n-content.js` (the workspace's own texts on a switch) | 1 KB | page views of a workspace with published translations only |

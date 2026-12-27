@@ -86,6 +86,7 @@ import { WidgetShopSection } from '@/features/widgetShop/WidgetShopSection';
 import { WidgetTicketsSection } from '@/features/widgetTickets/WidgetTicketsSection';
 import { usePreviewTickets } from '@/features/widgetTickets/usePreviewTickets';
 import { useCoupons } from '@/features/widgetShop/useCoupons';
+import { WidgetCallsCard } from '@/features/widgetCalls/WidgetCallsCard';
 import { useWidgetFlows } from '@/hooks/useWidgetFlows';
 import { ChatControlsSection } from '@/features/chatControls/ChatControlsSection';
 import { CONTROL_SWITCHES } from '../../../shared/widgetControls';
@@ -1542,6 +1543,9 @@ function WidgetPageContent() {
                   />
                 </CardContent>
               </Card>
+              {/* Calls from the chat, and a screen in a call: plan keys of
+                  their own, so not in the card of this tab's plan either. */}
+              {widget && <WidgetCallsCard key={workspace?.id} workspaceId={workspace?.id} settings={widget} onSave={saveNow} className="mt-4" />}
               {/* The inactivity close is never plan-gated (the server takes it
                   on every plan): on a plan without this tab it stays
                   editable here, outside the read-only copy above. */}

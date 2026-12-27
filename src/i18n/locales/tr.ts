@@ -11,6 +11,7 @@ import { widgetFlowsTr } from '../widgetFlows';
 import { widgetShopTr } from '../widgetShop';
 import { widgetTicketsTr } from '../widgetTickets';
 import { contentTranslationHelpTr } from '../contentTranslationHelp';
+import { callScreenShareTr } from '../callScreenShare';
 import { aiAnswerLanguagesTr } from '../aiAnswerLanguages';
 import { adminAiModelsTr } from '../adminAiModels';
 import { adminCallsTr } from '../adminPages/calls';
@@ -45,6 +46,7 @@ const tr: TranslationKeys = {
   widgetShop: widgetShopTr,
   widgetTickets: widgetTicketsTr,
   contentTranslationHelp: contentTranslationHelpTr,
+  ...callScreenShareTr,
   adminAiModels: adminAiModelsTr,
   adminPages: {
     calls: adminCallsTr,
@@ -572,6 +574,8 @@ const tr: TranslationKeys = {
         widget_rating_styles: 'Puanlama için yıldız, yüz veya sayı',
         widget_transcript_email: 'E-posta ile sohbet dökümü',
         widget_rating_reminder: 'E-posta ile puanlama hatırlatması',
+        widget_call_actions: 'Sohbetten arama ve geri arama isteği',
+        call_screen_share: 'Ziyaretçiyle aramalarda ekran paylaşımı',
         knowledge_base: 'Bilgi bankası', help_center: 'Yardım merkezi',
         call_center: 'Çağrı merkezi', call_recording: 'Çağrı kaydı', call_queue: 'Çağrı kuyruğu', voice_video: 'Sesli ve görüntülü arama',
         team_calls: 'Panelde ve mobil uygulamalarda iş arkadaşlarıyla arama',
@@ -4066,6 +4070,8 @@ const tr: TranslationKeys = {
       recording_stopped: 'Kayıt durduruldu',
       recording_failed: 'Kayıt başarısız',
       operator_note_added: 'Not eklendi',
+      screen_share_started: 'Ekran paylaşımı başladı',
+      screen_share_stopped: 'Ekran paylaşımı bitti',
     },
     console: {
       phase: {

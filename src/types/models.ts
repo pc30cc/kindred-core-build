@@ -272,6 +272,9 @@ export interface WidgetSettings {
   transcript_email_enabled?: boolean;
   rating_reminder_enabled?: boolean;
   rating_style?: 'auto' | 'stars' | 'faces' | 'numbers';
+  /** The call center's calls and callback inside the chat, and a screen shown in a live call (shared/callScreenShare.ts; migration 454, absent before it). */
+  call_actions_enabled?: boolean;
+  call_screen_share_enabled?: boolean;
   allowed_domains: string[];
   allow_subdomains: boolean;
   chat_enabled: boolean;

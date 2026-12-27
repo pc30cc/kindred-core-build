@@ -65,6 +65,8 @@ const FEATURE_KEYS = [
   'call_queue',
   'voice_video',
   'team_calls',
+  'call_screen_share',
+  'widget_call_actions',
   'mobile_app',
   'visitor_tracking',
   'contacts',
@@ -97,7 +99,7 @@ const FEATURE_KEYS = [
   'priority_support',
 ] as const;
 
-/** What gives nothing without its module: the mailboxes open in the Email Inbox, "Book a time" is a quick topic, the cart is a product card's, the rating reminder is about chats the AI solved, the rest reads a connected store. */
+/** What gives nothing without its module: the mailboxes open in the Email Inbox, "Book a time" is a quick topic, the cart is a product card's, calls from the chat are the call center's, a screen is shown in a call, the rating reminder is about chats the AI solved, the rest reads a connected store. */
 const NEEDS_MODULE: Partial<Record<(typeof FEATURE_KEYS)[number], string>> = {
   gmail: 'email_inbox',
   commerce_orders: 'commerce',
@@ -106,6 +108,8 @@ const NEEDS_MODULE: Partial<Record<(typeof FEATURE_KEYS)[number], string>> = {
   widget_product_cards: 'commerce',
   widget_cart: 'widget_product_cards',
   widget_rating_reminder: 'ai_assistant',
+  widget_call_actions: 'call_center',
+  call_screen_share: 'voice_video',
 };
 
 /** The "Powered by" credit's items, after the features (see creditItem). */

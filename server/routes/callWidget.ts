@@ -52,6 +52,11 @@ import { publishQueueEvent } from '../services/callCenter/realtime.js';
 import { buildClientConnectInfo } from '../services/callCenter/connectInfo.js';
 import { buildTokenNetworkBundle } from '../services/calls/participantToken.js';
 import { computeRecordingCapability } from '../services/callCenter/recording.js';
+import { screenShareGate } from '../services/calls/screenShareGate.js';
+import { readShareCall, shareForToken } from '../services/calls/screenShare.js';
+import { visitorShareWords } from '../services/widget/visitorWords.js';
+import { mountScreenShare } from './callScreenShare.js';
+import { routeParam } from '../lib/routeParams.js';
 import { loadWorkspaceCallChannels } from '../services/callCenter/planChannels.js';
 import { departmentTakesChannel, routeIncomingCall } from '../services/callCenter/routing.js';
 import { createStorageUrlResolver } from '../services/storage/urlResolver.js';
@@ -650,6 +655,8 @@ type PublicBootstrap = {
   launcherStyle?: CallLauncherStyle;
   /** The languages the workspace's own texts are published in (widgetContent.ts); null or absent: none, and the body as it is. */
   content?: CallContentLanguages | null;
+  /** A call here may show a screen (docs/visitor-widget/P7.md §5.2): the answer names the files that do (their URLs are built per request). */
+  sharesScreens?: boolean;
 };
 
 /** What of a bootstrap body the workspace wrote, in the originals' language. */
@@ -822,6 +829,7 @@ async function computePublicBootstrap(
     fontName,
     brand: brand ? { ...brand, logoDirection, customLogo } : null,
     launcherStyle: launcher.style,
+    sharesScreens: (await screenShareGate(config, ws.workspace_id)) === null,
     body: {
       assets_version: CALL_WIDGET_ASSETS_VERSION,
       // Additive: the platform's edition (null when it cannot be read; the
@@ -1002,7 +1010,23 @@ async function loadCallbackSlots(
  * l.js names its own image's copy and uses this only as a fallback.)
  */
 function callWidgetFontStyleUrl(fontName: string | null, loaderAssetBase: string | null): string | null {
-  if (!fontName) return null;
+  return fontName ? chatBuildFileUrl(fontName, loaderAssetBase) : null;
+}
+
+/**
+ * A shown screen's script and stylesheet: one file each for both widgets, of
+ * the chat's build (docs/visitor-widget/P7.md §7.3). Named here, not in l.js,
+ * so that only a workspace whose calls may show a screen pays for the names.
+ */
+function callWidgetShareAssets(loaderAssetBase: string | null): { share_script_url: string; share_style_url: string } {
+  return {
+    share_script_url: chatBuildFileUrl(getWidgetAssetName('runtime-share.js'), loaderAssetBase),
+    share_style_url: chatBuildFileUrl(getWidgetAssetName('runtime-share.css'), loaderAssetBase),
+  };
+}
+
+/** A file of the chat widget's build that the call widget uses too. */
+function chatBuildFileUrl(name: string, loaderAssetBase: string | null): string {
   const base = resolveWidgetAssetBase({
     widgetBaseUrl: null,
     widgetLoaderBaseUrl: null,
@@ -1012,7 +1036,7 @@ function callWidgetFontStyleUrl(fontName: string | null, loaderAssetBase: string
   });
   // Relative when no explicit asset base is configured — the runtime
   // resolves it against its own origin, exactly like its other assets.
-  return base ? `${base}/widget/${fontName}` : `/widget/${fontName}`;
+  return base ? `${base}/widget/${name}` : `/widget/${name}`;
 }
 
 /** The workspace a bootstrap request names, for a site that may use it; null once it was answered (404, disabled, 403). */
@@ -1164,7 +1188,11 @@ callWidgetRouter.get('/bootstrap', async (req, res) => {
       : { any_available: presence.any_available },
     ...(intlBrand ? { platform_brand: { names: intlBrand.names } } : {}),
     ...(poweredBy !== undefined ? { powered_by: poweredBy } : {}),
-    assets: { font_style_url: callWidgetFontStyleUrl(pub.fontName, loaderAssetBase), ...pub.body.assets },
+    assets: {
+      font_style_url: callWidgetFontStyleUrl(pub.fontName, loaderAssetBase),
+      ...(pub.sharesScreens ? callWidgetShareAssets(loaderAssetBase) : {}),
+      ...pub.body.assets,
+    },
     visitor: visitorBlock,
     ...visitorCredential,
     active_call: activeCall,
@@ -1851,6 +1879,7 @@ callWidgetRouter.post('/calls/:id/join-token', async (req, res) => {
     return res.status(409).json({ error: 'not_active', reason: 'call_not_active' });
   }
   const { provider } = await resolveEffectiveCallProvider(config, c.workspace_id);
+  const share = await shareForToken(config, c, { side: 'visitor' }, req.body?.screen_share);
   const tok = await provider.createParticipantToken(config, {
     callSessionId: c.id,
     providerRoomId: c.provider_room_id,
@@ -1858,6 +1887,7 @@ callWidgetRouter.post('/calls/:id/join-token', async (req, res) => {
     participantType: 'visitor',
     canPublish: true, canSubscribe: true, canPublishData: true,
     ttlSeconds: 60 * 60,
+    ...(share ? { attributes: share.attributes } : {}),
   });
   // LiveKit identity is `<participantType>:<participantId>` (see livekitProvider).
   const identity = `visitor:visitor:${c.id}`;
@@ -1874,8 +1904,26 @@ callWidgetRouter.post('/calls/:id/join-token', async (req, res) => {
     expires_at: tok.expiresAt,
     connect,
     ...relay,
+    ...(share ? { screen_share: await share.view(c) } : {}),
   });
 });
+
+// ── A screen shown in the visitor's call (callScreenShare.ts) ─────────────
+// The session is of this call only, and the site is asked again, as for the
+// join token. The answer to a GET brings the words too: the page's bootstrap
+// has only the addresses of the module that needs them.
+mountScreenShare(callWidgetRouter, '/calls/:id/screen-share', [], async (req, res) => {
+  const config = serverConfigOf(req);
+  const refuse = (status: number, error: string) => { res.status(status).json({ error }); return null; };
+  const guard = requireWidgetSession(req, config);
+  if (!guard.ok) return refuse(guard.status, guard.error);
+  const { session } = guard;
+  if (session.call_id !== routeParam(req.params.id)) return refuse(403, 'forbidden');
+  const ws = await getOrCreateWorkspaceSettings(config, session.workspace_id);
+  if (!(await callOriginAllowed(config, ws, getOrigin(req)))) return refuse(403, 'origin_denied');
+  const call = await readShareCall(config, session.call_id);
+  return call ? { config, call, who: { side: 'visitor' } } : refuse(404, 'not_found');
+}, (req) => visitorShareWords(typeof req.query.locale === 'string' ? req.query.locale : null));
 
 /**
  * The relay a call-widget visitor may use, from the builder every token route

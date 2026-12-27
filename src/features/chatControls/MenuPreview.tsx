@@ -1,21 +1,26 @@
 /** The chat's menu with what is on, drawn small: the bar of a chat with its ⋯ open. */
-import { Bell, Ellipsis, ExternalLink, Globe, History, Mail, MessageSquareX, Printer, type LucideIcon } from 'lucide-react';
+import { Bell, Ellipsis, ExternalLink, Globe, History, Mail, MessageSquareX, Phone, PhoneIncoming, Printer, Ticket, Video, type LucideIcon } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { CONTROL_WORDS } from '../../../shared/widgetControlsWords';
+import { CALL_WORDS } from '../../../shared/widgetCallWords';
+import { TICKET_WORDS } from '../../../shared/widgetTicketWords';
 import type { MenuItemId } from './menuItems';
 
-/** As the widget draws them (runtime-menu.js, runtime-window.js). */
+/** As the widget draws them (runtime.js, runtime-menu.js, runtime-window.js, runtime-calls.js). */
 const ICONS: Record<MenuItemId, LucideIcon> = {
-  history: History, sound: Bell, language: Globe, window: ExternalLink, pdf: Printer, transcript: Mail, end: MessageSquareX,
+  history: History, sound: Bell, language: Globe, window: ExternalLink, ticket: Ticket, tickets: Ticket,
+  voice: Phone, video: Video, callback: PhoneIncoming, pdf: Printer, transcript: Mail, end: MessageSquareX,
 };
 
 export function MenuPreview({ items }: { items: readonly MenuItemId[] }) {
   const { t, locale } = useTranslation();
   const words = CONTROL_WORDS[locale];
+  const { create, mine } = TICKET_WORDS[locale];
+  const { voice, video, callback } = CALL_WORDS[locale];
   const labels: Record<MenuItemId, string> = {
     history: t('chatControls.preview.history'), sound: words.sound, language: t('chatControls.preview.language'),
-    window: words.window, pdf: words.pdf, transcript: words.transcript, end: words.end,
+    window: words.window, ticket: create, tickets: mine, voice, video, callback, pdf: words.pdf, transcript: words.transcript, end: words.end,
   };
   return (
     <figure className="space-y-2" data-menu-preview>

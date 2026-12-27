@@ -885,5 +885,33 @@
     "callElsewhere": "W innej karcie trwa już połączenie.",
     "scaleItem": "{n} z 5: {name}",
     "cancel": "Anuluj"
+  },
+  "callx": {
+    "region": "Połączenia",
+    "voice": "Rozmowa głosowa",
+    "video": "Rozmowa wideo",
+    "callback": "Poproś o oddzwonienie",
+    "resume": "Wróć do połączenia",
+    "away": "W tej chwili nikt nie może odebrać połączenia.",
+    "missed": "Nikt nie odebrał połączenia.",
+    "oneCall": "Trwa już inna rozmowa. Najpierw ją zakończ.",
+    "share": "Udostępnij mój ekran",
+    "stop": "Przestań udostępniać",
+    "warn": "Wszyscy w rozmowie widzą to, co wybierzesz, razem z powiadomieniami.",
+    "live": "Udostępniasz swój ekran",
+    "viewing": "Ekran konsultanta",
+    "asked": "Konsultant chce zobaczyć Twój ekran.",
+    "decline": "Nie teraz",
+    "starting": "Uruchamianie…",
+    "notStarted": "Ekran nie został udostępniony.",
+    "ended": "Udostępnianie ekranu zakończone.",
+    "interrupted": "Udostępnianie ekranu zostało przerwane. Możesz zacząć ponownie.",
+    "failed": "Nie udało się udostępnić ekranu. Proszę spróbować ponownie.",
+    "full": "Pełny ekran",
+    "preview": "To, co pokazujesz",
+    "call_recording": "Ta rozmowa jest nagrywana, dlatego nie można udostępnić ekranu.",
+    "screen_share_busy": "Druga strona udostępnia teraz swój ekran.",
+    "nobody_there": "Możesz udostępnić ekran, gdy ktoś dołączy do rozmowy.",
+    "viewer_cannot_show": "Aplikacja drugiej strony nie może pokazać udostępnionego ekranu."
   }
 }

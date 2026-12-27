@@ -981,6 +981,8 @@
       headers: Object.assign(headers, opts.headers || {}),
       body: opts.body ? JSON.stringify(opts.body) : undefined,
       credentials: 'include',
+      // The page is going: the request outlives it.
+      keepalive: opts.last,
     }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, body: j }; }); }).then(function (r) {
       // The page outlived its session (outside a call): a new one, and the same request once more.
       if (r.status !== 401 || opts.again || opts.headers || self.callId) return r;
@@ -1323,7 +1325,8 @@
   CallCenterWidgetCtor.prototype.requestJoinToken = function () {
     var self = this, id = this.callId;
     this.connectStatus = null;
-    this.api('/api/call-widget/calls/' + id + '/join-token', { method: 'POST' }).then(function (r) {
+    // (`screenShare`: what this page can do with a shown screen, set by the presentation where the call may have one.)
+    this.api('/api/call-widget/calls/' + id + '/join-token', { method: 'POST', body: this.screenShare && { screen_share: this.screenShare } }).then(function (r) {
       if (self.callId !== id) return;
       if (!r.ok) {
         return self._media('pending');
@@ -1504,6 +1507,8 @@
       });
       function attach(track, participant) {
         try {
+          // A shown screen is no camera: the share module draws it (public/widget/runtime-share.js), also where the camera is hidden.
+          if (track.source === 'screen_share') return;
           var sid = track.sid || track.trackSid || (participant && participant.identity) + ':' + track.kind;
           if (self._attachedTracks[sid]) return;
           // Workspace can hide the operator's camera from the visitor. We
@@ -1633,12 +1638,12 @@
     });
   };
 
-  /** The self-view of the local camera track (`pub`, else the participant's first video). */
+  /** The self-view of the local camera track (`pub`, else the participant's first video that is no shown screen). */
   CallCenterWidgetCtor.prototype._attachLocal = function (pub) {
     try {
       var track = pub && pub.track, lp = this.lkRoom.localParticipant;
       if (!track) {
-        (lp.videoTrackPublications || lp.videoTracks).forEach(function (p) { if (p && p.track && !track) track = p.track; });
+        (lp.videoTrackPublications || lp.videoTracks).forEach(function (p) { if (p && p.track && p.source !== 'screen_share' && !track) track = p.track; });
       }
       if (track) {
         var lv = track.attach();

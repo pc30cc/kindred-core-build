@@ -6,6 +6,7 @@
  * side that joined later too.
  */
 import { useEffect, useRef, useState } from 'react';
+import { trackRole } from './trackSources';
 
 /** `none`: nothing published (yet): still opening, refused, or no such device. `unknown`: nobody there to say it of. */
 export type RemoteDevice = 'on' | 'off' | 'none' | 'unknown';
@@ -23,8 +24,9 @@ const DEVICE_CHANGING_MS = 1_000;
 export function remoteDevices(publications: { forEach(fn: (pub: Publication) => void): void } | null | undefined): RemoteDevices {
   const out: RemoteDevices = { mic: 'none', cam: 'none' };
   publications?.forEach?.((pub) => {
-    // A shared screen is a picture too, whatever the camera does.
-    const key = pub?.kind === 'audio' ? 'mic' : pub?.kind === 'video' ? 'cam' : null;
+    // A shared screen is no camera: theirs may be off while they show it.
+    const role = trackRole(pub);
+    const key = role === 'microphone' ? 'mic' : role === 'camera' ? 'cam' : null;
     if (!key || out[key] === 'on') return;
     out[key] = pub.isMuted ? 'off' : 'on';
   });

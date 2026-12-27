@@ -28,6 +28,7 @@ import {
   syncAgentActiveCallCount,
 } from '../calls/callStateGuards.js';
 import { loadCallControlPlane } from '../calls/controlPlane.js';
+import { releaseScreenShare } from '../calls/screenShare.js';
 
 export type RoutingMode = 'broadcast' | 'round_robin' | 'least_busy';
 type Channel = 'audio' | 'video' | 'callback';
@@ -445,8 +446,10 @@ export async function assignCallToAgent(
     agentId: args.agentId,
     handedOver: !!args.agentId && changesHands(call, previousAgentId, args.agentId),
   }, {});
-  // A held call that changed hands moves in both operators' counts.
+  // A held call that changed hands moves in both operators' counts, and shows
+  // nobody's screen any more.
   if (previousAgentId !== args.agentId) {
+    await releaseScreenShare(config, args.callSessionId, 'handed_over');
     await syncAgentActiveCallCount(config, args.workspaceId, previousAgentId);
     await syncAgentActiveCallCount(config, args.workspaceId, args.agentId);
   }
@@ -511,6 +514,7 @@ export async function releaseCallOfOperator(
     .select('id').maybeSingle();
   if (error) throw error;
   if (!released) return;
+  await releaseScreenShare(config, callSessionId, 'handed_over');
   if (theirs) {
     await updateEntryOfCall(config, {
       workspaceId, callSessionId, agentId: null, handedOver: changesHands(call, userId, null),
@@ -735,6 +739,7 @@ export async function passOnUnansweredPicks(config: ServerConfig, now: number = 
       continue;
     }
     passedOn += 1;
+    await releaseScreenShare(config, entry.call_session_id, 'handed_over');
     await sb.from('call_events').insert({
       call_session_id: entry.call_session_id,
       event_type: 'call_routed',
@@ -848,6 +853,9 @@ export async function transferCall(
       .eq('id', args.callSessionId)
       .eq('workspace_id', args.workspaceId);
     if (moveErr) throw moveErr;
+    // A screen shown in it, whoever's, is shown no more: it starts anew with
+    // whoever is on the call then.
+    await releaseScreenShare(config, args.callSessionId, 'handed_over');
 
     await updateEntryOfCall(config, {
       workspaceId: args.workspaceId,

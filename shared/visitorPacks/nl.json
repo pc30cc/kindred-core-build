@@ -894,5 +894,33 @@
     "callElsewhere": "U hebt al een gesprek in een ander tabblad.",
     "scaleItem": "{n} van 5: {name}",
     "cancel": "Annuleren"
+  },
+  "callx": {
+    "region": "Oproepen",
+    "voice": "Spraakoproep",
+    "video": "Video-oproep",
+    "callback": "Terugbelverzoek indienen",
+    "resume": "Terug naar de oproep",
+    "away": "Er kan nu niemand een oproep aannemen.",
+    "missed": "Uw oproep is niet beantwoord.",
+    "oneCall": "U bent al in een oproep. Beëindig die eerst.",
+    "share": "Mijn scherm delen",
+    "stop": "Stoppen met delen",
+    "warn": "Iedereen in de oproep ziet wat u kiest, ook de meldingen.",
+    "live": "U deelt uw scherm",
+    "viewing": "Scherm van de medewerker",
+    "asked": "De medewerker wil graag uw scherm zien.",
+    "decline": "Niet nu",
+    "starting": "Starten…",
+    "notStarted": "Uw scherm is niet gedeeld.",
+    "ended": "Het delen van het scherm is beëindigd.",
+    "interrupted": "Het delen van het scherm is onderbroken. U kunt het opnieuw starten.",
+    "failed": "Uw scherm kon niet worden gedeeld. Probeer het opnieuw.",
+    "full": "Volledig scherm",
+    "preview": "Wat u nu laat zien",
+    "call_recording": "Deze oproep wordt opgenomen, dus een scherm delen kan niet.",
+    "screen_share_busy": "De andere kant deelt nu een scherm.",
+    "nobody_there": "U kunt uw scherm delen zodra er iemand deelneemt.",
+    "viewer_cannot_show": "De app aan de andere kant kan geen gedeeld scherm tonen."
   }
 }

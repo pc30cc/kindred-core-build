@@ -108,7 +108,11 @@ if (!existsSync(SRC_DIR)) {
 // `runtime-menu.js` / `.css`: the chat's menu and "End chat", `runtime-window.js`:
 // the separate window and the visitor's other tabs, `runtime-print.js` / `.css`:
 // the printed chat; each only where the workspace has it on.
-const CORE_HASHED_FILES = ['runtime.js', 'smart-engine.js', 'runtime.css', 'runtime-chat.js', 'runtime-kb.js', 'runtime-ext.js', 'runtime-late.js', 'runtime-emoji.js', 'runtime-fab.css', 'runtime-home.js', 'runtime-home.css', 'runtime-queue.js', 'runtime-lang.js', 'runtime-lang.css', 'runtime-form.js', 'runtime-form.css', 'runtime-flow.js', 'runtime-flow.css', 'runtime-shop.js', 'runtime-shop.css', 'runtime-ticket.js', 'runtime-ticket.css', 'runtime-menu.js', 'runtime-menu.css', 'runtime-window.js', 'runtime-print.js', 'runtime-print.css', 'runtime-call.js', 'runtime-rt-centrifugo.js', 'runtime-rt-supabase.js', 'runtime-rt-resolver.js'];
+// `runtime-calls.js` / `.css`: the call center's calls offered in the chat, only
+// for a workspace that turned them on;
+// `runtime-share.js` / `.css`: a screen shown in a call, only for a live call of a
+// workspace that shares them (the call widget loads these two as well).
+const CORE_HASHED_FILES = ['runtime.js', 'smart-engine.js', 'runtime.css', 'runtime-chat.js', 'runtime-kb.js', 'runtime-ext.js', 'runtime-late.js', 'runtime-emoji.js', 'runtime-fab.css', 'runtime-home.js', 'runtime-home.css', 'runtime-queue.js', 'runtime-lang.js', 'runtime-lang.css', 'runtime-form.js', 'runtime-form.css', 'runtime-flow.js', 'runtime-flow.css', 'runtime-shop.js', 'runtime-shop.css', 'runtime-ticket.js', 'runtime-ticket.css', 'runtime-menu.js', 'runtime-menu.css', 'runtime-window.js', 'runtime-print.js', 'runtime-print.css', 'runtime-call.js', 'runtime-rt-centrifugo.js', 'runtime-rt-supabase.js', 'runtime-rt-resolver.js', 'runtime-calls.js', 'runtime-calls.css', 'runtime-share.js', 'runtime-share.css'];
 
 // Presentation layer (template system) — DISCOVERED, never hard-coded.
 // Any `presentation-<id>.js` / `presentation-<id>.css` dropped into

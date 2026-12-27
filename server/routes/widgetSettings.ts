@@ -95,6 +95,7 @@ import { cleanTicketForm, TICKET_MODES, TICKETS_MIGRATION_REQUIRED } from '../..
 import { SHOP_MIGRATION_REQUIRED, SHOP_SWITCHES } from '../../shared/widgetShop.js';
 import { CONTROL_COLUMNS, CONTROL_MAIL_COLUMNS, CONTROLS_MIGRATION_REQUIRED, RATING_STYLES } from '../../shared/widgetControls.js';
 import { VISITOR_EMAIL_FEATURES_ENABLED } from '../../shared/visitorEmail.js';
+import { CALLS_MIGRATION_REQUIRED, CALL_SWITCHES } from '../../shared/callScreenShare.js';
 import { isChosenTemplateUnavailable, isTemplateColumnMissing, TEMPLATE_CATALOG_MIGRATION_REQUIRED } from '../services/widget/templateCatalog.js';
 import {
   CHAT_TEMPLATE_LOCALES,
@@ -542,6 +543,10 @@ const widgetSettingsPatchSchema = z.object({
   transcript_email_enabled: z.boolean().optional(),
   rating_reminder_enabled: z.boolean().optional(),
   rating_style: z.enum(RATING_STYLES).optional(),
+  // Calls from the chat, and a screen shown in a live call (migration 454,
+  // shared/callScreenShare.ts).
+  call_actions_enabled: z.boolean().optional(),
+  call_screen_share_enabled: z.boolean().optional(),
   // The page "book a time" opens (migration 449c, shared/widgetBooking.ts);
   // '' and null clear it.
   booking_url: z.string().max(2000).nullable().transform((value, ctx) => {
@@ -789,6 +794,8 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
         if (['ticket_mode', 'ticket_form'].some((column) => column in patch && error.message.includes(column))) return res.status(409).json(TICKETS_MIGRATION_REQUIRED);
         // Before migration 453 there is nothing a visitor can do with their chat.
         if (CONTROL_COLUMNS.some((column) => column in patch && error.message.includes(column))) return res.status(409).json(CONTROLS_MIGRATION_REQUIRED);
+        // Before migration 454 there are neither calls from the chat nor a shown screen.
+        if (Object.values(CALL_SWITCHES).some(({ column }) => column in patch && error.message.includes(column))) return res.status(409).json(CALLS_MIGRATION_REQUIRED);
         // Before migration 449c there is no booking link.
         if ('booking_url' in patch && isBookingColumnMissing(error)) return res.status(409).json(BOOKING_MIGRATION_REQUIRED);
         // Before migration 449 there is no list of offered languages.

@@ -28,8 +28,11 @@ import type {
   Room,
   RoomEvent,
   RoomOptions,
+  ScreenShareCaptureOptions,
+  Track,
   TrackPublishOptions,
 } from 'livekit-client';
+import { SCREEN_SHARE_LIMITS } from '../../shared/callScreenShare';
 
 /** Opus for speech. Matches the admin default (`default_audio_bitrate_kbps`: 32). */
 export const CALL_AUDIO_MAX_BITRATE = 32_000;
@@ -149,3 +152,25 @@ export async function publishPrecaptured(
     return null;
   }
 }
+
+/**
+ * A screen shown in a call (docs/visitor-widget/P7.md §7.3; the widgets' own
+ * runtime-share.js asks for the same). The browser's picker offers everything
+ * but this very tab, which would show itself, and never the computer's sound.
+ * New objects each time: LiveKit writes into the options it is given.
+ */
+export const screenCaptureOptions = (): ScreenShareCaptureOptions => ({
+  audio: false,
+  video: true,
+  contentHint: 'detail',
+  selfBrowserSurface: 'exclude',
+  systemAudio: 'exclude',
+  surfaceSwitching: 'include',
+});
+
+/** Sharp before smooth, and one picture for everybody: a smaller copy of a page of text helps nobody. */
+export const screenPublishOptions = (): TrackPublishOptions => ({
+  source: 'screen_share' as Track.Source.ScreenShare,
+  simulcast: false,
+  screenShareEncoding: { maxBitrate: SCREEN_SHARE_LIMITS.maxBitrate, maxFramerate: SCREEN_SHARE_LIMITS.maxFps },
+});

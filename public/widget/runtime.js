@@ -5945,6 +5945,7 @@
     var inviteTimer = null;
     function countInvitations(body) {
       if (inviteTimer || !body.querySelector('[data-ci-card].ci-status-pending')) return;
+      if (callBridge.inviteShown) callBridge.inviteShown();
       inviteTimer = setInterval(function () {
         var cards = body.isConnected ? body.querySelectorAll('[data-ci-card].ci-status-pending') : [];
         if (!cards.length) { clearInterval(inviteTimer); inviteTimer = null; return; }
@@ -5990,7 +5991,8 @@
       }
     }
 
-    function postCallInvitationAction(invitationId, action) {
+    /** `more`: what this action says beside who asks (`screen_share` of a join). */
+    function postCallInvitationAction(invitationId, action, more) {
       var c = callInvitationContext();
       if (!c.apiBase || !c.workspaceId || !c.token) {
         return Promise.reject(new Error('widget context not ready'));
@@ -6001,15 +6003,46 @@
         method: 'POST',
         credentials: 'include',
         headers: h,
-        body: JSON.stringify({
+        body: JSON.stringify(Object.assign({
           workspace_id: c.workspaceId,
           visitor_id: c.visitorId || undefined,
           session_id: c.sessionId || undefined,
-        }),
+        }, more)),
       }).then(function (r) {
         if (!r.ok) return r.json().catch(function () { return {}; })
           .then(function (b) { throw new Error(b.error || 'http_' + r.status); });
         return r.json();
+      });
+    }
+
+    /**
+     * What a call under way asks of its invitation's own routes (a shown
+     * screen, runtime-share.js): a promise of { status, body }, status 0
+     * without an answer in 15 s, never rejected. `last`: the page is going,
+     * and the request must outlive it.
+     */
+    function askCallInvitation(invitationId, method, path, more, last) {
+      var c = callInvitationContext();
+      var who = { workspace_id: c.workspaceId, visitor_id: c.visitorId || undefined, session_id: c.sessionId || undefined };
+      var url = c.apiBase + '/api/widget/call-invitations/' + encodeURIComponent(invitationId) + path;
+      var init = { method: method };
+      if (method === 'GET') {
+        url += '?' + Object.keys(who).filter(function (k) { return who[k]; })
+          .map(function (k) { return k + '=' + encodeURIComponent(who[k]); }).join('&');
+      } else {
+        init.headers = { 'Content-Type': 'application/json' };
+        init.body = JSON.stringify(Object.assign(who, more));
+      }
+      if (last) init.keepalive = true;
+      return new Promise(function (resolve) {
+        var timer = setTimeout(function () { end(0); }, 15000);
+        function end(status, body) {
+          clearTimeout(timer);
+          resolve({ status: status, body: body || {} });
+        }
+        ctx.fetchWith(url, init).then(function (r) {
+          return r.json().then(function (j) { end(r.status, j); }, function () { end(r.status); });
+        }).catch(function () { end(0); });
       });
     }
 
@@ -6047,13 +6080,21 @@
       // One call at a time: another tab of the visitor's is in one.
       if (action === 'join' && ctx.tabs && ctx.tabs.callElsewhere()) { showCallInvitationError(invitationId, 'call_elsewhere', ciRoot); return; }
 
+      // One call at a time: the call widget of this page has one. It is said,
+      // and the invitation stays open for when that is over.
+      if (action === 'join' && callBridge.elsewhere && callBridge.elsewhere()) {
+        if (callBridge.stopRingtone) callBridge.stopRingtone();
+        showCallInvitationError(invitationId, 'one_call', ciRoot);
+        return;
+      }
+
       btn.disabled = true;
       var prevText = btn.textContent;
       btn.textContent = action === 'join'
         ? (t('ciJoining') || 'Joining…')
         : (t('ciDeclining') || 'Declining…');
       btn.setAttribute('aria-busy', 'true');
-      answering[invitationId] = true;
+      answering[invitationId] = action;
       // Either action ends the "ringing" phase from the visitor's POV.
       try {
         if (deps.callBridge && typeof deps.callBridge.stopRingtone === 'function') {
@@ -6090,9 +6131,13 @@
       //   3. Only call the join API once the runtime is actually ready.
       //   4. Surface a real error if the runtime never becomes available.
       btn.textContent = (t('ciOpeningCall') || 'Opening call…');
+      // What this browser can do with a shown screen goes with the join
+      // (null: this call shares none).
+      var sharing = callBridge.shareReady ? callBridge.shareReady() : null;
       ensureCallRuntimeReady(8000)
-        .then(function () {
-          return postCallInvitationAction(invitationId, 'join');
+        .then(function () { return sharing; })
+        .then(function (able) {
+          return postCallInvitationAction(invitationId, 'join', able ? { screen_share: able } : null);
         })
         .then(function (bundle) {
           delete answering[invitationId];
@@ -6108,6 +6153,7 @@
             invitationId: invitationId,
             callId: bundle.call_id,
             channel: bundle.call_type || channel,
+            share: bundle.screen_share,
           });
           patchInvitationStatusLocally(invitationId, 'joined');
           renderBody();
@@ -6274,6 +6320,8 @@
           label = (t('ciErrCallRuntime') || 'Call service is starting. Please tap Join again.');
         } else if (message === 'call_elsewhere') {
           label = ctx.config.controls.words.callElsewhere;
+        } else if (message === 'one_call') {
+          label = ctx.config.calls.words.oneCall;
         } else {
           label = (t('ciErrJoin') || 'Could not join the call. Please try again.');
         }
@@ -8039,6 +8087,9 @@
       // The call surface lives in __gs_runtime.init's closure, which cannot
       // see this one: its hang-up reaches the invitation's /end through here.
       postCallInvitationAction: postCallInvitationAction,
+      askCallInvitation: askCallInvitation,
+      /** An invitation's Join waits for its answer: a call is about to be on this page. */
+      joining: function () { return Object.keys(answering).some(function (id) { return answering[id] === 'join'; }); },
       // What runtime-ext.js builds on (renderer features), in the order its
       // create() reads them (src/test/widget/runtimeExt.test.ts).
       x: [qnaState, QNA_COLLAPSED_COUNT, loadQnaSuggestions, wireQnaChips, prechatValues,
@@ -9268,6 +9319,7 @@
         minimized: false,
         switchingCamera: false,
       });
+      if (callShare) callShare.begin(opts.invitationId, opts.share);
     }
 
     // Pass A — best-effort tell the server the visitor's call is over. We
@@ -9430,6 +9482,8 @@
       // expand glyph below, which points outward.
       minimize: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4v5H4"/><path d="M15 20v-5h5"/><path d="M9 9L3 3"/><path d="M15 15l6 6"/></svg>',
       expand: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5"/><path d="M20 15v5h-5"/><path d="M4 4l6 6"/><path d="M20 20l-6-6"/></svg>',
+      // Showing a screen, in the chat's menu.
+      screen: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>',
     };
 
     /**
@@ -9487,11 +9541,13 @@
         host.hidden = true;
         host.classList.remove('is-mini');
         host.innerHTML = '';
+        if (callShare) callShare.sync();
         return;
       }
       host.hidden = false;
       host.classList.toggle('is-mini', !!cs.minimized);
       renderCallSurface(host, cs);
+      if (callShare) callShare.sync();
     }
 
     function renderCallSurface(container, s) {
@@ -9602,6 +9658,7 @@
             setCallMinimized(!callSurfaceStore.get().minimized);
             return;
           }
+          if (target.closest('[data-gs-share] button')) return; // a shown screen's own (runtime-share.js)
           var btn = target.closest('[data-call-action]');
           // On the card, anywhere that is not a control takes the visitor
           // back into the call — a 168px target beats a 22px one.
@@ -9757,6 +9814,7 @@
           var h = callHost();
           var surf = h && h.querySelector && h.querySelector('[data-call-surface]');
           if (surf) updateCallSurfaceLive(surf, s);
+          if (callShare) callShare.watch();
         }
       } catch (_) {}
     }, 1000);
@@ -9932,6 +9990,174 @@
         });
       }
     }
+
+    // ─── The calls' two lazy modules (`config.calls`, docs/visitor-widget/P7.md §7) ───
+    /**
+     * One of them with its stylesheet (`config.calls[style]`): cb(module), or
+     * cb(null) when either did not come; the next call asks again.
+     */
+    function callPart(name, style) {
+      var waits = null;
+      var styled = false;
+      return function (cb) {
+        if (waits) { waits.push(cb); return; }
+        waits = [cb];
+        var mod = null, left = styled ? 1 : 2;
+        function done() {
+          if (--left) return;
+          var all = waits;
+          waits = null;
+          all.forEach(function (fn) { fn(styled ? mod : null); });
+        }
+        // By its content hash, else by its canonical name (moduleSources).
+        var canonical = ctx.assetBase + '/widget/runtime-' + name + '.css?v=' + encodeURIComponent(config.loaderVersion || config._loaderVersion || 'dev');
+        var hashed = (config.calls || {})[style];
+        if (!styled) (function link(href, retry) {
+          var el = document.createElement('link');
+          el.rel = 'stylesheet';
+          el.setAttribute('data-gs-call-style', name);
+          el.onload = function () { styled = true; done(); };
+          el.onerror = function () {
+            if (el.parentNode) el.parentNode.removeChild(el);
+            if (retry) link(retry); else done();
+          };
+          el.href = href;
+          shadowRoot.appendChild(el);
+        })(hashed || canonical, hashed && canonical);
+        ModuleLoader.loadFor(ctx, name, 'runtime-' + name + '.js', function (m) {
+          mod = m && m.v === 1 && typeof m.create === 'function' ? m : null;
+          done();
+        });
+      };
+    }
+    var callWords = {};
+    /** How both speak now: the platform's words of `config.calls` (the last there were), and the widget's language. */
+    function callSpeech() {
+      callWords = (config.calls || {}).words || callWords;
+      var says = chatUI.forms.speaks();
+      return { words: callWords, locale: says.locale, dir: says.dir };
+    }
+
+    /**
+     * A screen shown in the chat's call (`config.calls.share`). All of it is
+     * the lazy runtime-share.js: the browser's picker, the picture, the line
+     * that says a screen is being shown. Core asks for it when an invitation
+     * is on screen, tells the server with the join what this browser can do,
+     * keeps the module's two nodes in their places and asks the server in its
+     * name. Without the module, or without `screen_share` in the join's
+     * answer, the call is what it always was.
+     */
+    function createCallShare() {
+      var load = callPart('share', 'shareStyleUrl');
+      var mod = null;
+      var ui = null;         // this call's, from its first connection to its end
+      var view = null;       // what the join's answer said of it; null: nothing is shared in this call
+      var invitation = null; // the one it came with, whose routes are asked
+      var mini = false;
+      var told = '';         // what the chat's menu was last told of it
+      var leaving = false;   // the page is going: what is asked now must outlive it
+
+      function warm() { load(function (m) { mod = m; }); }
+      /** What this browser can do, for the join; null when the module is not in within 3 s. */
+      function ready() {
+        return new Promise(function (resolve) {
+          var timer = setTimeout(function () { resolve(null); }, 3000);
+          load(function (m) {
+            mod = m;
+            clearTimeout(timer);
+            resolve(m ? m.ability() : null);
+          });
+        });
+      }
+      function begin(id, answer) {
+        if (ui) drop(); // (joined over another call: that one's goes with it)
+        invitation = id;
+        view = answer || null;
+      }
+      function make() {
+        var engine = window.__gs_call && window.__gs_call.engine;
+        var media = engine && engine.media && engine.media();
+        var whose = invitation;
+        if (!media) return;
+        try {
+          ui = mod.create(Object.assign({
+            sdk: media.sdk, room: media.room, view: view, changed: changed,
+            ask: function (method, path, body, last) {
+              return chatUI.askCallInvitation(whose, method, '/screen-share' + path, body, last || leaving);
+            },
+          }, callSpeech()));
+        } catch (e) { Util.warn('Module failed: share', e); ui = null; }
+        view = null;
+      }
+      function drop() {
+        ui.destroy();
+        ui = null;
+        mini = false;
+        changed();
+      }
+      /** The chat's menu: start or stop; nothing where this browser can do neither. */
+      function item() {
+        var now = ui && ui.state();
+        if (!now || (now.mine === 'off' && !now.can)) return null;
+        var shows = now.mine !== 'off';
+        return {
+          id: 'share', order: 65, label: callWords[shows ? 'stop' : 'share'], icon: GS_ICON.screen,
+          hint: shows ? '' : now.why, disabled: !shows && !!now.why,
+          run: function () { if (ui) { if (shows) ui.stop(); else ui.start(); } },
+        };
+      }
+      /**
+       * The module's state is another one: the call's screen gives the other
+       * side's its room (the visitor's own is a small preview), and the menu
+       * says what it does now.
+       */
+      function changed() {
+        var surface = callHost() && callHost().querySelector('[data-call-surface]');
+        if (surface) surface.classList.toggle('gs-shows', !!ui && ui.state().shown === 'theirs');
+        var now = JSON.stringify(item());
+        if (now === told) return;
+        told = now;
+        if (ctx.menuChanged) ctx.menuChanged();
+      }
+      /** After every paint of the call: made once it is connected, gone with it, and back in its place where a repaint took it out. */
+      function sync() {
+        var cs = callSurfaceStore.get();
+        var over = !/^(connecting|connected|reconnecting)$/.test(cs.phase);
+        if (over) view = null;
+        if (ui && over && !leaving) drop();
+        if (!ui && view && mod && cs.phase === 'connected') make();
+        if (!ui) return;
+        var controls = callHost() && callHost().querySelector('[data-call-controls]');
+        var moved = !!controls && ui.node.nextSibling !== controls;
+        if (moved) controls.parentNode.insertBefore(ui.node, controls);
+        if (ui.bar.parentNode !== shellDiv) shellDiv.appendChild(ui.bar);
+        if (moved || mini !== !!cs.minimized) {
+          mini = !!cs.minimized;
+          ui.set({ mini: mini });
+        }
+        changed();
+      }
+
+      // The call engine leaves the room as the page goes, before the module
+      // hears of it: until then the module stays, to end its share itself.
+      window.addEventListener('pagehide', function () { leaving = true; }, true);
+      window.addEventListener('pageshow', function () { leaving = false; sync(); });
+      ctx.menuItems = ctx.menuItems || [];
+      ctx.menuItems.push(item);
+      return {
+        warm: warm,
+        ready: ready,
+        begin: begin,
+        sync: sync,
+        language: function () { if (ui) { ui.set(callSpeech()); changed(); } },
+        /** The chat was taken out of the page: no screen is shown on where nothing says so. */
+        watch: function () {
+          if (!ui || shellDiv.isConnected) return;
+          if (ui.state().mine === 'off') drop(); else ui.stop();
+        },
+      };
+    }
+    var callShare = config.calls && config.calls.share ? createCallShare() : null;
 
     // ─── Phase 8H — Department resolver + state (additive) ────────────
     // Optional, lightweight department layer. Default behavior (general
@@ -10464,6 +10690,10 @@
         // A plain thread on screen (not a pre-chat, a form or another view):
         // the rating's answers repaint it, and nothing else.
         chatInView: function () { return readInView(); },
+        // The call widget's call on this page, and a screen shown in this one.
+        elsewhere: function () { return !!callActions && callActions.busy(); },
+        inviteShown: function () { if (callShare) callShare.warm(); },
+        shareReady: function () { return callShare ? callShare.ready() : null; },
         threadShown: function () {
           var st = deriveChatTabState().name;
           var sh = shellStore.get();
@@ -13882,7 +14112,7 @@
     // What of /config is in a language, and nothing else of it.
     var LANG_KEYS = ['locale', 'widgetLanguage', 'language', 'launcherText', 'welcomeMessage', 'availability', 'teamMembers',
       'platformBrandName', 'platformName', 'poweredBy', 'templateOptions', 'homeCards', 'greetingMessage',
-      'replyTimeText', 'placeholderText', 'offlineMessage', 'fab', 'forms', 'flows', 'shop', 'tickets', 'controls'];
+      'replyTimeText', 'placeholderText', 'offlineMessage', 'fab', 'forms', 'flows', 'shop', 'tickets', 'controls', 'calls'];
     /** The workspace's words that are kept elsewhere: the engine's rules (it holds the list, so each is changed in place), the hand-over's line. */
     function speakContent(fresh) {
       if (config.aiAgent && fresh.aiAgent) config.aiAgent.handoffPrechatMessageLocalized = fresh.aiAgent.handoffPrechatMessageLocalized;
@@ -13971,6 +14201,8 @@
       tickets.language();
       ctx.controls.language();
       ctx.tabs.language();
+      if (callActions) callActions.language();
+      if (callShare) callShare.language();
       // The questions the AI offers and the help list are asked for again.
       chatUI.x[0].loaded = false;
       kbUI.reread();
@@ -14112,12 +14344,16 @@
     };
     /**
      * What a topic does ("book a time" or any other), the one place that says
-     * so: `{ url }` opens a page, `{ departmentId }` starts a conversation
-     * with that department, `{ flowId }` starts a guided flow, `{}` a
-     * conversation with whoever takes it. (A callback request, once the
-     * widget has one, stands between the page and those.)
+     * so: `{ url }` opens a page, `{ callback: true }` asks the call widget
+     * of this page for a callback (from `departmentId`, when one is given),
+     * `{ departmentId }` starts a conversation with that department,
+     * `{ flowId }` starts a guided flow, `{}` a conversation with whoever
+     * takes it.
      */
     ctx.bookingAction = function (topic) {
+      if (topic && !topic.url && topic.callback && callActions && callActions.offers().callback) {
+        return topic.departmentId ? { callback: true, departmentId: topic.departmentId } : { callback: true };
+      }
       return topic && topic.url ? { url: topic.url } : topic && topic.flowId ? { flowId: topic.flowId } : topic && topic.departmentId ? { departmentId: topic.departmentId } : {};
     };
     /**
@@ -14141,8 +14377,12 @@
       label = String(label || '').trim();
       if (!label) return;
       var list = (config.templateOptions || {}).topics;
-      var todo = ctx.bookingAction((Array.isArray(list) ? list : []).filter(function (x) { return x && String(x.label).trim() === label; })[0]);
+      var topic = (Array.isArray(list) ? list : []).filter(function (x) { return x && String(x.label).trim() === label; })[0];
+      var todo = ctx.bookingAction(topic);
       if (todo.url) { window.open(todo.url, '_blank', 'noopener,noreferrer'); return; }
+      if (todo.callback) { callActions.run('callback', todo.departmentId); return; }
+      // (Drawn while a callback was to be had, which is over: the conversation's own words.)
+      if (topic && topic.chatLabel) label = topic.chatLabel;
       if (flows.start(todo.flowId)) return;
       if (shellStore.get().activeTab !== 'chat') { ctx.startWith(label, todo.departmentId); return; }
       giveDepartment(todo.departmentId);
@@ -14157,6 +14397,102 @@
       try { ev.preventDefault(); } catch (_) {}
       ctx.openTopic(el.getAttribute('data-topic'));
     });
+
+    // ─── The call center's calls in the chat (`config.calls.actions`, docs/visitor-widget/P7.md §7.2, §7.4) ───
+    // The lazy runtime-calls.js is a bridge to the call widget of this very
+    // page: Core never puts one there. It places the module's row, lends the
+    // chat's menu its entries, lets "book a time" without a page ask for a
+    // callback through it, and holds both widgets to one call at a time.
+    function createCallActions() {
+      var load = callPart('calls', 'styleUrl');
+      var ui = null;
+      var seen = false; // the panel is open
+
+      /** A call of the chat is open on this page, or being joined. */
+      function chatCall() {
+        return shellDiv.isConnected && (/^(connecting|connected|reconnecting)$/.test(callSurfaceStore.get().phase) || chatUI.joining());
+      }
+      /** That call to the front, and the keyboard with it. */
+      function showChatCall() {
+        if (!shellStore.get().isOpen) {
+          instance.open(true);
+          // (The loader mirrors the open state after its own calls only.)
+          if (shell && typeof shell.onOpenState === 'function') { try { shell.onOpenState(); } catch (_) { /* its own */ } }
+        }
+        setCallMinimized(false);
+        var first = callHost() && callHost().querySelector('button');
+        if (first) first.focus(); else focusFirstInPanel();
+      }
+      /**
+       * Its row, after every paint: above the composer, or at the end of the
+       * leave-a-message form, which has the composer's place while the team
+       * is away. A past conversation has none.
+       */
+      function place() {
+        if (!ui) return;
+        var node = ui.node;
+        var form = body && !(chatFrame && chatFrame.isConnected) ? body.querySelector('[data-fb-submit]') : null;
+        var zone = form || isPastChat() ? null : chatQ('[data-composer-zone]');
+        var parent = form ? form.closest('.wy-scroll') : zone && zone.parentNode;
+        if (!parent) { if (node.parentNode) node.parentNode.removeChild(node); return; }
+        node.setAttribute('data-in', form ? 'form' : 'thread');
+        if (node.parentNode !== parent || node.nextSibling !== zone) parent.insertBefore(node, zone);
+      }
+      /** "Book a time" without a page says what a press does now: its own label for a callback, else the conversation's. */
+      function relabel() {
+        var list = (config.templateOptions || {}).topics;
+        var other = false;
+        (Array.isArray(list) ? list : []).forEach(function (topic) {
+          if (!topic || !topic.callback) return;
+          topic.chatLabel = topic.chatLabel || topic.label;
+          var says = ctx.bookingAction(topic).callback ? topic.callback : topic.chatLabel;
+          if (topic.label !== says) { topic.label = says; other = true; }
+        });
+        return other;
+      }
+      function changed() {
+        if (relabel()) renderBody(); else place();
+        // The thread keeps to its end when the row takes some of its height.
+        if (chatMessagesHost && chatMessagesHost.isConnected) chatUI.follow(chatMessagesHost);
+        if (ctx.menuChanged) ctx.menuChanged();
+      }
+      // Asked for as the panel opens (one that did not come: as it opens again).
+      shellStore.subscribe(function () {
+        var open = !!shellStore.get().isOpen;
+        if (open === seen) return;
+        seen = open;
+        if (ui) ui.set({ open: open });
+        else if (open) load(function (mod) {
+          if (ui || !mod || !(config.calls && config.calls.actions)) return;
+          try {
+            ui = mod.create(Object.assign({
+              workspaceId: ctx.workspaceId, chatCall: chatCall, showChatCall: showChatCall,
+              // The chat's call in another tab of this visitor's (`controls.window`).
+              elsewhere: function () { return ctx.tabs.callElsewhere(); }, aside: closePanelFromWithin, changed: changed,
+            }, callSpeech()));
+            ui.set({ open: seen });
+          } catch (e) { Util.warn('Module failed: calls', e); }
+        });
+      });
+      // The chat's own call hides the row, and brings it back.
+      callSurfaceStore.subscribe(function () { if (ui) ui.set({}); });
+      ctx.menuItems = ctx.menuItems || [];
+      ctx.menuItems.push(function () { return ui ? ui.items() : null; });
+      return {
+        offers: function () { return ui ? ui.offers() : {}; },
+        busy: function () { return !!ui && ui.busy(); },
+        run: function (kind, departmentId) { ui.run(kind, departmentId); },
+        place: place,
+        language: function () {
+          // Turned off since the page was loaded: the new language's /config has none.
+          if (ui && !(config.calls && config.calls.actions)) { ui.destroy(); ui = null; }
+          if (ui) ui.set(callSpeech());
+          relabel();
+          if (ctx.menuChanged) ctx.menuChanged();
+        },
+      };
+    }
+    var callActions = config.calls && config.calls.actions ? createCallActions() : null;
 
     // ─── Guided flows (`config.flows`, docs/visitor-widget/P3B.md §5.2) ───
     // A topic, a contact card or a smart rule starts one by its id. The server
@@ -15361,6 +15697,7 @@
       renderBodyInner();
       if (flowBack) flowBack();
       if (tickets) tickets.stand();
+      if (callActions) callActions.place();
       ext('body');
       ctx.markTopics();
       syncQueue();

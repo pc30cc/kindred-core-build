@@ -10,6 +10,7 @@ import { widgetFlowsEn } from '../widgetFlows';
 import { widgetShopEn } from '../widgetShop';
 import { widgetTicketsEn } from '../widgetTickets';
 import { contentTranslationHelpEn } from '../contentTranslationHelp';
+import { callScreenShareEn } from '../callScreenShare';
 import { aiAnswerLanguagesEn } from '../aiAnswerLanguages';
 import { adminAiModelsEn } from '../adminAiModels';
 import { adminCallsEn } from '../adminPages/calls';
@@ -43,6 +44,7 @@ const en = {
   widgetShop: widgetShopEn,
   widgetTickets: widgetTicketsEn,
   contentTranslationHelp: contentTranslationHelpEn,
+  ...callScreenShareEn,
   adminAiModels: adminAiModelsEn,
   adminPages: {
     calls: adminCallsEn,
@@ -570,6 +572,8 @@ const en = {
         widget_rating_styles: 'Stars, faces or numbers for the rating',
         widget_transcript_email: 'The chat transcript by email',
         widget_rating_reminder: 'A rating reminder by email',
+        widget_call_actions: 'Calls and callback requests from the chat',
+        call_screen_share: 'Screen sharing in calls with visitors',
         knowledge_base: 'Knowledge base', help_center: 'Help center',
         call_center: 'Call center', call_recording: 'Call recording', call_queue: 'Call queue', voice_video: 'Voice & video calls',
         team_calls: 'Calls with colleagues in the panel and the phone apps',
@@ -4080,6 +4084,8 @@ const en = {
       recording_stopped: 'Recording stopped',
       recording_failed: 'Recording failed',
       operator_note_added: 'Note added',
+      screen_share_started: 'Screen sharing started',
+      screen_share_stopped: 'Screen sharing ended',
     },
     console: {
       phase: {

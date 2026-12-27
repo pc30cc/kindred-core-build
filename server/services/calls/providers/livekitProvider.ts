@@ -33,10 +33,12 @@ import { isMemberParticipantType, memberParticipantIdentity } from '../operatorI
 import {
   twirp,
   mintParticipantToken,
+  isScreenSource,
   LiveKitTwirpError,
 } from '../livekitTwirp.js';
 import { callRecordingKey } from '../../storage/keys.js';
 import { acquireOwnerWriteLease, releaseOwnerWriteLease } from '../../storage/writerLease.js';
+import type { CallRoom } from '../../../../shared/callScreenShare.js';
 
 function errMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -70,6 +72,41 @@ async function resolveLk(config: ServerConfig, forceRefresh = false): Promise<Re
     );
   }
   return { baseUrl, apiKey: cfg.api_key as string, apiSecret: cfg.api_secret as string };
+}
+
+/** A participant as the room API tells it: an enum by its name or its number, and any part may be missing. */
+interface RoomApiParticipant {
+  identity?: string;
+  sid?: string;
+  state?: string | number;
+  kind?: string | number;
+  attributes?: Record<string, string> | null;
+  permission?: { hidden?: boolean; recorder?: boolean } | null;
+  tracks?: Array<{ sid?: string; source?: string | number }> | null;
+}
+
+const isNotFound = (err: unknown): boolean => err instanceof LiveKitTwirpError && err.code === 'not_found';
+
+/**
+ * One question to the room API about one room. Asked while a call goes on (the
+ * room check of every answered colleague call, a screen given or taken back),
+ * so a LiveKit that does not answer must not hold its caller up for long.
+ */
+function askRoom<T>(lk: ResolvedLk, room: string, method: string, body: Record<string, unknown> = {}): Promise<T> {
+  return twirp<T>({ ...lk, service: 'livekit.RoomService', method, body: { room, ...body }, room, timeoutMs: 5_000 });
+}
+
+/** Everyone connected to a room now, a recorder and a hidden one included. A room LiveKit no longer has is an empty room, not a failure to ask. */
+async function connectedTo(config: ServerConfig, room: string): Promise<RoomApiParticipant[]> {
+  const lk = await resolveLk(config);
+  try {
+    const { participants } = await askRoom<{ participants?: RoomApiParticipant[] }>(lk, room, 'ListParticipants');
+    // A participant on its way out (DISCONNECTED, 3) is no longer in the room.
+    return (participants ?? []).filter((p) => p.state !== 'DISCONNECTED' && p.state !== 3 && typeof p.identity === 'string' && p.identity.length > 0);
+  } catch (err) {
+    if (isNotFound(err)) return [];
+    throw err;
+  }
 }
 
 /** The one room a call has here: its name follows from the workspace and the call. */
@@ -330,32 +367,64 @@ export const livekitProvider: CallProvider = {
   },
 
   async listRoomIdentities(config, providerRoomId): Promise<string[]> {
-    const { baseUrl, apiKey, apiSecret } = await resolveLk(config);
-    type ParticipantItem = { identity?: string; state?: string | number };
-    let result: { participants?: ParticipantItem[] };
+    return (await connectedTo(config, providerRoomId)).map((p) => p.identity as string);
+  },
+
+  async listRoomParticipants(config, providerRoomId): Promise<CallRoom> {
+    const everyone = await connectedTo(config, providerRoomId);
+    const people = everyone
+      // People only: a recorder (EGRESS), a bot, a phone line or a stream is
+      // no one's eyes, and a hidden one is nobody the room tells of.
+      .filter((p) => ['STANDARD', 0].includes(p.kind ?? 0) && p.permission?.hidden !== true)
+      .map((p) => ({
+        identity: p.identity as string,
+        sid: p.sid ?? '',
+        attributes: p.attributes ?? {},
+        showsScreen: (p.tracks ?? []).some((track) => isScreenSource(track.source)),
+      }));
+    return { people, recorded: everyone.some((p) => ['EGRESS', 2].includes(p.kind ?? 0) || p.permission?.recorder === true) };
+  },
+
+  async setScreenShareGrant(config, providerRoomId, identity, allowed): Promise<boolean> {
+    const lk = await resolveLk(config);
+    const ask = <T>(method: string, body: Record<string, unknown> = {}) => askRoom<T>(lk, providerRoomId, method, { identity, ...body });
     try {
-      result = await twirp<{ participants?: ParticipantItem[] }>({
-        baseUrl,
-        apiKey,
-        apiSecret,
-        service: 'livekit.RoomService',
-        method: 'ListParticipants',
-        body: { room: providerRoomId },
-        room: providerRoomId,
-        // Asked once a minute for every answered colleague call: a LiveKit
-        // that does not answer must not hold the room check up for long.
-        timeoutMs: 5_000,
+      // LiveKit replaces the whole permission, so every right the token gave
+      // (mintParticipantToken) is said again.
+      await ask('UpdateParticipant', {
+        permission: {
+          can_subscribe: true,
+          can_publish: true,
+          can_publish_data: true,
+          can_publish_sources: ['CAMERA', 'MICROPHONE', ...(allowed ? ['SCREEN_SHARE'] : [])],
+        },
       });
+      if (allowed) return true;
+      // LiveKit takes a published screen out of the room with the right to it.
+      // One that is there all the same is silenced, and whoever cannot be
+      // silenced has to leave: nobody shows a screen without the right.
+      const { tracks } = await ask<RoomApiParticipant>('GetParticipant');
+      for (const track of (tracks ?? []).filter((one) => isScreenSource(one.source))) {
+        try {
+          await ask('MutePublishedTrack', { track_sid: track.sid, muted: true });
+        } catch (err) {
+          if (isNotFound(err)) continue;
+          console.warn('[livekit] a screen without the right to it could not be muted, its participant is removed:', err instanceof LiveKitTwirpError ? err.code : 'unknown');
+          await ask('RemoveParticipant');
+          break;
+        }
+      }
+      return true;
     } catch (err) {
-      // A room LiveKit no longer has is an empty room, not a failure to ask.
-      if (err instanceof LiveKitTwirpError && err.code === 'not_found') return [];
+      if (isNotFound(err)) return false;
+      // LiveKit 1.8 does not say "not found" of somebody who has left: nobody
+      // answers for them ("unavailable"), as when it is not well itself. Who is
+      // in the room tells the two apart.
+      const silent = err instanceof LiveKitTwirpError && ['unavailable', 'deadline_exceeded'].includes(err.code);
+      const inRoom = silent ? await connectedTo(config, providerRoomId).catch(() => null) : null;
+      if (inRoom && !inRoom.some((p) => p.identity === identity)) return false;
       throw err;
     }
-    // A participant on its way out (DISCONNECTED, 3) is no longer in the room.
-    return (result.participants ?? [])
-      .filter((p) => p.state !== 'DISCONNECTED' && p.state !== 3)
-      .map((p) => (typeof p.identity === 'string' ? p.identity : ''))
-      .filter((identity) => identity.length > 0);
   },
 
   async createParticipantToken(
@@ -385,6 +454,7 @@ export const livekitProvider: CallProvider = {
         call_session_id: input.callSessionId,
         participant_type: input.participantType,
       }),
+      attributes: input.attributes,
     });
     return { token, expiresAt, identity };
   },

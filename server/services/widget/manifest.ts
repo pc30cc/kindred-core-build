@@ -63,6 +63,12 @@ export interface WidgetManifest {
   'runtime-print.js'?: string;
   'runtime-print.css'?: string;
   'runtime-call.js'?: string;
+  // The call center's calls offered in the chat, and a screen shown in a call
+  // (the call widget's bootstrap names the second pair too).
+  'runtime-calls.js'?: string;
+  'runtime-calls.css'?: string;
+  'runtime-share.js'?: string;
+  'runtime-share.css'?: string;
   'runtime-rt-centrifugo.js'?: string;
   'runtime-rt-supabase.js'?: string;
   'runtime-rt-resolver.js'?: string;
@@ -114,6 +120,10 @@ type WidgetCoreAssetKey =
   | 'runtime-print.js'
   | 'runtime-print.css'
   | 'runtime-call.js'
+  | 'runtime-calls.js'
+  | 'runtime-calls.css'
+  | 'runtime-share.js'
+  | 'runtime-share.css'
   | 'runtime-rt-centrifugo.js'
   | 'runtime-rt-supabase.js'
   | 'runtime-rt-resolver.js'
@@ -346,6 +356,10 @@ function fallbackManifest(): WidgetManifest {
     'runtime-print.js': 'runtime-print.js',
     'runtime-print.css': 'runtime-print.css',
     'runtime-call.js': 'runtime-call.js',
+    'runtime-calls.js': 'runtime-calls.js',
+    'runtime-calls.css': 'runtime-calls.css',
+    'runtime-share.js': 'runtime-share.js',
+    'runtime-share.css': 'runtime-share.css',
     'runtime-rt-centrifugo.js': 'runtime-rt-centrifugo.js',
     'runtime-rt-supabase.js': 'runtime-rt-supabase.js',
     'runtime-rt-resolver.js': 'runtime-rt-resolver.js',

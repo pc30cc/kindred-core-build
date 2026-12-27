@@ -1,0 +1,36 @@
+/*
+ * The call center's calls offered in the chat (runtime-calls.js), in every
+ * template: the colours and corners are the template's own properties,
+ * whichever set it has. Requested with the module (config.calls.styleUrl).
+ */
+.gs-calls {
+  --gc-ink: var(--ink, var(--wy-text, #1f2937));
+  --gc-soft: var(--ink-3, var(--wy-muted, #5b6472));
+  --gc-line: var(--line-2, var(--wy-border, #d5dae1));
+  --gc-a: var(--a-tx, var(--a, var(--wy-accent, #2563eb)));
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 12px;
+  text-align: start;
+  color: var(--gc-ink);
+}
+.gs-calls[hidden] { display: none; }
+/* Under the leave-a-message form, which has its own room around it (Core's `data-in`). */
+.gs-calls[data-in="form"] { padding: 0 0 8px; }
+.gs-calls [data-calls-say] { flex: 1 0 100%; margin: 0; font-size: 13px; line-height: 1.6; color: var(--gc-soft); overflow-wrap: anywhere; }
+/* Without words it takes no room and stays in the tree: a screen reader hears them come. */
+.gs-calls [data-calls-say]:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+.gs-calls button {
+  display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; min-width: 0; min-height: 38px; max-width: 100%; margin: 0; padding: 6px 10px;
+  border: 1px solid var(--gc-line); border-radius: 19px; background: #fff; font: inherit; font-size: 12.5px; font-weight: 600; line-height: 1.5; text-align: start; overflow-wrap: anywhere;
+  color: inherit; cursor: pointer;
+}
+.gs-calls button svg { flex: none; width: 16px; height: 16px; color: var(--gc-a); }
+.gs-calls button span { min-width: 0; }
+.gs-calls button:focus-visible { outline: 2px solid var(--gc-a); outline-offset: 2px; }
+@media (hover: hover) { .gs-calls button:hover { border-color: var(--gc-a); } }
+@media (pointer: coarse) { .gs-calls button { min-height: 44px; padding-inline: 8px; border-radius: 22px; } }

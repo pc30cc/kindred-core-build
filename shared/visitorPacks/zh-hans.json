@@ -877,5 +877,33 @@
     "callElsewhere": "您在另一个标签页中正在通话。",
     "scaleItem": "{n} 分（满分 5 分）：{name}",
     "cancel": "取消"
+  },
+  "callx": {
+    "region": "通话",
+    "voice": "语音通话",
+    "video": "视频通话",
+    "callback": "请求回电",
+    "resume": "返回通话",
+    "away": "现在没有人可以接听通话。",
+    "missed": "您的通话无人接听。",
+    "oneCall": "您已在通话中。请先结束当前通话。",
+    "share": "共享我的屏幕",
+    "stop": "停止共享",
+    "warn": "通话中的所有人都会看到您选择的内容，包括其中的通知。",
+    "live": "您正在共享屏幕",
+    "viewing": "客服的屏幕",
+    "asked": "客服希望查看您的屏幕。",
+    "decline": "暂时不要",
+    "starting": "正在开始…",
+    "notStarted": "您的屏幕未被共享。",
+    "ended": "屏幕共享已结束。",
+    "interrupted": "屏幕共享已中断。您可以重新开始。",
+    "failed": "无法共享您的屏幕。请重试。",
+    "full": "全屏",
+    "preview": "您正在展示的内容",
+    "call_recording": "本次通话正在录制，因此无法共享屏幕。",
+    "screen_share_busy": "对方正在共享屏幕。",
+    "nobody_there": "有人加入后，您就可以共享屏幕。",
+    "viewer_cannot_show": "对方的应用无法显示共享的屏幕。"
   }
 }

@@ -181,7 +181,7 @@ jobs:
 
       - name: Behaviour and placement
         if: ${{ !cancelled() }}
-        run: npx playwright test e2e/callWidgetBehaviour.spec.ts e2e/callWidgetPlacement.spec.ts e2e/callWidgetLanguages.spec.ts
+        run: npx playwright test e2e/callWidgetBehaviour.spec.ts e2e/callWidgetPlacement.spec.ts e2e/callWidgetLanguages.spec.ts e2e/callWidgetShare.spec.ts e2e/screenShareRoom.spec.ts
 
   # Tier A, the call widget's pixel gate: every P/M/C state of both brands
   # against the reference re-render of the handoff's boards (≤ 0.20% per
@@ -321,7 +321,7 @@ jobs:
           sudo chmod a+w /etc/hosts
 
       - name: Full-stack browser specs
-        run: npx playwright test e2e/adminVerification.spec.ts e2e/inboxHistoryPaging.spec.ts e2e/seoAudit.spec.ts e2e/widgetFirstImpression.spec.ts e2e/widgetLanguagesFullStack.spec.ts e2e/messageTranslationFullStack.spec.ts e2e/contentTranslationFullStack.spec.ts e2e/multilingualAnswersFullStack.spec.ts e2e/formsFullStack.spec.ts e2e/flowsFullStack.spec.ts e2e/shopFullStack.spec.ts e2e/ticketsFullStack.spec.ts e2e/chatControlsFullStack.spec.ts e2e/planSwitchesFullStack.spec.ts
+        run: npx playwright test e2e/adminVerification.spec.ts e2e/inboxHistoryPaging.spec.ts e2e/seoAudit.spec.ts e2e/widgetFirstImpression.spec.ts e2e/widgetLanguagesFullStack.spec.ts e2e/messageTranslationFullStack.spec.ts e2e/contentTranslationFullStack.spec.ts e2e/multilingualAnswersFullStack.spec.ts e2e/formsFullStack.spec.ts e2e/flowsFullStack.spec.ts e2e/shopFullStack.spec.ts e2e/callActionsFullStack.spec.ts e2e/ticketsFullStack.spec.ts e2e/chatControlsFullStack.spec.ts e2e/planSwitchesFullStack.spec.ts
 
   # pgvector/pgvector:pg16 is PostgreSQL 16 with pgvector: the database-only
   # acceptance suite (postgresOnlyAcceptance.pg.test.ts) retrieves AI knowledge

@@ -31,8 +31,8 @@ owner are in Persian.
 | P3B Flows | done locally, reviewed (13 findings, all fixed), not deployed | "Visitor widget P3B" | "P3B: guided flows" below; `docs/visitor-widget/P3B.md` |
 | P4 Storefront | done locally, reviewed (12 findings, 10 without the repeats, all fixed), not deployed; the cart and WooCommerce prices on cards wait for the plugin releases | "Visitor widget P4" | "P4: shopping inside the chat" below; `docs/visitor-widget/P4.md` |
 | P5 Tickets | built, integrated and reviewed locally (7 faults, all fixed), not deployed | "Visitor widget P5" | "P5: visitor tickets" below; `docs/visitor-widget/P5.md` |
-| P6 Menu, window, PDF, close | built, integrated and reviewed locally (7 findings, all fixed), joined to P5, not deployed | "Visitor widget P6" | `docs/visitor-widget/P6.md` |
-| P7 Calls, screen share | not started | | |
+| P6 Menu, window, PDF, close | built, integrated and reviewed locally (7 findings, all fixed), joined to P5, not deployed | "Visitor widget P6" | `docs/visitor-widget/P6.md`; `docs/visitor-widget/records/P6.md` |
+| P7 Calls, screen share | built and tested locally, with a real LiveKit 1.8.4 too; reviewed (8 findings, all fixed); joined to P5 and P6; not deployed | "Visitor widget P7" | `docs/visitor-widget/P7.md`; `docs/visitor-widget/records/P7.md` |
 | P8 Integration, handoff | documents, demo and help written; the faults found in P1 to P4 repaired locally; the merge with P5 to P7 is to come | | "P8: repairs of P1 to P4" below; `docs/visitor-widget/EVIDENCE.md`, `ROLLOUT.md` |
 
 ## Decisions on the audits of the owner's message (P2C, P2D, P2E)
@@ -565,9 +565,18 @@ answer); should a ticket sent while everybody is away mail the team as the leave
 the switch "tickets" on the departments page is older and nothing reads it: use it or take it out; a price or a limit of its own for tickets
 (today none).
 
+### P5, P6 and P7 together (2026-12-27)
+
+- One helper loads a lazy part with its stylesheet (`lazyPart`): P5 and P6 had each brought one of that name, and the later replaced the first.
+- The tickets' items stand in the chat's menu, and bring that menu to a template without one. The calls have a row of their own in the chat, so
+  they join a menu that is there and bring none.
+- While the chat has a call in another tab of the visitor's, no call is offered here.
+- A chat bar painted twice in one go gives the keyboard its place back.
+- The panel's drawing of the menu has the tickets and the calls too.
+
 ### Plan switches (decision 13, 2026-12-26)
 
-Twenty-four switches (`visitor_flows` is P3B's, the three of the shop P4's, `widget_tickets` P5's, seven P6's, its two mail ones not shown while the platform sends visitors no mail) of the plan editor, seven of them new in P3A:
+Twenty-six switches (`widget_call_actions` and `call_screen_share` are P7's, `visitor_flows` is P3B's, the three of the shop P4's, `widget_tickets` P5's, seven P6's, its two mail ones not shown while the platform sends visitors no mail) of the plan editor, seven of them new in P3A:
 `widget_quick_topics`, `widget_booking_page`, `widget_help_search`,
 `widget_reply_estimate`, `widget_queue_place`, `widget_visitor_languages`,
 `visitor_mail_languages`. Before, these parts sat under `widget_appearance`,

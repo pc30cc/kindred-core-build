@@ -8,7 +8,7 @@
  *
  * This file runs a server of its own. Stubbed: only the visitor's site.
  */
-import { test, expect, type Browser, type BrowserContext, type Page, type Route } from '@playwright/test';
+import { test, expect, type Browser, type BrowserContext, type Page, type Route, type Locator } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
@@ -23,6 +23,7 @@ import { buildWidgetEmbedSnippet, resolveWidgetUrls } from '../src/lib/widgetEmb
 import { getCapability } from '../server/services/billing/capabilityRegistry';
 import { VISITOR_EMAIL_FEATURES_ENABLED } from '../shared/visitorEmail';
 import { CONTROL_COLUMNS, CONTROL_MAIL_COLUMNS, CONTROL_SWITCHES, RATING_STYLE_SWITCH } from '../shared/widgetControls';
+import { CALL_SWITCHES } from '../shared/callScreenShare';
 import { SHOP_SWITCHES } from '../shared/widgetShop';
 import { VISITOR_MAIL_PLAN_KEYS, VISITOR_WIDGET_PLAN_KEYS, type VisitorWidgetPlanKey } from '../shared/visitorWidgetPlanKeys';
 import { API, buildWidgets, FILES, SITE, type LanguageBuild } from './harness/languageWidget';
@@ -176,6 +177,7 @@ for (const side of [
       widget_template_options: { topics: [{ label: side.topic, icon: 'box' }, { label: side.guided, icon: 'box', kind: 'link', flowId: flow, fallback: side.plain }], queuePlace: true },
       booking_url: 'https://book.example.com/visit', shop_cards_enabled: true, shop_cart_enabled: true, shop_coupons_enabled: true,
       ticket_mode: 'both', ticket_form: { title: side.guided, fields: { name: 'hidden', email: 'hidden' } },
+      call_actions_enabled: true, call_screen_share_enabled: true,
     });
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
     await call('POST', `/api/widget-coupons/${ws}`, { code: COUPON, title: side.offer, terms: '', success: '', store_origin: null, starts_at: null, ends_at: null, enabled: true });
@@ -321,7 +323,7 @@ for (const side of [
 
   test('all off: the widget is what it was, the page names what another plan has, and the server refuses it', async ({ browser }) => {
     const v = await visitor(browser, 'de-DE');
-    for (const key of ['homeCards', 'homeStyleUrl', 'replyEstimate', 'helpSearch', 'language', 'forms', 'flows', 'shop', 'tickets']) expect(v.config, key).not.toHaveProperty(key);
+    for (const key of ['homeCards', 'homeStyleUrl', 'replyEstimate', 'helpSearch', 'language', 'forms', 'flows', 'shop', 'tickets', 'calls']) expect(v.config, key).not.toHaveProperty(key);
     expect(v.config.locale).toBe(side.main);
     expect(v.config).not.toHaveProperty('controls');
     expect(JSON.stringify(v.config.templateOptions ?? {})).not.toMatch(/topics|queuePlace|book\.example/);
@@ -487,13 +489,13 @@ for (const side of [
     await list.locator(`[data-flow="${flow}"]`).waitFor();
     return list;
   }
-  async function shots(name: string, part?: ReturnType<Page['locator']>) {
+  async function shots(name: string, at?: Locator) {
     if (!process.env.SHOTS_DIR) return;
     mkdirSync(process.env.SHOTS_DIR, { recursive: true });
     for (const width of [390, 1440]) {
       await owner.page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       await owner.page.waitForTimeout(400);
-      await part?.evaluate((el) => el.scrollIntoView());
+      await at?.evaluate((el) => el.scrollIntoView({ block: 'center' }));
       await owner.page.screenshot({ path: path.join(process.env.SHOTS_DIR, `${name}-${side.main}-${width}.png`), fullPage: true });
     }
   }
@@ -791,6 +793,64 @@ for (const side of [
     await expect.poll(async () => (await stored()).ticket_mode).toBe('off');
     expect(await settings({ ticket_mode: 'both' })).toMatchObject({ status: 403, body: { error: 'plan_upgrade_required', denied: ['widget_tickets'] } });
     expect((await stored()).ticket_form).toEqual(kept.ticket_form);
+  });
+
+  test('calls: each key alone brings its own part back as it was saved, sharing with the platform\'s switch too, and takes it away again', async ({ browser }) => {
+    const c = words.widgetCalls;
+    const saved = async () => (await q('SELECT call_actions_enabled, call_screen_share_enabled FROM public.widget_settings WHERE workspace_id = $1', [ws]))[0];
+    const kept = await saved();
+    expect(kept).toEqual({ call_actions_enabled: true, call_screen_share_enabled: true });
+    /** Widget → Behavior, as the owner sees it. */
+    async function card() {
+      await owner.page.goto(`http://localhost:${rt.ports.proxy}/${SLUG}/widget?tab=behavior`, { waitUntil: 'domcontentloaded' });
+      const calls = owner.page.locator('[data-widget-calls]');
+      await calls.locator('[data-call-part]').first().waitFor();
+      return { calls, part: (name: keyof typeof CALL_SWITCHES) => calls.locator(`[data-call-part="${name}"]`).getByRole('switch') };
+    }
+    async function config() {
+      const v = await visitor(browser);
+      await v.close();
+      return v.config;
+    }
+    await admin('PUT', '/api/call-center/admin/platform', { screen_share_enabled: false });
+    // Without the plan: what is stored is seen, named as another plan's, and can be turned off.
+    let { calls, part } = await card();
+    for (const name of ['actions', 'share'] as const) {
+      await expect(calls.locator('[data-locked-widget-features]')).toContainText(capabilityLabel(CALL_SWITCHES[name].planKey, side.main));
+      await expect(part(name)).toHaveAttribute('aria-checked', 'true');
+      await expect(part(name)).toBeEnabled();
+    }
+    await shots('calls-locked', calls);
+
+    await flip(['widget_call_actions'], true);
+    expect((await config()).calls).toMatchObject({ actions: true, share: false, shareStyleUrl: null });
+    // Sharing waits for the Super Admin's own switch, and the page says so.
+    await flip(['call_screen_share'], true);
+    expect((await config()).calls).toMatchObject({ actions: true, share: false });
+    ({ calls, part } = await card());
+    await expect(calls.locator('[data-locked-widget-features]')).toHaveCount(0);
+    await expect(calls).toContainText(c.needsPlan.split('{')[0]);
+    for (const width of [390, 1440]) {
+      await owner.page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await owner.page.waitForTimeout(300);
+      expect(await owner.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), String(width)).toBeLessThanOrEqual(1);
+    }
+    await shots('calls', calls);
+    await admin('PUT', '/api/call-center/admin/platform', { screen_share_enabled: true });
+    expect((await config()).calls).toMatchObject({ actions: true, share: true });
+    expect(await saved()).toEqual(kept);
+
+    await flip(['widget_call_actions'], false);
+    expect((await config()).calls).toMatchObject({ actions: false, share: true, styleUrl: null });
+    await flip(['call_screen_share'], false);
+    expect(await config()).not.toHaveProperty('calls');
+    expect(await saved()).toEqual(kept);
+    // Without the plan each can be turned off, and not on again.
+    for (const { column, planKey } of Object.values(CALL_SWITCHES)) {
+      expect((await settings({ [column]: false })).status, planKey).toBe(200);
+      expect(await settings({ [column]: true }), planKey).toMatchObject({ status: 403, body: { error: 'plan_upgrade_required', denied: [planKey] } });
+    }
+    await admin('PUT', '/api/call-center/admin/platform', { screen_share_enabled: false });
     expect(owner.errors).toEqual([]);
   });
 });

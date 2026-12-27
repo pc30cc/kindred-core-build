@@ -10,6 +10,9 @@
  *                      runtime-call module can connect immediately.
  *   POST /:id/decline  visitor declines a pending invitation; flips status
  *                      and patches the system card.
+ *   GET, POST /:id/screen-share, POST /:id/screen-share/stop
+ *                      a screen shown in the invitation's call
+ *                      (callScreenShare.ts).
  *
  * Strict rules:
  *   - Workspace + conversation ownership are verified via the existing
@@ -62,6 +65,8 @@ import {
   type PlanConcurrencyDecision,
 } from '../services/calls/concurrencyLimit.js';
 import { readVisitorCookie } from '../services/widget/visitorIdentity.js';
+import { readShareCall, shareForToken, type ShareCall } from '../services/calls/screenShare.js';
+import { mountScreenShare } from './callScreenShare.js';
 
 /**
  * The plan refuses one more call (max_concurrent_calls, or a plan without
@@ -90,13 +95,20 @@ async function loadOwnedInvitation(
   config: ServerConfig,
   req: Request,
   res: Response,
-): Promise<{ invitationId: string; workspaceId: string } | null> {
+  /** Say a refusal in `code` too: on a 403 without one the widget renews its session and asks again. */
+  coded = false,
+): Promise<{ invitationId: string; workspaceId: string; callId: string | null } | null> {
+  const refusal = (message: string) => ({
+    ...callErrorBody(CALL_ERROR_CODES.INVITATION_ACCESS_DENIED, message),
+    ...(coded ? { code: CALL_ERROR_CODES.INVITATION_ACCESS_DENIED } : {}),
+  });
   const invitationId = routeParam(req.params.id);
   if (!invitationId) {
     res.status(400).json({ error: 'invalid_invitation_id' });
     return null;
   }
-  const workspaceId = resolveWorkspaceId(req, res, req.body?.workspace_id);
+  // A GET has no body: it names the workspace in its address.
+  const workspaceId = resolveWorkspaceId(req, res, req.body?.workspace_id ?? req.query.workspace_id);
   if (res.headersSent) return null;
   if (!workspaceId) {
     res.status(400).json({ error: 'workspace_id required' });
@@ -105,21 +117,11 @@ async function loadOwnedInvitation(
 
   const inv = await getInvitationById(config, invitationId);
   if (!inv) {
-    res.status(404).json(
-      callErrorBody(
-        CALL_ERROR_CODES.INVITATION_ACCESS_DENIED,
-        'Invitation not found.',
-      ),
-    );
+    res.status(404).json(refusal('Invitation not found.'));
     return null;
   }
   if (inv.workspace_id !== workspaceId) {
-    res.status(CALL_ERROR_HTTP_STATUS.invitation_access_denied).json(
-      callErrorBody(
-        CALL_ERROR_CODES.INVITATION_ACCESS_DENIED,
-        'Invitation does not belong to this workspace.',
-      ),
-    );
+    res.status(CALL_ERROR_HTTP_STATUS.invitation_access_denied).json(refusal('Invitation does not belong to this workspace.'));
     return null;
   }
 
@@ -139,16 +141,11 @@ async function loadOwnedInvitation(
     )
     : { valid: false };
   if (!ownership.valid) {
-    res.status(CALL_ERROR_HTTP_STATUS.invitation_access_denied).json(
-      callErrorBody(
-        CALL_ERROR_CODES.INVITATION_ACCESS_DENIED,
-        'Visitor does not own this conversation.',
-      ),
-    );
+    res.status(CALL_ERROR_HTTP_STATUS.invitation_access_denied).json(refusal('Visitor does not own this conversation.'));
     return null;
   }
 
-  return { invitationId, workspaceId };
+  return { invitationId, workspaceId, callId: inv.call_session_id ?? null };
 }
 
 // ─── POST /:id/decline ──────────────────────────────────────────────────
@@ -406,6 +403,13 @@ widgetCallInvitationsRouter.post(
         }
       } catch { /* fall through */ }
 
+      // The call as it is now, for the screen that may be shown in it.
+      const joined: ShareCall = {
+        id: inserted.id, workspace_id: invitation.workspace_id, provider: providerId, provider_room_id: room.providerRoomId,
+        state: 'connecting', recording_state: 'disabled',
+      };
+      const share = await shareForToken(config, joined, { side: 'visitor' }, req.body?.screen_share);
+
       // Mint the visitor participant token.
       let minted;
       try {
@@ -419,6 +423,7 @@ widgetCallInvitationsRouter.post(
           canSubscribe: true,
           canPublishData: true,
           ttlSeconds: 600,
+          ...(share ? { attributes: share.attributes } : {}),
         });
       } catch (mintErr) {
         await giveBack();
@@ -459,6 +464,7 @@ widgetCallInvitationsRouter.post(
         warnings: [
           ...(relayMissing ? [CALL_ERROR_CODES.TURN_MISSING] : []),
         ],
+        ...(share ? { screen_share: await share.view(joined) } : {}),
       });
     } catch (err: unknown) {
       if (err instanceof CallProviderNotReadyError) {
@@ -475,3 +481,10 @@ widgetCallInvitationsRouter.post(
     }
   },
 );
+
+// ─── A screen shown in the invitation's call ────────────────────────────
+mountScreenShare(widgetCallInvitationsRouter, '/:id/screen-share', [widgetRateLimit('default')], async (req, res) => {
+  const config = (req as Request & { serverConfig: ServerConfig }).serverConfig;
+  const owned = await loadOwnedInvitation(config, req, res, true);
+  return owned && { config, call: owned.callId ? await readShareCall(config, owned.callId) : null, who: { side: 'visitor' } };
+});

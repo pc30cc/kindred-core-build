@@ -65,6 +65,15 @@ describe('a booking topic', () => {
     expect(visitorTopics([{ label: 'Docs', icon: 'help', kind: 'link', url: BRAND }], { ...now, booking: OWN })).toEqual([{ label: 'Docs', icon: 'help', url: BRAND }]);
   });
 
+  it('without a page names the callback it may ask for, beside the words of the conversation it else starts', () => {
+    const now = { aiAnswers: false, locale: 'en', callback: true };
+    expect(visitorTopics(topics({ departmentId: DEPARTMENT }), now)).toEqual([{ label: 'Ask about a demo', icon: 'clock', departmentId: DEPARTMENT, callback: 'Book a demo' }]);
+    expect(visitorTopics(topics(), { ...now, booking: OWN })).toEqual([{ label: 'Book a demo', icon: 'clock', url: OWN }]);
+    // Only a booking asks for one: not a page without an address, an AI that does not answer, or a plain topic.
+    const others: ChatTemplateTopic[] = [{ label: 'Docs', icon: 'help', kind: 'link' }, { label: 'Ask the AI', icon: 'help', kind: 'ai', fallback: 'Ask us' }, { label: 'Prices', icon: 'card' }];
+    expect(visitorTopics(others, now).some((t) => 'callback' in t)).toBe(false);
+  });
+
   it('is read by a build from before it as a page without an address: no topic of the workspace is lost', () => {
     // What that build checked: a known kind, else the whole list was refused.
     expect(CHAT_TEMPLATE_TOPIC_KINDS).toEqual(['ai', 'link']);

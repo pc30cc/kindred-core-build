@@ -15,7 +15,8 @@
  * (shared/widgetFormWords.ts), `flow` (shared/widgetFlowWords.ts), `shop`
  * (shared/widgetShopWords.ts) and `ticket` (shared/widgetTicketWords.ts) are
  * drawn by the widget but sent by the server with /config, only where they
- * are used; `ai` (the AI's fixed lines,
+ * are used, and so is `callx` (shared/widgetCallWords.ts: calls offered in the
+ * chat, a screen shown in a call); `ai` (the AI's fixed lines,
  * shared/aiFixedLines.ts) and `mail` (the visitor's reply e-mail,
  * shared/visitorMailWords.ts) are the server's alone. chatPackOf() names none
  * of the six, so no widget file carries them.
@@ -23,7 +24,7 @@
  * window, "End chat", the printout) is sent like `form`, and in no widget
  * file either.
  */
-export const PACK_SECTIONS = ['core', 't1', 't1x', 't2', 't2x', 'csat', 'loader', 'server', 'call', 'controls', 'form', 'flow', 'shop', 'ticket', 'ai', 'mail'] as const;
+export const PACK_SECTIONS = ['core', 't1', 't1x', 't2', 't2x', 'csat', 'loader', 'server', 'call', 'callx', 'controls', 'form', 'flow', 'shop', 'ticket', 'ai', 'mail'] as const;
 export type PackSection = (typeof PACK_SECTIONS)[number];
 export type PackWords = Record<string, string>;
 

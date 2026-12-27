@@ -11,6 +11,7 @@ import { widgetFlowsFa } from '../widgetFlows';
 import { widgetShopFa } from '../widgetShop';
 import { widgetTicketsFa } from '../widgetTickets';
 import { contentTranslationHelpFa } from '../contentTranslationHelp';
+import { callScreenShareFa } from '../callScreenShare';
 import { aiAnswerLanguagesFa } from '../aiAnswerLanguages';
 import { adminAiModelsFa } from '../adminAiModels';
 import { adminCallsFa } from '../adminPages/calls';
@@ -45,6 +46,7 @@ const fa: TranslationKeys = {
   widgetShop: widgetShopFa,
   widgetTickets: widgetTicketsFa,
   contentTranslationHelp: contentTranslationHelpFa,
+  ...callScreenShareFa,
   adminAiModels: adminAiModelsFa,
   adminPages: {
     calls: adminCallsFa,
@@ -572,6 +574,8 @@ const fa: TranslationKeys = {
         widget_rating_styles: 'ستاره، چهره یا عدد برای امتیاز گفتگو',
         widget_transcript_email: 'ارسال متن گفتگو با ایمیل',
         widget_rating_reminder: 'ایمیل یادآوری امتیاز',
+        widget_call_actions: 'تماس و درخواست تماس از داخل گفتگو',
+        call_screen_share: 'اشتراک صفحه در تماس با بازدیدکننده',
         knowledge_base: 'پایگاه دانش', help_center: 'مرکز راهنما',
         call_center: 'مرکز تماس', call_recording: 'ضبط تماس', call_queue: 'صف تماس', voice_video: 'تماس صوتی و تصویری',
         team_calls: 'تماس با همکاران در پنل و اپ‌های موبایل',
@@ -4062,6 +4066,8 @@ const fa: TranslationKeys = {
       recording_stopped: 'توقف ضبط',
       recording_failed: 'ضبط ناموفق',
       operator_note_added: 'ثبت یادداشت',
+      screen_share_started: 'اشتراک صفحه شروع شد',
+      screen_share_stopped: 'اشتراک صفحه تمام شد',
     },
     console: {
       phase: {

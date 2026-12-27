@@ -3,6 +3,8 @@ import type { BusinessHoursConfig } from '@/types/models';
 import type { Edition } from '../../shared/edition';
 import { isPackLanguage, type TextDirection } from '../../shared/visitorLanguages';
 import { DAY_KEYS, MAX_INTERVALS_PER_DAY, isValidTimeZone } from '../../shared/callbackSlots';
+import { screenShareAbility } from '@/lib/screenShare';
+import type { ScreenShareView } from '../../shared/callScreenShare';
 /**
  * Call Center — workspace + admin client API.
  * All endpoints require a Supabase auth bearer token.
@@ -727,10 +729,12 @@ export const callCenterApi = {
         room_id: string | null;
         identity: string | null;
         reason?: string;
+        /** Only when a screen may be shown in this call (docs/visitor-widget/P7.md §5.3). */
+        screen_share?: ScreenShareView;
       };
     }>(
       `/api/call-center/calls/${callId}/accept?workspaceId=${encodeURIComponent(workspaceId)}`,
-      { method: 'POST', body: JSON.stringify({ workspaceId, ...(onlyMine ? { takeover: false } : {}) }) },
+      { method: 'POST', body: JSON.stringify({ workspaceId, ...(onlyMine ? { takeover: false } : {}), screen_share: screenShareAbility() }) },
     ),
   /** `offered_since`: a call a colleague handed to this member, refused, is everyone's from then (its row's `last_routing_at`). */
   rejectCall: (workspaceId: string, callId: string) =>

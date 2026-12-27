@@ -19,7 +19,8 @@ import { CONTROLS_PLAN_KEYS, PANEL_CONTROL_PARTS } from '@/lib/widgetTabs';
 import type { WidgetSettings } from '@/types/models';
 import type { ChatTemplateOptions } from '../../../shared/chatTemplateCatalog';
 import { VISITOR_EMAIL_FEATURES_ENABLED } from '../../../shared/visitorEmail';
-import type { VisitorWidgetPlanKey } from '../../../shared/visitorWidgetPlanKeys';
+import { WIDGET_TICKETS_KEY, type VisitorWidgetPlanKey } from '../../../shared/visitorWidgetPlanKeys';
+import { CALL_SWITCHES } from '../../../shared/callScreenShare';
 import { CONTROL_SWITCHES, controlParts, RATING_STYLE_SWITCH, RATING_STYLES, templateRatingLook, type ControlPart } from '../../../shared/widgetControls';
 import { chatWidgetTemplate } from '../../../shared/widgetTemplates';
 import { menuItems } from './menuItems';
@@ -74,6 +75,9 @@ export function ChatControlsSection({ settings, gives, includes, template, langu
   // t1 and t2 draw a menu of their own.
   const own = chatWidgetTemplate(template.id)?.coreFeatures === true;
   const on = controlParts(Object.fromEntries(CONTROLS_PLAN_KEYS.map((key) => [key, gives(key)])), settings, VISITOR_EMAIL_FEATURES_ENABLED);
+  // What other tabs of the page turn on stands in the same menu.
+  const ticketsOn = gives(WIDGET_TICKETS_KEY) && (settings.ticket_mode ?? 'off') !== 'off';
+  const callsOn = gives(CALL_SWITCHES.actions.planKey) && settings[CALL_SWITCHES.actions.column] === true;
   const transcriptOffered = template.options.transcriptEmail !== false;
   const optionOff = (option: 'csat' | 'transcriptEmail') => t('chatControls.optionOff', { option: t(`widgetCatalog.options.${option}`) });
 
@@ -126,7 +130,7 @@ export function ChatControlsSection({ settings, gives, includes, template, langu
                 );
               })}
             </div>
-            {chatOn && <div className="border-t border-border pt-4"><MenuPreview items={menuItems(on, { own, languages, transcript: transcriptOffered })} /></div>}
+            {chatOn && <div className="border-t border-border pt-4"><MenuPreview items={menuItems(on, { own, languages, tickets: ticketsOn, calls: callsOn, transcript: transcriptOffered })} /></div>}
           </CardContent>
         </Card>
       )}

@@ -1,4 +1,6 @@
 import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
+import { screenShareAbility } from '@/lib/screenShare';
+import type { ScreenShareView, ShareClientStop } from '../../shared/callScreenShare';
 /**
  * Phase 8B - Operator-side calls API client.
  *
@@ -97,7 +99,12 @@ export interface CallTokenResponse {
     region: string | null;
     provider: string | null;
   };
+  /** Only when a screen may be shown in this call; without it the call knows no sharing, to its end. */
+  screen_share?: ScreenShareView;
 }
+
+/** What every route of a call's shared screen answers. */
+interface ScreenShareAnswer { screen_share: ScreenShareView }
 
 export interface CreateCallInput {
   workspace_id: string;
@@ -175,7 +182,28 @@ export const callsApi = {
   token(callId: string, opts?: { display_name?: string; ttl_seconds?: number }) {
     return jsonFetch<CallTokenResponse>('/api/calls/' + callId + '/token', {
       method: 'POST',
-      body: JSON.stringify(opts ?? {}),
+      body: JSON.stringify({ ...opts, screen_share: screenShareAbility() }),
+    });
+  },
+  /**
+   * The screen shown in a call, of the chat's calls and of the call center's.
+   * `sid` is this side's own connection to the room, the one it claimed with.
+   */
+  screenShare(callId: string) {
+    return jsonFetch<ScreenShareAnswer>('/api/calls/' + callId + '/screen-share', { cache: 'no-store' });
+  },
+  claimScreenShare(callId: string, sid: string) {
+    return jsonFetch<ScreenShareAnswer>('/api/calls/' + callId + '/screen-share', {
+      method: 'POST',
+      body: JSON.stringify({ sid }),
+    });
+  },
+  /** Ends this side's own, or the visitor's. It outlives the page that sends it. */
+  stopScreenShare(callId: string, sid: string, reason: ShareClientStop) {
+    return jsonFetch<ScreenShareAnswer>('/api/calls/' + callId + '/screen-share/stop', {
+      method: 'POST',
+      keepalive: true,
+      body: JSON.stringify({ sid, reason }),
     });
   },
   state(callId: string) {

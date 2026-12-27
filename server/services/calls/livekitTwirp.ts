@@ -55,6 +55,17 @@ export function mintAdminToken(input: LiveKitAdminTokenInput): string {
   return jwt.sign(payload, input.apiSecret, { algorithm: 'HS256' });
 }
 
+/**
+ * What a token lets its holder publish, whoever they are: a camera and a
+ * microphone. A screen is the server's to allow, one participant at a time and
+ * for as long as they show it (screenShare.ts), and a token has no way to ask
+ * for more. The names are the token's own (lower case), not the room API's.
+ */
+const TOKEN_PUBLISH_SOURCES = ['camera', 'microphone'] as const;
+
+/** Whether a track or a right is a shown screen's: LiveKit's JSON writes the source by name, or by number. */
+export const isScreenSource = (source: unknown): boolean => source === 'SCREEN_SHARE' || source === 3;
+
 export interface LiveKitParticipantTokenInput {
   apiKey: string;
   apiSecret: string;
@@ -66,6 +77,8 @@ export interface LiveKitParticipantTokenInput {
   canSubscribe?: boolean;
   canPublishData?: boolean;
   metadata?: string;
+  /** `participant.attributes` in the room: everyone there reads them. */
+  attributes?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -87,12 +100,14 @@ export function mintParticipantToken(input: LiveKitParticipantTokenInput): {
     exp: expSec,
     name: input.name,
     metadata: input.metadata,
+    ...(input.attributes ? { attributes: input.attributes } : {}),
     video: {
       room: input.room,
       roomJoin: true,
       canPublish: input.canPublish !== false,
       canSubscribe: input.canSubscribe !== false,
       canPublishData: input.canPublishData !== false,
+      canPublishSources: [...TOKEN_PUBLISH_SOURCES],
     },
   };
   const token = jwt.sign(payload, input.apiSecret, { algorithm: 'HS256' });

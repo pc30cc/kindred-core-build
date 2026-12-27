@@ -22,11 +22,14 @@ import { isPackLanguage } from '../../../shared/visitorLanguages.js';
 import { CAPABILITY_REGISTRY } from '../billing/capabilityRegistry.js';
 import { SHOP_SWITCHES } from '../../../shared/widgetShop.js';
 import { CONTROL_SWITCHES, RATING_STYLE_SWITCH } from '../../../shared/widgetControls.js';
+import { CALL_SWITCHES } from '../../../shared/callScreenShare.js';
 import {
+  CALL_SCREEN_SHARE_KEY,
   VISITOR_FLOWS_KEY,
   VISITOR_MAIL_LANGUAGES_KEY,
   VISITOR_WIDGET_PLAN_KEYS,
   WIDGET_BOOKING_KEY,
+  WIDGET_CALL_ACTIONS_KEY,
   WIDGET_CART_KEY,
   WIDGET_COUPONS_KEY,
   WIDGET_HELP_SEARCH_KEY,
@@ -58,6 +61,8 @@ export const WIDGET_SETTING_CAPABILITY: Record<string, string> = {
   ...Object.fromEntries(Object.values(SHOP_SWITCHES).map(({ column, planKey }) => [column, planKey])),
   // What a visitor can do with their chat (migration 453): one switch per part.
   ...Object.fromEntries(Object.values(CONTROL_SWITCHES).map(({ column, planKey }) => [column, planKey])),
+  // Calls from the chat, and a screen shown in a call (migration 454).
+  ...Object.fromEntries(Object.values(CALL_SWITCHES).map(({ column, planKey }) => [column, planKey])),
 };
 
 /**
@@ -211,6 +216,10 @@ export const WIDGET_CAPABILITY_KEYS = [
   RATING_STYLE_SWITCH.planKey,
   CONTROL_SWITCHES.transcript.planKey,
   CONTROL_SWITCHES.reminder.planKey,
+  // Calls from the chat (services/widget/calls) and a screen shown in a call
+  // (services/calls/screenShareGate.ts), each with a column above.
+  WIDGET_CALL_ACTIONS_KEY,
+  CALL_SCREEN_SHARE_KEY,
   // Grants the workspace switch that may hide the powered-by footer. Never
   // mapped in WIDGET_SETTING_CAPABILITY: denial forces `show_powered_by` ON.
   'widget_powered_by_toggle',

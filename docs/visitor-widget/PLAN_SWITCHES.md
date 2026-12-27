@@ -5,7 +5,7 @@ the list, and the rule for every later phase (§4).
 
 - **Where:** Super Admin → Plans → the plan → «امکانات جدید ویجت و گفتگو» ("New widget and chat features"). One section, one
   switch and one line of explanation each.
-- **State:** all twenty-four are off, on no plan, and no migration names one. No price, limit, plan or existing key changed.
+- **State:** all twenty-six are off, on no plan, and no migration names one. No price, limit, plan or existing key changed.
 - **The list in code:** `shared/visitorWidgetPlanKeys.ts`. Its guard, with an on/off test of the server per key and
   edition: `src/test/plans/visitorWidgetPlanKeys.test.ts` (one place per key; where a key is asked in more places, each
   refusal is in the test of its route). The real panel and widget: `e2e/planSwitchesFullStack.spec.ts`.
@@ -31,6 +31,8 @@ the list, and the rule for every later phase (§4).
 | `ai_message_translation` | both sides of a chat translated for the operator and the visitor | P2B | own | off; what was translated stays readable | AI Assistant |
 | `ai_multilingual_answers` | the AI answers in the visitor languages | P2E | own | the region's languages | AI Assistant; languages Published |
 | `visitor_mail_languages` | the reply e-mail in the visitor's language | P2E | none (one switch for the whole edition) | the region's language | the Super Admin's edition switch; languages Published |
+| `widget_call_actions` | the call center's voice call, video call and callback offered inside the chat, where its own widget is on the page and offers them; the callback of a "Book a time" topic without a page | P7 | own | the chat offers none of them; the call widget itself stays as it is | the call center (`call_center`), on this website; the workspace's switch (Widget → Behavior) |
+| `call_screen_share` | the visitor or the operator shows a screen in a live call, of the chat and of the call center | P7 | own | nobody can start, a running one ends; the call goes on | Voice & Video (`voice_video`); the Super Admin's "Screen share" (Call Center → Features); the workspace's switch (Widget → Behavior) |
 | `widget_chat_menu` | a ⋯ menu in the chat's bar in `default` and `intl` (sound, past chats), and the language in every template's menu | P6 | own | `default`/`intl` have no menu of their own; t1 and t2 keep theirs, without the language | the workspace's switch (Widget → Chat tools, as for all seven); `widget_visitor_languages` for the language |
 | `widget_chat_window` | the chat in a window of its own, and the visitor's tabs kept in step | P6 | own | each tab by itself, as before | the workspace's switch |
 | `widget_end_chat` | "End chat" for the visitor, with a question first | P6 | own | not offered, and the route refuses; chats ended before stay ended | the workspace's switch |
@@ -66,7 +68,7 @@ language and still answer in German. Content in several languages works without 
 - **Visitor:** `resolveWidgetEntitlements` reads the plan; the config, the bootstrap, the call widget, the mail and the AI turn
   leave the capability out. With every key off `/config` is byte for byte the one of `1608381a`, whatever the workspace
   and the Super Admin have set up, in all six templates (`src/test/widget/configBaseline.test.ts`).
-- **An unreadable plan:** a process that had read the config keeps its last good one; with none, all twenty-four keys read as off, stored
+- **An unreadable plan:** a process that had read the config keeps its last good one; with none, all twenty-six keys read as off, stored
   home cards, booking link and languages included. The columns from before this work keep their look, as before. A save, a form being
   sent or answered and a translation answer 503, not "upgrade".
 - **Saving:** 403 `plan_upgrade_required` with the key in `denied`, only when the save turns the thing **on** or adds to it. Sending the

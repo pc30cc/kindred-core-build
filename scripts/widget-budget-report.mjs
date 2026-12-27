@@ -63,6 +63,7 @@ export async function measureBudgets(budgets = readBudgets()) {
     for (const [key, name] of [
       ['loader', 'loader.js'], ['ext', 'runtime-ext.js'], ['late', 'runtime-late.js'], ['fab', 'runtime-fab.css'],
       ['home', 'runtime-home.js'], ['homeCss', 'runtime-home.css'], ['queue', 'runtime-queue.js'], ['emoji', 'runtime-emoji.js'],
+      ['calls', 'runtime-calls.js'], ['callsCss', 'runtime-calls.css'], ['share', 'runtime-share.js'], ['shareCss', 'runtime-share.css'],
       ['lang', 'runtime-lang.js'], ['langCss', 'runtime-lang.css'],
       ['form', 'runtime-form.js'], ['formCss', 'runtime-form.css'],
       ['flow', 'runtime-flow.js'], ['flowCss', 'runtime-flow.css'],

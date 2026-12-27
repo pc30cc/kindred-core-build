@@ -886,5 +886,33 @@
     "callElsewhere": "Ya tiene una llamada en otra pestaña.",
     "scaleItem": "{n} de 5: {name}",
     "cancel": "Cancelar"
+  },
+  "callx": {
+    "region": "Llamadas",
+    "voice": "Llamada de voz",
+    "video": "Videollamada",
+    "callback": "Solicitar una llamada",
+    "resume": "Volver a la llamada",
+    "away": "Ahora mismo nadie puede atender la llamada.",
+    "missed": "Nadie ha respondido a su llamada.",
+    "oneCall": "Ya está en una llamada. Finalícela primero.",
+    "share": "Compartir mi pantalla",
+    "stop": "Dejar de compartir",
+    "warn": "Todos en la llamada ven lo que elija, incluidas sus notificaciones.",
+    "live": "Está compartiendo su pantalla",
+    "viewing": "Pantalla del agente",
+    "asked": "El agente quiere ver su pantalla.",
+    "decline": "Ahora no",
+    "starting": "Iniciando…",
+    "notStarted": "No se ha compartido su pantalla.",
+    "ended": "Ha terminado la pantalla compartida.",
+    "interrupted": "Se ha interrumpido la pantalla compartida. Puede volver a iniciarla.",
+    "failed": "No se ha podido compartir su pantalla. Inténtelo de nuevo.",
+    "full": "Pantalla completa",
+    "preview": "Lo que está mostrando",
+    "call_recording": "Esta llamada se está grabando y no se puede compartir la pantalla.",
+    "screen_share_busy": "La otra parte está compartiendo su pantalla ahora.",
+    "nobody_there": "Podrá compartir su pantalla cuando alguien se haya unido.",
+    "viewer_cannot_show": "La aplicación de la otra parte no puede mostrar una pantalla compartida."
   }
 }

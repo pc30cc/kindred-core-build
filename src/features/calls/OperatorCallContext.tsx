@@ -60,6 +60,9 @@ import { beforeSignOut } from '@/features/auth/beforeSignOut';
 import { useTranslation } from '@/i18n';
 import { startRingback, stopRingback } from './callSound';
 import { deskCallMedia, holdDeskCall, keepDeskCallMedia } from './deskCallMemory';
+import { screenShareApi, useScreenShare, type ScreenShare } from './useScreenShare';
+import { ScreenShareLiveBar } from './ScreenShareParts';
+import type { ScreenShareView } from '../../../shared/callScreenShare';
 
 const ReturnToChatCall = lazy(() => import('./ReturnToChatCall'));
 
@@ -198,6 +201,8 @@ export interface OperatorCallContextValue {
   loading: boolean;
   /** Live LiveKit call API (state, remote media, controls). */
   live: ReturnType<typeof useLiveKitCall>;
+  /** The screen shown in the call, by this side or the other; `on` is false for a call that shares none. */
+  share: ScreenShare;
   /** Local-device preview during the waiting phase. */
   preview: { stream: MediaStream | null; state: LocalPreviewState };
   /** Floating-window UI mode. */
@@ -386,6 +391,11 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
       callLog('remote track subscribed', { identity, kind, trackSid });
     },
   });
+
+  // A shared screen lives as long as the room does, wherever the call is shown.
+  const [shareable, setShareable] = useState<{ callId: string; view: ScreenShareView } | null>(null);
+  const shareApi = useMemo(() => shareable && screenShareApi(shareable.callId), [shareable]);
+  const share = useScreenShare({ room: live.room, view: shareable?.view ?? null, api: shareApi });
 
   // Pass B — load workspace default video quality once we know the
   // workspace id (when the operator opens an invite). Falls back to
@@ -729,6 +739,7 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
         if (cancelled) return;
         callLog('callsApi.token success', { call_session_id: callSessionId });
         if (!tok.ws_url) throw new Error('missing_ws_url');
+        setShareable(tok.screen_share ? { callId: callSessionId, view: tok.screen_share } : null);
         callLog('live.connect start', {
           invitation_id: inv.id,
           call_session_id: callSessionId,
@@ -873,12 +884,14 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
   }, [surface.invitation, applyInvitationStatus, t]);
 
   const stopSending = live.stopSending;
+  const stopSharing = share.stop;
   const hangup = useCallback(async () => {
     if (hangingUpRef.current) return;
     hangingUpRef.current = true;
     if (autoCloseRef.current) { clearTimeout(autoCloseRef.current); autoCloseRef.current = null; }
     rtDebug('call', 'operator hangup disconnect');
     // The visitor neither hears nor sees this side from here on.
+    stopSharing();
     stopSending();
     // Pass A — POST /api/calls/:id/end FIRST so the server publishes
     // call:ended to the visitor before we tear down our local LiveKit
@@ -917,7 +930,7 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
     setSurface(INITIAL_SURFACE);
     setFloatingMode('docked');
     hangingUpRef.current = false;
-  }, [clearActiveCallRefs, disconnectLive, stopSending]);
+  }, [clearActiveCallRefs, disconnectLive, stopSending, stopSharing]);
 
   const clearLastEnded = useCallback(() => setLastEnded(null), []);
 
@@ -1324,6 +1337,7 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
     creating,
     loading,
     live,
+    share,
     preview: { stream: preview.stream, state: preview.state },
     floatingMode,
     setFloatingMode,
@@ -1340,7 +1354,7 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
     videoQuality: live.videoQuality,
     setVideoQuality: live.setVideoQuality,
   }), [
-    surface, waitingForVisitor, creating, loading, live, preview.stream, preview.state,
+    surface, waitingForVisitor, creating, loading, live, share, preview.stream, preview.state,
     floatingMode, registerDock, dockVisible, latestForConversation, sendInvite, cancelInvite, hangup, closeTerminal, refreshLatest,
     lastEnded, clearLastEnded,
   ]);
@@ -1348,6 +1362,7 @@ export function OperatorCallProvider({ children }: { children: ReactNode }) {
   return (
     <OperatorCallContext.Provider value={value}>
       {children}
+      <ScreenShareLiveBar share={share} />
       {left && surface.phase === 'idle' && (
         <Suspense fallback={null}>
           <ReturnToChatCall key={left.id} invitationId={left.id} contactName={left.contactName} onReturn={goBack} onDone={putAway} />

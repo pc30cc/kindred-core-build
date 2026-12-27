@@ -59,6 +59,8 @@ const { answerLanguagesRouter } = await import('../../../server/routes/ai-agent/
 const { translationFeature } = await import('../../../server/services/translation/settings.js');
 const { planAllowsMultilingualAnswers } = await import('../../../server/services/ai-agent/answerLanguages.js');
 const { visitorMailLanguage } = await import('../../../server/services/visitorMailLanguage.js');
+const { screenShareGate } = await import('../../../server/services/calls/screenShareGate.js');
+const { invalidatePlatformCallCenterCache } = await import('../../../server/services/callCenter/settings.js');
 
 const app = express();
 app.use(express.json());
@@ -92,7 +94,10 @@ function world(without: VisitorWidgetPlanKey | null, row: Row = {}, templateId =
     ticket_mode: 'both',
     ...Object.fromEntries(CONTROL_COLUMNS.map((column) => [column, true])),
     rating_style: 'numbers',
+    call_actions_enabled: true,
+    call_screen_share_enabled: true,
   }, row);
+  tables.platform_call_center_settings = [{ singleton: true, call_center_enabled: true, screen_share_enabled: true }];
   tables.widget_edition_settings = [{
     edition: brand.edition,
     chat_templates: { items: { default: { enabled: true }, intl: { enabled: true } } },
@@ -122,12 +127,13 @@ function world(without: VisitorWidgetPlanKey | null, row: Row = {}, templateId =
   snapshotMod.__resetWidgetConfigCachesForTests();
   clearEntitlementCache();
   invalidatePlatformRegionCache();
+  invalidatePlatformCallCenterCache();
 }
 
 /** The plan's reads answer with an error. */
 const unread = { on: false };
 
-interface Body extends Row { templateOptions?: { topics?: unknown[]; queuePlace?: boolean }; shop?: { products: boolean; cart: boolean; coupons: boolean }; tickets?: { mode: string }; controls?: PublicControls }
+interface Body extends Row { templateOptions?: { topics?: unknown[]; queuePlace?: boolean }; shop?: { products: boolean; cart: boolean; coupons: boolean }; tickets?: { mode: string }; controls?: PublicControls; calls?: { actions: boolean; share: boolean } }
 async function configOf(): Promise<Body> {
   const req = { query: {}, headers: { origin: SHOP_ORIGIN }, protocol: 'https', get: () => 'api.test', socket: { remoteAddress: '127.0.0.1' } };
   const out = await snapshotMod.resolveWidgetConfigBody(CONFIG, req as never, WS, { edition: brand.edition, quotaFull: null });
@@ -217,6 +223,20 @@ const ENFORCED: Record<Exclude<VisitorWidgetPlanKey, VisitorMailPlanKey>, Enforc
   ai_multilingual_answers: {
     works: () => planAllowsMultilingualAnswers(CONFIG, WS),
     turnOn: { ask: () => request(app).put('/api/ai-agent/answer-languages').send({ workspaceId: WS, enabled: true }) },
+  },
+  // Calls: each with its own switch. What a visitor really gets, the call center and the call itself decide.
+  widget_call_actions: {
+    works: async () => (await configOf()).calls?.actions === true,
+    turnOn: { from: { call_actions_enabled: false }, ask: () => patch({ call_actions_enabled: true }) },
+  },
+  call_screen_share: {
+    // The config a page got, and the answer a call gets when a screen is to be shown.
+    works: async () => {
+      const [config, call] = [(await configOf()).calls?.share === true, (await screenShareGate(CONFIG, WS)) === null];
+      expect(config).toBe(call);
+      return call;
+    },
+    turnOn: { from: { call_screen_share_enabled: false }, ask: () => patch({ call_screen_share_enabled: true }) },
   },
   visitor_mail_languages: {
     works: async () => (await visitorMailLanguage(CONFIG, { workspaceId: WS, slug: 'visitor_reply_notice', candidates: ['de'] })) === 'de',
@@ -385,6 +405,8 @@ describe('the plan switches of the visitor-widget work', () => {
     expect(body).not.toHaveProperty('flows');
     expect(body).not.toHaveProperty('shop');
     expect(body).not.toHaveProperty('controls');
+    expect(body).not.toHaveProperty('calls');
+    expect(await screenShareGate(CONFIG, WS)).toBe('entitlements_unavailable');
     expect(body.helpSearch).not.toBe(true);
     expect(JSON.stringify(body)).not.toMatch(/book\.example\.com|queuePlace":true/);
     const save = await patch({ booking_url: 'https://book.example.com/other' });
@@ -417,6 +439,10 @@ describe('the plan switches of the visitor-widget work', () => {
       expect(words('widget_chat_menu')[i]).toContain(t.widgetCatalog.names.default);
       expect(words('widget_chat_menu')[i]).toContain(capabilityLabel('widget_visitor_languages', l));
       expect(words('widget_rating_reminder')[i]).toContain(capabilityLabel('ai_assistant', l));
+      expect(words('widget_call_actions')[i]).toContain(capabilityLabel('call_center', l));
+      expect(words('call_screen_share')[i]).toContain(capabilityLabel('voice_video', l));
+      expect(words('call_screen_share')[i]).toContain(t.callCenter.adminPage.featureToggles.screenShare);
+      for (const key of ['widget_call_actions', 'call_screen_share']) expect(words(key)[i]).toContain(t.widgetPage.tabs.behavior);
     });
   });
 });

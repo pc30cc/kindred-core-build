@@ -124,6 +124,10 @@ import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { MAX_OFFSET, wholeNumberIn } from '../lib/pageParams.js';
 import { normalizeCallLauncherStyle, normalizeCallWidgetPosition } from '../../shared/callLauncherStyles.js';
 import { refusedFieldsOf } from '../lib/refusedFields.js';
+import type { ScreenShareView } from '../../shared/callScreenShare.js';
+import { releaseScreenShare, shareForToken, type ShareCall, type TokenShare } from '../services/calls/screenShare.js';
+import { callRowForClient } from '../services/calls/callRowView.js';
+import { recordsOnAnswer } from '../services/callCenter/autoRecording.js';
 
 export const callCenterRouter = Router();
 
@@ -884,7 +888,7 @@ callCenterRouter.get('/calls/:id', async (req, res) => {
   // participant events, stored as lk.*, whom the router picked, the assignment every accept also records).
   const timeline = (events || []).filter((e) => !isInternalCallEvent((e as { event_type?: string | null }).event_type));
   // `server_time`: the console counts the call's time from `connected_at` on the operator's own clock.
-  res.json({ call: { ...call, wait_seconds: callWaitSeconds(call) }, events: timeline, rating: rating || null, server_time: new Date().toISOString() });
+  res.json({ call: { ...callRowForClient(call), wait_seconds: callWaitSeconds(call) }, events: timeline, rating: rating || null, server_time: new Date().toISOString() });
 });
 
 /** Events the server records for itself and operators never need to read. */
@@ -920,7 +924,8 @@ callCenterRouter.get('/queue', async (req, res) => {
     .in('state', ['queued', 'offered'])
     .order('priority', { ascending: false }).order('created_at', { ascending: true });
   const inLine = ((queue || []) as LineEntryRow[])
-    .filter((e) => !e.call_session || !isTerminalCallState(e.call_session.state));
+    .filter((e) => !e.call_session || !isTerminalCallState(e.call_session.state))
+    .map((e) => (e.call_session ? { ...e, call_session: callRowForClient(e.call_session) } : e));
   const handedOver = (e: LineEntryRow) => !!e.accepted_at;
   res.json({
     queue: inLine.filter((e) => !handedOver(e)
@@ -1002,8 +1007,8 @@ async function transitionCall(
  *   - Every gate (platform / plan / the Voice & Video switches / workspace /
  *     provider / consent / entitlement ceilings) is re-checked inside
  *     startCallCenterRecording (recording.ts has the rule), which fails
- *     closed. We pre-check the cheap ones so a workspace with recording off
- *     never pays for the entitlement RPCs.
+ *     closed. recordsOnAnswer (autoRecording.ts) asks the cheap ones first, so
+ *     a workspace with recording off never pays for the entitlement RPCs.
  *   - It runs AFTER the accept response is written, so answering a call is
  *     never slowed down or failed by the recorder.
  *   - Only a clean `disabled` state auto-starts. A `failed` state is left
@@ -1020,22 +1025,11 @@ async function autoStartRecordingOnAccept(
     const sb = getServiceClient(config);
     const { data: row } = await sb
       .from('call_sessions')
-      .select('recording_state, metadata')
+      .select('workspace_id, entry_source, recording_state, metadata')
       .eq('id', callId)
       .eq('workspace_id', workspaceId)
       .maybeSingle();
-    if (!row) return;
-    if (String(row.recording_state || 'disabled') !== 'disabled') return;
-
-    const platform = await getPlatformCallCenterSettings(config);
-    if (!platform.call_recording_enabled) return;
-    const ws = await getOrCreateWorkspaceSettings(config, workspaceId);
-    if (!ws.recording_enabled) return;
-    if (ws.recording_consent_required) {
-      const meta = (row.metadata || {}) as Record<string, unknown>;
-      const rec = (meta.recording as Record<string, unknown>) || {};
-      if (!rec.consent_given) return;
-    }
+    if (!row || !(await recordsOnAnswer(config, row))) return;
 
     await startCallCenterRecording(config, {
       workspaceId,
@@ -1109,6 +1103,7 @@ type OperatorRoom = { providerId: CallProviderId; providerRoomId: string; tok: P
  */
 async function operatorRoomToken(
   config: ServerConfig, provider: CallProvider, callId: string, providerRoomId: string, userId: string,
+  attributes?: Readonly<Record<string, string>>,
 ): Promise<ParticipantTokenResult> {
   return provider.createParticipantToken(config, {
     callSessionId: callId,
@@ -1118,16 +1113,30 @@ async function operatorRoomToken(
     displayName: await publicMemberName(config, userId),
     canPublish: true, canSubscribe: true, canPublishData: true,
     ttlSeconds: 60 * 60,
+    ...(attributes ? { attributes } : {}),
   });
+}
+
+/**
+ * The screen shown in a call an operator has just got, or comes back to: it
+ * is shown no more, whoever's it was, and may be started again. What the
+ * answer says of it, for a console that knows sharing; null for one that does
+ * not, and in a call that shares nothing.
+ */
+async function screenAfterAccept(config: ServerConfig, call: ShareCall, share: TokenShare | null): Promise<ScreenShareView | null> {
+  const ended = await releaseScreenShare(config, call, 'handed_over');
+  return share && share.view(ended ? { ...call, screen_share: null } : call);
 }
 
 /** What the operator's console joins with: the answer of an accept. */
 async function operatorJoinAnswer(
   config: ServerConfig, req: Request, callId: string, userId: string, { providerId, providerRoomId, tok }: OperatorRoom,
+  screen: ScreenShareView | null,
 ) {
   const identity = tok.identity ?? memberParticipantIdentity(config, callId, 'operator', userId);
   const connect = await buildClientConnectInfo(config, providerId, providerRoomId, identity);
   const relay = await operatorRelay(config, callId, userId, req);
+  const shown = screen ? { screen_share: screen } : {};
   return {
     ok: true,
     provider: providerId,
@@ -1136,9 +1145,11 @@ async function operatorJoinAnswer(
     expires_at: tok.expiresAt,
     // The relay rides inside `connect` too: the queue page hands the
     // console `connect` and the token, on the first accept and on the
-    // console's Reconnect (which accepts again), and nothing else.
-    connect: { ...connect, ...relay },
+    // console's Reconnect (which accepts again), and nothing else. So does
+    // what the call says of a shown screen.
+    connect: { ...connect, ...relay, ...shown },
     ...relay,
+    ...shown,
   };
 }
 
@@ -1152,11 +1163,14 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
       .eq('id', req.params.id).eq('workspace_id', wid)
       .in('entry_source', CALL_CENTER_ENTRY_SOURCES).maybeSingle();
     if (!callRaw) return res.status(404).json({ error: 'not_found' });
-    const call = callRaw as CallSessionRow;
+    const call = callRaw as CallSessionRow & ShareCall;
     const prevState = String(call.state || '');
     if (isTerminalCallState(prevState)) {
       return res.status(409).json({ error: 'call_not_active' });
     }
+    /** What this console can do with a shown screen, for its token and the answer (screenShare.ts). */
+    const sharing = (provider: CallProviderId) =>
+      shareForToken(ctx.config, { ...call, provider }, { side: 'operator', userId: ctx.userId }, req.body?.screen_share);
     // Handed over by the operator who is on it, and no colleague has taken it
     // yet: they come back into its room (a page reloaded, a connection lost),
     // and the offer to the colleagues stays as it is.
@@ -1165,9 +1179,11 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
       && await operatorOnCall(ctx.config, wid, { ...call, id: req.params.id }) === ctx.userId) {
       const { id: providerId, provider } = await resolveEffectiveCallProvider(ctx.config, wid);
       const providerRoomId = call.provider_room_id;
-      const tok = await operatorRoomToken(ctx.config, provider, req.params.id, providerRoomId, ctx.userId);
+      const share = await sharing(providerId);
+      const tok = await operatorRoomToken(ctx.config, provider, req.params.id, providerRoomId, ctx.userId, share?.attributes);
+      const screen = await screenAfterAccept(ctx.config, call, share);
       return res.json({
-        ...await operatorJoinAnswer(ctx.config, req, req.params.id, ctx.userId, { providerId, providerRoomId, tok }),
+        ...await operatorJoinAnswer(ctx.config, req, req.params.id, ctx.userId, { providerId, providerRoomId, tok }, screen),
         idempotent: true,
         takeover: false,
       });
@@ -1235,6 +1251,7 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
     let providerId: CallProviderId;
     let providerRoomId = call.provider_room_id as string | null;
     let tok: ParticipantTokenResult;
+    let share: TokenShare | null;
     try {
       const resolved = await resolveEffectiveCallProvider(ctx.config, wid);
       providerId = resolved.id;
@@ -1249,7 +1266,8 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
         });
         providerRoomId = room.providerRoomId;
       }
-      tok = await operatorRoomToken(ctx.config, provider, req.params.id, providerRoomId, ctx.userId);
+      share = await sharing(providerId);
+      tok = await operatorRoomToken(ctx.config, provider, req.params.id, providerRoomId, ctx.userId, share?.attributes);
     } catch (e) {
       await releaseClaim();
       throw e;
@@ -1316,8 +1334,9 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
       try { await incrementAgentActiveCallCount(ctx.config, wid, ctx.userId); }
       catch {/* best-effort */}
     }
+    const screen = await screenAfterAccept(ctx.config, accepted, share);
     res.json({
-      ...await operatorJoinAnswer(ctx.config, req, req.params.id, ctx.userId, { providerId, providerRoomId, tok }),
+      ...await operatorJoinAnswer(ctx.config, req, req.params.id, ctx.userId, { providerId, providerRoomId, tok }, screen),
       idempotent: wasAlreadyActiveForMe,
       takeover: decision.isTakeover,
     });

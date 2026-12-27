@@ -111,6 +111,16 @@ describe('the menu, drawn with what is on', () => {
     expect(menu()).toEqual(['window', 'pdf', 'end']);
   });
 
+  it('has the tickets and the calls that other tabs turn on; the calls alone, with a row of their own in the chat, bring no menu', () => {
+    const on = { ticket_mode: 'both', call_actions_enabled: true } as const;
+    const calls = ['voice', 'video', 'callback'];
+    const drawn = (options: Parameters<typeof show>[0]) => { const one = show({ plan: [...ALL_KEYS, 'widget_tickets', 'widget_call_actions'], ...options }); const ids = menu(); one.unmount(); return ids; };
+    expect(drawn({ settings: row(on) })).toEqual(['ticket', 'tickets', ...calls]);
+    expect(drawn({ settings: row({ ...on, ticket_mode: 'off' }) })).toEqual([]);
+    expect(drawn({ settings: row({ ...on, ticket_mode: 'off', end_chat_enabled: true }) })).toEqual([...calls, 'end']);
+    expect(drawn({ template: 't2', settings: row({ ...on, ticket_mode: 'off' }) })).toEqual(['history', 'sound', ...calls]);
+  });
+
   it('t1 and t2 have a menu of their own from the start; for them the switch adds the language', () => {
     for (const template of ['t1', 't2', 't1-intl', 't2-intl']) {
       const one = show({ template, languages: true });

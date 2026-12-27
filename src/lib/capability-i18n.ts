@@ -115,6 +115,8 @@ const EN_LABELS: Record<string, string> = {
   widget_rating_styles: 'Look of the Rating',
   widget_transcript_email: 'Chat Transcript by E-mail',
   widget_rating_reminder: 'Rating Reminder by E-mail',
+  widget_call_actions: 'Calls from the Chat',
+  call_screen_share: 'Screen Sharing in Calls',
   inbox_ai_queue: 'Inbox AI Queue Tab',
   inbox_needs_human: 'Inbox "Needs Human" Tab',
   inbox_team_chat: 'Inbox Colleagues Chat',
@@ -458,6 +460,14 @@ const FA: Record<string, CapabilityText> = {
   widget_rating_reminder: {
     label: 'ایمیل یادآوری امتیاز',
     description: 'بازدیدکننده‌ای که هوش مصنوعی گفتگویش را حل کرده و هنوز امتیاز نداده است، یک روز بعد فقط یک ایمیل می‌گیرد. به ماژول «دستیار هوش مصنوعی» نیاز دارد. هر فضای کاری باید آن را در «ویجت ← ابزارهای گفتگو» هم روشن کند.',
+  },
+  widget_call_actions: {
+    label: 'تماس از داخل گفتگو',
+    description: 'بازدیدکننده از داخل گفتگو تماس صوتی یا تصویری می‌گیرد یا درخواست تماس می‌دهد. این کار با ویجت تماس خود فضای کاری انجام می‌شود که باید در همان صفحه نصب باشد و امکانات پلن، ساعت کاری و سایت‌های مجاز همان ویجت را دارد. به ماژول «مرکز تماس» نیاز دارد. هر فضای کاری باید آن را در «ویجت ← رفتار» هم روشن کند.',
+  },
+  call_screen_share: {
+    label: 'اشتراک صفحه در تماس',
+    description: 'بازدیدکننده و اپراتور هنگام تماس صفحه‌شان را به هم نشان می‌دهند، هم در تماس‌های گفتگو و هم در مرکز تماس. در تماسی که ضبط می‌شود اشتراک صفحه ممکن نیست. به ماژول «صوت و تصویر» نیاز دارد و فقط وقتی کار می‌کند که «اشتراک صفحه» در پنل سوپر ادمین، «مرکز تماس ← قابلیت‌ها»، روشن باشد. هر فضای کاری باید آن را در «ویجت ← رفتار» هم روشن کند.',
   },
   inbox_ai_queue: {
     label: 'تب صف هوش مصنوعی در صندوق ورودی',
@@ -1015,6 +1025,14 @@ const TR: Record<string, CapabilityText> = {
   widget_rating_reminder: {
     label: 'E-posta ile puanlama hatırlatması',
     description: 'Yapay zekânın çözdüğü bir sohbeti puanlamamış ziyaretçi bir gün sonra tek bir e-posta alır. “Yapay Zekâ Asistanı” modülü gerekir. Her çalışma alanı bunu Widget → Sohbet araçları altında da açmalıdır.',
+  },
+  widget_call_actions: {
+    label: 'Sohbetten arama',
+    description: 'Ziyaretçi sohbetin içinden sesli veya görüntülü arama başlatır ya da geri arama ister. Bunun için çalışma alanının kendi çağrı widget’ı kullanılır; aynı sayfada kurulu olmalıdır ve onun plan özellikleri, saatleri ve izinli siteleri geçerlidir. “Çağrı Merkezi” modülü gerekir. Her çalışma alanı bunu Widget → Davranış altında da açmalıdır.',
+  },
+  call_screen_share: {
+    label: 'Aramada ekran paylaşımı',
+    description: 'Ziyaretçi ve operatör arama sırasında ekranlarını birbirine gösterir; hem sohbetteki aramalarda hem de çağrı merkezinde. Kaydedilen bir aramada ekran paylaşılamaz. “Sesli ve Görüntülü” modülü gerekir ve yalnızca Süper Yönetici panelinde Çağrı Merkezi → Özellikler altındaki “Ekran paylaşımı” açıkken çalışır. Her çalışma alanı bunu Widget → Davranış altında da açmalıdır.',
   },
   inbox_ai_queue: {
     label: 'Gelen Kutusu Yapay Zekâ Kuyruğu Sekmesi',

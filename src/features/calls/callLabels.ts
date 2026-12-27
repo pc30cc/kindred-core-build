@@ -79,6 +79,8 @@ export function recordingErrorMessage(t: TFn, error: unknown): string {
       || (error instanceof Error ? error.message : error)
       || '',
   );
+  // A call whose screen is shown is not recorded (src/i18n/callScreenShare.ts).
+  if (raw.includes('screen_share_active')) return t('callShare.errors.screen_share_active');
   const codes = [
     'recording_consent_missing',
     'provider_not_configured',

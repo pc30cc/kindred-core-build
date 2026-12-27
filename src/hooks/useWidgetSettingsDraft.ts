@@ -49,6 +49,8 @@ const FIELD_LABEL_KEYS: Record<string, string> = {
   first_response_timeout_minutes: 'widgetPage.behavior.assignment.timeout',
   inactivity_close_hours: 'widgetPage.behavior.assignment.inactivityClose',
   visitor_reply_email: 'widgetPage.behavior.visitorReplyEmail',
+  call_actions_enabled: 'widgetCalls.actions',
+  call_screen_share_enabled: 'widgetCalls.share',
   shop_cards_enabled: 'widgetShop.parts.products',
   shop_cart_enabled: 'widgetShop.parts.cart',
   shop_coupons_enabled: 'widgetShop.parts.coupons',
@@ -77,6 +79,7 @@ export function widgetSaveErrorMessage(err: unknown, t: Translate): string {
   if (e.code === 'entitlements_unavailable') return t('widgetPage.save.errorPlanUnread');
   const languageText = visitorLanguageErrorText(t, e.code, e.language);
   if (languageText) return languageText;
+  if (e.code === 'calls_migration_required') return t('widgetCalls.errors.calls_migration_required');
   if (e.code === 'home_cards_migration_required') return t('homeCards.errors.home_cards_migration_required');
   if (e.code === 'shop_migration_required') return t('widgetShop.errors.shop_migration_required');
   if (e.code === 'tickets_migration_required') return t('widgetTickets.errors.tickets_migration_required');

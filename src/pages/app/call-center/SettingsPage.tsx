@@ -80,6 +80,7 @@ import { visitorLanguageErrorText, visitorLanguageLabel, visitorLanguageName } f
 import { isPackLanguage, visitorLanguage } from '../../../../shared/visitorLanguages';
 import { WIDGET_VISITOR_LANGUAGES_KEY } from '../../../../shared/visitorWidgetPlanKeys';
 import { LockedWidgetFeatures } from '@/components/app/widget/LockedWidgetFeatures';
+import { CallCenterCallsCard } from '@/features/widgetCalls/WidgetCallsCard';
 // CC-2G-UI-Architecture-Fix — read canonical departments from
 // Team & Departments instead of the deprecated Call Center departments
 // hook. Only departments with a Call Center channel enabled are
@@ -724,6 +725,8 @@ export default function CallCenterSettingsPage() {
         />
         <TranslateLink kind="call_form" />
       </Section>
+      {/* The chat's side of these calls: settings of the chat widget, saved at once. */}
+      <CallCenterCallsCard key={workspace?.id} workspaceId={workspace?.id} />
       </TabsContent>
 
       <TabsContent value="availability" className="space-y-6 mt-0">

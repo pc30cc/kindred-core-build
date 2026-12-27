@@ -21,6 +21,7 @@ const capabilityKeys = [
   'widget_launcher_label', 'widget_launcher_size', 'widget_launcher_icon', 'widget_composer_placeholder',
   'widget_team_avatars', 'widget_workspace_logo', 'widget_powered_by', 'widget_powered_by_toggle', 'visitor_flows',
   'widget_product_cards', 'widget_cart', 'widget_coupons', 'widget_tickets',
+  'widget_call_actions', 'call_screen_share',
 ];
 const state = vi.hoisted(() => ({
   row: {} as Record<string, unknown>,

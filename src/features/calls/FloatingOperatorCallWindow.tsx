@@ -19,6 +19,7 @@ import type { CallVideoQuality } from '@/hooks/useLiveKitCall';
 import { callLayer } from './callLayer';
 import { useOperatorCall } from './OperatorCallContext';
 import { VideoCallStage, AudioCallStage, LocalVideoPiP } from './CallStage';
+import { OwnScreen, ScreenShareControls, SharedScreen } from './ScreenShareParts';
 import { useTranslation } from '@/i18n';
 
 const EXPANDED_W = 860;
@@ -28,7 +29,7 @@ const EXPANDED_PORTRAIT_W = 380;
 const EXPANDED_PORTRAIT_H = 640;
 
 export function FloatingOperatorCallWindow() {
-  const { surface, waitingForVisitor, live, loading, floatingMode, setFloatingMode, dockVisible, cancelInvite, hangup, closeTerminal, lastEnded, videoQuality, setVideoQuality } = useOperatorCall();
+  const { surface, waitingForVisitor, live, share, loading, floatingMode, setFloatingMode, dockVisible, cancelInvite, hangup, closeTerminal, lastEnded, videoQuality, setVideoQuality } = useOperatorCall();
   const i18n = useTranslation();
   const safeT = (key: string, fallback: string, vars?: Record<string, string>): string => {
     const value = (i18n.t as unknown as (k: string, v?: Record<string, string>) => string)(key, vars);
@@ -123,7 +124,11 @@ export function FloatingOperatorCallWindow() {
     obs.observe(root, { attributes: true, attributeFilter: ['data-video-orientation'] });
     return () => obs.disconnect();
   }, [isVideo, firstRemoteVideoTrack]);
-  const isPortraitStage = isVideo && remoteOrientation === 'portrait';
+  // A shared screen takes the window; whoever is in the call stands beside it.
+  const screenShown = !!share.theirs;
+  /** The row of controls has the share's too, with their lines. */
+  const shareRow = share.on || share.note !== null;
+  const isPortraitStage = isVideo && remoteOrientation === 'portrait' && !screenShown;
   const status =
     isRemoteEndedTerminal ? safeT('inbox.callSurface.callEnded', 'Call ended') :
     live.state === 'connecting' ? safeT('inbox.callSurface.statusConnecting', 'Connecting') :
@@ -305,11 +310,18 @@ export function FloatingOperatorCallWindow() {
             <Loader2 className="h-8 w-8 animate-spin" aria-hidden="true" />
             <span className="text-sm font-medium">{safeT('inbox.callSurface.establishing', 'Connecting media…')}</span>
           </div>
-        ) : isVideo ? (
-          <VideoCallStage remote={live.remote} size="large" />
         ) : (
-          <AudioCallStage remote={live.remote} />
+          // Shown or not, the stage keeps its place in the page: the call's sound is in it.
+          <div className={screenShown ? 'absolute inset-x-3 bottom-32 top-16 z-20 flex gap-3 max-sm:bottom-44 max-sm:top-20 max-sm:flex-col' : 'contents'}>
+            <SharedScreen share={share} tall className="min-h-0 flex-1" />
+            <div className={screenShown ? 'w-36 shrink-0 max-sm:h-24' : 'contents'}>
+              {isVideo
+                ? <VideoCallStage remote={live.remote} size={screenShown ? 'small' : 'large'} />
+                : <AudioCallStage remote={live.remote} small={screenShown} />}
+            </div>
+          </div>
         )}
+        <OwnScreen share={share} className="absolute end-4 top-16 z-20 w-40 max-sm:top-20 max-sm:w-32" />
 
         {isVideo && surface.phase === 'connected' && !isRemoteEndedTerminal && (
           <LocalVideoPiP
@@ -317,15 +329,20 @@ export function FloatingOperatorCallWindow() {
             cameraEnabled={live.cameraEnabled}
             className={cn(
               'absolute z-20 overflow-hidden rounded-lg border border-call-stage-foreground/30 bg-call-stage shadow-elevated ring-1 ring-call-stage-foreground/15',
-              isPortraitStage
-                ? 'bottom-24 right-3 h-[120px] w-[88px] max-sm:bottom-24 max-sm:right-2 max-sm:h-[104px] max-sm:w-[78px]'
-                : 'bottom-24 right-5 h-[160px] w-[120px] max-sm:bottom-24 max-sm:right-3 max-sm:h-[124px] max-sm:w-[92px]',
+              // Beside a shown screen, not on it: at the foot of the people's own column.
+              screenShown
+                ? 'bottom-32 end-4 h-[120px] w-[90px] max-sm:bottom-44 max-sm:h-24 max-sm:w-[72px]'
+                : isPortraitStage
+                  ? 'bottom-24 right-3 h-[120px] w-[88px] max-sm:bottom-24 max-sm:right-2 max-sm:h-[104px] max-sm:w-[78px]'
+                  : 'bottom-24 right-5 h-[160px] w-[120px] max-sm:bottom-24 max-sm:right-3 max-sm:h-[124px] max-sm:w-[92px]',
+              // Clear of the share's own lines and the second row of controls.
+              shareRow && !screenShown && (isPortraitStage ? 'bottom-44 max-sm:bottom-44' : 'bottom-32 max-sm:bottom-44'),
             )}
           />
         )}
 
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-44 bg-gradient-to-t from-call-stage via-call-stage/70 to-transparent" aria-hidden="true" />
-        <div className="absolute inset-x-0 bottom-0 z-30 flex items-center justify-center gap-3 px-4 pb-5 pt-10">
+        <div className={cn('pointer-events-none absolute inset-x-0 bottom-0 z-10 h-44 bg-gradient-to-t from-call-stage via-call-stage/70 to-transparent', shareRow && 'max-sm:h-64')} aria-hidden="true" />
+        <div className={cn('absolute inset-x-0 bottom-0 z-30 flex items-center justify-center gap-3 px-4 pb-5 pt-10', shareRow && 'flex-wrap')}>
           {!isRemoteEndedTerminal && (
             <Button size="sm" variant="outline" className={cn('h-12 w-12 rounded-full border-call-stage-foreground/20 bg-card/75 p-0 text-foreground shadow-elevated backdrop-blur-xl hover:bg-card', !live.micEnabled && 'border-destructive/40 bg-destructive/15 text-destructive')} onClick={stop(live.toggleMic)} aria-label={live.micEnabled ? safeT('inbox.callSurface.muteMic', 'Mute microphone') : safeT('inbox.callSurface.unmuteMic', 'Unmute microphone')} title={live.micEnabled ? safeT('inbox.callSurface.muteMic', 'Mute microphone') : safeT('inbox.callSurface.unmuteMic', 'Unmute microphone')}>
               {live.micEnabled ? <Mic className="h-5 w-5" /> : <MicOff className="h-5 w-5" />}
@@ -345,6 +362,7 @@ export function FloatingOperatorCallWindow() {
               {live.switchingCamera ? <Loader2 className="h-5 w-5 animate-spin" /> : <SwitchCamera className="h-5 w-5" />}
             </Button>
           )}
+          {!isRemoteEndedTerminal && <ScreenShareControls share={share} look="window" />}
           {!isRemoteEndedTerminal && isVideo && surface.phase === 'connected' && (
             <Select value={videoQuality} onValueChange={(v) => void setVideoQuality(v as CallVideoQuality)}>
               <SelectTrigger className="h-12 w-auto gap-2 rounded-full border-call-stage-foreground/20 bg-card/75 px-3 text-foreground shadow-elevated backdrop-blur-xl hover:bg-card">

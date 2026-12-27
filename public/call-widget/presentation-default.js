@@ -913,6 +913,53 @@
     loadPanelFn = typeof context.loadPanel === 'function' ? context.loadPanel : null;
     rendering = true;
     try { paint(ctrl, context); } finally { rendering = false; }
+    try { shareScreen(ctrl); } catch (_) { /* the call goes on without it */ }
+  }
+
+  // ─── a screen shown in a call: public/widget/runtime-share.js, one file for both widgets ─
+  var SH = null;         // what it does for this widget, once it is in
+  var shLoad = null;     // the file on its way: whether the call may count on it
+  /**
+   * Only a bootstrap that names the file has any of this. It comes with the visitor's own call, and the call's token is
+   * asked for once it is in (3 s at most), so that the token says what this page can do with a screen.
+   */
+  function shareScreen(ctrl) {
+    var assets = assetsOf(), url = assets.share_script_url;
+    if (SH) SH.sync();
+    if (shLoad || !url || ctrl.preview || !/^(loading|queue|in_call)/.test(ctrl.state)) return;
+    function full(path) { return /^https?:/i.test(path) ? path : hostCtx.origin + path; }
+    shLoad = new Promise(function (done) {
+      (function add(src, again) {
+        var node = document.createElement('script');
+        node.onload = function () {
+          try {
+            SH = global.__gs_mod_share.forCallWidget(ctrl, { root: rootEl, style: full(assets.share_style_url) });
+            SH.ready.then(done);
+          } catch (_) { done(); /* not the file it should be */ }
+        };
+        // This build's name, else the one that every build has.
+        node.onerror = function () { if (again) done(); else add(src.replace(/\.[0-9a-f]+(\.js)$/, '$1'), 1); };
+        node.src = src;
+        document.head.appendChild(node);
+      })(full(url));
+    });
+    var token = ctrl.requestJoinToken, leave = ctrl.disconnectRoom, asked;
+    // The call is over here, whoever ended it: a shown screen first.
+    ctrl.disconnectRoom = function () {
+      if (SH) SH.destroy();
+      leave.call(ctrl);
+    };
+    ctrl.requestJoinToken = function () {
+      var id = ctrl.callId;
+      if (asked === id) return;
+      asked = id;
+      capped(shLoad, 3000).then(function (ok) {
+        asked = 0;
+        if (ctrl.callId !== id) return;
+        ctrl.screenShare = ok ? global.__gs_mod_share.ability() : null;
+        token.call(ctrl);
+      });
+    };
   }
 
   function paint(ctrl, context) {
@@ -1115,6 +1162,7 @@
     destroy: function (instance) {
       if (P.inst && typeof P.inst.destroy === 'function') { try { P.inst.destroy(); } catch (_) { /* ignore */ } }
       P.inst = null;
+      if (SH) SH.destroy();
       chatUnwatch();
       clearTimeout(L.shTimer);
       L.shAt = 0;

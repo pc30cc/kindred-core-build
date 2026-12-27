@@ -101,6 +101,8 @@ export interface SiteOptions {
   shop?: boolean;
   /** The visitor's tickets, which answer for their conversations too, and how tickets are offered. */
   tickets?: { server: TicketServer; mode: 'both' | 'prefer' };
+  /** The call center's calls in the chat, and a screen shown in the chat's own (docs/visitor-widget/P7.md §5.1): `calls` of /config. */
+  calls?: { actions?: boolean; share?: boolean };
   /** The pages are a running store's own (e2e/shopRealStore.spec.ts), with the script tag its plugin writes; only Web Yar's side is answered here. */
   store?: {
     origin: string;
@@ -238,11 +240,16 @@ export class LanguageSite {
         chat: this.url('runtime-chat.js'), kb: this.url('runtime-kb.js'), late: this.url('runtime-late.js'), extras: this.url(t.extras),
         ...(t.coreFeatures ? { ext: this.url('runtime-ext.js') } : {}), ...(choice ? { lang: this.url('runtime-lang.js') } : {}),
         ...(this.options.forms || this.options.tickets ? { form: this.url('runtime-form.js') } : {}), ...(this.options.tickets ? { ticket: this.url('runtime-ticket.js') } : {}), ...(this.options.flows ? { flow: this.url('runtime-flow.js') } : {}), ...(this.options.shop ? { shop: this.url('runtime-shop.js') } : {}),
+        ...(this.options.calls?.actions ? { calls: this.url('runtime-calls.js') } : {}), ...(this.options.calls?.share ? { share: this.url('runtime-share.js') } : {}),
       },
       ...(this.options.forms ? { forms: { words: wordsOf(id, 'form'), styleUrl: this.url('runtime-form.css'), prechat: demoForm(), offline: demoForm() } } : {}),
       ...(this.options.flows ? { flows: { ids: [DEMO_FLOW], words: wordsOf(id, 'flow'), styleUrl: this.url('runtime-flow.css') } } : {}),
       ...(this.options.shop ? { shop: { products: true, cart: true, coupons: true, words: wordsOf(id, 'shop'), styleUrl: this.url('runtime-shop.css') } } : {}),
       ...(this.options.tickets ? { tickets: { mode: this.options.tickets.mode, words: wordsOf(id, 'ticket'), formWords: wordsOf(id, 'form'), styleUrl: this.url('runtime-ticket.css'), formStyleUrl: this.url('runtime-form.css') } } : {}),
+      ...(this.options.calls ? { calls: {
+        actions: !!this.options.calls.actions, share: !!this.options.calls.share, words: wordsOf(id, 'callx'),
+        styleUrl: this.options.calls.actions ? this.url('runtime-calls.css') : null, shareStyleUrl: this.options.calls.share ? this.url('runtime-share.css') : null,
+      } } : {}),
       ...this.options.config,
     };
   }

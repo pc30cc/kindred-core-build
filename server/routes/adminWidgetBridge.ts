@@ -1,4 +1,4 @@
-import { bridgeEgressRoutes, type BridgeRouteState, bridgeDirectoryFilters, bridgeInboxFilters, type BridgeBatchItem, type BridgeInboxCounts, type BridgeInboxSite, type BridgeDirectorySite, type BridgeLiveCampaign, type BridgeLiveFrame, type BridgeLiveStep } from '../../shared/widgetBridge.js';
+import { isInternationalBridgeDirectory, isInternationalBridgeProvider, bridgeEgressRoutes, type BridgeRouteState, bridgeDirectoryFilters, bridgeInboxFilters, type BridgeBatchItem, type BridgeInboxCounts, type BridgeInboxSite, type BridgeDirectorySite, type BridgeLiveCampaign, type BridgeLiveFrame, type BridgeLiveStep } from '../../shared/widgetBridge.js';
 import { isBridgeProviderSite } from '../../shared/widgetBridgeTargets.js';
 import { createBridgeBatch, MAX_BATCH_SITES } from '../services/widgetBridge/batches.js';
 import { Router, type Request, type Response } from 'express';
@@ -20,6 +20,10 @@ const params = (res: Response) => {
   return [scope.appId, scope.ownerId, scope.workspaceId];
 };
 const scoped = 'app_id=$1 AND owner_id=$2 AND workspace_id=$3';
+// Use the authenticated server scope, never a client-supplied brand or locale.
+const isRespok = (res: Response) => (res.locals.bridgeScope as Scope).appId === 'respok';
+const permitsProvider = (res: Response, id: string) => !isRespok(res) || isInternationalBridgeProvider(id);
+const permitsDirectory = (res: Response, key: string) => !isRespok(res) || isInternationalBridgeDirectory(key);
 /** The panel's https origin for campaign tracking links, or null. */
 function linkBase(req: Request): string | null {
   const origin = req.get('origin');
@@ -62,13 +66,19 @@ adminWidgetBridgeRouter.use(async (req, res, next) => {
 adminWidgetBridgeRouter.get('/settings', handle(async (_req, res) => {
   const { rows } = await bridgePool().query(`SELECT enabled,identity,allowed_providers AS "allowedProviders",round_size AS "roundSize",interval_seconds AS "intervalSeconds" FROM widget_bridge_settings WHERE ${scoped}`, params(res));
   // Provider ids are stored as before and returned as the API's (providerIds.ts).
-  res.json({ settings: apiBridgeSettings(rows[0] || { enabled: false, identity: { name: '', email: '', phone: '' }, allowedProviders: [...storedBridgeProviders], roundSize: 1, intervalSeconds: 30 }) });
+  const settings = rows[0] || { enabled: false, identity: { name: '', email: '', phone: '' }, allowedProviders: [...storedBridgeProviders], roundSize: 1, intervalSeconds: 30 };
+  const allowedProviders = (settings.allowedProviders as string[]).filter(id => permitsProvider(res, id));
+  res.json({ settings: apiBridgeSettings({ ...settings, allowedProviders }) });
 }));
 
 adminWidgetBridgeRouter.put('/settings', handle(async (req, res) => {
   const parsed = bridgeSettingsSchema.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: 'invalid_settings' }); return; }
-  const { enabled, identity, allowedProviders, roundSize, intervalSeconds } = parsed.data;
+  const { enabled, identity, roundSize, intervalSeconds } = parsed.data;
+  const allowedProviders = parsed.data.allowedProviders.filter(id => permitsProvider(res, id));
+  if (req.body.allowedProviders !== undefined && allowedProviders.length !== parsed.data.allowedProviders.length) {
+    res.status(400).json({ error: 'invalid_settings' }); return;
+  }
   // Setting changes fence existing sessions and cancel unsent messages.
   // Dispatching messages are deliberately uncertain: never retry blindly.
   await bridgePool().query(`WITH saved AS (
@@ -127,13 +137,14 @@ adminWidgetBridgeRouter.delete('/settings', handle(async (_req, res) => {
 // Editing a saved list never starts/stops a conversation or changes an active batch.
 adminWidgetBridgeRouter.get('/site-lists', handle(async (_req, res) => {
   const { rows } = await bridgePool().query<{ site_lists: Record<string, unknown> | null }>(`SELECT site_lists FROM widget_bridge_settings WHERE ${scoped} AND NOT deleting`, params(res));
-  res.json({ lists: apiBridgeSiteLists(rows[0]?.site_lists) });
+  const lists = apiBridgeSiteLists(rows[0]?.site_lists);
+  res.json({ lists: Object.fromEntries(Object.entries(lists).filter(([id]) => id === 'shared' || permitsProvider(res, id))) });
 }));
 adminWidgetBridgeRouter.put('/site-lists/:provider', handle(async (req, res) => {
   // The list key is the provider's stored id; the API's id and the legacy one both name it.
   const key = z.enum(['shared', ...acceptedBridgeProviders] as const).transform(id => toStoredProvider(id)).safeParse(req.params.provider);
   const body = bridgeSiteListSchema.safeParse(req.body);
-  if (!key.success || !body.success) { res.status(400).json({ error: 'invalid_site_list' }); return; }
+  if (!key.success || !body.success || (key.data !== 'shared' && !permitsProvider(res, key.data))) { res.status(400).json({ error: 'invalid_site_list' }); return; }
   const value = { ...body.data, includeShared: key.data === 'shared' ? false : body.data.includeShared };
   // Update only this provider's key; concurrent saves of other lists are preserved.
   const { rows } = await bridgePool().query(`UPDATE widget_bridge_settings SET
@@ -163,11 +174,11 @@ adminWidgetBridgeRouter.get('/directory', handle(async (_req, res) => {
     (SELECT body FROM widget_bridge_directory_messages b WHERE b.app_id=$1 AND b.list_key=d.list_key) AS body
     FROM widget_bridge_directory_sites d ${directoryJoin}
     WHERE d.app_id=$1 GROUP BY d.list_key ORDER BY count(*) DESC,d.list_key`, params(res));
-  res.json({ lists: rows.map(row => ({ ...row, provider: directoryProvider(row.key) })) });
+  res.json({ lists: rows.filter(row => permitsDirectory(res, row.key)).map(row => ({ ...row, provider: directoryProvider(row.key) })) });
 }));
 
 adminWidgetBridgeRouter.get('/directory/:key', handle(async (req, res) => {
-  const key = directoryKey.safeParse(req.params.key);
+  const key = directoryKey.refine(id => permitsDirectory(res, id)).safeParse(req.params.key);
   const query = z.object({
     status: z.enum(bridgeDirectoryFilters).default('all'),
     q: z.string().trim().toLowerCase().max(100).regex(/^[a-z0-9.-]*$/).default(''),
@@ -191,7 +202,7 @@ adminWidgetBridgeRouter.get('/directory/:key', handle(async (req, res) => {
 
 // Fills the batch draft only: the Super Admin still reviews it and presses Start.
 adminWidgetBridgeRouter.get('/directory/:key/next', handle(async (req, res) => {
-  const key = directoryKey.safeParse(req.params.key);
+  const key = directoryKey.refine(id => permitsDirectory(res, id)).safeParse(req.params.key);
   const limit = z.coerce.number().int().min(1).max(500).safeParse(req.query.limit);
   if (!key.success || !limit.success) { res.status(400).json({ error: 'invalid_directory' }); return; }
   const provider = directoryProvider(key.data);
@@ -211,7 +222,7 @@ adminWidgetBridgeRouter.get('/directory/:key/next', handle(async (req, res) => {
 // last send failed (`failed`, their contacts enabled again). Automatic: no
 // approval between sites; only AUTO_BATCH_FAILURE_BRAKE (25) failures in a row pause it.
 adminWidgetBridgeRouter.post('/directory/:key/send', handle(async (req, res) => {
-  const key = directoryKey.safeParse(req.params.key);
+  const key = directoryKey.refine(id => permitsDirectory(res, id)).safeParse(req.params.key);
   const body = z.object({ mode: z.enum(['new', 'failed']), clientBatchId: uuid }).strict().safeParse(req.body);
   if (!key.success || !body.success) { res.status(400).json({ error: 'invalid_directory' }); return; }
   const provider = directoryProvider(key.data);
@@ -238,7 +249,7 @@ adminWidgetBridgeRouter.post('/directory/:key/send', handle(async (req, res) => 
 // A list's default message (app-wide, like the lists). Empty clears it. Saving
 // it never queues anything: it only fills the draft when the list is prepared.
 adminWidgetBridgeRouter.put('/directory/:key/message', handle(async (req, res) => {
-  const key = directoryKey.safeParse(req.params.key);
+  const key = directoryKey.refine(id => permitsDirectory(res, id)).safeParse(req.params.key);
   const body = z.object({ body: z.string().trim().max(2000) }).strict().safeParse(req.body);
   if (!key.success || !body.success) { res.status(400).json({ error: 'invalid_directory' }); return; }
   const appId = params(res)[0];
@@ -356,6 +367,10 @@ adminWidgetBridgeRouter.post('/contacts', handle(async (req, res) => {
   const parsed = bridgeContactSchema.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: parsed.error.issues.some(issue => issue.message === 'provider_site_blocked') ? 'provider_site_blocked' : 'invalid_contact' }); return; }
   const value = parsed.data;
+  if ((value.provider !== 'auto' && !permitsProvider(res, value.provider)) ||
+      (isRespok(res) && Object.keys(value.selectors).length > 0)) {
+    res.status(400).json({ error: 'invalid_contact' }); return;
+  }
   if (!(await checkOutboundUrl(value.url)).ok) { res.status(400).json({ error: 'public_https_required' }); return; }
   const url = new URL(value.url); url.hash = '';
   const name = value.name || url.hostname;
@@ -509,6 +524,7 @@ adminWidgetBridgeRouter.post('/batches', handle(async (req, res) => {
   const parsed = bridgeBatchSchema.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: 'invalid_batch' }); return; }
   const { body, clientBatchId, provider } = parsed.data;
+  if (provider && !permitsProvider(res, provider)) { res.status(400).json({ error: 'invalid_batch' }); return; }
   const urls = [...new Set(parsed.data.urls.map(value => { const u = new URL(value); u.hash=''; return u.toString(); }))];
   const [appId, ownerId, workspaceId] = params(res);
   // Links are tracked under the panel's own origin: the browser's Origin,

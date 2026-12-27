@@ -7,7 +7,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { randomUuid } from '@/lib/uuid';
 import { bridgeRequest } from './api';
-import { bridgeDirectoryFilters, type BridgeBatchDraft, type BridgeDirectoryFilter, type BridgeDirectoryList, type BridgeDirectorySite } from '../../../shared/widgetBridge';
+import { SHIPS_IRAN_KIT } from '../../../shared/buildBrand';
+import { isInternationalBridgeDirectory, bridgeDirectoryFilters, type BridgeBatchDraft, type BridgeDirectoryFilter, type BridgeDirectoryList, type BridgeDirectorySite } from '../../../shared/widgetBridge';
 
 /**
  * Imported directories (e.g. Enamad), one list per widget found on each site,
@@ -26,7 +27,8 @@ export function DirectoryPanel({ workspaceId, onPrepare, onStarted }: { workspac
   const [status, setStatus] = useState<BridgeDirectoryFilter>('all');
   const [search, setSearch] = useState('');
   const [count, setCount] = useState(20);
-  const list = lists.data?.lists.find(value => value.key === picked) || lists.data?.lists[0];
+  const visibleLists = (lists.data?.lists ?? []).filter(entry => SHIPS_IRAN_KIT || isInternationalBridgeDirectory(entry.key));
+  const list = visibleLists.find(value => value.key === picked) || visibleLists[0];
   const q = search.trim().toLowerCase().replace(/[^a-z0-9.-]/g, '');
   const sites = useInfiniteQuery({
     queryKey: ['widget-bridge-directory', user?.id, workspaceId, list?.key, status, q],
@@ -77,13 +79,13 @@ export function DirectoryPanel({ workspaceId, onPrepare, onStarted }: { workspac
     <h2 className="font-semibold">{t('widgetBridge.directory.title')}</h2>
     <p className="text-sm text-muted-foreground">{t('widgetBridge.directory.help')}</p>
     {lists.error && <p role="alert" className="text-sm text-destructive">{t('widgetBridge.directory.error')}</p>}
-    {lists.data && !lists.data.lists.length && <p className="text-sm text-muted-foreground">{t('widgetBridge.directory.empty')}</p>}
+    {lists.data && !visibleLists.length && <p className="text-sm text-muted-foreground">{t('widgetBridge.directory.empty')}</p>}
     {list && <>
       <div className="grid gap-4 sm:grid-cols-3">
         <div className="space-y-2 sm:col-span-2"><Label htmlFor="bridge-directory-list">{t('widgetBridge.directory.list')}</Label>
           <select id="bridge-directory-list" className="h-10 w-full rounded-md border bg-background px-3" value={list.key} disabled={send.isPending}
             onChange={event => { setPicked(event.target.value); prepare.reset(); send.reset(); }}>
-            {lists.data!.lists.map(value => <option key={value.key} value={value.key}>
+            {visibleLists.map(value => <option key={value.key} value={value.key}>
               {value.label} · {number(value.total)} · {t('widgetBridge.directory.messaged')}: {number(value.messaged)}
             </option>)}
           </select></div>

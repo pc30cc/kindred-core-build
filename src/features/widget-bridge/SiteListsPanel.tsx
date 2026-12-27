@@ -5,7 +5,8 @@ import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { bridgeRequest } from './api';
-import { bridgeProviders, bridgeListDraft, normalizeBridgeUrls, type BridgeListKey, type BridgeSiteLists, type BridgeSiteList, type BridgeBatchDraft } from '../../../shared/widgetBridge';
+import { bridgeProviders, defaultSiteList } from './providers';
+import { bridgeListDraft, normalizeBridgeUrls, type BridgeListKey, type BridgeSiteLists, type BridgeSiteList, type BridgeBatchDraft } from '../../../shared/widgetBridge';
 import { bridgeProviderLabel } from './providerLabel';
 
 export function SiteListsPanel({ workspaceId, onPrepare }: { workspaceId: string; onPrepare: (draft: BridgeBatchDraft) => void }) {
@@ -14,7 +15,7 @@ export function SiteListsPanel({ workspaceId, onPrepare }: { workspaceId: string
   const qc = useQueryClient();
   const queryKey = ['widget-bridge-site-lists', user?.id, workspaceId];
   const query = useQuery({ queryKey, queryFn: () => bridgeRequest<{ lists: BridgeSiteLists }>(workspaceId, '/site-lists') });
-  const [key, setKey] = useState<BridgeListKey>('goftino');
+  const [key, setKey] = useState<BridgeListKey>(defaultSiteList);
   const [drafts, setDrafts] = useState<Partial<Record<BridgeListKey, { text: string; includeShared: boolean }>>>({});
   const lists = query.data?.lists || {};
   const value = drafts[key] || { text: (lists[key]?.urls || []).join('\n'), includeShared: lists[key]?.includeShared || false };

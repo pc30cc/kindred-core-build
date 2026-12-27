@@ -12,13 +12,14 @@
 
 /**
  * The sections of a pack, in the order they are written. `form`
- * (shared/widgetFormWords.ts) is drawn by the widget but sent by the server
- * with /config, only where it is used; `ai` (the AI's fixed lines,
+ * (shared/widgetFormWords.ts) and `flow` (shared/widgetFlowWords.ts) are
+ * drawn by the widget but sent by the server with /config, only where they
+ * are used; `ai` (the AI's fixed lines,
  * shared/aiFixedLines.ts) and `mail` (the visitor's reply e-mail,
  * shared/visitorMailWords.ts) are the server's alone. chatPackOf() names none
- * of the three, so no widget file carries them.
+ * of the four, so no widget file carries them.
  */
-export const PACK_SECTIONS = ['core', 't1', 't1x', 't2', 't2x', 'csat', 'loader', 'server', 'call', 'form', 'ai', 'mail'] as const;
+export const PACK_SECTIONS = ['core', 't1', 't1x', 't2', 't2x', 'csat', 'loader', 'server', 'call', 'form', 'flow', 'ai', 'mail'] as const;
 export type PackSection = (typeof PACK_SECTIONS)[number];
 export type PackWords = Record<string, string>;
 
@@ -75,13 +76,13 @@ export const COUNTED: Readonly<Record<string, string>> = {
 };
 
 /**
- * Chips whose words are SENT as the visitor's own message (the way to the
+ * Buttons whose words are SENT as the visitor's own message (the way to the
  * team, t2's order row): the operator reads them as if the visitor had typed
  * them, so they are in the visitor's voice, never an order to the visitor
  * ("I want to talk to your team", not "Talk to our team"). For whoever writes
  * or reads a pack; no code can check it.
  */
-export const VISITOR_VOICE: readonly string[] = ['server.topicContact', 't2.trackMsg'];
+export const VISITOR_VOICE: readonly string[] = ['server.topicContact', 't2.trackMsg', 'flow.human'];
 
 /** Not words of a language: the byte units and an example address, the same everywhere unless a pack says otherwise. */
 const NOT_WORDS = /^(?:[KM]?B|\S+@\S+)$/;

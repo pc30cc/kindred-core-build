@@ -37,6 +37,8 @@ import {
   type HomeCardLocale, type HomeCardProblem, type HomeCardText, type HomeCardType, type PanelHomeCard,
 } from '../../../../shared/widgetHomeCards';
 import { publicHttpsUrl } from '../../../../shared/publicLink';
+import { FlowSelect } from '@/features/widgetFlows/FlowSelect';
+import { flowsOffered, type FlowOffer } from '@/features/widgetFlows/flowOffer';
 import { homeCardsProblem, newHomeCard } from './homeCardsDraft';
 
 /** How an address starts, in every language. */
@@ -64,6 +66,8 @@ export interface HomeCardsEditorProps {
   articlesFailed: boolean;
   kbEnabled: boolean;
   chatEnabled: boolean;
+  /** The guided flows a contact card can start. */
+  flows?: FlowOffer;
   onChange: (next: PanelHomeCard[]) => void;
   /** The link to these texts' translations, once there is a card. */
   translations?: ReactNode;
@@ -72,7 +76,7 @@ export interface HomeCardsEditorProps {
 type Patch = Record<string, unknown>;
 
 export function HomeCardsEditor({
-  workspaceId, cards, saved, allowed, locales, articles, articlesFailed, kbEnabled, chatEnabled, onChange, translations,
+  workspaceId, cards, saved, allowed, locales, articles, articlesFailed, kbEnabled, chatEnabled, flows, onChange, translations,
 }: HomeCardsEditorProps) {
   const { t, locale } = useTranslation();
   const tk = (key: string, params?: Record<string, string | number>) => t(key as TranslationKey, params);
@@ -397,6 +401,9 @@ export function HomeCardsEditor({
                   <>
                     {textField(card, 'title', t('homeCards.fields.title'), HOME_CARD_LIMITS.title, error('title'))}
                     {textField(card, 'text', t('homeCards.fields.text'), HOME_CARD_LIMITS.text, error('text'))}
+                    {flows && (card.flow_id || flowsOffered(flows)) && (
+                      <FlowSelect offer={flows} value={card.flow_id ?? ''} optional disabled={!allowed} onPick={(id) => update(card.id, { flow_id: id || undefined })} />
+                    )}
                   </>
                 )}
                 {notes(card).map((note) => <p key={note} data-card-note className="text-[11px] leading-relaxed text-amber-800 dark:text-amber-300">{note}</p>)}
@@ -439,8 +446,10 @@ export function HomeCardsEditor({
 }
 
 /** The published articles, found by title; blind to a letter's spelling and to half spaces. */
-function ArticleField({ id, slug, articles, disabled, error, onPick }: {
+export function ArticleField({ id, label, slug, articles, disabled, error, onPick }: {
   id: string;
+  /** A home card's article unless said. */
+  label?: string;
   slug: string;
   articles: readonly HomeCardArticle[] | undefined;
   disabled: boolean;
@@ -452,7 +461,7 @@ function ArticleField({ id, slug, articles, disabled, error, onPick }: {
   const chosen = articles?.find((a) => a.slug === slug);
   return (
     <div className="space-y-1">
-      <Label htmlFor={id} className="text-xs font-medium">{t('homeCards.fields.article')}</Label>
+      <Label htmlFor={id} className="text-xs font-medium">{label ?? t('homeCards.fields.article')}</Label>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button

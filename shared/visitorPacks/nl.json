@@ -725,6 +725,24 @@
     "contact_missing": "Laat ook uw adres of nummer achter, dan bereiken we u op deze manier.",
     "file_missing": "Kies het bestand opnieuw."
   },
+  "flow": {
+    "region": "Begeleide stappen",
+    "back": "Terug",
+    "restart": "Opnieuw beginnen",
+    "human": "Met iemand praten",
+    "more": "Alles tonen ({n})",
+    "next": "Volgende kaart",
+    "previous": "Vorige kaart",
+    "card": "Kaart {n} van {total}",
+    "chosen": "Uw keuze: {choice}",
+    "sent": "Uw antwoorden zijn verzonden.",
+    "handed": "Uw keuzes zijn doorgegeven aan ons team.",
+    "failed": "Dat is niet gelukt. Probeer het opnieuw.",
+    "moved": "U was al verder. Dit is de huidige stap.",
+    "gone": "Deze stappen zijn niet meer beschikbaar. U kunt hieronder uw bericht schrijven.",
+    "write": "U kunt ook altijd uw bericht schrijven.",
+    "summary": "Gekozen in de begeleide stappen"
+  },
   "ai": {
     "greeting": "Hallo! Hoe kan ik u helpen?",
     "triggerGreeting": "Hallo, hoe kan ik u helpen?",

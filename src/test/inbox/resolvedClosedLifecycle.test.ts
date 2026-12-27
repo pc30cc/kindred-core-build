@@ -240,7 +240,8 @@ describe('channel ingest wiring (Telegram / Bale / WhatsApp / Instagram)', () =>
 });
 
 describe('widget ingest wiring', () => {
-  const src = read('server/routes/widget.ts');
+  // The route, and the part of it that finds or opens the conversation (shared with the guided flows).
+  const src = read('server/routes/widget.ts') + read('server/services/widget/openConversation.ts');
 
   it('never silently flips resolved/closed to open', () => {
     expect(src).not.toContain("if (['closed', 'resolved'].includes(conv.status))");

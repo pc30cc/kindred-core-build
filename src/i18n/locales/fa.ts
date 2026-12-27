@@ -6,6 +6,7 @@ import { visitorLanguagesFa } from '../visitorLanguages';
 import { messageTranslationFa } from '../messageTranslation';
 import { contentTranslationFa } from '../contentTranslation';
 import { widgetFormsFa } from '../widgetForms';
+import { widgetFlowsFa } from '../widgetFlows';
 import { contentTranslationHelpFa } from '../contentTranslationHelp';
 import { aiAnswerLanguagesFa } from '../aiAnswerLanguages';
 import { adminAiModelsFa } from '../adminAiModels';
@@ -36,6 +37,7 @@ const fa: TranslationKeys = {
   messageTranslation: messageTranslationFa,
   contentTranslation: contentTranslationFa,
   widgetForms: widgetFormsFa,
+  widgetFlows: widgetFlowsFa,
   contentTranslationHelp: contentTranslationHelpFa,
   adminAiModels: adminAiModelsFa,
   adminPages: {
@@ -544,6 +546,7 @@ const fa: TranslationKeys = {
         ai_multilingual_answers: 'پاسخ هوش مصنوعی به زبان بازدیدکننده',
         content_translation: 'متن‌های ویجت و مرکز راهنما به چند زبان',
         advanced_forms: 'فیلدهای دلخواه در فرم‌های گفتگو و ارسال فرم داخل گفتگو',
+        visitor_flows: 'گفتگوی مرحله‌ای با گزینه، کارت و فرم',
         widget_home_cards: 'کارت‌های صفحه‌ی اول ویجت',
         widget_quick_topics: 'دکمه‌های موضوع در ویجت',
         widget_booking_page: 'دکمه‌ی رزرو وقت در ویجت',
@@ -12304,6 +12307,7 @@ const fa: TranslationKeys = {
       appearance: 'ظاهر',
       behavior: 'رفتار',
       smart: 'هوشمندسازی',
+      flows: 'گفتگوی مرحله‌ای',
       prechat: 'فرم پیش از گفتگو',
       availability: 'ساعات پاسخگویی',
       domains: 'دامنه‌ها',
@@ -12313,6 +12317,7 @@ const fa: TranslationKeys = {
       appearance: 'قالب، رنگ‌ها و متن‌ها',
       behavior: 'ماژول‌ها و حریم خصوصی',
       smart: 'حرکت‌های خودکار ویجت',
+      flows: 'مسیرهای قدم‌به‌قدم برای بازدیدکننده',
       prechat: 'فیلدهای پیش از گفتگو',
       availability: 'ساعات کاری و حضور',
       domains: 'دامنه‌های مجاز نمایش ویجت',
@@ -12416,7 +12421,7 @@ const fa: TranslationKeys = {
         action: 'عملکرد دکمه',
         actions: {
           none: 'بدون دکمه', open_chat: 'باز کردن گفتگو', open_home: 'باز کردن خانه',
-          open_kb: 'باز کردن پایگاه دانش', open_article: 'باز کردن یک مطلب راهنما', open_url: 'باز کردن یک پیوند',
+          open_kb: 'باز کردن پایگاه دانش', open_article: 'باز کردن یک مطلب راهنما', open_url: 'باز کردن یک پیوند', start_flow: 'شروع گفتگوی مرحله‌ای',
         },
         url: 'نشانی پیوند',
         urlInvalid: 'یک پیوند معتبر با http یا https وارد کنید.',

@@ -33,6 +33,7 @@ import {
   classifyStorageKey,
   isKnownLegacyStorageKey,
 } from '../../../server/services/storage/keys';
+import { isFlowImageKey } from '../../../shared/widgetFlows';
 
 const WS_A = '11111111-1111-1111-1111-111111111111';
 const WS_B = '22222222-2222-2222-2222-222222222222';
@@ -137,6 +138,10 @@ describe('key builders produce canonical, owner-scoped keys', () => {
   it('widgetAssetKey', () => {
     expect(widgetAssetKey({ workspaceId: WS_A, category: 'launcher', fileName: 'icon.svg' }).startsWith(`workspace/${WS_A}/widget/launcher/`)).toBe(true);
     expect(widgetAssetKey({ workspaceId: WS_A, category: 'assets', fileName: 'bg.png' }).startsWith(`workspace/${WS_A}/widget/assets/`)).toBe(true);
+    // A guided flow's picture: the key its documents may name, and no other workspace's.
+    const flow = widgetAssetKey({ workspaceId: WS_A, category: 'flow', fileName: 'card.png' });
+    expect(isFlowImageKey(flow, WS_A)).toBe(true);
+    expect(isFlowImageKey(flow, WS_B)).toBe(false);
   });
 
   it('aiAgentFileKey requires a UUID sourceId', () => {

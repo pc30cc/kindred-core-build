@@ -20,7 +20,8 @@ import { resolve } from 'node:path';
 const root = (p: string) => resolve(process.cwd(), p);
 const sql = readFileSync(root('database/migrations/071_atomic_inbound_conversation_getorcreate.sql'), 'utf8');
 const inbound = readFileSync(root('server/services/channels/inboundProcessing.ts'), 'utf8');
-const widget = readFileSync(root('server/routes/widget.ts'), 'utf8');
+// The route, and the part of it that finds or opens the conversation (shared with the guided flows).
+const widget = ['server/routes/widget.ts', 'server/services/widget/openConversation.ts'].map((file) => readFileSync(root(file), 'utf8')).join('\n');
 
 // ---------------------------------------------------------------- Part 1 ---
 

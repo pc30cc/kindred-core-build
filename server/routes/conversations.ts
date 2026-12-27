@@ -42,6 +42,7 @@ import {
   recordAuditAndEvent,
 } from '../services/conversationEvents.js';
 import { isActionActive } from '../services/observability/autoActionsCache.js';
+import { FLOW_SUMMARY_KIND } from '../../shared/widgetFlows.js';
 import { isBotProvider } from '../../shared/channels/botProviders.js';
 import { isTelegramMenuEventsVisible } from '../services/channels/telegram/settings.js';
 import { emitLog } from '../services/observability/metrics.js';
@@ -2718,7 +2719,10 @@ conversationsRouter.get('/:id/messages', async (req, res) => {
     // bubble with none. The agent's own logo is the one the widget shows the
     // visitor; derived once per read, and only when the thread has AI turns.
     // Null when the workspace never uploaded one: the apps draw their own.
-    const hasAiTurns = messages.some((m) => m.sender_type === 'ai' || m.sender_type === 'bot');
+    // What a visitor chose in a guided flow is a 'bot' row the AI never said.
+    const isAiTurn = (m: { sender_type?: unknown; metadata?: unknown }) => m.sender_type === 'ai'
+      || (m.sender_type === 'bot' && (m.metadata as { kind?: unknown } | null)?.kind !== FLOW_SUMMARY_KIND);
+    const hasAiTurns = messages.some(isAiTurn);
     const agentLogo = hasAiTurns
       ? await resolveWorkspaceAgentLogoUrl(config, conv.workspace_id).catch(() => null)
       : null;
@@ -2750,7 +2754,7 @@ conversationsRouter.get('/:id/messages', async (req, res) => {
         ...(list.length ? { attachment: list[0], attachments: list } : {}),
         sender_name: prof?.name ?? null,
         sender_avatar: prof?.avatar
-          ?? ((m.sender_type === 'ai' || m.sender_type === 'bot') ? agentLogo : null),
+          ?? (isAiTurn(m) ? agentLogo : null),
         // [{emoji, count, mine, visitor}] for this operator; absent without
         // any (in a ?since delta too: the message came back because its
         // reactions changed, and none means none now).

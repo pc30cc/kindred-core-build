@@ -23,6 +23,8 @@ import {
   SMART_OPERATORS, SMART_PRESENTATIONS, SMART_TRIGGERS, SMART_VARIABLES,
   operatorFitsField, operatorForField, validateSmartRuleForPublish, withoutEmptyLanguages, type SmartRuleDraft,
 } from '@/lib/widget/smartRules';
+import { FlowSelect } from '@/features/widgetFlows/FlowSelect';
+import { firstFlow, flowsOffered, type FlowOffer } from '@/features/widgetFlows/flowOffer';
 import { isSafeSmartUrl } from '@/lib/widget/smartEngine';
 import { AlertTriangle, ArrowLeft, ArrowRight, Check, Loader2 } from 'lucide-react';
 
@@ -40,6 +42,8 @@ export interface SmartRuleEditorProps {
   locales: string[];
   localeLabels: Record<string, string>;
   kbArticles?: { title: string; slug?: string | null }[];
+  /** The guided flows a rule can start. */
+  flows?: FlowOffer;
   saving?: boolean;
   onChange: (next: SmartRuleDraft) => void;
   onCancel: () => void;
@@ -49,7 +53,7 @@ export interface SmartRuleEditorProps {
 }
 
 export function SmartRuleEditor({
-  value, locales, localeLabels, kbArticles, saving, onChange, onCancel, onSave, translations,
+  value, locales, localeLabels, kbArticles, flows, saving, onChange, onCancel, onSave, translations,
 }: SmartRuleEditorProps) {
   const { t, dir, locale } = useTranslation();
   const rtl = dir === 'rtl';
@@ -367,11 +371,14 @@ export function SmartRuleEditor({
                 <Label className="text-xs">{t('widgetPage.smart.message.action')}</Label>
                 <Select
                   value={value.presentation_config.action}
-                  onValueChange={(v) => patchIn('presentation_config', { action: v as SmartRuleDraft['presentation_config']['action'] })}
+                  onValueChange={(v) => patchIn('presentation_config', {
+                    action: v as SmartRuleDraft['presentation_config']['action'],
+                    ...(v === 'start_flow' ? { flow_id: value.presentation_config.flow_id || firstFlow(flows) || null } : {}),
+                  })}
                 >
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    {SMART_ACTIONS.map((a) => (
+                    {SMART_ACTIONS.filter((a) => a !== 'start_flow' || a === value.presentation_config.action || flowsOffered(flows)).map((a) => (
                       <SelectItem key={a} value={a}>{t(`widgetPage.smart.message.actions.${a}` as TranslationKey)}</SelectItem>
                     ))}
                   </SelectContent>
@@ -398,6 +405,10 @@ export function SmartRuleEditor({
                   />
                 </div>
               </div>
+            )}
+
+            {value.presentation_config.action === 'start_flow' && flows && (
+              <FlowSelect offer={flows} value={value.presentation_config.flow_id ?? ''} onPick={(flow_id) => patchIn('presentation_config', { flow_id })} />
             )}
 
             {value.presentation_config.action === 'open_article' && (

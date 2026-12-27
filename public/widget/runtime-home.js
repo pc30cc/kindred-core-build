@@ -14,7 +14,8 @@
  *     vm.t       { video, newTab }: "Play the video", "opens in a new tab"
  *
  * Hooks, bound by Core: `data-home-article="<slug>"` opens the article,
- * `data-home-action="chat"` starts the conversation, `data-home-play` takes
+ * `data-home-action="chat"` starts the conversation
+ * (the guided flow of `data-home-flow` first), `data-home-play` takes
  * the cover off the video beside it and starts it. Links are links. A video is
  * the browser's own player with nothing fetched until it is started; pictures,
  * covers included, are asked for as they near the screen, with no referrer.
@@ -52,7 +53,7 @@
       return '<button type="button" class="wy-hc wy-hc-row" data-home-article="' + esc(c.slug) + '">' + BOOK + words(c.title, c.excerpt) + '</button>';
     }
     if (c.type === 'contact') {
-      return '<button type="button" class="wy-hc wy-hc-row" data-home-action="chat">' + CHAT + words(c.title, c.text) + '</button>';
+      return '<button type="button" class="wy-hc wy-hc-row" data-home-action="chat"' + (c.flowId ? ' data-home-flow="' + esc(c.flowId) + '"' : '') + '>' + CHAT + words(c.title, c.text) + '</button>';
     }
     if (c.type === 'image') {
       var picture = image(c.src, c.alt) + (c.title ? words(c.title) : '');

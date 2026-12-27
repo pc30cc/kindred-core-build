@@ -61,6 +61,7 @@ interface SmartRuleSource {
     mode?: unknown;
     action?: string;
     article_slug?: string | null;
+    flow_id?: string | null;
     url?: unknown;
     open_in_new_tab?: unknown;
     dismissible?: unknown;
@@ -96,6 +97,8 @@ export function toPublicSmartRule(row: SmartRuleSource) {
       mode: presentation.mode,
       action: presentation.action || 'none',
       article_slug: presentation.article_slug || null,
+      // Only where it is one: every other rule keeps the bytes it had.
+      ...(presentation.action === 'start_flow' ? { flow_id: presentation.flow_id || null } : {}),
       url: isSafeSmartUrl(presentation.url) ? presentation.url : null,
       open_in_new_tab: presentation.open_in_new_tab !== false,
       dismissible: presentation.dismissible !== false,

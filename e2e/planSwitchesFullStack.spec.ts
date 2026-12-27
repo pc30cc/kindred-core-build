@@ -45,14 +45,15 @@ interface Runtime {
 type Row = Record<string, unknown>;
 
 for (const side of [
-  { edition: 'international', build: 'respok', region: 'multi', active: ['en', 'tr'], main: 'en', locale: 'en-US', words: en, card: 'Talk to our team', topic: 'Orders', template: 'intl' },
-  { edition: 'iran', build: 'iran', region: 'iran', active: ['fa'], main: 'fa', locale: 'fa-IR', words: fa, card: 'با تیم ما گفتگو کنید', topic: 'سفارش‌ها', template: 'default' },
+  { edition: 'international', build: 'respok', region: 'multi', active: ['en', 'tr'], main: 'en', locale: 'en-US', words: en, card: 'Talk to our team', topic: 'Orders', guided: 'Track an order', plain: 'Ask about an order', template: 'intl' },
+  { edition: 'iran', build: 'iran', region: 'iran', active: ['fa'], main: 'fa', locale: 'fa-IR', words: fa, card: 'با تیم ما گفتگو کنید', topic: 'سفارش‌ها', guided: 'پیگیری سفارش', plain: 'پرسش درباره‌ی سفارش', template: 'default' },
 ] as const) test.describe(`plan switches (real stack), ${side.edition}`, () => {
   test.skip(process.env.E2E_FULL_STACK !== '1', 'needs E2E_FULL_STACK=1');
   test.describe.configure({ mode: 'serial', timeout: 120_000 });
   const words = side.words as typeof en;
   const [plan, onSale, ws] = [randomUUID(), randomUUID(), randomUUID()];
   const planName = 'Growth e2e';
+  let flow = '';
 
   let rt: Runtime;
   let db: Pool;
@@ -151,10 +152,18 @@ for (const side of [
     await q(`INSERT INTO public.widget_edition_settings (edition, visitor_languages) VALUES ($1, $2) ON CONFLICT (edition) DO UPDATE SET visitor_languages = EXCLUDED.visitor_languages`,
       [side.edition, { enabled: [side.main, 'de'], fallback: side.main }]);
     // Everything is set up while the plan has it…
+    const made = (await call('POST', `/api/widget-flows/${ws}`, { name: 'Orders e2e', draft: {
+      v: 1, start: 'orders01', steps: [
+        { id: 'orders01', type: 'choices', style: 'quick', text: `${side.topic}?`, choices: [{ id: 'status01', label: side.card, action: { type: 'goto', step: 'thanks01' } }] },
+        { id: 'thanks01', type: 'finish', text: 'OK' },
+      ],
+    } })).flow as Row;
+    flow = String(made.id);
+    await call('POST', `/api/widget-flows/${ws}/${flow}/publish`, { expected_version: made.draft_version });
     const saved = await settings({
       enabled: true, brand_name: 'Shop', chat_enabled: true, widget_language: 'auto', reply_time_estimate_enabled: true,
       home_cards: [{ id: 'c1', type: 'contact', title: { [side.main]: side.card } }],
-      widget_template_options: { topics: [{ label: side.topic, icon: 'box' }], queuePlace: true },
+      widget_template_options: { topics: [{ label: side.topic, icon: 'box' }, { label: side.guided, icon: 'box', kind: 'link', flowId: flow, fallback: side.plain }], queuePlace: true },
       booking_url: 'https://book.example.com/visit',
     });
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);
@@ -217,6 +226,11 @@ for (const side of [
       config, errors,
       card: page.locator('gs-widget').getByText(side.card),
       topic: page.locator(`gs-widget [data-topic="${side.topic}"]`),
+      /** The topic that starts the flow, and the plain one it is without it. */
+      guided: page.locator(`gs-widget [data-topic="${side.guided}"]`),
+      plain: page.locator(`gs-widget [data-topic="${side.plain}"]`),
+      flow: page.locator('gs-widget [data-gs-flow]'),
+      flowChoice: page.locator('gs-widget [data-flow-choice="status01"]'),
       close: async () => { expect(errors).toEqual([]); await context.unrouteAll({ behavior: 'ignoreErrors' }); await context.close(); },
     };
   }
@@ -289,7 +303,7 @@ for (const side of [
 
   test('all off: the widget is what it was, the page names what another plan has, and the server refuses it', async ({ browser }) => {
     const v = await visitor(browser, 'de-DE');
-    for (const key of ['homeCards', 'homeStyleUrl', 'replyEstimate', 'helpSearch', 'language', 'forms']) expect(v.config, key).not.toHaveProperty(key);
+    for (const key of ['homeCards', 'homeStyleUrl', 'replyEstimate', 'helpSearch', 'language', 'forms', 'flows']) expect(v.config, key).not.toHaveProperty(key);
     expect(v.config.locale).toBe(side.main);
     expect(JSON.stringify(v.config.templateOptions ?? {})).not.toMatch(/topics|queuePlace|book\.example/);
     await expect(v.card).toHaveCount(0);
@@ -314,6 +328,7 @@ for (const side of [
       [{ widget_language: 'de' }, 'widget_visitor_languages'],
       [{ booking_url: 'https://book.example.com/other' }, 'widget_booking_page'],
     ] as const) expect(await settings(body as Row)).toMatchObject({ status: 403, body: { error: 'plan_upgrade_required', denied: [key] } });
+    expect(await ask('POST', `/api/widget-flows/${ws}`, { name: 'x' })).toMatchObject({ status: 403, body: { error: 'plan_upgrade_required', denied: ['visitor_flows'] } });
     // Another setting of the page is saved as ever.
     expect((await settings({ primary_color: '#0F766E' })).status).toBe(200);
   });
@@ -325,6 +340,11 @@ for (const side of [
     await expect(v.card).toBeVisible();
     await expect(v.topic).toBeVisible();
     expect(v.config).not.toHaveProperty('helpSearch');
+    // A topic that starts a flow is its plain self while the plan has no flows.
+    await expect(v.plain).toBeVisible();
+    await expect(v.guided).toHaveCount(0);
+    expect(v.config).not.toHaveProperty('flows');
+    expect(JSON.stringify(v.config)).not.toContain(flow);
     expect(JSON.stringify(v.config.templateOptions)).not.toContain('queuePlace');
     await v.close();
     const german = await visitor(browser, 'de-DE');
@@ -354,6 +374,83 @@ for (const side of [
     const locked = await appearance();
     await expect(locked).toContainText(capabilityLabel('widget_home_cards', side.main));
     expect(await stored()).toEqual(kept);
+    expect(owner.errors).toEqual([]);
+  });
+
+  /** Widget → Guided flows, as the owner sees it, at both sizes when pictures are asked for. */
+  async function flowsPage() {
+    await owner.page.goto(`http://localhost:${rt.ports.proxy}/${SLUG}/widget?tab=flows`, { waitUntil: 'domcontentloaded' });
+    const list = owner.page.locator('[data-widget-flows]');
+    await list.locator(`[data-flow="${flow}"]`).waitFor();
+    return list;
+  }
+  async function shots(name: string) {
+    if (!process.env.SHOTS_DIR) return;
+    mkdirSync(process.env.SHOTS_DIR, { recursive: true });
+    for (const width of [390, 1440]) {
+      await owner.page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await owner.page.waitForTimeout(400);
+      await owner.page.screenshot({ path: path.join(process.env.SHOTS_DIR, `${name}-${side.main}-${width}.png`), fullPage: true });
+    }
+  }
+
+  test('guided flows: made before, kept through the off, live again with the switch, edited, and gone with it', async ({ browser }) => {
+    const f = words.widgetFlows;
+    const revisions = async () => (await q('SELECT count(*)::int AS n FROM public.widget_flow_revisions WHERE flow_id = $1', [flow]))[0].n;
+    // Without the plan the owner reads them, and may only stop or delete them.
+    let list = await flowsPage();
+    await expect(list).toContainText(f.lockedNote);
+    await expect(list.locator('[data-new-flow]')).toHaveCount(0);
+    await shots('flows-locked');
+
+    await flip(['visitor_flows'], true);
+    const on = await visitor(browser);
+    expect((on.config.flows as Row).ids).toEqual([flow]);
+    await expect(on.plain).toHaveCount(0);
+    await on.guided.click();
+    await on.flowChoice.waitFor();
+    await on.close();
+
+    // The owner changes the text in a browser of their own, and publishes it.
+    list = await flowsPage();
+    await expect(list.locator('[data-new-flow]')).toBeVisible();
+    await list.locator(`[data-flow="${flow}"]`).getByRole('button', { name: f.list.edit }).first().click();
+    const editor = owner.page.locator('[data-flow-editor]');
+    const first = editor.locator('[data-flow-step-card="orders01"]');
+    if (await first.locator('[data-step-toggle]').getAttribute('aria-expanded') !== 'true') await first.locator('[data-step-toggle]').press('Enter');
+    await first.locator('[data-step-text]').fill('E2E?');
+    const frame = owner.page.frameLocator('[data-flow-preview] iframe');
+    await expect(frame.locator('.gs-flow')).toContainText('E2E?');
+    await frame.locator('[data-flow-choice="status01"]').click();
+    await expect(frame.locator('.gs-flow')).toContainText('OK');
+    // In the widget's own typeface, not the browser's.
+    await expect.poll(() => frame.locator('.gs-flow').evaluate(() => [...document.fonts].filter((face) => face.status === 'loaded').map((face) => face.family.replace(/["']/g, '')))).toContain(side.main === 'fa' ? 'IRANSansWY' : 'InterWY');
+    for (const width of [390, 1440]) {
+      await owner.page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await owner.page.waitForTimeout(300);
+      // Nothing of it runs out of a phone's screen.
+      expect(await owner.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), String(width)).toBeLessThanOrEqual(1);
+      expect(await editor.evaluate((el) => el.scrollWidth - el.clientWidth), String(width)).toBeLessThanOrEqual(1);
+    }
+    await shots('flows-editor');
+    await editor.locator('[data-flow-publish]').click();
+    await expect.poll(revisions).toBe(2);
+    const changed = await visitor(browser);
+    await changed.guided.click();
+    await expect(changed.flowChoice).toBeVisible();
+    await expect(changed.flow).toContainText('E2E?');
+    await changed.close();
+
+    const kept = await stored();
+    await flip(['visitor_flows'], false);
+    const off = await visitor(browser);
+    expect(off.config).not.toHaveProperty('flows');
+    await expect(off.guided).toHaveCount(0);
+    await off.plain.click();
+    await expect(off.flowChoice).toHaveCount(0);
+    await off.close();
+    expect(await stored()).toEqual(kept);
+    expect(await revisions()).toBe(2);
     expect(owner.errors).toEqual([]);
   });
 });

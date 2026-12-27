@@ -444,12 +444,12 @@ for (const side of [
       return true;
     });
     await at('photo001');
-    // (A message painted in the very moment of the key may swallow it: it is pressed again, as a person would.)
-    await expect(async () => {
-      const chooser = who.page.waitForEvent('filechooser', { timeout: 2_000 });
-      await keys.press('Enter');
-      await (await chooser).setFiles({ name: 'crack.png', mimeType: 'image/png', buffer: PNG });
-    }).toPass({ timeout: 10_000 });
+    // One press opens it. (The listener stays: Playwright starts to intercept a chooser with its first
+    // listener, and a press in that moment opened one it never reported, 6 of 60 times on a bare page.)
+    who.page.on('filechooser', () => {});
+    const chooser = who.page.waitForEvent('filechooser', { timeout: 10_000 });
+    await keys.press('Enter');
+    await (await chooser).setFiles({ name: 'crack.png', mimeType: 'image/png', buffer: PNG });
     await expect(who.chat.locator('.gf-fs')).toContainText(form.fileFailed);
     await shot('chat-form-upload', who.page, [390]);
     await tabTo(who, '.gf-fl .gf-t');

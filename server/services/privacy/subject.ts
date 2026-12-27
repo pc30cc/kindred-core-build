@@ -170,3 +170,20 @@ export async function readSubjectFormSubmissions(sb: ServiceClient, wsId: string
     await read(links.conversationIds, (q, ids) => q.in('conversation_id', ids)),
   ).filter((s) => isOwn(subject, s.contact_id));
 }
+
+/**
+ * The subject's ways through the widget's guided flows: under their visitor id,
+ * or in one of their conversations. A run names no contact, so one that led to
+ * somebody else's conversation is that person's. `columns` includes id and
+ * conversation_id.
+ */
+export async function readSubjectFlowRuns(sb: ServiceClient, wsId: string, links: SubjectLinks, columns: string): Promise<Row[]> {
+  const read = (values: string[], where: (q: Query, ids: string[]) => Query) =>
+    readAllBy(sb, 'widget_flow_runs', columns, values, (q, ids) => where(q.eq('workspace_id', wsId), ids));
+  const theirs = new Set(links.conversationIds);
+  return merge(
+    (await read(links.visitorIds, (q, ids) => q.filter('visitor_id', 'in', filterValueList(ids))))
+      .filter((run) => !run.conversation_id || theirs.has(String(run.conversation_id))),
+    await read(links.conversationIds, (q, ids) => q.in('conversation_id', ids)),
+  );
+}

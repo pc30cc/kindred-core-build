@@ -18,7 +18,7 @@ const capabilityKeys = [
   'widget_domain_allowlist', 'chat', 'knowledge_base', 'visitor_tracking', 'widget_attachments', 'widget_voice_notes',
   'widget_emoji', 'widget_raw_ip_storage', 'widget_assignment_routing', 'widget_reply_time_text', 'widget_welcome_message',
   'widget_launcher_label', 'widget_launcher_size', 'widget_launcher_icon', 'widget_composer_placeholder',
-  'widget_team_avatars', 'widget_workspace_logo', 'widget_powered_by', 'widget_powered_by_toggle',
+  'widget_team_avatars', 'widget_workspace_logo', 'widget_powered_by', 'widget_powered_by_toggle', 'visitor_flows',
 ];
 const state = vi.hoisted(() => ({
   row: {} as Record<string, unknown>,
@@ -58,6 +58,7 @@ vi.mock('@/hooks/useEntitlements', () => ({
   }),
 }));
 vi.mock('@/features/branding/BrandingContext', () => ({ useBrandingContext: () => ({ branding: { primary_color: '#3B82F6' }, platformName: 'WebYar' }) }));
+vi.mock('@/hooks/useWidgetFlows', async (orig) => ({ ...(await orig<object>()), useWidgetFlows: () => ({ data: undefined }) }));
 vi.mock('@/hooks/useWidgetPlatformSettings', () => ({ useWidgetPlatformPublicSettings: () => ({ data: state.platform }) }));
 vi.mock('@/hooks/useVisitorLanguages', async (orig) => ({ ...(await orig<object>()), useWorkspaceVisitorLanguages: () => state.visitorLanguages }));
 vi.mock('@/hooks/useWidgetCatalog', () => ({
@@ -315,6 +316,12 @@ describe('Widget page on a phone', () => {
       expect(label.textContent, name).toBe(name);
       expect(label.className, name).not.toContain('hidden');
     }
+  });
+
+  it('guided flows have no tab while neither the plan nor any plan on sale has them', () => {
+    state.denied.add('visitor_flows');
+    mount();
+    expect(screen.queryByRole('tab', { name: new RegExp(en.widgetPage.tabs.flows) })).toBeNull();
   });
 });
 

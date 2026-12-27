@@ -34,6 +34,7 @@ import {
 import {
   templateOptionsDenied,
   templateOptionsForPlan,
+  VISITOR_FLOWS_KEY,
   VISITOR_MAIL_LANGUAGES_KEY,
   WIDGET_REPLY_ESTIMATE_KEY,
   WIDGET_VISITOR_LANGUAGES_KEY,
@@ -709,6 +710,11 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
       // What the save drops is deleted after it. Unreadable (before 448 there is
       // no column): nothing is deleted, and the save below answers.
       storedHomeCards = (await sb.from('widget_settings').select('home_cards').eq('workspace_id', workspaceId).maybeSingle()).data?.home_cards;
+      // A card that starts a guided flow is that plan switch's: only one that is new, or names another flow, is refused.
+      if (!planGives(entitlements, VISITOR_FLOWS_KEY)) {
+        const known = new Set(readHomeCards(storedHomeCards, workspaceId).flatMap((c) => (c.type === 'contact' && c.flow_id ? [`${c.id} ${c.flow_id}`] : [])));
+        if (cards.value.some((c) => c.type === 'contact' && c.flow_id && !known.has(`${c.id} ${c.flow_id}`))) return refuseForPlan([VISITOR_FLOWS_KEY]);
+      }
       // A list from a window opened earlier may still name a picture that a later save deleted.
       const gone = await deletedHomeImageAt(config, workspaceId, storedHomeCards, cards.value);
       if (gone >= 0) {
@@ -781,7 +787,7 @@ const FAB_IMAGE_MIMES: Record<string, string> = {
 };
 const FAB_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
 
-const fabImageSchema = z.object({
+export const fabImageSchema = z.object({
   contentType: z.string().max(80),
   /** base64 — the same transport the account-avatar and branding uploads use. */
   data: z.string().min(1),
@@ -794,7 +800,7 @@ const fabImageSchema = z.object({
  * (the answer is sent). The bytes decide the type (a JPEG saved as .png is
  * still a JPEG): the type and the name sent with them go no further.
  */
-function decodedImage(
+export function decodedImage(
   res: Response, input: { contentType?: string; data?: string }, name: string, maxBytes: number,
 ): { buffer: Buffer; contentType: string; ext: string } | null {
   const refuse = (status: number, error: string) => { res.status(status).json({ error }); return null; };

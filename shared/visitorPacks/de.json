@@ -727,6 +727,24 @@
     "contact_missing": "Damit wir Sie so erreichen, geben Sie bitte auch Ihre Adresse oder Nummer an.",
     "file_missing": "Bitte wählen Sie die Datei erneut aus."
   },
+  "flow": {
+    "region": "Geführte Schritte",
+    "back": "Zurück",
+    "restart": "Neu beginnen",
+    "human": "Mit jemandem sprechen",
+    "more": "Alle anzeigen ({n})",
+    "next": "Nächste Karte",
+    "previous": "Vorherige Karte",
+    "card": "Karte {n} von {total}",
+    "chosen": "Ihre Auswahl: {choice}",
+    "sent": "Ihre Antworten wurden gesendet.",
+    "handed": "Ihre Auswahl liegt unserem Team vor.",
+    "failed": "Das hat nicht geklappt. Bitte versuchen Sie es noch einmal.",
+    "moved": "Sie waren schon weiter. Das ist der aktuelle Schritt.",
+    "gone": "Diese Schritte gibt es nicht mehr. Sie können Ihre Nachricht unten schreiben.",
+    "write": "Sie können auch jederzeit Ihre Nachricht schreiben.",
+    "summary": "Auswahl in den geführten Schritten"
+  },
   "ai": {
     "greeting": "Hallo! Wie kann ich Ihnen helfen?",
     "triggerGreeting": "Hallo, wie kann ich Ihnen helfen?",

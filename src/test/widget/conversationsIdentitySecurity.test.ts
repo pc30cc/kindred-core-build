@@ -108,9 +108,11 @@ describe('widget runtime — new conversation & identity hygiene', () => {
     // One current conversation per visitor: force-new (or an unusable id)
     // goes to the visitor's live conversation, else a new one, never an
     // older one by identity; the signed visitor alone decides.
-    expect(source).toMatch(/const wantsNext = body\.force_new_conversation === true \|\| namedUnusable;/);
-    expect(source).toMatch(/if \(!convId && !wantsNext && signedVisitorId\)/);
-    expect(source).toMatch(/const forceNew = wantsNext;/);
+    const opening = readFileSync(resolve(process.cwd(), 'server/services/widget/openConversation.ts'), 'utf8');
+    expect(opening).toMatch(/const wantsNext = body\.force_new_conversation === true \|\| namedUnusable;/);
+    expect(opening).toMatch(/if \(!convId && !wantsNext && signedVisitorId\)/);
+    expect(source).toMatch(/forceNew: wantsNext,/);
+    expect(opening).toMatch(/const forceNew = input\.forceNew;/);
   });
 });
 

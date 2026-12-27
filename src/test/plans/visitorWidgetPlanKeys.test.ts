@@ -89,6 +89,10 @@ function world(without: VisitorWidgetPlanKey | null, row: Row = {}, templateId =
     document: { title: 'Your order', intro: '', fields: [{ id: 'orderno1', type: 'short_text', label: 'Order number', state: 'required' }] },
     created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z',
   }];
+  tables.widget_flows = [{
+    id: FLOW, workspace_id: WS, name: 'Returns', status: 'live', draft: { v: 1, start: '', steps: [] }, draft_version: 2, live_revision: 1,
+    created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z',
+  }];
   tables.conversations = [{ id: CHAT, workspace_id: WS, status: 'open', contact_id: null, metadata: {} }];
   Object.assign(tables.ai_agent_settings[0], { multilingual_answers: false, answer_languages: null });
   tables.email_templates = [{ edition: 'international', slug: 'visitor_reply_notice', locale: 'de', workspace_id: null, is_active: true }];
@@ -116,6 +120,7 @@ async function configOf(): Promise<Body> {
 }
 const patch = (body: Row) => request(app).patch(`/api/widget-settings/${WS}`).send(body);
 
+const FLOW = '33333333-3333-4333-8333-333333333333';
 const CHAT = '22222222-2222-4222-8222-222222222222';
 
 interface Enforced {
@@ -152,6 +157,11 @@ const ENFORCED: Record<VisitorWidgetPlanKey, Enforced> = {
   advanced_forms: {
     works: async () => !!(await configOf()).forms,
     turnOn: { ask: () => request(app).post(`/api/widget-forms/${WS}`).send({ placement: 'chat', name: 'New', document: { title: 'A', intro: '', fields: [{ id: 'orderno1', type: 'short_text', label: 'Order', state: 'optional' }] } }) },
+  },
+  visitor_flows: {
+    works: async () => !!(await configOf()).flows,
+    // Every place that starts a flow holds the key too; the editor's own routes are widgetFlowsRoutes.test.ts'.
+    turnOn: { from: { widget_template_options: {} }, ask: () => patch({ widget_template_options: { topics: [{ label: 'Returns', icon: 'box', kind: 'link', flowId: FLOW }] } }) },
   },
   widget_visitor_languages: {
     works: async () => { holder.db.tables.widget_settings[0].widget_language = 'de'; return (await configOf()).locale === 'de'; },
@@ -267,6 +277,17 @@ describe('the plan switches of the visitor-widget work', () => {
     expect(await save([cards[1]])).toBe(200);
     expect(await save([])).toBe(200);
 
+    // A card and a topic that start a guided flow are that switch's, whatever else is on.
+    const starts = { ...cards[0], flow_id: FLOW };
+    const topic = { label: 'Returns', icon: 'box', kind: 'link', flowId: FLOW };
+    const topicSave = async (topics: Row[]) => { const r = await patch({ widget_template_options: { topics } }); return r.status === 200 ? 200 : r.body.denied; };
+    world('visitor_flows', { home_cards: [starts], widget_template_options: { topics: [topic] } });
+    expect([await save([starts]), await topicSave([topic])]).toEqual([200, 200]);
+    expect(await save([starts, { ...cards[1], flow_id: FLOW }])).toEqual(['visitor_flows']);
+    expect(await save([{ ...starts, flow_id: CHAT }])).toEqual(['visitor_flows']);
+    expect(await topicSave([{ ...topic, flowId: CHAT }])).toEqual(['visitor_flows']);
+    expect([await save([cards[0]]), await topicSave([{ label: 'Returns', icon: 'box' }])]).toEqual([200, 200]);
+
     world('widget_booking_page');
     expect((await patch({ booking_url: 'https://book.example.com/visit' })).status).toBe(200);
     expect((await patch({ booking_url: 'https://book.example.com/other' })).body.denied).toEqual(['widget_booking_page']);
@@ -287,6 +308,7 @@ describe('the plan switches of the visitor-widget work', () => {
     const body = await configOf();
     expect(body).not.toHaveProperty('homeCards');
     expect(body).not.toHaveProperty('forms');
+    expect(body).not.toHaveProperty('flows');
     expect(body.helpSearch).not.toBe(true);
     expect(JSON.stringify(body)).not.toMatch(/book\.example\.com|queuePlace":true/);
     const save = await patch({ booking_url: 'https://book.example.com/other' });

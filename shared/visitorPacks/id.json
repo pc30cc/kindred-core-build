@@ -718,6 +718,24 @@
     "contact_missing": "Agar kami dapat membalas lewat cara ini, isi juga alamat atau nomor Anda.",
     "file_missing": "Pilih file lagi."
   },
+  "flow": {
+    "region": "Langkah terpandu",
+    "back": "Kembali",
+    "restart": "Mulai lagi",
+    "human": "Bicara dengan staf",
+    "more": "Tampilkan semua ({n})",
+    "next": "Kartu berikutnya",
+    "previous": "Kartu sebelumnya",
+    "card": "Kartu {n} dari {total}",
+    "chosen": "Pilihan Anda: {choice}",
+    "sent": "Jawaban Anda telah dikirim.",
+    "handed": "Pilihan Anda telah diteruskan ke tim kami.",
+    "failed": "Tidak berhasil. Silakan coba lagi.",
+    "moved": "Anda sudah melewati langkah itu. Ini langkah saat ini.",
+    "gone": "Langkah-langkah ini tidak tersedia lagi. Anda dapat menulis pesan di bawah.",
+    "write": "Anda juga dapat menulis pesan kapan saja.",
+    "summary": "Pilihan dalam langkah terpandu"
+  },
   "ai": {
     "greeting": "Halo! Ada yang bisa saya bantu?",
     "triggerGreeting": "Halo, ada yang bisa saya bantu?",

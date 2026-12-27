@@ -6,6 +6,7 @@ import { visitorLanguagesTr } from '../visitorLanguages';
 import { messageTranslationTr } from '../messageTranslation';
 import { contentTranslationTr } from '../contentTranslation';
 import { widgetFormsTr } from '../widgetForms';
+import { widgetFlowsTr } from '../widgetFlows';
 import { contentTranslationHelpTr } from '../contentTranslationHelp';
 import { aiAnswerLanguagesTr } from '../aiAnswerLanguages';
 import { adminAiModelsTr } from '../adminAiModels';
@@ -36,6 +37,7 @@ const tr: TranslationKeys = {
   messageTranslation: messageTranslationTr,
   contentTranslation: contentTranslationTr,
   widgetForms: widgetFormsTr,
+  widgetFlows: widgetFlowsTr,
   contentTranslationHelp: contentTranslationHelpTr,
   adminAiModels: adminAiModelsTr,
   adminPages: {
@@ -544,6 +546,7 @@ const tr: TranslationKeys = {
         ai_multilingual_answers: 'YZ, ziyaretçinin dilinde yanıtlar',
         content_translation: 'Widget ve yardım merkeziniz birkaç dilde',
         advanced_forms: 'Sohbet formlarında kendi alanlarınız ve sohbete form gönderme',
+        visitor_flows: 'Seçenek, kart ve formlarla adım adım sohbet akışları',
         widget_home_cards: 'Widget ana ekranında kartlar',
         widget_quick_topics: 'Widget’ta konu düğmeleri',
         widget_booking_page: 'Widget’ta randevu düğmesi',
@@ -12306,6 +12309,7 @@ const tr: TranslationKeys = {
       appearance: 'Görünüm',
       behavior: 'Davranış',
       smart: 'Akıllı eylemler',
+      flows: 'Adım adım akışlar',
       prechat: 'Sohbet öncesi',
       availability: 'Uygunluk',
       domains: 'Alan adları',
@@ -12315,6 +12319,7 @@ const tr: TranslationKeys = {
       appearance: 'Şablon, renkler ve metinler',
       behavior: 'Modüller ve gizlilik',
       smart: 'Otomatik widget eylemleri',
+      flows: 'Ziyaretçiler için adım adım yollar',
       prechat: 'Sohbet öncesi alanlar',
       availability: 'Çalışma saatleri ve durum',
       domains: 'Widget’ın yükleneceği alan adları',
@@ -12418,7 +12423,7 @@ const tr: TranslationKeys = {
         action: 'Buton eylemi',
         actions: {
           none: 'Buton yok', open_chat: 'Sohbeti aç', open_home: 'Ana sayfayı aç',
-          open_kb: 'Yardım merkezini aç', open_article: 'Bir yardım makalesini aç', open_url: 'Bir bağlantı aç',
+          open_kb: 'Yardım merkezini aç', open_article: 'Bir yardım makalesini aç', open_url: 'Bir bağlantı aç', start_flow: 'Adım adım akışı başlat',
         },
         url: 'Bağlantı adresi',
         urlInvalid: 'Geçerli bir http(s) bağlantısı girin.',

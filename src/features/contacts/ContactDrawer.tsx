@@ -25,6 +25,7 @@ import { isPlanLockedError } from '@/lib/contacts-api';
 import { contactSaveError, getDisplayName, timeAgo, getCompanyFromMetadata, getLocalizedLocation, getUnconfirmedIdentifier, phoneRefused } from './utils';
 import { ContactPrivacyActions } from '@/components/privacy/ContactPrivacyActions';
 import { FormAnswersCard } from '@/features/widgetForms/FormAnswersCard';
+import { FlowRunsCard } from '@/features/widgetFlows/FlowRuns';
 import { useVisitorNetwork } from '@/hooks/useVisitorNetwork';
 import { ReadPending } from '@/components/common/ReadPending';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
@@ -297,6 +298,7 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
                         </div>
                       )}
                       <FormAnswersCard workspaceId={contact.workspace_id} contactId={contact.id} />
+                      <FlowRunsCard workspaceId={contact.workspace_id} contactId={contact.id} />
 
                       <AlertDialog>
                         <AlertDialogTrigger asChild>

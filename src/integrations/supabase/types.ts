@@ -16746,6 +16746,203 @@ export type Database = {
           },
         ]
       }
+      widget_flow_revisions: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          document: Json
+          flow_id: string
+          revision: number
+          workspace_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          document: Json
+          flow_id: string
+          revision: number
+          workspace_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          document?: Json
+          flow_id?: string
+          revision?: number
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "widget_flow_revisions_flow_id_fkey"
+            columns: ["flow_id"]
+            isOneToOne: false
+            referencedRelation: "widget_flows"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "widget_flow_revisions_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      widget_flow_runs: {
+        Row: {
+          actions: string[]
+          conversation_id: string | null
+          created_at: string
+          department_id: string | null
+          earlier: Json
+          flow_id: string
+          id: string
+          language: string
+          node: string
+          outcome: string | null
+          path: Json
+          revision: number
+          settled_step: number
+          start_id: string
+          status: string
+          step: number
+          summary_message_id: string | null
+          updated_at: string
+          visitor_id: string
+          workspace_id: string
+        }
+        Insert: {
+          actions?: string[]
+          conversation_id?: string | null
+          created_at?: string
+          department_id?: string | null
+          earlier?: Json
+          flow_id: string
+          id?: string
+          language: string
+          node: string
+          outcome?: string | null
+          path?: Json
+          revision: number
+          settled_step?: number
+          start_id: string
+          status?: string
+          step?: number
+          summary_message_id?: string | null
+          updated_at?: string
+          visitor_id: string
+          workspace_id: string
+        }
+        Update: {
+          actions?: string[]
+          conversation_id?: string | null
+          created_at?: string
+          department_id?: string | null
+          earlier?: Json
+          flow_id?: string
+          id?: string
+          language?: string
+          node?: string
+          outcome?: string | null
+          path?: Json
+          revision?: number
+          settled_step?: number
+          start_id?: string
+          status?: string
+          step?: number
+          summary_message_id?: string | null
+          updated_at?: string
+          visitor_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "widget_flow_runs_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "widget_flow_runs_flow_id_fkey"
+            columns: ["flow_id"]
+            isOneToOne: false
+            referencedRelation: "widget_flows"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "widget_flow_runs_flow_id_revision_fkey"
+            columns: ["flow_id", "revision"]
+            isOneToOne: false
+            referencedRelation: "widget_flow_revisions"
+            referencedColumns: ["flow_id", "revision"]
+          },
+          {
+            foreignKeyName: "widget_flow_runs_summary_message_id_fkey"
+            columns: ["summary_message_id"]
+            isOneToOne: false
+            referencedRelation: "conversation_messages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "widget_flow_runs_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      widget_flows: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          draft: Json
+          draft_version: number
+          id: string
+          live_revision: number | null
+          name: string
+          status: string
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          draft: Json
+          draft_version?: number
+          id?: string
+          live_revision?: number | null
+          name: string
+          status?: string
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          draft?: Json
+          draft_version?: number
+          id?: string
+          live_revision?: number | null
+          name?: string
+          status?: string
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "widget_flows_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       widget_form_submissions: {
         Row: {
           answers: Json
@@ -22011,6 +22208,49 @@ export type Database = {
           page_changed: boolean
           wrote: boolean
         }[]
+      }
+      widget_flow_advance: {
+        Args: {
+          p_action_id: string
+          p_department_id: string | null
+          p_earlier?: Json | null
+          p_expected_node: string | null
+          p_expected_step: number | null
+          p_node: string | null
+          p_outcome: string | null
+          p_path: Json
+          p_run_id: string
+          p_status: string
+          p_visitor_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      widget_flow_publish: {
+        Args: {
+          p_actor: string
+          p_expected_version: number
+          p_flow_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      widget_flow_start: {
+        Args: {
+          p_department_id: string | null
+          p_flow_id: string
+          p_idle_hours: number
+          p_language: string
+          p_node: string
+          p_outcome: string | null
+          p_path: Json
+          p_revision: number
+          p_start_id: string
+          p_status: string
+          p_visitor_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
       }
       wi_account_exists: {
         Args: { _email_normalized: string }

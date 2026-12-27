@@ -46,7 +46,9 @@ function serveStatic(req: http.IncomingMessage, res: http.ServerResponse) {
     filePath = path.join(DIST, 'index.html');
   }
   const ext = path.extname(filePath);
-  res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+  // Widget files are readable from anywhere (nginx.conf.template): the panel's previews are frames without an origin.
+  const open = urlPath.startsWith('/widget/') ? { 'Access-Control-Allow-Origin': '*' } : {};
+  res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', ...open });
   createReadStream(filePath).pipe(res);
 }
 

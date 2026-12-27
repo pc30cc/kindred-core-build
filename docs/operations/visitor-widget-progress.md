@@ -28,7 +28,7 @@ owner are in Persian.
 | P2D Workspace content in several languages | done locally, reviewed, not deployed | "Visitor widget P2D" | "P2D: state" below; `docs/visitor-widget/P2D.md` |
 | P2E Multilingual AI and visitor mail | built, integrated and reviewed locally (16 findings, all fixed), not deployed | "Visitor widget P2E" | "P2E: state" below; `docs/visitor-widget/P2E.md` |
 | P3A Forms | done locally, reviewed twice (18 and 12 findings, all fixed), not deployed; the consent question taken out again (owner, 2026-12-26) | "Visitor widget P3A" | "P3A: state" below; `docs/visitor-widget/P3A.md` |
-| P3B Flows | not started; builds on P3A | | |
+| P3B Flows | done locally, reviewed (13 findings, all fixed), not deployed | "Visitor widget P3B" | "P3B: guided flows" below; `docs/visitor-widget/P3B.md` |
 | P4 Storefront | not started | | |
 | P5 Tickets | not started | | |
 | P6 Menu, window, PDF, close | not started | | |
@@ -440,9 +440,42 @@ For the owner: apply 450, choose the plans that get `advanced_forms`, have the
 17 machine-made language packs' new words read, decide the retention row
 (seeded disabled: nothing is deleted by age until it is turned on).
 
+### P3B: guided flows
+
+Step-by-step paths a workspace writes (choices, cards, departments, forms, the AI, a person), started from a topic, a home
+card or a smart action; built and proven locally, not deployed. Contract and as built: `docs/visitor-widget/P3B.md` (§12:
+what differs; decisions P3B-1 to 9). Migration `450b_widget_flows.sql` goes on WebYar by hand before the code. Everything is
+off: the thirteenth plan switch, `visitor_flows`, is on no plan, and no flow starts by itself.
+
+| Check (2026-12-26, all lanes together) | Result |
+| --- | --- |
+| Both typechecks, eslint on every touched and new file | clean |
+| Unit suites of the area (widget, panel, call widget, edition, perf, i18n, plans, routing, security, architecture, storage, privacy, database, ci, inbox, contacts, contentTranslation, layout, `server/lib`) | 808 files, 11,883 passed; the 3 tests of the language review were red until the matrix below was recorded |
+| 35 pg files on a fresh database | 378 passed |
+| `e2e/flowsFullStack.spec.ts`, both editions, six templates, and `planSwitchesFullStack` | 26 passed, none skipped |
+| The other five full-stack specs | 54 passed |
+| Full language matrix, chat and call, twenty languages, five widths | 10 passed, no word cut off; `shared/visitorLanguageReview.json` updated |
+
+After the review (13 findings, all fixed; what changed: `docs/visitor-widget/P3B.md` §12), run again the same day: both
+typechecks clean, eslint without errors; 11,575 unit tests of the area and 5,211 of the AI, conversation, edition, perf and
+realtime suites (2 skipped); 57 pg files, 763 passed; `flowsFullStack` and `planSwitchesFullStack` 26 passed, none skipped;
+`widgetLanguages` 35 passed and the language review still current (no word, sheet or renderer changed).
+
+Complete runs before the commit (2026-12-26/27, a still tree): typechecks clean; the whole unit suite 30,739 passed, 0 failed
+(2,360 not run: they need a database); 79 pg files 920 passed; hermetic widget and call specs 244 passed, 44 not run; all
+full-stack specs 80 passed. The first full-stack run had one failure, a file picker never reported to a test: Playwright misses
+one opened while it turns its interception on (6 of 60 presses on a bare page). The two specs keep a listener now, the form one
+with a single press instead of retries; the 80 and 16 widget pg files (162) ran again after it. No product code changed for it.
+
+Sizes (gzip / budget): `runtime-flow.js` 2,202 / 7,000 and its sheet 833 / 2,000; ext 7,599 / 8,000; late 10,597 / 12,000; the
+tightest first open, `t2-intl`, 39,483 / 40,000. No budget was raised, no renderer changed.
+
+For the owner: apply 450b, choose the plans that get `visitor_flows`, have the new words of the 17 machine-made packs read,
+decide the retention row of the runs (180 days, seeded disabled).
+
 ### Plan switches (decision 13, 2026-12-26)
 
-Twelve switches in one section of the plan editor, seven of them new:
+Thirteen switches in one section (`visitor_flows` is P3B's) of the plan editor, seven of them new in P3A:
 `widget_quick_topics`, `widget_booking_page`, `widget_help_search`,
 `widget_reply_estimate`, `widget_queue_place`, `widget_visitor_languages`,
 `visitor_mail_languages`. Before, these parts sat under `widget_appearance`,

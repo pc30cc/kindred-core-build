@@ -5,7 +5,7 @@ the list, and the rule for every later phase (§4).
 
 - **Where:** Super Admin → Plans → the plan → «امکانات جدید ویجت و گفتگو» ("New widget and chat features"). One section, one
   switch and one line of explanation each.
-- **State:** all twelve are off, on no plan, and no migration names one. No price, limit, plan or existing key changed.
+- **State:** all thirteen are off, on no plan, and no migration names one. No price, limit, plan or existing key changed.
 - **The list in code:** `shared/visitorWidgetPlanKeys.ts`. Its guard, with an on/off test of the server per key:
   `src/test/plans/visitorWidgetPlanKeys.test.ts`. The real panel and widget: `e2e/planSwitchesFullStack.spec.ts`.
 
@@ -20,6 +20,7 @@ the list, and the rule for every later phase (§4).
 | `widget_reply_estimate` | "usually replies in about N minutes", measured | P1 | `widget_reply_time_text` | nothing measured, nothing said | |
 | `widget_queue_place` | the visitor's place in the queue in `default`, `intl`, `t2`, `t2-intl` | P1 | `widget_appearance` | not said; t1 says it as it always did | |
 | `advanced_forms` | the workspace's own forms: before a chat, in a left message, in the chat | P3A | own | not asked, not sent; forms and answers stay readable | |
+| `visitor_flows` | guided flows: choices, cards, forms and departments, step by step, started from a topic, a home card or a smart rule | P3B | own | none is offered, no step is answered, one begun ends with the way to the team; flows, revisions and runs are kept | `advanced_forms` for a form step; AI Assistant for an AI step; the switch of what starts it (`widget_quick_topics`, `widget_home_cards`, `widget_smart_engagement`) |
 | `widget_visitor_languages` | the Super Admin's visitor languages in the chat and call widgets, the visitor's selector, the workspace's choice of them | P2A | `widget_appearance` / none for the call widget | the region's languages, as before | languages Published by the Super Admin |
 | `content_translation` | the workspace's own texts and help center in several languages, by hand or with AI | P2D | own | the originals | `widget_visitor_languages` for languages beyond the region's; AI Assistant for AI Translate |
 | `ai_message_translation` | both sides of a chat translated for the operator and the visitor | P2B | own | off; what was translated stays readable | AI Assistant |
@@ -50,7 +51,7 @@ language and still answer in German. Content in several languages works without 
 - **Visitor:** `resolveWidgetEntitlements` reads the plan; the config, the bootstrap, the call widget, the mail and the AI turn
   leave the capability out. With every key off `/config` is byte for byte the one of `1608381a`, whatever the workspace
   and the Super Admin have set up, in all six templates (`src/test/widget/configBaseline.test.ts`).
-- **An unreadable plan:** a process that had read the config keeps its last good one; with none, all twelve keys read as off, stored
+- **An unreadable plan:** a process that had read the config keeps its last good one; with none, all thirteen keys read as off, stored
   home cards, booking link and languages included. The columns from before this work keep their look, as before. A save, a form being
   sent or answered and a translation answer 503, not "upgrade".
 - **Saving:** 403 `plan_upgrade_required` with the key in `denied`, only when the save turns the thing **on** or adds to it. Sending the

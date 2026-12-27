@@ -43,6 +43,7 @@ import { TemplateChoiceCard } from '@/components/app/widget/TemplateChoiceCard';
 import { LauncherStylePicker } from '@/components/app/widget/LauncherStylePicker';
 import { HomeCardsEditor } from '@/components/app/widget/HomeCardsEditor';
 import { LockedWidgetFeatures } from '@/components/app/widget/LockedWidgetFeatures';
+import { useKeysOnSale } from '@/hooks/useKeysOnSale';
 import { homeCardsProblem } from '@/components/app/widget/homeCardsDraft';
 import { BookingLinkSetting } from '@/components/app/widget/BookingLinkSetting';
 import { ReplyEstimateSetting } from '@/components/app/widget/ReplyEstimateSetting';
@@ -62,6 +63,7 @@ import {
   VISITOR_MAIL_LANGUAGES_KEY,
   WIDGET_BOOKING_KEY,
   WIDGET_HELP_SEARCH_KEY,
+  VISITOR_FLOWS_KEY,
   WIDGET_QUEUE_PLACE_KEY,
   WIDGET_QUICK_TOPICS_KEY,
   WIDGET_REPLY_ESTIMATE_KEY,
@@ -76,6 +78,9 @@ import { WIDGET_COLOR_PATTERN, widgetBrandColor, widgetOwnColor } from '../../..
 import { useLauncherKit } from '@/components/app/widget/launcherKit';
 import { settingsErrorMessage } from '@/lib/settingsErrors';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { WidgetFlowsSection } from '@/features/widgetFlows/WidgetFlowsSection';
+import type { FlowOffer } from '@/features/widgetFlows/flowOffer';
+import { useWidgetFlows } from '@/hooks/useWidgetFlows';
 import { SmartRulesTab } from '@/components/app/widget/smart/SmartRulesTab';
 import { TranslateLink } from '@/features/contentTranslation/TranslateLink';
 import { SkeletonForm, Skeleton } from '@/components/common/Skeletons';
@@ -130,6 +135,9 @@ function normalizeDomainInput(input: string): string {
 function isValidDomain(d: string): boolean {
   return /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+(?:[a-z]{2,}|xn--[a-z0-9-]+)$/.test(d);
 }
+
+/** For useKeysOnSale: whether some plan on sale has the guided flows. */
+const FLOWS_ONLY = [VISITOR_FLOWS_KEY] as const;
 
 const WIDGET_TAB_IDS: ReadonlySet<string> = new Set(WIDGET_TABS.map((tab) => tab.v));
 
@@ -192,12 +200,12 @@ function WidgetPageContent() {
   const [tab, showTab] = useState<string>(() => (askedTab && WIDGET_TAB_IDS.has(askedTab) ? askedTab : 'appearance'));
   const shownTab = useRef(tab);
   shownTab.current = tab;
-  // A smart action being written lives in its tab: asked before it is left.
+  // A smart action or a guided flow being written lives in its tab: asked before it is left.
   // What waits in the Appearance tab (examples, a card not finished) stays in
   // the page's draft: only leaving the page asks for it.
   const setTab = useCallback((next: string) => {
     if (next === shownTab.current) return;
-    if (shownTab.current === 'smart') askFirst(() => showTab(next));
+    if (shownTab.current === 'smart' || shownTab.current === 'flows') askFirst(() => showTab(next));
     else showTab(next);
   }, []);
   useEffect(() => {
@@ -350,9 +358,19 @@ function WidgetPageContent() {
   const quickTopicsPlanned = planGives(WIDGET_QUICK_TOPICS_KEY);
   const bookingPlanned = planGives(WIDGET_BOOKING_KEY);
   const queuePlacePlanned = planGives(WIDGET_QUEUE_PLACE_KEY);
+  const flowsPlanned = planGives(VISITOR_FLOWS_KEY);
+  // What can start a flow gets them (topics, contact cards, smart actions); nothing before migration 450b.
+  const { data: flowsRead } = useWidgetFlows(workspace?.id);
+  const flowOffer = useMemo<FlowOffer | undefined>(
+    () => (flowsRead?.available === true ? { flows: flowsRead.flows, planned: flowsPlanned } : undefined),
+    [flowsRead, flowsPlanned],
+  );
+  // Without the plan the tab is there for what is stored, and where another plan on sale has it.
+  const flowsOnSale = useKeysOnSale(FLOWS_ONLY).length > 0;
+  const flowsTabShown = flowsPlanned || flowsOnSale || !!flowsRead?.flows.length || tab === 'flows';
   const optionsPlan = useMemo<TemplateOptionsPlan>(
-    () => ({ quickTopics: quickTopicsPlanned, booking: bookingPlanned, queuePlace: queuePlacePlanned }),
-    [quickTopicsPlanned, bookingPlanned, queuePlacePlanned],
+    () => ({ quickTopics: quickTopicsPlanned, booking: bookingPlanned, queuePlace: queuePlacePlanned, flows: flowsPlanned }),
+    [quickTopicsPlanned, bookingPlanned, queuePlacePlanned, flowsPlanned],
   );
   const previewTemplate = useMemo(
     () => effectiveWorkspaceTemplate(
@@ -704,11 +722,15 @@ function WidgetPageContent() {
     availability: 'widget_business_hours',
     domains: 'widget_domain_allowlist',
     install: null,
+    // Its own key, off unless the plan says so (planGives).
+    flows: VISITOR_FLOWS_KEY,
   };
   const tabAllowed = (v: string): boolean => {
+    if (v === 'flows') return flowsPlanned;
     const cap = TAB_CAPABILITY[v];
     return !cap || capAllowed(cap);
   };
+  const ownPreview = tab === 'smart' || tab === 'flows';
   /** A tab's content, read-only with the upgrade notice when the plan does not include it. */
   const planTab = (v: string, children: ReactNode) => (
     <PlanReadOnlySection featureKey={TAB_CAPABILITY[v] || v} allowed={tabAllowed(v)}>
@@ -769,7 +791,7 @@ function WidgetPageContent() {
           </div>
 
           <TabsList className="mt-4 flex h-auto w-full flex-wrap items-center justify-start gap-1 rounded-3xl border border-border/70 bg-secondary/40 p-1 sm:rounded-full">
-            {WIDGET_TABS.map(({ v, icon: Icon }) => (
+            {WIDGET_TABS.filter(({ v }) => v !== 'flows' || flowsTabShown).map(({ v, icon: Icon }) => (
               <TabsTrigger
                 key={v}
                 value={v}
@@ -791,11 +813,12 @@ function WidgetPageContent() {
 
         </div>
 
-        {/* The smart tab owns its own scenario studio, so the generic preview
-            sidebar steps aside and the builder takes the full width. */}
+        {/* The smart tab owns its own scenario studio and a flow's editor its own
+            preview, so the generic preview sidebar steps aside and they take
+            the full width. */}
         <div className={cn(
           'grid grid-cols-1 gap-6',
-          tab !== 'smart' && 'xl:grid-cols-[minmax(0,1fr)_500px]',
+          !ownPreview && 'xl:grid-cols-[minmax(0,1fr)_500px]',
         )}>
           {/* Main config area */}
           <div className="space-y-6">
@@ -822,6 +845,7 @@ function WidgetPageContent() {
                   bookingField={booking?.ready && (
                     <BookingLinkSetting value={live?.booking_url} brandUrl={booking.brandUrl} onChange={changeBookingUrl} />
                   )}
+                  flows={flowOffer}
                   examples={templateView.starterExamples
                     ? { pending: examples.pending, onFill: examples.fill, onSave: examples.save, onUndo: examples.undo } : null}
                 />
@@ -837,6 +861,7 @@ function WidgetPageContent() {
                   articlesFailed={kbArticlesFailed}
                   kbEnabled={live?.kb_enabled !== false && capAllowed('knowledge_base')}
                   chatEnabled={live?.chat_enabled !== false}
+                  flows={flowOffer}
                   onChange={changeHomeCards}
                   translations={<TranslateLink kind="home_card" />}
                 />
@@ -1506,6 +1531,7 @@ function WidgetPageContent() {
                 locales={regionLocales}
                 localeLabels={LOCALE_LABELS}
                 kbArticles={((kbArticlesData?.length ? kbArticlesData : kbArticlesAny) || []).map((a) => ({ title: a.title, slug: a.slug }))}
+                flows={flowOffer}
                 previewSettings={previewSettings}
                 brandName={workspace?.name || t('widgetPage.preview.brandFallback')}
                 teamMembers={previewTeamMembers}
@@ -1514,6 +1540,14 @@ function WidgetPageContent() {
                 studioKbCategories={previewKbCategories}
               />,
               )}
+            </TabsContent>
+
+            {/* ─── Guided flows ─── */}
+            <TabsContent value="flows">
+              <WidgetFlowsSection
+                key={workspace?.id} workspaceId={workspace?.id} language={shownLanguage}
+                languages={visitorLanguages?.on ? visitorLanguages.offered.map((l) => l.id) : regionLocales}
+              />
             </TabsContent>
 
             {/* ─── Availability ─── */}
@@ -1690,7 +1724,7 @@ function WidgetPageContent() {
         </div>
 
         {/* Live Preview — full-size, reflects every edit instantly */}
-        <div className={cn('hidden', tab !== 'smart' && 'xl:block')}>
+        <div className={cn('hidden', !ownPreview && 'xl:block')}>
           <div className="sticky top-6 space-y-2">
             <div className="flex items-center justify-between">
               <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">

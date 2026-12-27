@@ -129,6 +129,8 @@ export const CHAT_TEMPLATE_LIMITS = {
  *         a build from before it refuses a list with a kind it does not know,
  *         and drops all of the workspace's topics; it reads this one as a
  *         page without an address, which starts the conversation
+ *         `flowId` is such a mark too: the chip starts a guided flow
+ *         (shared/widgetFlows.ts), while that flow is live
  * Without it the chip is the way to the team instead, under its `fallback`
  * label (visitorTopics).
  */
@@ -140,12 +142,14 @@ export interface ChatTemplateTopic {
   label: string;
   icon: ChatTemplateTopicIcon;
   kind?: ChatTemplateTopicKind;
-  /** `kind: 'link'`: an https page; '' or none while the owner has not given it. Never with `booking`. */
+  /** `kind: 'link'`: an https page; '' or none while the owner has not given it. Never with `booking` or `flowId`. */
   url?: string;
   /** `kind: 'link'`: "book a time", which opens the booking link (shared/widgetBooking.ts). */
   booking?: true;
   /** With `booking`: the department of the conversation it starts while there is no link; none: no department. */
   departmentId?: string;
+  /** `kind: 'link'`: the guided flow it starts. Never with `booking`. */
+  flowId?: string;
   /** The chip's label while what it needs is not there; none: CHAT_TEMPLATE_TOPIC_CONTACT. */
   fallback?: string;
 }
@@ -158,13 +162,16 @@ export interface VisitorTopic {
   url?: string;
   /** The conversation it starts goes to this department, when it is a new one and visitors may choose it. */
   departmentId?: string;
+  /** Starts this guided flow instead of the conversation. */
+  flowId?: string;
 }
 
 /** What the panel offers for a topic, and which of them it is. */
-export const CHAT_TEMPLATE_TOPIC_ACTIONS = ['message', 'ai', 'link', 'booking'] as const;
+export const CHAT_TEMPLATE_TOPIC_ACTIONS = ['message', 'ai', 'link', 'booking', 'flow'] as const;
 export type ChatTemplateTopicAction = (typeof CHAT_TEMPLATE_TOPIC_ACTIONS)[number];
-export function topicAction(topic: Pick<ChatTemplateTopic, 'kind' | 'booking'>): ChatTemplateTopicAction {
-  return topic.kind === 'link' && topic.booking ? 'booking' : topic.kind ?? 'message';
+export function topicAction(topic: Pick<ChatTemplateTopic, 'kind' | 'booking' | 'flowId'>): ChatTemplateTopicAction {
+  if (topic.kind === 'link' && topic.booking) return 'booking';
+  return topic.kind === 'link' && topic.flowId !== undefined ? 'flow' : topic.kind ?? 'message';
 }
 /** The topic doing something else: its words and icon stay, what only the old action used goes. */
 export function withTopicAction(topic: ChatTemplateTopic, action: ChatTemplateTopicAction): ChatTemplateTopic {
@@ -172,6 +179,8 @@ export function withTopicAction(topic: ChatTemplateTopic, action: ChatTemplateTo
   if (action === 'message') return { label, icon };
   const words = fallback === undefined ? {} : { fallback };
   if (action === 'booking') return { label, icon, kind: 'link', booking: true, ...words };
+  // None chosen yet: '' while the owner is still at it (a save drops it: the way to the team).
+  if (action === 'flow') return { label, icon, kind: 'link', flowId: topic.flowId ?? '', ...words };
   return { label, icon, kind: action, ...(action === 'link' && url !== undefined ? { url } : {}), ...words };
 }
 
@@ -334,6 +343,10 @@ function topicNeeds(item: Record<string, unknown>): Omit<ChatTemplateTopic, 'lab
     if (department === null || (department && !UUID.test(department))) return null;
     return { kind: 'link', booking: true, ...(department ? { departmentId: department } : {}), ...(fallback ? { fallback } : {}) };
   }
+  if (item.flowId !== undefined && item.flowId !== null && item.flowId !== '') {
+    const flow = typeof item.flowId === 'string' ? item.flowId.trim().toLowerCase() : '';
+    return item.kind === 'link' && UUID.test(flow) ? { kind: 'link', flowId: flow, ...(fallback ? { fallback } : {}) } : null;
+  }
   // An address still empty is kept: the chip is the way to the team until it is given.
   const given = item.kind === 'link' && typeof item.url === 'string' && item.url.trim() !== '';
   const url = given ? publicHttpsUrl(item.url) : null;
@@ -356,6 +369,8 @@ export function visitorTopics(
     contact?: string;
     /** Where booking goes (widgetBooking.ts bookingDestination); none: a conversation. */
     booking?: string | null;
+    /** The flows a visitor can start now; none: a topic that names one is the way to the team. */
+    flows?: ReadonlySet<string>;
   },
 ): VisitorTopic[] {
   const base = String(now.locale || '').toLowerCase().split('-')[0];
@@ -363,10 +378,11 @@ export function visitorTopics(
   const out: VisitorTopic[] = [];
   for (const topic of topics ?? []) {
     const page = topic.kind !== 'link' ? '' : (topic.booking ? now.booking : topic.url) || '';
-    const kept = !topic.kind || (topic.kind === 'ai' ? now.aiAnswers : !!page);
+    const flow = topic.kind === 'link' && !topic.booking && topic.flowId && now.flows?.has(topic.flowId) ? topic.flowId : '';
+    const kept = !topic.kind || (topic.kind === 'ai' ? now.aiAnswers : !!page || !!flow);
     const label = kept ? topic.label : topic.fallback || contact;
     if (topic.kind && out.some((t) => t.label === label)) continue;
-    out.push({ label, icon: topic.icon, ...(page ? { url: page } : topic.booking && topic.departmentId ? { departmentId: topic.departmentId } : {}) });
+    out.push({ label, icon: topic.icon, ...(flow ? { flowId: flow } : page ? { url: page } : topic.booking && topic.departmentId ? { departmentId: topic.departmentId } : {}) });
   }
   return out;
 }

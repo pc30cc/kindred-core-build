@@ -39,6 +39,7 @@ import {
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
 import { INBOX_NOT_ALLOWED, mayUseInbox } from '../lib/inboxAccess.js';
 import { readRows } from '../lib/pagedRows.js';
+import { FLOW_SUMMARY_KIND } from '../../shared/widgetFlows.js';
 import type { Edition } from '../../shared/edition.js';
 import { CONTACT_EMAIL, CONTACT_ROW_LIMITS, isContactPhone } from '../../shared/contactRow.js';
 import {
@@ -485,11 +486,11 @@ contactsRouter.get('/:id/conversations', async (req, res) => {
     // DATABASE_MAX_ROWS (1000) without a word, which gave a long history's
     // oldest message as its "last", the wrong operator and a capped count.
     // The bodies are read below for the last message of each only.
-    type ThreadRow = { id: string; conversation_id: string; sender_type: string; sender_id: string | null; created_at: string };
+    type ThreadRow = { id: string; conversation_id: string; sender_type: string; sender_id: string | null; created_at: string; kind?: string | null };
     const [senders, readerLocale] = await Promise.all([
       ids.length === 0 ? { data: [] as ThreadRow[], error: null } : readRows<ThreadRow>((from, to) => sb
         .from('conversation_messages')
-        .select('id, conversation_id, sender_type, sender_id, created_at')
+        .select('id, conversation_id, sender_type, sender_id, created_at, kind:metadata->>kind')
         .in('conversation_id', ids)
         .order('created_at', { ascending: true })
         .order('id', { ascending: true })
@@ -542,7 +543,8 @@ contactsRouter.get('/:id/conversations', async (req, res) => {
         };
       }
       const mine = ((msgs ?? [])).filter((m) => m.conversation_id === c.id);
-      const hasAi = mine.some((m) => m.sender_type === 'ai' || m.sender_type === 'bot');
+      // (What they chose in a guided flow is a 'bot' row nobody said.)
+      const hasAi = mine.some((m) => m.sender_type === 'ai' || (m.sender_type === 'bot' && m.kind !== FLOW_SUMMARY_KIND));
       const agentMsgs = mine.filter((m) => m.sender_type === 'agent' && m.sender_id);
       const lastAgentId = agentMsgs.length ? agentMsgs[agentMsgs.length - 1].sender_id : null;
       const operatorId = lastAgentId || c.assigned_to || null;

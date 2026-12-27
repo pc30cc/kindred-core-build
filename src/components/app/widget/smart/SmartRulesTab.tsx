@@ -20,6 +20,7 @@ import {
   useDeleteSmartRule, useDuplicateSmartRule, useSmartRuleStats, type SmartRuleSaveError,
 } from '@/hooks/useSmartRules';
 import { createEmptySmartRule, withoutEmptyLanguages, type SmartRuleDraft, type SmartRuleRow } from '@/lib/widget/smartRules';
+import type { FlowOffer } from '@/features/widgetFlows/flowOffer';
 import { SmartRuleEditor } from './SmartRuleEditor';
 import { TranslateLink } from '@/features/contentTranslation/TranslateLink';
 import { SmartRulePreviewStudio, type SmartRulePreviewStudioProps } from './SmartRulePreviewStudio';
@@ -33,6 +34,8 @@ export interface SmartRulesTabProps {
   locales: string[];
   localeLabels: Record<string, string>;
   kbArticles?: { title: string; slug?: string | null }[];
+  /** The guided flows a rule can start. */
+  flows?: FlowOffer;
   /** Real widget settings — the studio renders the production preview with them. */
   previewSettings?: SmartRulePreviewStudioProps['settings'];
   brandName?: string;
@@ -45,7 +48,7 @@ export interface SmartRulesTabProps {
 
 export function SmartRulesTab({
   workspaceId, masterEnabled, onToggleMaster, locale, locales, localeLabels,
-  kbArticles, previewSettings, brandName, teamMembers, poweredBy,
+  kbArticles, flows, previewSettings, brandName, teamMembers, poweredBy,
   studioKbArticles, studioKbCategories,
 }: SmartRulesTabProps) {
   const { t, dir } = useTranslation();
@@ -92,6 +95,7 @@ export function SmartRulesTab({
           locales={locales}
           localeLabels={localeLabels}
           kbArticles={kbArticles}
+          flows={flows}
           saving={save.isPending}
           onChange={setDraft}
           onCancel={() => { closed.current += 1; setDraft(null); }}

@@ -716,6 +716,24 @@
     "contact_missing": "Pour vous joindre ainsi, laissez aussi votre adresse ou votre numéro.",
     "file_missing": "Veuillez choisir à nouveau le fichier."
   },
+  "flow": {
+    "region": "Étapes guidées",
+    "back": "Retour",
+    "restart": "Recommencer",
+    "human": "Parler à une personne",
+    "more": "Tout afficher ({n})",
+    "next": "Carte suivante",
+    "previous": "Carte précédente",
+    "card": "Carte {n} sur {total}",
+    "chosen": "Votre choix : {choice}",
+    "sent": "Vos réponses ont été envoyées.",
+    "handed": "Vos choix ont été transmis à notre équipe.",
+    "failed": "Cela n’a pas fonctionné. Veuillez réessayer.",
+    "moved": "Vous aviez déjà avancé. Voici l’étape en cours.",
+    "gone": "Ces étapes ne sont plus disponibles. Vous pouvez écrire votre message ci-dessous.",
+    "write": "Vous pouvez aussi écrire votre message à tout moment.",
+    "summary": "Choix faits dans les étapes guidées"
+  },
   "ai": {
     "greeting": "Bonjour ! Comment puis-je vous aider ?",
     "triggerGreeting": "Bonjour, comment puis-je vous aider ?",

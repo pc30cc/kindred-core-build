@@ -725,6 +725,24 @@
     "contact_missing": "Per risponderle così, lasci anche il suo indirizzo o numero.",
     "file_missing": "Scelga di nuovo il file."
   },
+  "flow": {
+    "region": "Passaggi guidati",
+    "back": "Indietro",
+    "restart": "Ricomincia",
+    "human": "Parlare con una persona",
+    "more": "Mostra tutto ({n})",
+    "next": "Scheda successiva",
+    "previous": "Scheda precedente",
+    "card": "Scheda {n} di {total}",
+    "chosen": "La sua scelta: {choice}",
+    "sent": "Le sue risposte sono state inviate.",
+    "handed": "Le sue scelte sono state inoltrate al nostro team.",
+    "failed": "Non ha funzionato. Riprovi.",
+    "moved": "Era già andato avanti. Questo è il passaggio attuale.",
+    "gone": "Questi passaggi non sono più disponibili. Può scrivere il suo messaggio qui sotto.",
+    "write": "Può anche scrivere il suo messaggio in qualsiasi momento.",
+    "summary": "Scelte nei passaggi guidati"
+  },
   "ai": {
     "greeting": "Salve! Come posso aiutarla?",
     "triggerGreeting": "Salve, come posso aiutarla?",

@@ -25,6 +25,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { templateDescription, templateDisplayName, templateFeatureLine } from '@/lib/widgetTemplateNames';
 import type { TemplateOptionsPlan } from '../../../../shared/visitorWidgetPlanKeys';
 import type { WorkspaceWidgetCatalog } from '@/hooks/useWidgetCatalog';
+import type { FlowOffer } from '@/features/widgetFlows/flowOffer';
 import { TemplateSketch } from './TemplateSketch';
 import { TemplateOptionsFields, type TopicBooking } from './TemplateOptionsFields';
 import { chatTemplateOptionKeys, readTemplateOptions, type ChatTemplateOptions } from '../../../../shared/chatTemplateCatalog';
@@ -51,6 +52,8 @@ export interface TemplateChoiceCardProps {
   /** Where "book a time" goes here, and the field of the workspace's own link; none from an older backend. */
   booking?: TopicBooking | null;
   bookingField?: ReactNode;
+  /** The guided flows a topic can start. */
+  flows?: FlowOffer;
   /** The links to the translations of what is written here. */
   translations?: { topics: ReactNode; askExamples: ReactNode };
   /** "Fill with examples" (shared/widgetStarterPresets.ts), only in the platform's own workspace. */
@@ -64,7 +67,7 @@ export interface TemplateChoiceCardProps {
 }
 
 export function TemplateChoiceCard({
-  view, effectiveId, draftId, draftOptions, planAllows, plan, onChoose, onOptionsChange, optionsUnsaved, visitorLocale, booking, bookingField, translations, examples,
+  view, effectiveId, draftId, draftOptions, planAllows, plan, onChoose, onOptionsChange, optionsUnsaved, visitorLocale, booking, bookingField, flows, translations, examples,
 }: TemplateChoiceCardProps) {
   const { t } = useTranslation();
   const locked = !planAllows || !view.planAllowsChoice;
@@ -206,6 +209,7 @@ export function TemplateChoiceCard({
               visitorLocale={visitorLocale}
               booking={booking}
               bookingField={bookingField}
+              flows={flows}
               translations={translations}
             />
           </div>

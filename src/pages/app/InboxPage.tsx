@@ -18,8 +18,10 @@ import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
 import { useInboxDepartments } from '@/hooks/useInboxDepartments';
 import { SendFormMenu } from '@/features/widgetForms/SendFormMenu';
 import { FormAnswersCard } from '@/features/widgetForms/FormAnswersCard';
+import { FlowRunsCard, FlowSummaryRow } from '@/features/widgetFlows/FlowRuns';
 import { formErrorWords, isFormError } from '@/features/widgetForms/words';
 import type { WidgetForm } from '@/lib/widget-forms-api';
+import { FLOW_SUMMARY_KIND } from '../../../shared/widgetFlows';
 import { FORM_ANSWERS_KIND } from '../../../shared/widgetForms';
 import {
   canSeeAllConversations, effectiveInboxScope, isAssignmentConflict, readStoredInboxScope, writeStoredInboxScope, type InboxScope,
@@ -876,6 +878,8 @@ export default function InboxPage() {
   const newestMessage = rawMessages?.[rawMessages.length - 1];
   /** Changes with every form the visitor fills in, so its card is read again. */
   const formAnswersToken = rawMessages?.filter((m) => metaOf(m).kind === FORM_ANSWERS_KIND).map((m) => m.id).join();
+  /** While the thread has a guided flow, with every message: the visitor may have gone on in it. */
+  const flowRunsToken = rawMessages?.some((m) => metaOf(m).kind === FLOW_SUMMARY_KIND) ? newestMessage?.id : undefined;
   useStickToBottom(messagesContainerRef, messagesContentRef, {
     conversationKey: selectedId,
     revision: newestMessage?.id,
@@ -2644,10 +2648,13 @@ export default function InboxPage() {
                 // single horizontal strip so they never mix with real messages.
                 const isMenuEvent = (m: { metadata?: unknown } | null | undefined) =>
                   String(metaOf(m).channel_menu_event || '') === 'true';
+                // What a visitor chose in a guided flow: a card of its own, nobody's bubble.
+                const flowRun = (m: { metadata?: unknown }) => (metaOf(m).kind === FLOW_SUMMARY_KIND ? String(metaOf(m).run_id ?? '') : '');
+                const stands = (m: typeof msg) => isMenuEvent(m) || !!flowRun(m);
                 const sameSenderAsPrev = !!prev
                   && !showDaySeparator
-                  && !isMenuEvent(prev)
-                  && !isMenuEvent(msg)
+                  && !stands(prev)
+                  && !stands(msg)
                   && senderKey(prev) === senderKey(msg);
                 const dayLabel = (() => {
                   const d = new Date(msg.created_at);
@@ -2674,8 +2681,8 @@ export default function InboxPage() {
                 const nextStartsNewDay = !!next && dayKey(next.created_at) !== dayKey(msg.created_at);
                 const sameSenderAsNext = !!next
                   && !nextStartsNewDay
-                  && !isMenuEvent(next)
-                  && !isMenuEvent(msg)
+                  && !stands(next)
+                  && !stands(msg)
                   && senderKey(next) === senderKey(msg);
                 const showAvatar = !sameSenderAsNext;
                 const showMeta = !sameSenderAsNext;
@@ -2744,6 +2751,14 @@ export default function InboxPage() {
                     <Fragment key={msg.id}>
                       {daySeparator}
                       <SystemNoticeRow body={msg.body} meta={meta} t={t} />
+                    </Fragment>
+                  );
+                }
+                if (flowRun(msg) && selectedId) {
+                  return (
+                    <Fragment key={msg.id}>
+                      {daySeparator}
+                      <FlowSummaryRow workspaceId={workspace?.id} conversationId={selectedId} runId={flowRun(msg)} body={msg.body} at={msg.created_at} />
                     </Fragment>
                   );
                 }
@@ -3658,7 +3673,10 @@ export default function InboxPage() {
 
                 {/* What the visitor filled in, before the chat and in it. */}
                 {selectedChannel === 'widget' && selectedId && (
-                  <FormAnswersCard key={`answers-${selectedId}`} workspaceId={workspace?.id} conversationId={selectedId} refreshToken={formAnswersToken} />
+                  <>
+                    <FormAnswersCard key={`answers-${selectedId}`} workspaceId={workspace?.id} conversationId={selectedId} refreshToken={formAnswersToken} />
+                    <FlowRunsCard key={`flows-${selectedId}`} workspaceId={workspace?.id} conversationId={selectedId} refreshToken={flowRunsToken} />
+                  </>
                 )}
 
                 {/* Phase 3 — Editable action panel */}

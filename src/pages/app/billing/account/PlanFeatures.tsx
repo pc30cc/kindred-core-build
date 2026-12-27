@@ -74,6 +74,7 @@ const FEATURE_KEYS = [
   'widget_reply_estimate',
   'widget_queue_place',
   'advanced_forms',
+  'visitor_flows',
   'widget_visitor_languages',
   'content_translation',
   'visitor_mail_languages',

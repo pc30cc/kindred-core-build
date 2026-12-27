@@ -44,6 +44,7 @@ import {
   readSubjectCallbacks,
   readSubjectCalls,
   readSubjectConversations,
+  readSubjectFlowRuns,
   readSubjectFormSubmissions,
   readSubjectSessions,
   relationMissing,
@@ -109,6 +110,8 @@ export interface AnonymizeSummary {
   visitor_links_deleted: number;
   /** What they answered in the widget's forms (widget_form_submissions). */
   form_submissions_deleted: number;
+  /** Their ways through the widget's guided flows (widget_flow_runs). */
+  flow_runs_deleted: number;
   /** Operator notification emails (queued or sent) about their conversations. */
   notification_emails_deleted: number;
   /** 1 for a person's own account (subject_type `user`). */
@@ -572,6 +575,7 @@ export async function runAnonymize(
     shared_visitor_ids_kept: 0,
     visitor_links_deleted: 0,
     form_submissions_deleted: 0,
+    flow_runs_deleted: 0,
     notification_emails_deleted: 0,
     accounts_deleted: 0,
   };
@@ -699,12 +703,17 @@ export async function runAnonymize(
   // ─── 4c. Their calls and callback requests ─────────────────────
   await anonymizeCalls(sb, wsId, calls, callbacks, summary);
 
-  // ─── 4c-2. Their answers to forms ──────────────────────────────
+  // ─── 4c-2. Their answers to forms, their ways through guided flows ─
   // While the conversation, the contact and the visitor id still lead to them.
   for (const ids of slices((await readSubjectFormSubmissions(sb, wsId, subject, links, 'id,contact_id')).map((row) => String(row.id)))) {
     const { data: removed, error } = await sb.from('widget_form_submissions').delete().eq('workspace_id', wsId).in('id', ids).select('id');
     check('deleting widget_form_submissions', error);
     summary.form_submissions_deleted += removed?.length || 0;
+  }
+  for (const ids of slices((await readSubjectFlowRuns(sb, wsId, links, 'id,conversation_id')).map((row) => String(row.id)))) {
+    const { data: removed, error } = await sb.from('widget_flow_runs').delete().eq('workspace_id', wsId).in('id', ids).select('id');
+    check('deleting widget_flow_runs', error);
+    summary.flow_runs_deleted += removed?.length || 0;
   }
 
   // ─── 4d. The operator notification emails about them ───────────

@@ -8,17 +8,11 @@
 import { Link } from 'react-router-dom';
 import { Lock, Sparkles } from 'lucide-react';
 import { useTranslation } from '@/i18n';
-import { usePlans } from '@/hooks/usePlans';
+import { useKeysOnSale } from '@/hooks/useKeysOnSale';
 import { useWorkspacePath } from '@/hooks/useWorkspace';
 import { Button } from '@/components/ui/button';
 import { capabilityLabel } from '@/lib/capability-i18n';
 import type { VisitorWidgetPlanKey } from '../../../../shared/visitorWidgetPlanKeys';
-
-/** Those of `keys` that some plan on sale has. */
-function useKeysOnSale(keys: readonly VisitorWidgetPlanKey[]): VisitorWidgetPlanKey[] {
-  const { data: plans } = usePlans();
-  return keys.filter((key) => plans?.some((plan) => plan.entitlements?.[key] === true));
-}
 
 export function LockedWidgetFeatures({ keys }: { keys: readonly VisitorWidgetPlanKey[] }) {
   const { t, locale } = useTranslation();

@@ -52,7 +52,7 @@ const VIEW: WorkspaceWidgetCatalog = {
   canChoose: true,
 };
 
-const EVERY = { quickTopics: true, booking: true, queuePlace: true };
+const EVERY = { quickTopics: true, booking: true, queuePlace: true, flows: true };
 
 describe('effectiveWorkspaceTemplate', () => {
   it('without the catalog (loading, an older backend): the edition default, whatever is stored', () => {

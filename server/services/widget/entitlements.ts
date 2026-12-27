@@ -21,6 +21,7 @@ import { normalizeDomain } from '../../utils/domain.js';
 import { isPackLanguage } from '../../../shared/visitorLanguages.js';
 import { CAPABILITY_REGISTRY } from '../billing/capabilityRegistry.js';
 import {
+  VISITOR_FLOWS_KEY,
   VISITOR_MAIL_LANGUAGES_KEY,
   VISITOR_WIDGET_PLAN_KEYS,
   WIDGET_BOOKING_KEY,
@@ -178,6 +179,9 @@ export const WIDGET_CAPABILITY_KEYS = [
   // The forms the workspace writes (services/widget/forms). No column either:
   // without it a visitor gets the forms' own fields only.
   'advanced_forms',
+  // The guided flows (services/widget/flows). No column either: without it no
+  // flow is offered and no step answered.
+  VISITOR_FLOWS_KEY,
   // Grants the workspace switch that may hide the powered-by footer. Never
   // mapped in WIDGET_SETTING_CAPABILITY: denial forces `show_powered_by` ON.
   'widget_powered_by_toggle',
@@ -314,6 +318,7 @@ export function templateOptionsPlan(ent: WidgetEntitlements | null | undefined):
     quickTopics: planGives(ent, WIDGET_QUICK_TOPICS_KEY),
     booking: planGives(ent, WIDGET_BOOKING_KEY),
     queuePlace: planGives(ent, WIDGET_QUEUE_PLACE_KEY),
+    flows: planGives(ent, VISITOR_FLOWS_KEY),
   };
 }
 

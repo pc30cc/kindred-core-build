@@ -1,7 +1,9 @@
 /**
  * The document of ModulePreview's frame: the widget's own files (the
  * template's stylesheet, runtime-form.*) around one node, as Core mounts it. What it draws comes by message, so typing
- * in the editor never reloads the frame.
+ * in the editor never reloads the frame. A guided flow (`module: 'flow'`)
+ * brings runtime-flow.* too, and what is pressed in it goes back by message:
+ * the panel answers with the next state.
  *
  * A visitor's files come by their hashed names from the widget's manifest,
  * exactly as WidgetLivePreview asks for them.
@@ -23,6 +25,8 @@ export interface PreviewLook {
   dir: 'ltr' | 'rtl';
   /** Where a form stands: in a thread (`chat`), or in the form around it. */
   placement?: FormPlacement;
+  /** Whose part of the widget it is; a form's unless said. */
+  module?: 'form' | 'flow';
 }
 
 const literal = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
@@ -36,7 +40,45 @@ const FRAME_SCRIPT = String.raw`
   function say(state) {
     parent.postMessage({ source: SOURCE, state: state, height: Math.ceil(document.body.getBoundingClientRect().height) }, '*');
   }
+  // A guided flow: its module stays, and is told each new state as Core tells it.
+  var form = null, told = '';
+  function tell(what) { parent.postMessage(Object.assign({ source: SOURCE, state: 'drawn', height: Math.ceil(document.body.getBoundingClientRect().height) }, what), '*'); }
+  function stepForm(place, block, given) {
+    var mod = window.__gs_mod_form;
+    var typed = form && form.values ? form.values() : {};
+    if (form && form.destroy) form.destroy();
+    place.textContent = '';
+    form = mod && mod.create && mod.create({
+      form: block.form, words: given.formWords, actions: { submit: given.formWords.send }, file: { maxMb: 10, accept: '' },
+      locale: LOOK.locale, intl: LOOK.intl, dir: LOOK.dir, values: typed,
+      has: function () { return { email: false, phone: false }; },
+      onChange: none, onCancel: none,
+      onSubmit: function () { tell({ act: { do: 'form' } }); },
+      onUpload: function (file, done) { done(null, '00000000-0000-4000-8000-000000000000'); return none; }
+    }) || null;
+    if (form) place.appendChild(form.node);
+  }
+  function drawFlow(given) {
+    var mod = window.__gs_mod_flow;
+    var words = JSON.stringify([given.words, given.formWords]);
+    try {
+      if (instance && told === words) instance.set({ state: given.state });
+      else {
+        host.textContent = '';
+        told = words;
+        instance = (!fault && mod && mod.create && mod.create({
+          state: given.state, words: given.words, locale: LOOK.locale, dir: LOOK.dir,
+          onAct: function (act) { tell({ act: act }); },
+          onArticle: function () { tell({ article: true }); },
+          onForm: function (place, block) { stepForm(place, block, given); }
+        })) || null;
+        if (instance) host.appendChild(instance.node);
+      }
+    } catch (_) { instance = null; host.textContent = ''; }
+    say(instance ? 'drawn' : 'missing');
+  }
   function draw(given) {
+    if (LOOK.module === 'flow') return drawFlow(given);
     var mod = window.__gs_mod_form;
     var typed = instance && instance.values ? instance.values() : {};
     if (instance && instance.destroy) instance.destroy();
@@ -76,7 +118,8 @@ const FRAME_SCRIPT = String.raw`
     add('link', template.style);
     add('link', template.skin);
     add('link', 'runtime-form.css');
-    add('script', 'runtime-form.js', true);
+    add('script', 'runtime-form.js', LOOK.module !== 'flow');
+    if (LOOK.module === 'flow') { add('link', 'runtime-flow.css'); add('script', 'runtime-flow.js', true); }
     loaded();
   }
   window.addEventListener('message', function (e) {
@@ -92,7 +135,7 @@ const FRAME_SCRIPT = String.raw`
 export function previewDocument(look: PreviewLook): string {
   const { locale, dir } = look;
   // The panel's place and size are the template's; here it only lends its look.
-  const stage = `<div class="shell no-anim"><div class="panel visible${dir === 'rtl' ? ' panel-rtl' : ''}" dir="${dir}"><div class="wy-view"><div id="host" data-gs-form="${look.placement ?? 'chat'}"></div></div></div></div>`;
+  const stage = `<div class="shell no-anim"><div class="panel visible${dir === 'rtl' ? ' panel-rtl' : ''}" dir="${dir}"><div class="wy-view"><div id="host" ${look.module === 'flow' ? 'data-gs-flow' : `data-gs-form="${look.placement ?? 'chat'}"`}></div></div></div></div>`;
   return `<!doctype html>
 <html lang="${attribute(locale)}" dir="${dir}">
 <head>

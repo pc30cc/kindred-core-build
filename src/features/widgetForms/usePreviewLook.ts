@@ -10,11 +10,12 @@ import { useLauncherKit } from '@/components/app/widget/launcherKit';
 import { drawableTemplateOptions } from '@/components/app/widget/topicDraft';
 import { widgetAccentColor } from '../../../shared/widgetColor';
 import { visitorLanguage } from '../../../shared/visitorLanguages';
-import { FORM_WORDS, type FormWordKey, type FormWordLocale } from '../../../shared/widgetFormWords';
+import { FORM_WORDS, type FormWordKey } from '../../../shared/widgetFormWords';
+import { FLOW_WORDS, type FlowWordKey } from '../../../shared/widgetFlowWords';
 import type { PreviewLook } from './previewDocument';
 
 /** Only the template's id is read here: no plan gives or takes one. */
-const NO_OPTIONS = { quickTopics: false, booking: false, queuePlace: false };
+const NO_OPTIONS = { quickTopics: false, booking: false, queuePlace: false, flows: false };
 
 /** The template and the colour visitors see now. */
 export function usePreviewLook(workspaceId: string | undefined, language: string): PreviewLook {
@@ -38,12 +39,14 @@ export function usePreviewLook(workspaceId: string | undefined, language: string
  * (server/services/widget/visitorWords.ts): a pack's whole section, or
  * English. Undefined while the pack loads.
  */
-export function usePreviewWords(language: string): Record<FormWordKey, string> | undefined {
+function usePackWords<K extends string>(language: string, section: 'form' | 'flow', table: Readonly<Record<'en' | 'fa' | 'tr', Readonly<Record<K, string>>>>): Record<K, string> | undefined {
   const pack = useVisitorPack(language);
   return useMemo(() => {
-    if (Object.prototype.hasOwnProperty.call(FORM_WORDS, language)) return { ...FORM_WORDS[language as FormWordLocale] };
+    if (Object.prototype.hasOwnProperty.call(table, language)) return { ...table[language as 'en' | 'fa' | 'tr'] };
     if (pack === undefined) return undefined;
-    const words = pack?.form;
-    return words && Object.keys(FORM_WORDS.en).every((key) => words[key]) ? { ...FORM_WORDS.en, ...words } : { ...FORM_WORDS.en };
-  }, [language, pack]);
+    const words = pack?.[section] as Partial<Record<K, string>> | undefined;
+    return words && (Object.keys(table.en) as K[]).every((key) => words[key]) ? { ...table.en, ...words } : { ...table.en };
+  }, [language, pack, section, table]);
 }
+export const usePreviewWords = (language: string): Record<FormWordKey, string> | undefined => usePackWords(language, 'form', FORM_WORDS);
+export const usePreviewFlowWords = (language: string): Record<FlowWordKey, string> | undefined => usePackWords(language, 'flow', FLOW_WORDS);

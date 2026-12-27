@@ -272,6 +272,13 @@ const RATE_LIMITS: Record<string, RateLimitCaps> = {
   // at most once per pause in typing): its own bucket, so drafting never
   // spends the help center's or the chat's.
   kb_suggest:     { window: 60, visitor: 30, anonymous: 30, shared: 300 },
+  // POST /flows/runs/:id/act and GET /flows/current: a press in a guided flow,
+  // which costs a few reads; its own bucket, so that choosing never spends
+  // the chat's. A start may write a run, so it is held closer. Both need a
+  // signed visitor. One that writes to the team (a form, a hand-over) is also
+  // counted under `message` (refuseBeyondMessages).
+  flow:           { window: 60, visitor: 60, anonymous: 60, shared: 600 },
+  flow_start:     { window: 60, visitor: 10, anonymous: 10, shared: 100 },
   refresh:        { window: 60, visitor: 20, anonymous: 200, shared: 2000 },
   default:        { window: 60, visitor: 30, anonymous: 300, shared: 3000 },
 };
@@ -508,13 +515,14 @@ function rateLimitVisitorId(req: Request, workspaceId: string): string | null {
   }
 }
 
+const rateLimited = (retryAfter: number) => ({
+  error: 'Too many requests — please slow down',
+  code: 'RATE_LIMITED',
+  retry_after: retryAfter,
+});
 function sendRateLimited(res: Response, retryAfter: number) {
   res.setHeader('Retry-After', String(retryAfter));
-  return res.status(429).json({
-    error: 'Too many requests — please slow down',
-    code: 'RATE_LIMITED',
-    retry_after: retryAfter,
-  });
+  return res.status(429).json(rateLimited(retryAfter));
 }
 
 /**
@@ -551,6 +559,36 @@ export function takeNewVisitorSession(req: Request, res: Response, workspaceId: 
 }
 
 // ─── Middleware: Rate limiting ───
+/** One request of that category, taken from its buckets: 0, or the seconds to wait. */
+function takeCategory(category: string, req: Request): number {
+  const caps = RATE_LIMITS[category] || RATE_LIMITS.default;
+  const ip = rateLimitIpKey(req);
+  const workspaceId = rateLimitWorkspaceKey(req);
+  // A bootstrap with `fresh_visitor` mints a new visitor even when it
+  // carries a cookie: it is counted like one without, so cookies can only
+  // ever be minted within the anonymous cap.
+  const mintsVisitor = category === 'bootstrap'
+    && (req.body as { fresh_visitor?: unknown } | undefined)?.fresh_visitor === true;
+  const visitorId = mintsVisitor ? null : rateLimitVisitorId(req, workspaceId);
+  const shared: RateLimitBucket = { key: `${category}:shared:${ip}:${workspaceId}`, max: caps.shared };
+  const buckets: RateLimitBucket[] = visitorId
+    ? [{ key: `${category}:v:${workspaceId}:${visitorId}`, max: caps.visitor }, shared]
+    : [{ key: `${category}:${ip}:${workspaceId}`, max: caps.anonymous }, shared];
+  return takeRateLimit(buckets, caps.window);
+}
+
+/**
+ * A request that turns out to write to the team as a message does (a guided
+ * flow's form or hand-over) is also counted as one. Null when it may go on;
+ * else the answer it is refused with (its `Retry-After` is set).
+ */
+export function refuseBeyondMessages(req: Request, res: Response): { status: number; body: Record<string, unknown> } | null {
+  const retryAfter = takeCategory('message', req);
+  if (!retryAfter) return null;
+  res.setHeader('Retry-After', String(retryAfter));
+  return { status: 429, body: rateLimited(retryAfter) };
+}
+
 /**
  * Per-category limit (RATE_LIMITS above), in front of each widget route.
  *
@@ -568,22 +606,8 @@ export function takeNewVisitorSession(req: Request, res: Response, workspaceId: 
  * also sent as `Retry-After` (exposed to the widget by widgetCorsMiddleware).
  */
 export function widgetRateLimit(category: string = 'default') {
-  const caps = RATE_LIMITS[category] || RATE_LIMITS.default;
   return (req: Request, res: Response, next: NextFunction) => {
-    const ip = rateLimitIpKey(req);
-    const workspaceId = rateLimitWorkspaceKey(req);
-    // A bootstrap with `fresh_visitor` mints a new visitor even when it
-    // carries a cookie: it is counted like one without, so cookies can only
-    // ever be minted within the anonymous cap.
-    const mintsVisitor = category === 'bootstrap'
-      && (req.body as { fresh_visitor?: unknown } | undefined)?.fresh_visitor === true;
-    const visitorId = mintsVisitor ? null : rateLimitVisitorId(req, workspaceId);
-    const shared: RateLimitBucket = { key: `${category}:shared:${ip}:${workspaceId}`, max: caps.shared };
-    const buckets: RateLimitBucket[] = visitorId
-      ? [{ key: `${category}:v:${workspaceId}:${visitorId}`, max: caps.visitor }, shared]
-      : [{ key: `${category}:${ip}:${workspaceId}`, max: caps.anonymous }, shared];
-
-    const retryAfter = takeRateLimit(buckets, caps.window);
+    const retryAfter = takeCategory(category, req);
     if (retryAfter > 0) return sendRateLimited(res, retryAfter);
 
     // Per-session protection lives in ONE canonical place —

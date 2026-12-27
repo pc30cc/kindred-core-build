@@ -131,16 +131,18 @@ async function storeAnswerMessage(visitor: Visitor, ask: FormAsk, message: Answe
   return { row: prior, fresh: false };
 }
 
-async function deliver(visitor: Visitor, ask: FormAsk, message: StoredVisitorMessage, conversationId: string, locale: string, files = 0): Promise<void> {
+async function deliver(
+  visitor: Visitor, ask: FormAsk, message: StoredVisitorMessage, conversationId: string, locale: string, files = 0, toTeam = false,
+): Promise<void> {
   await deliverVisitorMessage(visitor.config, visitor.sb, {
     workspaceId: visitor.workspaceId, conversationId, row: message, text: String(message.body ?? ''), senderName: null, attachmentCount: files,
     shownLocale: await visitorTextLocale(visitor.config, visitor.workspaceId, locale, visitor.req.headers['accept-language']),
-    uiLanguage: ask.language.uiLanguage, logTag: 'widget-form',
+    uiLanguage: ask.language.uiLanguage, toTeam, logTag: 'widget-form',
   });
 }
 
-/** Everything after the row, each step safe to take again. */
-async function finish(visitor: Visitor, prepared: PreparedForm, kept: SubmissionRow): Promise<SubmissionRow> {
+/** Everything after the row, each step safe to take again. `toTeam`: the answers are for a person, and the AI does not answer them (a guided flow's form). */
+export async function finishFormAnswer(visitor: Visitor, prepared: PreparedForm, kept: SubmissionRow, toTeam = false): Promise<SubmissionRow> {
   const { config, sb, workspaceId, visitorId } = visitor;
   const conversationId = kept.conversation_id!;
   const saves = savesOf(prepared);
@@ -165,7 +167,7 @@ async function finish(visitor: Visitor, prepared: PreparedForm, kept: Submission
   if (fileId && !(await attachUploadedFileToMessage(config, fileId, workspaceId, conversationId, message.row.id, { visitorId }))) {
     console.warn('[widget-forms] file not attached:', fileId, 'message', message.row.id);
   }
-  if (message.fresh) await deliver(visitor, prepared.ask, message.row, conversationId, prepared.submit.locale, fileId ? 1 : 0);
+  if (message.fresh) await deliver(visitor, prepared.ask, message.row, conversationId, prepared.submit.locale, fileId ? 1 : 0, toTeam);
   row = await linkSubmission(sb, row, { message_id: message.row.id });
   return row;
 }
@@ -181,7 +183,7 @@ export async function submitThreadForm(visitor: Visitor, formId: string, convers
   if (existing) {
     if (existing.request_hash !== hash) return SUBMISSION_CHANGED;
     const form = existing.form_id ? await readWidgetForm(visitor.sb, visitor.workspaceId, existing.form_id) : null;
-    const row = existing.message_id ? existing : await finish(visitor, {
+    const row = existing.message_id ? existing : await finishFormAnswer(visitor, {
       ask: await formAsk(visitor.config, visitor.req, visitor.workspaceId, existing.language), form, submit, hash, existing, answers: existing.answers,
     }, existing);
     return { submission: await forVisitor(visitor, row, form), message_id: row.message_id };
@@ -200,7 +202,7 @@ export async function submitThreadForm(visitor: Visitor, formId: string, convers
   const prepared: PreparedForm = { ask, form: asked.form, submit, hash, existing: null, answers: checked.answers };
   const kept = await keepSubmission(visitor, prepared, { contactId: conversation.contact_id, conversationId });
   if ('refused' in kept) return kept;
-  const row = await finish(visitor, prepared, kept);
+  const row = await finishFormAnswer(visitor, prepared, kept);
   return { submission: await forVisitor(visitor, row, asked.form), message_id: row.message_id };
 }
 

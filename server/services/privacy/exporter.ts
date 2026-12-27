@@ -18,6 +18,7 @@
  *   callback_requests.json — the callbacks they asked for
  *   form_submissions.json  — what they answered in the widget's forms, the
  *                            sentences they agreed to included
+ *   flow_runs.json         — what they chose in the widget's guided flows
  *   contact_verifications.json
  *   identity_merges.json
  *   email_logs.json
@@ -53,13 +54,15 @@
 
 import * as crypto from 'crypto';
 import type { ServerConfig } from '../../config.js';
-import { getServiceClient } from '../../supabase.js';
+import { getServiceClient, type ServiceClient } from '../../supabase.js';
 import { findIdentityById } from '../auth/identity.js';
 import { downloadFile } from '../storage/index.js';
 import { ZipBuilder, eachSlice } from './zip.js';
 import { readAllPages, type PagedRead } from './pagedRead.js';
 import { isVisitorVisibleMessageMeta } from '../../routes/widgetAttachments.js';
 import { filterValueList } from '../../lib/filterValues.js';
+import { FLOW_RUN_COLUMNS, flowRunOf, readRevisionDocuments, saidPath } from '../widget/flows/runs.js';
+import { flowAnswerLines } from '../../../shared/widgetFlows.js';
 import {
   SUBJECT_UPLOADER_TYPES,
   UUID_RE,
@@ -67,6 +70,7 @@ import {
   readSubjectCallbacks,
   readSubjectCalls,
   readSubjectConversations,
+  readSubjectFlowRuns,
   readSubjectFormSubmissions,
   readSubjectSessions,
   relationMissing,
@@ -179,6 +183,22 @@ async function mergedReads(
   read: (column: string, values: string[]) => Promise<Row[]>,
 ): Promise<Row[]> {
   return [...new Map([...await read(...a), ...await read(...b)].map((row) => [String(row.id), row])).values()];
+}
+
+/** Their ways through the guided flows, with the questions and what they picked as the workspace wrote them. */
+async function flowRunsOf(sb: ServiceClient, wsId: string, rows: Row[]): Promise<Row[]> {
+  const runs = rows.map((row) => ({ row, run: flowRunOf(row) }));
+  const documents = await readRevisionDocuments(sb, wsId, runs.map(({ run }) => run));
+  const names = await readAllBy(sb, 'widget_flows', 'id, name', [...new Set(runs.map(({ run }) => run.flowId))],
+    (q, ids) => q.eq('workspace_id', wsId).in('id', ids));
+  return runs.map(({ row, run }) => {
+    const doc = documents.get(`${run.flowId}:${run.revision}`);
+    return {
+      id: run.id, flow_name: names.find((f) => f.id === run.flowId)?.name ?? null, revision: run.revision, language: run.language,
+      lines: doc ? flowAnswerLines(run.flowId, doc, saidPath(run)) : [], status: run.status, outcome: run.outcome,
+      visitor_id: run.visitorId, conversation_id: run.conversationId, created_at: row.created_at, updated_at: row.updated_at,
+    };
+  });
 }
 
 /**
@@ -406,6 +426,11 @@ export async function buildExportZip(
     const submissions = (await readSubjectFormSubmissions(sb, wsId, subject, links, SUBMISSION_COLUMNS.join(','))).sort(byTime);
     writeJson('form_submissions.json', submissions);
     summary.form_submissions = submissions.length;
+
+    // What they chose in the widget's guided flows.
+    const flowRuns = await flowRunsOf(sb, wsId, (await readSubjectFlowRuns(sb, wsId, links, `${FLOW_RUN_COLUMNS}, created_at`)).sort(byTime));
+    writeJson('flow_runs.json', flowRuns);
+    summary.flow_runs = flowRuns.length;
 
     // contact verifications
     const verificationColumns = 'id,workspace_id,identifier,channel,visitor_id,created_at,used_at,attempts';

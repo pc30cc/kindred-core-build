@@ -33,6 +33,7 @@ export const contentTranslationEn = {
     kb_article: 'Help center articles',
     kb_category: 'Help center categories',
     widget_form: 'Forms',
+    widget_flow: 'Guided flows',
   },
   fields: {
     welcome: 'Welcome message',
@@ -73,6 +74,11 @@ export const contentTranslationEn = {
     formHelp: '“{{name}}”: help under “{{field}}”',
     formPlaceholder: '“{{name}}”: hint in “{{field}}”',
     formOption: '“{{name}}”: choice in “{{field}}”',
+    flowText: 'Step {{step}} of “{{name}}”',
+    flowChoice: 'Choice in step {{step}} of “{{name}}”',
+    flowCardTitle: 'Card title in step {{step}} of “{{name}}”',
+    flowCardBody: 'Card text in step {{step}} of “{{name}}”',
+    flowCardAlt: 'Card picture’s description in step {{step}} of “{{name}}”',
   },
   status: {
     own: 'Written on its own page',
@@ -236,6 +242,7 @@ export const contentTranslationFa: ContentTranslationWords = {
     kb_article: 'مقاله‌های مرکز راهنما',
     kb_category: 'دسته‌های مرکز راهنما',
     widget_form: 'فرم‌ها',
+    widget_flow: 'گفتگوهای مرحله‌ای',
   },
   fields: {
     welcome: 'پیام خوش‌آمد',
@@ -276,6 +283,11 @@ export const contentTranslationFa: ContentTranslationWords = {
     formHelp: '«{{name}}»: توضیح زیر «{{field}}»',
     formPlaceholder: '«{{name}}»: راهنمای داخل «{{field}}»',
     formOption: '«{{name}}»: گزینهٔ «{{field}}»',
+    flowText: 'متن مرحله {{step}} از «{{name}}»',
+    flowChoice: 'گزینه مرحله {{step}} از «{{name}}»',
+    flowCardTitle: 'عنوان کارت در مرحله {{step}} از «{{name}}»',
+    flowCardBody: 'متن کارت در مرحله {{step}} از «{{name}}»',
+    flowCardAlt: 'توضیح تصویر کارت در مرحله {{step}} از «{{name}}»',
   },
   status: {
     own: 'در صفحهٔ خودش نوشته شده',
@@ -437,6 +449,7 @@ export const contentTranslationTr: ContentTranslationWords = {
     kb_article: 'Yardım merkezi makaleleri',
     kb_category: 'Yardım merkezi kategorileri',
     widget_form: 'Formlar',
+    widget_flow: 'Adım adım akışlar',
   },
   fields: {
     welcome: 'Karşılama mesajı',
@@ -477,6 +490,11 @@ export const contentTranslationTr: ContentTranslationWords = {
     formHelp: '“{{name}}”: “{{field}}” altındaki açıklama',
     formPlaceholder: '“{{name}}”: “{{field}}” ipucu',
     formOption: '“{{name}}”: “{{field}}” seçeneği',
+    flowText: '“{{name}}” akışının {{step}}. adımı',
+    flowChoice: '“{{name}}” akışının {{step}}. adımındaki seçenek',
+    flowCardTitle: '“{{name}}” akışının {{step}}. adımındaki kart başlığı',
+    flowCardBody: '“{{name}}” akışının {{step}}. adımındaki kart metni',
+    flowCardAlt: '“{{name}}” akışının {{step}}. adımındaki kart görselinin açıklaması',
   },
   status: {
     own: 'Kendi sayfasında yazılmış',

@@ -25,6 +25,8 @@ export const WIDGET_REPLY_ESTIMATE_KEY = 'widget_reply_estimate';
 export const WIDGET_QUEUE_PLACE_KEY = 'widget_queue_place';
 /** The search field of the help list in the templates that had none (t1 and t2 always have). */
 export const WIDGET_HELP_SEARCH_KEY = 'widget_help_search';
+/** The workspace's guided flows (shared/widgetFlows.ts), and what starts one: a topic, a home card, a smart rule. */
+export const VISITOR_FLOWS_KEY = 'visitor_flows';
 /** The Super Admin's visitor languages: the widget's packs, the visitor's selector, the call widget's packs. */
 export const WIDGET_VISITOR_LANGUAGES_KEY = 'widget_visitor_languages';
 /** The reply e-mail beyond the region's languages; the Super Admin's own switch for the edition is needed too. */
@@ -39,6 +41,7 @@ export const VISITOR_WIDGET_PLAN_KEYS = [
   WIDGET_REPLY_ESTIMATE_KEY,
   WIDGET_QUEUE_PLACE_KEY,
   'advanced_forms',
+  VISITOR_FLOWS_KEY,
   WIDGET_VISITOR_LANGUAGES_KEY,
   'content_translation',
   'ai_message_translation',
@@ -63,9 +66,10 @@ export interface TemplateOptionsPlan {
   quickTopics: boolean;
   booking: boolean;
   queuePlace: boolean;
+  flows: boolean;
 }
 
-/** A topic whose AI, page or booking the plan does not give: the way to the team, as when what it needs is not there (visitorTopics). */
+/** A topic whose AI, page, booking or flow the plan does not give: the way to the team, as when what it needs is not there (visitorTopics). */
 const contactTopic = ({ label, icon, fallback }: ChatTemplateTopic): ChatTemplateTopic =>
   ({ label, icon, kind: 'link', ...(fallback ? { fallback } : {}) });
 
@@ -82,14 +86,14 @@ export function templateOptionsForPlan(templateId: string, options: ChatTemplate
     if (!templateHadTopics(templateId)) delete out.topics;
   }
   if (out.topics?.some((topic) => topic.kind)) {
-    out.topics = out.topics.map((topic) => (topic.kind && (!plan.quickTopics || (topic.booking && !plan.booking)) ? contactTopic(topic) : topic));
+    out.topics = out.topics.map((topic) => (topic.kind && (!plan.quickTopics || (topic.booking && !plan.booking) || (topic.flowId && !plan.flows)) ? contactTopic(topic) : topic));
   }
   return out;
 }
 
 /** One topic as a key of what it asks of the plan: '' for a plain one. */
 const topicMark = (topic: ChatTemplateTopic): string =>
-  (topic.kind ? [topic.label, topic.kind, topic.booking ? 'booking' : '', topic.url ?? '', topic.departmentId ?? ''].join('\u0000') : '');
+  (topic.kind ? [topic.label, topic.kind, topic.booking ? 'booking' : '', topic.url ?? '', topic.departmentId ?? '', topic.flowId ?? ''].join('\u0000') : '');
 
 /**
  * The keys a save of `next` needs and `plan` does not give, compared with
@@ -111,5 +115,6 @@ export function templateOptionsDenied(templateId: string, next: ChatTemplateOpti
     }
   }
   if (!plan.booking && next.topics?.some((topic) => topic.booking && !known.has(topicMark(topic)))) denied.add(WIDGET_BOOKING_KEY);
+  if (!plan.flows && next.topics?.some((topic) => topic.flowId && !known.has(topicMark(topic)))) denied.add(VISITOR_FLOWS_KEY);
   return [...denied];
 }

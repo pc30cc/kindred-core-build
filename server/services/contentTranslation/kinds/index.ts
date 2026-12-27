@@ -6,3 +6,4 @@ import './departments.js';
 import './callWidget.js';
 import './helpCenter.js';
 import './widgetForms.js';
+import './widgetFlows.js';

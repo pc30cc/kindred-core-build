@@ -9,7 +9,8 @@
  *   image     a picture, with or without a link
  *   video     a video file the visitor starts, or a link to a video page
  *             (a hosted player's page opens in a new tab; no iframe)
- *   contact   starts the conversation (or the leave-a-message form)
+ *   contact   starts the conversation (or the leave-a-message form), or the
+ *             guided flow it names (`flow_id`), while that one is live
  *
  * Every source is checked here, by the panel before a save, by the server on
  * the save (strict) and again on every read (lenient: a card that is not valid
@@ -82,6 +83,8 @@ export interface HomeContactCard extends HomeCardBase {
   type: 'contact';
   title: HomeCardText;
   text?: HomeCardText;
+  /** A guided flow (shared/widgetFlows.ts); needs its own plan switch. A build from before it starts the conversation. */
+  flow_id?: string;
 }
 export type HomeCard = HomeArticleCard | HomeImageCard | HomeVideoCard | HomeContactCard;
 
@@ -93,7 +96,7 @@ export type PublicHomeCard =
   | { id: string; type: 'article'; slug: string; title?: string }
   | { id: string; type: 'image'; src: string; alt: string; title?: string; href?: string }
   | { id: string; type: 'video'; kind: 'file' | 'link'; src: string; title: string; poster?: string }
-  | { id: string; type: 'contact'; title: string; text?: string };
+  | { id: string; type: 'contact'; title: string; text?: string; flowId?: string };
 
 export type HomeCardProblem =
   | 'not_a_list'
@@ -105,6 +108,7 @@ export type HomeCardProblem =
   | 'invalid_slug'
   | 'invalid_url'
   | 'invalid_image'
+  | 'invalid_flow'
   /** The server's alone: an uploaded picture deleted by a later save (homeCardImages.ts). */
   | 'image_deleted'
   | 'title_required'
@@ -198,7 +202,9 @@ function readCard(raw: unknown, workspaceId: string): Checked<HomeCard> {
       const text = readText(raw.text, HOME_CARD_LIMITS.text, 'text');
       if (text.ok === false) return text;
       if (!title.value) return bad('title_required', 'title');
-      return { ok: true, value: { id, type: 'contact', title: title.value, ...(text.value ? { text: text.value } : {}) } };
+      const flow = typeof raw.flow_id === 'string' ? raw.flow_id.trim().toLowerCase() : raw.flow_id ?? '';
+      if (flow !== '' && !(typeof flow === 'string' && new RegExp(`^${UUID}$`).test(flow))) return bad('invalid_flow', 'flow_id');
+      return { ok: true, value: { id, type: 'contact', title: title.value, ...(text.value ? { text: text.value } : {}), ...(flow ? { flow_id: flow } : {}) } };
     }
     default:
       return bad('invalid_type', 'type');
@@ -279,6 +285,8 @@ export interface PublicHomeCardsInput {
   imageUrl: (key: string) => string | null | undefined;
   chatEnabled: boolean;
   kbEnabled: boolean;
+  /** The flows a visitor can start now; a card that names another one starts the conversation. */
+  flows?: ReadonlySet<string>;
   /** Words for a card's text that come before its own in `locales` (a published translation); null: none. */
   words?: (cardId: string, field: 'title' | 'text' | 'alt', own: HomeCardText) => string | null;
 }
@@ -311,7 +319,7 @@ export function publicHomeCards(input: PublicHomeCardsInput): PublicHomeCard[] {
       }
       case 'contact': {
         const text = words(card.text, 'text');
-        return input.chatEnabled ? [{ id: card.id, type: 'contact', title: words(card.title, 'title'), ...(text ? { text } : {}) }] : [];
+        return input.chatEnabled ? [{ id: card.id, type: 'contact', title: words(card.title, 'title'), ...(text ? { text } : {}), ...(card.flow_id && input.flows?.has(card.flow_id) ? { flowId: card.flow_id } : {}) }] : [];
       }
     }
   });

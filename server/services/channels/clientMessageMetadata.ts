@@ -14,6 +14,8 @@
  *   - `kind: form_request | form_answers` — a form asked for and answered in
  *     the chat (docs/visitor-widget/P3A.md): the visitor's right to answer one
  *     is that a message asks for it, so only the server writes these.
+ *   - `kind: flow_summary` — what a visitor chose in a guided flow
+ *     (docs/visitor-widget/P3B.md §4.5), said by the server alone.
  *   - `channel_*` — inbound / delivery-skip / menu markers that change how the
  *     message is routed and delivered.
  *
@@ -22,10 +24,12 @@
  * URL and enqueues the media job itself (services/channels/mediaOutbound.ts).
  */
 
+import { FLOW_SUMMARY_KIND } from '../../../shared/widgetFlows.js';
 import { FORM_ANSWERS_KIND, FORM_REQUEST_KIND } from '../../../shared/widgetForms.js';
 
 const RESERVED_KEYS = new Set(['attachments', 'attachment_id', 'client_message_id']);
 const RESERVED_PREFIXES = ['channel_'];
+const RESERVED_KINDS: readonly unknown[] = [FORM_REQUEST_KIND, FORM_ANSWERS_KIND, FLOW_SUMMARY_KIND];
 
 export function isReservedMessageMetadataKey(key: string): boolean {
   const k = key.toLowerCase();
@@ -40,7 +44,7 @@ export function sanitizeClientMessageMetadata(
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return out;
   for (const [key, value] of Object.entries(metadata)) {
     if (isReservedMessageMetadataKey(key)) continue;
-    if (key === 'kind' && (value === FORM_REQUEST_KIND || value === FORM_ANSWERS_KIND)) continue;
+    if (key === 'kind' && RESERVED_KINDS.includes(value)) continue;
     out[key] = value;
   }
   return out;

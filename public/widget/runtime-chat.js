@@ -255,6 +255,8 @@
           nudge_context: nudgeCtxOut || undefined,
           smart_rule: smartRule || undefined,
           ai_intro: aiIntro || undefined,
+          // The guided flow it was written in (runtime.js createFlows).
+          flow_run: opts.flowRun || undefined,
           // The language the widget speaks, while the platform has visitor languages.
           ui_language: opts.uiLanguage || undefined,
         }),

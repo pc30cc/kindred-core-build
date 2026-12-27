@@ -296,7 +296,7 @@ describe('what visitors do not see is said', () => {
     // The type's own list, kept whole by the compiler.
     const problems: Record<NonNullable<ReturnType<typeof homeCardsProblem>>['problem'], true> = {
       not_a_list: true, too_many: true, too_large: true, invalid_type: true, invalid_id: true, duplicate_id: true, invalid_slug: true,
-      invalid_url: true, invalid_image: true, image_deleted: true, title_required: true, alt_required: true, text_too_long: true,
+      invalid_url: true, invalid_image: true, invalid_flow: true, image_deleted: true, title_required: true, alt_required: true, text_too_long: true,
     };
     for (const locale of [en, fa, tr]) expect(Object.keys(locale.homeCards.problems).sort()).toEqual(Object.keys(problems).sort());
   });

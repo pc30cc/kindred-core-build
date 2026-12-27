@@ -46,6 +46,9 @@ import {
 import { publicHttpsUrl } from '../../../../shared/publicLink';
 import { templateHadTopics, type TemplateOptionsPlan } from '../../../../shared/visitorWidgetPlanKeys';
 import { VISITOR_EMAIL_FEATURES_ENABLED } from '../../../../shared/visitorEmail';
+import { FlowSelect } from '@/features/widgetFlows/FlowSelect';
+import { firstFlow, flowsOffered, type FlowOffer } from '@/features/widgetFlows/flowOffer';
+import { flowWord } from '@/features/widgetFlows/words';
 import { topicUrlWrong } from './topicDraft';
 
 const TOPIC_ICONS: Record<ChatTemplateTopicIcon, LucideIcon> = {
@@ -94,7 +97,7 @@ const NO_DEPARTMENT = 'none';
 const hostOf = (url: string) => new URL(url).host;
 
 /** The Super Admin's defaults are for every plan. */
-const EVERY_PLAN: TemplateOptionsPlan = { quickTopics: true, booking: true, queuePlace: true };
+const EVERY_PLAN: TemplateOptionsPlan = { quickTopics: true, booking: true, queuePlace: true, flows: true };
 
 export interface TemplateOptionsFieldsProps {
   templateId: string;
@@ -124,12 +127,14 @@ export interface TemplateOptionsFieldsProps {
   booking?: TopicBooking | 'each' | null;
   /** The booking link's own field, shown once under the topics while one of them books a time. */
   bookingField?: ReactNode;
+  /** The workspace's guided flows a topic can start; none in the Super Admin's defaults, which know no workspace's. */
+  flows?: FlowOffer;
   /** A workspace's links to the translations of its topics and examples, shown once there are any. */
   translations?: { topics: ReactNode; askExamples: ReactNode };
 }
 
 export function TemplateOptionsFields({
-  templateId, plan = EVERY_PLAN, value, inherited = {}, onChange, disabled, allowReset, idPrefix, visitorLocale, booking, bookingField, translations,
+  templateId, plan = EVERY_PLAN, value, inherited = {}, onChange, disabled, allowReset, idPrefix, visitorLocale, booking, bookingField, flows, translations,
 }: TemplateOptionsFieldsProps) {
   const { t, locale } = useTranslation();
   const tk = (key: string, params?: Record<string, string | number>) => t(key as TranslationKey, params);
@@ -158,7 +163,11 @@ export function TemplateOptionsFields({
   const setTopic = (index: number, patch: Partial<ChatTemplateTopic>) =>
     set('topics', topics.map((topic, i) => (i === index ? { ...topic, ...patch } : topic)));
   const setTopicAction = (index: number, action: ChatTemplateTopicAction) =>
-    set('topics', topics.map((topic, i) => (i === index ? withTopicAction(topic, action) : topic)));
+    set('topics', topics.map((topic, i) => (i === index ? {
+      ...withTopicAction(topic, action),
+      // Starts with one of them: a save keeps no topic that names none.
+      ...(action === 'flow' ? { flowId: topic.flowId || firstFlow(flows) } : {}),
+    } : topic)));
   // Topics on Template 1's home are each workspace's own choice (owner,
   // 2026-12-25): a default here would change widgets that never asked for it.
   const platformDefaults = booking === 'each';
@@ -167,7 +176,7 @@ export function TemplateOptionsFields({
   const topicsLocked = !plan.quickTopics && !templateHadTopics(templateId);
   const ownTopics = (value.topics ?? []).length > 0;
   /** The plan does not give what this topic does: it may become plain, or go. */
-  const actionWithheld = (action: ChatTemplateTopicAction) => action !== 'message' && (!plan.quickTopics || (action === 'booking' && !plan.booking));
+  const actionWithheld = (action: ChatTemplateTopicAction) => action !== 'message' && (!plan.quickTopics || (action === 'booking' && !plan.booking) || (action === 'flow' && !plan.flows));
   const planHint = <p className="text-[11px] text-primary" data-option-plan-locked>{t('plan.locked.upgradeHint')}</p>;
   const books = plan.quickTopics && plan.booking && topics.some((topic) => topicAction(topic) === 'booking');
   const bookingNote = (topic: ChatTemplateTopic, label: string): string => {
@@ -340,7 +349,7 @@ export function TemplateOptionsFields({
                   <Select value={action} disabled={disabled || topicsLocked} onValueChange={(next) => setTopicAction(index, next as ChatTemplateTopicAction)}>
                     <SelectTrigger className="h-9 w-[200px] shrink-0 text-xs" aria-label={t('widgetCatalog.options.topicAction', { n })}><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      {CHAT_TEMPLATE_TOPIC_ACTIONS.filter((one) => action === one || (!actionWithheld(one) && (one !== 'booking' || booking))).map((one) => (
+                      {CHAT_TEMPLATE_TOPIC_ACTIONS.filter((one) => action === one || (!actionWithheld(one) && (one !== 'booking' || booking) && (one !== 'flow' || flowsOffered(flows)))).map((one) => (
                         <SelectItem key={one} value={one}>{tk(`widgetCatalog.options.topicActions.${one}`)}</SelectItem>
                       ))}
                     </SelectContent>
@@ -364,6 +373,12 @@ export function TemplateOptionsFields({
                         <p id={`${idPrefix}-topic-${index}-url`} className="text-[11px] text-destructive">{t('widgetCatalog.options.topicUrlInvalid')}</p>
                       )}
                     </div>
+                  )}
+                  {action === 'flow' && flows && (
+                    <FlowSelect
+                      className="min-w-[180px] flex-1" offer={flows} value={topic.flowId ?? ''} disabled={rowDisabled}
+                      notLive={flowWord(t, locale, 'select.notLiveTopic', { label: labelWithout })} onPick={(flowId) => setTopic(index, { flowId })}
+                    />
                   )}
                   {topic.kind && (
                     <Input

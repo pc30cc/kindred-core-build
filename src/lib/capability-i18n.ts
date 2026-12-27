@@ -98,6 +98,7 @@ const EN_LABELS: Record<string, string> = {
   widget_reply_estimate: 'Estimated Reply Time',
   widget_queue_place: 'Place in the Queue',
   advanced_forms: 'Widget Forms',
+  visitor_flows: 'Guided Conversation Flows',
   widget_visitor_languages: 'Widget in Several Languages',
   content_translation: 'Content in Several Languages',
   ai_message_translation: 'AI Message Translation',
@@ -378,6 +379,10 @@ const FA: Record<string, CapabilityText> = {
   advanced_forms: {
     label: 'فرم‌های ویجت',
     description: 'فضای کاری به فرم پیش از گفتگو و فرم گذاشتن پیام فیلدهای دلخواه خودش را اضافه می‌کند و اپراتور می‌تواند داخل گفتگو فرم بفرستد. فرم‌ها در «ویجت ← فرم پیش از گفتگو» ساخته می‌شوند.',
+  },
+  visitor_flows: {
+    label: 'گفتگوی مرحله‌ای',
+    description: 'فضای کاری مسیرهای مرحله‌به‌مرحله با گزینه، کارت و پیوند می‌سازد که بازدیدکننده را به پاسخ یا به دپارتمان درست می‌رسانند. مسیر با دکمه‌ی موضوع، کارت صفحه‌ی اصلی یا پیام تعامل هوشمند شروع می‌شود و هر کدام از این‌ها گزینه‌ی جداگانه‌ی خودش را لازم دارد. فرم داخل مسیر به «فرم‌های ویجت» و مرحله‌ی هوش مصنوعی به ماژول «دستیار هوش مصنوعی» هم نیاز دارد.',
   },
   widget_visitor_languages: {
     label: 'ویجت چندزبانه',
@@ -887,6 +892,10 @@ const TR: Record<string, CapabilityText> = {
   advanced_forms: {
     label: 'Widget formları',
     description: 'Çalışma alanı, sohbet öncesi ve mesaj bırakma formlarına kendi alanlarını ekler; operatör de sohbete form gönderebilir. Formlar Widget → Sohbet öncesi altında hazırlanır.',
+  },
+  visitor_flows: {
+    label: 'Adım adım sohbet akışları',
+    description: 'Çalışma alanı, ziyaretçiyi bir yanıta veya doğru departmana götüren seçenekli, kartlı ve bağlantılı adımlar hazırlar. Akışı bir konu düğmesi, bir ana sayfa kartı veya bir Akıllı Etkileşim mesajı başlatır; bunların her biri kendi ayarını gerektirir. Akış içindeki form için “Widget formları”, yapay zekâ adımı için “Yapay Zekâ Asistanı” modülü de gerekir.',
   },
   widget_visitor_languages: {
     label: 'Çok dilli widget',

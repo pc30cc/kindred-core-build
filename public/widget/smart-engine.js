@@ -1211,12 +1211,16 @@ window.__gs_smart_start = function (host, config) {
   }
 
   // ─── Actions ───
-  function openRuntime(tab, slug) {
+  function openRuntime(tab, slug, flow) {
     triggerOpen();
     var tries = 0;
     (function waitReady() {
       var inst = runtimeInstance();
-      if (inst && inst.setTab) { try { inst.setTab(tab, slug); } catch (_) {} return; }
+      if (inst && inst.setTab) {
+        // (A runtime from before guided flows opens the chat.)
+        try { if (flow && inst.startFlow) inst.startFlow(flow); else inst.setTab(tab, slug); } catch (_) {}
+        return;
+      }
       if (tries++ > 60) return;
       setTimeout(waitReady, 150);
     })();
@@ -1225,6 +1229,7 @@ window.__gs_smart_start = function (host, config) {
     var p = rule.presentation_config || {};
     switch (p.action) {
       case "open_chat": openRuntime("chat"); break;
+      case "start_flow": openRuntime("chat", null, p.flow_id); break;
       case "open_home": openRuntime("home"); break;
       case "open_kb": openRuntime("help"); break;
       case "open_article": openRuntime("help", p.article_slug || null); break;

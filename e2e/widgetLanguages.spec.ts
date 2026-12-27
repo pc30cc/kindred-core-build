@@ -18,7 +18,7 @@
 import { test, expect, type Browser, type Page } from '@playwright/test';
 import path from 'node:path';
 import { VISITOR_LANGUAGE_IDS, visitorLanguage } from '../shared/visitorLanguages';
-import { atOnce, buildWidgets, cutWords, DEMO_FORM, demoThread, LanguageSite, word, wordsOf, type LanguageBuild, type SiteOptions } from './harness/languageWidget';
+import { atOnce, buildWidgets, cutWords, DEMO_FLOW, DEMO_FORM, demoThread, LanguageSite, word, wordsOf, type LanguageBuild, type SiteOptions } from './harness/languageWidget';
 import { CHAT_TEMPLATES as TEMPLATES, CHAT_WIDTHS, faultLine, recordFit, type Fault } from './harness/layoutMatrix';
 import { resolveChromium } from './harness/widgetHarness';
 
@@ -169,6 +169,24 @@ for (const template of TEMPLATES) {
       await expect(asked.page.locator('gs-widget .gs-form .gf-fl')).toBeHidden();
       await look(asked, 'thread-form');
       await close(asked);
+
+      // A guided flow: six of twelve choices, every one of them, cards, and what is said when another tab had moved on.
+      const guided = await site(browser, { template, offered, flows: true });
+      await guided.visit();
+      await guided.open();
+      await guided.page.locator('gs-widget .home-root:not(.wy-skeleton)').waitFor();
+      await guided.inst(`i.startFlow('${DEMO_FLOW}'); i.__test.setConnectionState('online')`);
+      const choice = guided.page.locator('gs-widget [data-flow-current] [data-flow-choice]:visible');
+      await expect(choice).toHaveCount(6);
+      await look(guided, 'flow');
+      await guided.page.locator('gs-widget .gw-more').click();
+      await expect(choice).toHaveCount(12);
+      await choice.first().click();
+      await guided.page.locator('gs-widget .gw-card').first().waitFor();
+      await choice.first().click();
+      await expect(guided.page.locator('gs-widget .gs-flow [role="status"]')).toHaveText(wordsOf(id, 'flow').moved);
+      await look(guided, 'flow-cards');
+      await close(guided);
 
       // The team away: a message to leave.
       const away = await site(browser, { template, offered, config: { availability: { state: 'offline', offlineMode: 'capture_message', offline_mode: 'capture_message', liveChatEnabled: true, next_open_at: new Date(Date.now() + 15 * 3600_000).toISOString() } } });

@@ -5,6 +5,7 @@ import { visitorLanguagesEn } from '../visitorLanguages';
 import { messageTranslationEn } from '../messageTranslation';
 import { contentTranslationEn } from '../contentTranslation';
 import { widgetFormsEn } from '../widgetForms';
+import { widgetFlowsEn } from '../widgetFlows';
 import { contentTranslationHelpEn } from '../contentTranslationHelp';
 import { aiAnswerLanguagesEn } from '../aiAnswerLanguages';
 import { adminAiModelsEn } from '../adminAiModels';
@@ -34,6 +35,7 @@ const en = {
   messageTranslation: messageTranslationEn,
   contentTranslation: contentTranslationEn,
   widgetForms: widgetFormsEn,
+  widgetFlows: widgetFlowsEn,
   contentTranslationHelp: contentTranslationHelpEn,
   adminAiModels: adminAiModelsEn,
   adminPages: {
@@ -542,6 +544,7 @@ const en = {
         ai_multilingual_answers: 'AI answers in your visitors\' languages',
         content_translation: 'Your widget and help center in several languages',
         advanced_forms: 'Your own fields in the chat forms, and forms sent into a chat',
+        visitor_flows: 'Step-by-step conversation flows with choices, cards and forms',
         widget_home_cards: 'Cards on the widget\'s home screen',
         widget_quick_topics: 'Quick topics in the widget',
         widget_booking_page: 'A "Book a time" button in the widget',
@@ -12324,6 +12327,7 @@ const en = {
       appearance: 'Appearance',
       behavior: 'Behavior',
       smart: 'Smart actions',
+      flows: 'Guided flows',
       prechat: 'Pre-chat',
       availability: 'Availability',
       domains: 'Domains',
@@ -12333,6 +12337,7 @@ const en = {
       appearance: 'Template, colors and texts',
       behavior: 'Modules and privacy',
       smart: 'Automatic widget actions',
+      flows: 'Step-by-step paths for visitors',
       prechat: 'Fields asked before chat',
       availability: 'Working hours and presence',
       domains: 'Where the widget may load',
@@ -12438,7 +12443,7 @@ const en = {
         action: 'Button action',
         actions: {
           none: 'No button', open_chat: 'Open chat', open_home: 'Open home',
-          open_kb: 'Open help center', open_article: 'Open a help article', open_url: 'Open a link',
+          open_kb: 'Open help center', open_article: 'Open a help article', open_url: 'Open a link', start_flow: 'Start a guided flow',
         },
         url: 'Link URL',
         urlInvalid: 'Enter a valid http(s) link.',

@@ -85,6 +85,8 @@ import {
 } from '../../../shared/chatTemplateCatalog.js';
 import { NO_SNAPSHOT_FORMS, planHasForms, publicFormsConfig, type SnapshotForms } from './forms/publicForms.js';
 import { readWidgetForms } from './forms/store.js';
+import { planHasFlows, publicFlowsConfig, smartRulesWithFlows, startableFlows } from './flows/publicFlows.js';
+import { readLiveFlowIds } from './flows/store.js';
 import { publicHomeCards, readHomeCards } from '../../../shared/widgetHomeCards.js';
 import { INTL_BRAND } from '../../../shared/internationalMode.js';
 import { resolveLauncherStyle } from '../../../shared/launcherStyles.js';
@@ -437,6 +439,8 @@ export interface WorkspaceWidgetSnapshot {
   homeImageUrls: ReadonlyMap<string, string>;
   /** The workspace's own forms that are on, with the plan (migration 450). */
   forms: SnapshotForms;
+  /** The guided flows that are live, with the plan (migration 450b). */
+  flowIds: string[];
   /** null = could not be read (resolves as every channel off). */
   callChannels: EffectiveCallChannels | null;
 }
@@ -571,6 +575,7 @@ function emptySnapshot(builtAt: number, degraded: boolean): WorkspaceWidgetSnaps
     fabImageUrl: null,
     homeImageUrls: new Map(),
     forms: NO_SNAPSHOT_FORMS,
+    flowIds: [],
     callChannels: null,
   };
 }
@@ -760,7 +765,7 @@ async function buildSnapshot(config: ServerConfig, workspaceId: string, ctx: Mem
   const chatMemberIdsRead: Promise<string[] | undefined> = needsPrefs && memberIds.length
     ? chatReceivingMemberIds(config, workspaceId, memberRows)
     : Promise.resolve(undefined);
-  const [prefsResult, chatMemberIds, teamResult, smart, aiProactive, aiAgent, logoUrl, fabImageUrl, homeImageUrls, forms] = await Promise.all([
+  const [prefsResult, chatMemberIds, teamResult, smart, aiProactive, aiAgent, logoUrl, fabImageUrl, homeImageUrls, forms, flowIds] = await Promise.all([
     needsPrefs && memberIds.length
       ? readGlobalAvailabilityPrefs(sb, memberIds)
       : Promise.resolve({ data: [] as AvailabilityPrefsRow[], error: null }),
@@ -838,6 +843,14 @@ async function buildSnapshot(config: ServerConfig, workspaceId: string, ctx: Mem
         return NO_SNAPSHOT_FORMS;
       })
       : Promise.resolve(NO_SNAPSHOT_FORMS),
+    // The live flows, likewise: a failed read starts none.
+    forConfig && planHasFlows(entitlements)
+      ? readLiveFlowIds(sb, workspaceId).catch((err: unknown) => {
+        console.error('[widget/config] flows read failed', err instanceof Error ? err.message : err);
+        degraded = true;
+        return [] as string[];
+      })
+      : Promise.resolve([] as string[]),
   ]);
   note(prefsResult.error);
   if (teamResult.error || smart.error) degraded = true;
@@ -868,6 +881,7 @@ async function buildSnapshot(config: ServerConfig, workspaceId: string, ctx: Mem
     fabImageUrl,
     homeImageUrls,
     forms,
+    flowIds,
     callChannels,
   };
 }
@@ -1494,6 +1508,8 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     language: effectiveLocale,
     styleUrl: widgetAssetUrl(assetBase, getWidgetAssetName('runtime-form.css'), loaderVersion),
   });
+  const startable = startableFlows(snap.flowIds, widgetEntitlements, ws.chat_enabled ?? true);
+  const flows = publicFlowsConfig(startable, effectiveLocale, widgetAssetUrl(assetBase, getWidgetAssetName('runtime-flow.css'), loaderVersion));
   const effectiveWidgetLanguage = visitorUi
     ? (ws.widget_language && ws.widget_language !== 'auto' ? effectiveLocale : 'auto')
     : platformLocales.length === 1
@@ -1588,6 +1604,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
         locale: effectiveLocale,
         contact: packServer?.topicContact,
         booking: await bookingUrlFor(config, { platform, edition, workspaceId, settings: ws, topics: optionsInLanguage.topics }),
+        flows: startable,
       }),
     }
     : optionsInLanguage;
@@ -1597,6 +1614,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     imageUrl: (key) => snap.homeImageUrls.get(key),
     chatEnabled: ws.chat_enabled ?? true,
     kbEnabled: ws.kb_enabled ?? true,
+    flows: startable,
     words: contentCardWords(texts, effectiveLocale),
   });
   // The estimated reply time (P1 §5): opt-in, and only while the owner wrote
@@ -1786,6 +1804,9 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     // Additive, only for a workspace with a form of its own that is on and a
     // plan that has them (docs/visitor-widget/P3A.md §4), with `modules.form`.
     ...(forms ? { forms } : {}),
+    // Additive, only for a workspace with a live guided flow and a plan that
+    // has them (docs/visitor-widget/P3B.md §4.1), with `modules.flow`.
+    ...(flows ? { flows } : {}),
     // Additive, only for a plan with it: the help list's search field in the
     // templates that had none (t1 and t2 always draw theirs).
     ...(!templateDescriptor?.coreFeatures && planGives(widgetEntitlements, WIDGET_HELP_SEARCH_KEY) ? { helpSearch: true } : {}),
@@ -1838,6 +1859,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
       // The language selector, only while the visitor has something to choose.
       ...(language?.options ? { lang: assetUrl(getWidgetAssetName('runtime-lang.js')) } : {}),
       ...(forms ? { form: assetUrl(getWidgetAssetName('runtime-form.js')) } : {}),
+      ...(flows ? { flow: assetUrl(getWidgetAssetName('runtime-flow.js')) } : {}),
       rt_resolver: assetUrl(getWidgetAssetName('runtime-rt-resolver.js')),
       rt_centrifugo: assetUrl(getWidgetAssetName('runtime-rt-centrifugo.js')),
       rt_supabase: assetUrl(getWidgetAssetName('runtime-rt-supabase.js')),
@@ -1850,7 +1872,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
       engineUrl: smartPayload.enabled
         ? assetUrl(smartEngineName)
         : null,
-      rules: contentSmartRules(texts, smartPayload.rules, effectiveLocale),
+      rules: smartRulesWithFlows(contentSmartRules(texts, smartPayload.rules, effectiveLocale), startable),
       // AI Proactive Nudge — PublicAiProactive only, see resolveEffectiveAiNudgePolicy.
       aiProactive: aiProactiveSnapshot,
     },

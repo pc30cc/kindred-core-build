@@ -7,7 +7,7 @@
 import type { ServerConfig } from '../../config.js';
 import type { ServiceClient } from '../../supabase.js';
 import { maybeRunAiAssistantAfterVisitorMessage } from '../ai-agent/engine.js';
-import { clearAiManagementForPlatformOff, type PlatformOffReason } from '../ai-agent/handoffState.js';
+import { clearAiManagementForPlatformOff, commitNeedsHuman, type PlatformOffReason } from '../ai-agent/handoffState.js';
 import { logRun as logAiRun } from '../ai-agent/logs.js';
 import { routeHumanBoundConversation } from '../chatRouting.js';
 import { applyInboundConversationLifecycle } from '../conversationLifecycle.js';
@@ -142,7 +142,8 @@ export type StoredVisitorMessage = Parameters<typeof buildMessageEnvelope>[0] & 
  * Everything after the insert, in POST /message's order: the conversation's
  * recency and the inactivity close it may have raced, the reopening of a
  * resolved or pending one, the main inbox while the platform's AI is off,
- * routing to a person, the live Inbox, the team's phones, and the AI's turn.
+ * routing to a person, the live Inbox, the team's phones, and the AI's turn
+ * (none for a message that asks for the team: `toTeam`).
  * Once per message: a retry that finds its message stored does not call it.
  */
 export async function deliverVisitorMessage(
@@ -159,6 +160,8 @@ export async function deliverVisitorMessage(
     uiLanguage?: string;
     /** Routing says nothing to the visitor (nobody online, the queue). */
     quiet?: boolean;
+    /** The visitor asked for a person: the chat waits for the team, and the AI does not answer. One the team has is left as it is. */
+    toTeam?: boolean;
     logTag: string;
   },
 ): Promise<void> {
@@ -187,10 +190,11 @@ export async function deliverVisitorMessage(
   });
   // Before routing: the restore rewrites the metadata routing reads.
   if (platformAiOff) await restoreMainInboxWhenAiOff(config, { workspaceId, conversationId, reason: platformAiOffReason, logTag: input.logTag });
+  if (input.toTeam) await commitNeedsHuman(config, { workspaceId, conversationId, reason: 'human_request' });
   void routeHumanBoundConversation(config, {
     workspaceId,
     conversationId,
-    platformAiOff,
+    platformAiOff: platformAiOff || input.toTeam === true,
     reopened: lifecycle?.transition === 'reopened_resolved',
     ...(input.quiet ? { quiet: true } : {}),
   });
@@ -204,7 +208,7 @@ export async function deliverVisitorMessage(
     channel: 'widget',
     ...(attachmentCount ? { attachmentCount } : {}),
   });
-  if (!platformAiOff && text.trim()) {
+  if (!platformAiOff && !input.toTeam && text.trim()) {
     runAiAfterVisitorMessage(config, {
       workspaceId,
       conversationId,

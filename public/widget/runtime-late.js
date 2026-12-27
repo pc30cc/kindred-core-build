@@ -844,6 +844,7 @@
       if (c.phone) body.phone = c.phone;
       if (req.departmentId) body.department_id = req.departmentId;
       if (ctx.config.language) body.ui_language = ctx.config.language.id;
+      if (req.flowRun) body.flow_run = req.flowRun;
       captured[id] = 1;
       later = [];
       for (var k = 0; k < held.length; k++) if (held[k] !== id) later.push(held[k], null);

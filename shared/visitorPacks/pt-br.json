@@ -717,6 +717,24 @@
     "contact_missing": "Para responder por este meio, deixe também seu e-mail ou número.",
     "file_missing": "Escolha o arquivo de novo."
   },
+  "flow": {
+    "region": "Etapas guiadas",
+    "back": "Voltar",
+    "restart": "Começar de novo",
+    "human": "Falar com uma pessoa",
+    "more": "Mostrar tudo ({n})",
+    "next": "Próximo cartão",
+    "previous": "Cartão anterior",
+    "card": "Cartão {n} de {total}",
+    "chosen": "Sua escolha: {choice}",
+    "sent": "Suas respostas foram enviadas.",
+    "handed": "Suas escolhas foram enviadas à nossa equipe.",
+    "failed": "Não deu certo. Tente novamente.",
+    "moved": "Você já tinha avançado. Esta é a etapa atual.",
+    "gone": "Estas etapas não estão mais disponíveis. Você pode escrever sua mensagem abaixo.",
+    "write": "Você também pode escrever sua mensagem a qualquer momento.",
+    "summary": "Escolhido nas etapas guiadas"
+  },
   "ai": {
     "greeting": "Olá! Como posso ajudar?",
     "triggerGreeting": "Olá, como posso ajudar?",

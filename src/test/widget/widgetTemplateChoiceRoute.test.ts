@@ -207,7 +207,7 @@ describe('GET /:workspaceId/templates', () => {
       effectiveId: 't1',
       effectiveOptions: { navStyle: 'vc', navMode: 'none', topics: [], prechatMode: 'card', csat: true, transcriptEmail: false },
       planAllowsChoice: true,
-      plan: { quickTopics: true, booking: true, queuePlace: true },
+      plan: { quickTopics: true, booking: true, queuePlace: true, flows: true },
       canChoose: true,
       // Not the platform's own workspace: no ready-made examples.
       starterExamples: false,

@@ -104,6 +104,13 @@ Nothing is deleted until then. Erasing a person deletes their form answers at
 once, whatever the policy (`services/privacy/anonymizer.ts`), and an export has
 them (`form_submissions.json`).
 
+### The widget's guided flows (migration 450b)
+Likewise seeded **disabled**, `rolling` and platform-wide: `widget_flow_runs`
+(180 days after a visitor's last step). The conversation keeps the readable
+line of what was chosen. Erasing a person deletes their runs at once, and an
+export has them (`flow_runs.json`). The flows and their published revisions are
+settings and have no period.
+
 ### The raw visitor IP (migration 327)
 Not one of the policies above: it removes an address, never a row. A
 workspace may keep its visitors' raw IP (`widget_settings.store_raw_ip`, off

@@ -49,6 +49,8 @@ export interface WidgetManifest {
   // The workspace's own forms (only where one is asked).
   'runtime-form.js'?: string;
   'runtime-form.css'?: string;
+  'runtime-flow.js'?: string;
+  'runtime-flow.css'?: string;
   'runtime-call.js'?: string;
   'runtime-rt-centrifugo.js'?: string;
   'runtime-rt-supabase.js'?: string;
@@ -89,6 +91,8 @@ type WidgetCoreAssetKey =
   | 'runtime-lang.css'
   | 'runtime-form.js'
   | 'runtime-form.css'
+  | 'runtime-flow.js'
+  | 'runtime-flow.css'
   | 'runtime-call.js'
   | 'runtime-rt-centrifugo.js'
   | 'runtime-rt-supabase.js'
@@ -310,6 +314,8 @@ function fallbackManifest(): WidgetManifest {
     'runtime-lang.css': 'runtime-lang.css',
     'runtime-form.js': 'runtime-form.js',
     'runtime-form.css': 'runtime-form.css',
+    'runtime-flow.js': 'runtime-flow.js',
+    'runtime-flow.css': 'runtime-flow.css',
     'runtime-call.js': 'runtime-call.js',
     'runtime-rt-centrifugo.js': 'runtime-rt-centrifugo.js',
     'runtime-rt-supabase.js': 'runtime-rt-supabase.js',

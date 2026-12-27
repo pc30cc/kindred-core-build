@@ -88,7 +88,22 @@ export interface SiteOptions {
   identity?: Record<string, unknown>;
   /** The workspace's own form (DEMO_FIELDS) before a chat, with a message left and in a thread's `form_request` of DEMO_FORM. */
   forms?: boolean;
+  /** A guided flow, DEMO_FLOW: a long list of choices, then cards. */
+  flows?: boolean;
 }
+
+export const DEMO_FLOW = '7a1c5e2d-3f64-4b8a-9d20-1e5b7c9f0a34';
+const DEMO_CHOICES = Array.from({ length: 12 }, (_, n) => ({ id: `choice${n}`, label: n ? `Option number ${n + 1}` : 'I would like to send something back' }));
+/** What the run shows after `step` acts; the texts are the workspace's own. */
+const demoFlow = (step: number, notice = false) => {
+  const first = { step: 'topic1', text: 'What is it about?', type: 'choices', style: 'quick', choices: DEMO_CHOICES };
+  const cards = Array.from({ length: 4 }, (_, c) => ({ id: `card0${c}`, title: `Running shoe ${c + 1}`, body: 'Light, for the road.', actions: [0, 1, 2].map((a) => ({ id: `act${c}${a}`, label: ['The size was wrong', 'It is damaged', 'Another reason'][a] })) }));
+  return {
+    run_id: 'b0d6c1de-0000-4000-8000-000000000001', flow_id: DEMO_FLOW, step: notice ? 9 : step, node: step ? 'cards1' : 'topic1', status: 'active', outcome: null,
+    blocks: step ? [{ ...first, chosen: DEMO_CHOICES[0].label }, { step: 'cards1', text: 'Which one is it?', type: 'cards', cards }] : [first],
+    can_back: step > 0, conversation_id: null, department_id: null,
+  };
+};
 
 export const DEMO_FORM = '5d1f0c3a-8b52-4b0e-9a51-0c7e6f1a2b3c';
 /** One of every kind of field; the labels are the workspace's own text. */
@@ -182,9 +197,10 @@ export class LanguageSite {
       modules: {
         chat: this.url('runtime-chat.js'), kb: this.url('runtime-kb.js'), late: this.url('runtime-late.js'), extras: this.url(t.extras),
         ...(t.coreFeatures ? { ext: this.url('runtime-ext.js') } : {}), ...(choice ? { lang: this.url('runtime-lang.js') } : {}),
-        ...(this.options.forms ? { form: this.url('runtime-form.js') } : {}),
+        ...(this.options.forms ? { form: this.url('runtime-form.js') } : {}), ...(this.options.flows ? { flow: this.url('runtime-flow.js') } : {}),
       },
       ...(this.options.forms ? { forms: { words: wordsOf(id, 'form'), styleUrl: this.url('runtime-form.css'), prechat: demoForm(), offline: demoForm() } } : {}),
+      ...(this.options.flows ? { flows: { ids: [DEMO_FLOW], words: wordsOf(id, 'flow'), styleUrl: this.url('runtime-flow.css') } } : {}),
       ...this.options.config,
     };
   }
@@ -254,6 +270,12 @@ export class LanguageSite {
         return json({ submission: { id: 's1', revision: 1, answers: [], editable: true }, message_id: 'm-form' });
       }
       if (p.startsWith('/api/widget/forms/')) return json({ form: demoForm(), submission: null });
+      if (p.endsWith('/flows/start')) return json({ state: demoFlow(0) });
+      // (The second act on the cards is told that the visitor had moved on, as another tab does.)
+      if (p.endsWith('/act')) {
+        const again = p.includes('/flows/') && (JSON.parse(req.postData() || '{}') as { step: number }).step > 0;
+        return again ? json({ error: 'flow_stale', state: demoFlow(1, true) }, 409) : json({ state: demoFlow(1) });
+      }
       if (p.endsWith('/attachments/init')) return json({ attachment_id: 'att-1' });
       if (p.endsWith('/upload')) return json({ ok: true });
       if (p.endsWith('/csat')) return json(csat || { closed_id: null, rateable: false, rating: null, operator: null, transcript: { available: false, to: null } });
@@ -320,7 +342,7 @@ export async function cutWords(page: Page, view: string, [host, frame]: [string,
         : control ? Math.max(box.left - text.left, text.right - box.right, control.getBoundingClientRect().left - text.left, text.right - control.getBoundingClientRect().right) : 0;
       // Under the close button, which stands over the header (a thread's own content scrolls away behind it).
       const shut = panel.querySelector('.panel-close')?.getBoundingClientRect();
-      const inHead = shut && !el.closest('.panel-close, .gs-lang-list, .msg-row, .gs-form') && Math.min(text.right, box.right, shut.right) - Math.max(text.left, box.left, shut.left) > 1 && Math.min(text.bottom, shut.bottom) - Math.max(text.top, shut.top) > 1;
+      const inHead = shut && !el.closest('.panel-close, .gs-lang-list, .msg-row, .gs-form, .gs-flow') && Math.min(text.right, box.right, shut.right) - Math.max(text.left, box.left, shut.left) > 1 && Math.min(text.bottom, shut.bottom) - Math.max(text.top, shut.top) > 1;
       if (inHead) out.push({ view, what: `${named(el)} under the close button`, text: el.textContent!.trim().slice(0, 60), over: Math.round(Math.min(text.right, shut.right) - Math.max(text.left, shut.left)) });
       // (A row that scrolls sideways goes past the panel on purpose.)
       let rail = el.parentElement;

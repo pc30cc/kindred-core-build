@@ -35,6 +35,7 @@ import { workspaceInvitationsRouter } from './routes/workspaceInvitations.js';
 import { widgetSettingsRouter } from './routes/widgetSettings.js';
 import { contentTranslationsRouter } from './routes/contentTranslations.js';
 import { widgetFormsRouter } from './routes/widgetForms.js';
+import { widgetFlowsRouter } from './routes/widgetFlows.js';
 import { workspaceIntegrationsRouter } from './routes/workspaceIntegrations.js';
 import { notificationsRouter } from './routes/notifications.js';
 import { notificationEmailRouter } from './routes/notificationEmail.js';
@@ -543,6 +544,7 @@ app.use('/api/widget-settings', widgetSettingsRouter);
 // The workspace's own texts in several languages (docs/visitor-widget/P2D.md).
 app.use('/api/content-translations', contentTranslationsRouter);
 app.use('/api/widget-forms', widgetFormsRouter);
+app.use('/api/widget-flows', widgetFlowsRouter);
 app.use('/api/workspace-integrations', workspaceIntegrationsRouter);
 // Commerce Integration Platform — pairing (state/PKCE, no workspace in the
 // URL yet) and workspace-scoped connection management. Event ingestion is

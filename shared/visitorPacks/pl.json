@@ -716,6 +716,24 @@
     "contact_missing": "Abyśmy mogli tak odpowiedzieć, podaj też adres lub numer.",
     "file_missing": "Wybierz plik ponownie."
   },
+  "flow": {
+    "region": "Kolejne kroki",
+    "back": "Wstecz",
+    "restart": "Zacznij od nowa",
+    "human": "Chcę porozmawiać z człowiekiem",
+    "more": "Pokaż wszystko ({n})",
+    "next": "Następna karta",
+    "previous": "Poprzednia karta",
+    "card": "Karta {n} z {total}",
+    "chosen": "Wybrano: {choice}",
+    "sent": "Odpowiedzi zostały wysłane.",
+    "handed": "Przekazaliśmy Twoje wybory zespołowi.",
+    "failed": "Nie udało się. Spróbuj ponownie.",
+    "moved": "Ten krok był już za Tobą. To jest bieżący krok.",
+    "gone": "Te kroki nie są już dostępne. Możesz napisać wiadomość poniżej.",
+    "write": "W każdej chwili możesz też napisać wiadomość.",
+    "summary": "Wybrane w kolejnych krokach"
+  },
   "ai": {
     "greeting": "Dzień dobry! W czym mogę pomóc?",
     "triggerGreeting": "Dzień dobry, w czym mogę pomóc?",

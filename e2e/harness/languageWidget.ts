@@ -242,7 +242,7 @@ export class LanguageSite {
         ...(this.options.forms || this.options.tickets ? { form: this.url('runtime-form.js') } : {}), ...(this.options.tickets ? { ticket: this.url('runtime-ticket.js') } : {}), ...(this.options.flows ? { flow: this.url('runtime-flow.js') } : {}), ...(this.options.shop ? { shop: this.url('runtime-shop.js') } : {}),
         ...(this.options.calls?.actions ? { calls: this.url('runtime-calls.js') } : {}), ...(this.options.calls?.share ? { share: this.url('runtime-share.js') } : {}),
         // Core's parts, each with its option, as /config names them.
-        ...this.parts({ forms: this.options.forms || this.options.tickets, flows: this.options.flows, shop: this.options.shop, tickets: this.options.tickets, controls: this.options.tickets || (this.options.calls && t.coreFeatures), lang: choice, calls: this.options.calls }),
+        ...this.parts({ home: this.options.home, forms: this.options.forms || this.options.tickets, flows: this.options.flows, shop: this.options.shop, tickets: this.options.tickets, controls: this.options.tickets || (this.options.calls && t.coreFeatures), lang: choice, calls: this.options.calls }),
       },
       ...(this.options.forms ? { forms: { words: wordsOf(id, 'form'), styleUrl: this.url('runtime-form.css'), prechat: demoForm(), offline: demoForm() } } : {}),
       ...(this.options.flows ? { flows: { ids: [DEMO_FLOW], words: wordsOf(id, 'flow'), styleUrl: this.url('runtime-flow.css') } } : {}),

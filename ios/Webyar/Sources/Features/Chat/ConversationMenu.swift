@@ -150,6 +150,7 @@ struct ConversationMenu: View {
         } label: {
             Image(systemName: "line.3.horizontal")
                 .font(.system(size: 17, weight: .medium))
+                .barBubble()
         }
         .accessibilityLabel(Str.conversationActions(language))
         .accessibilityIdentifier(A11y.conversationMenu)

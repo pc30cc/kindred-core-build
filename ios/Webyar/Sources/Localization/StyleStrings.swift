@@ -1,6 +1,7 @@
 import Foundation
 
-/// The words of the night-and-light screens: sign in, Analytics and Settings.
+/// The words of the night-and-light screens: sign in, the inbox,
+/// Analytics and Settings.
 /// Apart from `Strings.swift` because that file generates the Android app's
 /// strings, and Android has none of these screens.
 enum StyleStr {
@@ -8,10 +9,114 @@ enum StyleStr {
 
     static func loginHeadline(_ l: Language) -> String {
         switch l {
-        case .en: "Your site stays awake,\neven when you don’t"
-        case .fa: "سایت شما بیدار است،\nحتی وقتی شما نیستید"
-        case .tr: "Siteniz uyanık,\nsiz uyurken bile"
-        case .ar: "موقعك مستيقظ،\nحتى حين تغيب"
+        case .en: "Your support is always online,\neven when you’re not available"
+        case .fa: "پشتیبانی شما همیشه آنلاین است،\nحتی وقتی شما در دسترس نیستید"
+        case .tr: "Desteğiniz her zaman çevrimiçi,\nsiz müsait olmasanız bile"
+        case .ar: "دعمك متصل دائمًا،\nحتى عندما لا تكون متاحًا"
+        }
+    }
+
+    // MARK: Inbox
+
+    /// The head of the inbox: how many conversations hold something unread.
+    static func unreadConversations(_ l: Language, _ count: Int) -> String {
+        let n = Format.number(count, language: l)
+        if count == 0 {
+            return switch l {
+            case .en: "You’re all caught up"
+            case .fa: "همه را خوانده‌اید"
+            case .tr: "Hepsi okundu"
+            case .ar: "قرأت كل شيء"
+            }
+        }
+        return switch l {
+        case .en: count == 1 ? "1 unread conversation" : "\(n) unread conversations"
+        case .fa: "\(n) گفتگوی خوانده‌نشده"
+        case .tr: "\(n) okunmamış görüşme"
+        case .ar: "محادثات غير مقروءة: \(n)"
+        }
+    }
+
+    // MARK: Support
+
+    /// The team's name over the support chat. The server's is the support
+    /// workspace's own name, which is in English whatever the app speaks.
+    static func supportTeam(_ l: Language) -> String {
+        let name = BrandStr.appName(l)
+        return switch l {
+        case .en: "\(name) Support"
+        case .fa: "پشتیبانی \(name)"
+        case .tr: "\(name) Destek"
+        case .ar: "دعم \(name)"
+        }
+    }
+
+    // MARK: Contacts
+
+    /// The button that turns the contacts into a list, or into cards.
+    static func contactsLook(_ l: Language, asList: Bool) -> String {
+        switch l {
+        case .en: asList ? "Show as a list" : "Show as cards"
+        case .fa: asList ? "نمایش به شکل لیست" : "نمایش به شکل کارت"
+        case .tr: asList ? "Liste olarak göster" : "Kart olarak göster"
+        case .ar: asList ? "عرض كقائمة" : "عرض كبطاقات"
+        }
+    }
+
+    /// After the number of them.
+    static func peopleInBook(_ l: Language) -> String {
+        switch l {
+        case .en: "contacts"
+        case .fa: "مخاطب"
+        case .tr: "kişi"
+        case .ar: "جهة اتصال"
+        }
+    }
+
+    static func contactsShelf(_ l: Language, _ shelf: ContactsShelf) -> String {
+        switch (shelf, l) {
+        case (.all, .en): "All"
+        case (.all, .fa): "همه"
+        case (.all, .tr): "Tümü"
+        case (.all, .ar): "الكل"
+        case (.known, .en): "Known"
+        case (.known, .fa): "شناخته‌شده"
+        case (.known, .tr): "Tanınan"
+        case (.known, .ar): "معروفون"
+        case (.anonymous, .en): "Anonymous"
+        case (.anonymous, .fa): "ناشناس"
+        case (.anonymous, .tr): "Anonim"
+        case (.anonymous, .ar): "مجهولون"
+        }
+    }
+
+    // MARK: Visitors and the chat
+
+    static func visitorsGone(_ l: Language) -> String {
+        switch l {
+        case .en: "No longer on the site"
+        case .fa: "دیگر در سایت نیستند"
+        case .tr: "Artık sitede değil"
+        case .ar: "غادروا الموقع"
+        }
+    }
+
+    static func visitorsNoPage(_ l: Language) -> String {
+        switch l {
+        case .en: "Page not known"
+        case .fa: "صفحهٔ نامشخص"
+        case .tr: "Sayfa bilinmiyor"
+        case .ar: "صفحة غير معروفة"
+        }
+    }
+
+    /// Before the address the visitor has open while they write.
+    static func nowReading(_ l: Language) -> String {
+        switch l {
+        case .en: "Now reading"
+        case .fa: "الان در صفحهٔ"
+        case .tr: "Şu an sayfada:"
+        case .ar: "يتصفح الآن"
         }
     }
 

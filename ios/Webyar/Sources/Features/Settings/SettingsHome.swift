@@ -57,25 +57,25 @@ struct SettingsHome: View {
                 HStack(alignment: .top) {
                     Avatar(name: name, imageURL: profile?.avatarURL, size: 68, subject: .member)
                         .padding(3)
-                        .overlay(Circle().strokeBorder(Night.light, lineWidth: 2))
+                        .overlay(Circle().strokeBorder(Night.lit, lineWidth: 2))
                     Spacer(minLength: Theme.Space.md)
                     Image(systemName: "pencil")
                         .font(.app(.body, .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.Palette.label)
                         .frame(width: 40, height: 40)
-                        .background(Circle().fill(.white.opacity(0.14)))
+                        .background(Circle().fill(Night.fill))
                         .accessibilityHidden(true)
                 }
 
                 VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                     Text(name)
                         .font(.app(.title2, .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.Palette.label)
                         .lineLimit(2)
                     if let email = appState.session.user?.email, !email.isEmpty {
                         Text(verbatim: "\u{2066}\(email)\u{2069}")
                             .font(.app(.subheadline))
-                            .foregroundStyle(Night.secondaryText)
+                            .foregroundStyle(Night.quiet)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .accessibilityLabel(email)
@@ -90,7 +90,7 @@ struct SettingsHome: View {
             .multilineTextAlignment(.leading)
             .padding(Theme.Space.xl)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .nightCard()
+            .headCard()
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -101,11 +101,11 @@ struct SettingsHome: View {
         if availability.prefs != nil {
             HStack(spacing: Theme.Space.xs) {
                 Circle()
-                    .fill(availability.isOnline ? Night.light : Color.white.opacity(0.5))
+                    .fill(availability.isOnline ? Night.lit : Theme.Palette.labelTertiary)
                     .frame(width: 8, height: 8)
                 Text(availability.isOnline ? Str.availabilityOnline(language) : Str.availabilityOffline(language))
             }
-            .modifier(NightChip())
+            .modifier(HeadChip())
         }
         // Only once the plan has resolved: a guessed name is worse than none.
         if let plan = appState.entitlements.value?.plan, let name = plan.name ?? plan.slug {
@@ -116,7 +116,7 @@ struct SettingsHome: View {
                     .accessibilityHidden(true)
                 Text(verbatim: "\(Str.plan(language)) \(name)")
             }
-            .modifier(NightChip())
+            .modifier(HeadChip())
         }
     }
 
@@ -283,16 +283,16 @@ struct SettingsHome: View {
     }
 }
 
-/// A small fact on the night sky.
-private struct NightChip: ViewModifier {
+/// A small fact on the head card.
+private struct HeadChip: ViewModifier {
     func body(content: Content) -> some View {
         content
             .font(.app(.footnote, .semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(Theme.Palette.label)
             .lineLimit(1)
             .padding(.horizontal, Theme.Space.md)
             .frame(minHeight: 32)
-            .background(Capsule().fill(.white.opacity(0.13)))
+            .background(Capsule().fill(Night.fill))
     }
 }
 

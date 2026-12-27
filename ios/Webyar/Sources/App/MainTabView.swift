@@ -15,6 +15,36 @@ import SwiftUI
 /// would drop the operator back on the inbox from wherever they were.
 enum AppTab: Hashable { case inbox, contacts, visitors, analytics, settings }
 
+/// Each page's sign: in the menu, and beside its name at the top of the page.
+/// Each app has a set of its own.
+extension AppTab {
+    var icon: String {
+        #if BRAND_RESPOK
+        switch self {
+        case .inbox: "tray"
+        case .contacts: "person.2"
+        case .visitors: "globe.americas"
+        case .analytics: "chart.bar"
+        case .settings: "gearshape"
+        }
+        #else
+        switch self {
+        // The brand's own bubble with its three dots.
+        case .inbox: "ellipsis.bubble"
+        case .contacts: "person.crop.rectangle.stack"
+        case .visitors: "map"
+        case .analytics: "chart.pie"
+        case .settings: "slider.horizontal.3"
+        }
+        #endif
+    }
+
+    /// The page that is open; the sliders have no filled form.
+    var selectedIcon: String {
+        icon.hasPrefix("slider") ? icon : icon + ".fill"
+    }
+}
+
 /// The signed-in shell.
 ///
 /// Which tabs exist is decided by the plan, not by this file. `TabView` still
@@ -93,22 +123,22 @@ struct MainTabView: View {
             switch tab {
             case .inbox:
                 .init(tab: .inbox, title: Str.tabInbox(language),
-                      icon: "tray", selectedIcon: "tray.fill",
+                      icon: tab.icon, selectedIcon: tab.selectedIcon,
                       badge: inboxBadge.total,
                       badgeLabel: Str.tabUnread(language)
                         .filling("count", with: Format.number(inboxBadge.total, language: language)))
             case .contacts:
                 .init(tab: .contacts, title: Str.tabContacts(language),
-                      icon: "person.2", selectedIcon: "person.2.fill")
+                      icon: tab.icon, selectedIcon: tab.selectedIcon)
             case .visitors:
                 .init(tab: .visitors, title: Str.tabVisitors(language),
-                      icon: "globe.americas", selectedIcon: "globe.americas.fill")
+                      icon: tab.icon, selectedIcon: tab.selectedIcon)
             case .analytics:
                 .init(tab: .analytics, title: Str.tabAnalytics(language),
-                      icon: "chart.bar", selectedIcon: "chart.bar.fill")
+                      icon: tab.icon, selectedIcon: tab.selectedIcon)
             case .settings:
                 .init(tab: .settings, title: Str.tabSettings(language),
-                      icon: "gearshape", selectedIcon: "gearshape.fill")
+                      icon: tab.icon, selectedIcon: tab.selectedIcon)
             }
         }
     }
@@ -156,7 +186,7 @@ struct MainTabView: View {
             // lists the tabs the plan grants.
             NavigationStack(path: $contactsPath) {
                 if appState.contactsVisible {
-                    ContactsView()
+                    ContactsView(path: $contactsPath)
                 }
             }
             .toolbar(.hidden, for: .tabBar)
@@ -383,6 +413,9 @@ struct MainTabView: View {
 
         case .settings:
             select(.settings)
+
+        case .colleagueCall, .colleagueRing:
+            CallManager.shared.showSample(incoming: SampleRoute.current == .colleagueRing)
 
         case .profile, .security, .notifications, .support, .supportOffline:
             // All of them live behind Settings, so the tab has to be selected

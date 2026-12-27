@@ -66,7 +66,7 @@ Both compile every Swift file. What differs is decided in three places:
 - `BrandPalette` (`BrandFooter.swift`) — the brand art's colours: the launch
   loader, the footer's "AI" (WebYar only; RESPOK's footer is its name alone)
   and the tile behind `BrandMark`. The interface's tint (`AccentColor`,
-  `Theme.Palette.brand`) is the same blue in both, as on the Mac.
+  `Theme.Palette.brand`) is blue in RESPOK and turquoise in WebYar.
 
 The notification category ids (`WEBYAR_MESSAGE`, `WEBYAR_MENTION`,
 `WEBYAR_TEAM`, `WEBYAR_EMAIL`) are protocol ids the server sends, and are the

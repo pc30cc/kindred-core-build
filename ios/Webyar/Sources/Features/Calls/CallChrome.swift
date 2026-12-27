@@ -20,6 +20,21 @@ struct CallBackdrop: View {
     var photoURL: String?
 
     var body: some View {
+        #if BRAND_RESPOK
+        room
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        #else
+        CallNight(photoURL: photoURL)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        #endif
+    }
+
+    #if BRAND_RESPOK
+    private var room: some View {
         ZStack {
             Color.black
 
@@ -56,10 +71,8 @@ struct CallBackdrop: View {
                 endPoint: .bottom
             )
         }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
+    #endif
 }
 
 /// A face, with soft rings flowing out of it while the call rings — the

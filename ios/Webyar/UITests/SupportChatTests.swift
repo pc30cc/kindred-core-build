@@ -76,6 +76,12 @@ final class SupportChatTests: UITestCase {
 
         XCTAssertTrue(element(A11yID.supportOfflineBanner).waitForExistence(timeout: 20), "no offline banner")
         XCTAssertTrue(element(A11yID.supportGreeting).waitForExistence(timeout: 10), "nothing open, but not a fresh page")
+        // The week folds away under its title.
+        let week = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "جمعه تعطیل")).firstMatch
+        if !week.exists {
+            app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "ساعات")).firstMatch.tap()
+            _ = week.waitForExistence(timeout: 5)
+        }
         XCTAssertTrue(
             app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "جمعه تعطیل")).firstMatch.exists,
             "the week is not in the banner"

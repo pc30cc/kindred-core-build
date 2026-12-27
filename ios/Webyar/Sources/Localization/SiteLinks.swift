@@ -2,10 +2,12 @@ import Foundation
 
 /// The brand's own site, in the app's language (owner, 2026-11-01).
 ///
-/// The site keeps Persian at its root and every other language under its
-/// code: `https://<site>`, `/privacy`, `/terms` in Persian;
-/// `https://<site>/en`, `/en/privacy`, `/en/terms` in English; `/tr/…`
-/// and `/ar/…` likewise. The links at the foot of Settings and of the sign-in
+/// Every link names the language: `https://<site>/en`, `/en/privacy`,
+/// `/en/terms` in English; `/fa/…`, `/tr/…` and `/ar/…` likewise. The site
+/// remembers it and opens its plain address (`/`, `/privacy`) in that
+/// language and its currency (owner, 2026-12-27: the address stays the same,
+/// and search engines see the Persian site alone). Persian is named too, or
+/// a phone that last opened the site in English would stay in English. The links at the foot of Settings and of the sign-in
 /// screen open those pages, in the language the app is showing.
 ///
 /// The site's address is still Super Admin's: the root is taken from the
@@ -25,10 +27,8 @@ enum SiteLinks {
         case terms = "terms"
     }
 
-    /// The path segment a language lives under: none for Persian, its code otherwise.
-    static func languageSegment(_ language: Language) -> String? {
-        language == .fa ? nil : language.rawValue
-    }
+    /// The path segment that asks the site for a language.
+    static func languageSegment(_ language: Language) -> String { language.rawValue }
 
     /// `https://host` of the website link, nothing else of it.
     static func root(of website: URL?) -> URL? {
@@ -46,8 +46,7 @@ enum SiteLinks {
     /// A page of the site in `language`, or nil when the site's address is unknown.
     static func page(_ page: Page, website: URL?, language: Language) -> URL? {
         guard let root = root(of: website) else { return nil }
-        let segments = [languageSegment(language), page.rawValue.isEmpty ? nil : page.rawValue].compactMap { $0 }
-        guard !segments.isEmpty else { return root }
+        let segments = [languageSegment(language), page.rawValue].filter { !$0.isEmpty }
         var parts = URLComponents(url: root, resolvingAgainstBaseURL: false)
         parts?.path = "/" + segments.joined(separator: "/")
         return parts?.url

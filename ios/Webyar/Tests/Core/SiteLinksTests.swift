@@ -2,8 +2,8 @@ import Foundation
 import XCTest
 @testable import Webyar
 
-/// WebYar's site links in the app's language (owner, 2026-11-01): Persian at
-/// the root, every other language under its code; RESPOK's as configured.
+/// WebYar's site links in the app's language (owner, 2026-11-01): each asks
+/// for its language by its code, Persian included; RESPOK's as configured.
 final class SiteLinksTests: XCTestCase {
     private let website = URL(string: "https://webyar.ai")!
     private let configured = LegalLinks(
@@ -15,10 +15,11 @@ final class SiteLinksTests: XCTestCase {
         SiteLinks.legal(configured, website: website, language: language, followsLanguage: follows)
     }
 
-    func testPersianIsAtTheRoot() {
-        XCTAssertEqual(SiteLinks.website(website, language: .fa, followsLanguage: true)?.absoluteString, "https://webyar.ai")
-        XCTAssertEqual(legal(.fa).privacyPolicy?.absoluteString, "https://webyar.ai/privacy")
-        XCTAssertEqual(legal(.fa).terms?.absoluteString, "https://webyar.ai/terms")
+    /// Named, so a phone that last opened the site in English gets Persian again.
+    func testPersianIsAskedForToo() {
+        XCTAssertEqual(SiteLinks.website(website, language: .fa, followsLanguage: true)?.absoluteString, "https://webyar.ai/fa")
+        XCTAssertEqual(legal(.fa).privacyPolicy?.absoluteString, "https://webyar.ai/fa/privacy")
+        XCTAssertEqual(legal(.fa).terms?.absoluteString, "https://webyar.ai/fa/terms")
     }
 
     func testOtherLanguagesLiveUnderTheirCode() {
@@ -35,7 +36,7 @@ final class SiteLinksTests: XCTestCase {
     func testOnlyTheWebsitesHostIsKept() {
         let typed = URL(string: "https://webyar.ai/fa/landing?x=1")
         XCTAssertEqual(legal(.en, website: typed).terms?.absoluteString, "https://webyar.ai/en/terms")
-        XCTAssertEqual(SiteLinks.website(typed, language: .fa, followsLanguage: true)?.absoluteString, "https://webyar.ai")
+        XCTAssertEqual(SiteLinks.website(typed, language: .fa, followsLanguage: true)?.absoluteString, "https://webyar.ai/fa")
     }
 
     /// Without a site address the configured pages stand.

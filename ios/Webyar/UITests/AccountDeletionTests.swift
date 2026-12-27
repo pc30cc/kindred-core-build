@@ -105,7 +105,14 @@ final class AccountDeletionTests: UITestCase {
         app.launchArguments += ["-WebyarScreen", "security"]
         app.launch()
 
-        let row = control(A11yID.deleteAccountRow, timeout: 30)
+        XCTAssertTrue(app.navigationBars["Security"].waitForExistence(timeout: 30), "Security never opened")
+        // The row is the last of the page, and a list has only the rows on
+        // screen.
+        var row = control(A11yID.deleteAccountRow, timeout: 3)
+        for _ in 0..<4 where !row.exists {
+            app.swipeUp()
+            row = control(A11yID.deleteAccountRow, timeout: 2)
+        }
         XCTAssertTrue(row.exists, "Security never appeared")
     }
 

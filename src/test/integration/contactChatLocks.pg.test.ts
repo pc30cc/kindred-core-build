@@ -79,6 +79,8 @@ suite('contacts, chats and widget over the plan (phase 4)', () => {
   }
 
   const list = async () => (await request(app).get('/api/contacts').query({ workspace_id: ws })).body.contacts as Row[];
+  const page = async (query: Record<string, unknown>) =>
+    (await request(app).get('/api/contacts').query({ workspace_id: ws, ...query }));
   const byId = (rows: Row[], id: string) => rows.find((r) => r.id === id)!;
   const inbox = async () =>
     (await request(app).get('/api/conversations').query({ workspace_id: ws, queue: 'main', status: 'all', scope: 'all' })).body.conversations as Row[];
@@ -198,6 +200,40 @@ suite('contacts, chats and widget over the plan (phase 4)', () => {
     expect(byId(rows, ct.c1)).toMatchObject({ locked: false, name: 'Ada', email: 'ada@example.com' });
     expect(byId(rows, ct.anon).locked).toBe(false);
     expect(byId(rows, ct.spam).locked).toBe(false);
+  });
+
+  it('the list a page at a time: every contact once, in the same order, totals with the first page only', async () => {
+    const whole = (await list()).map((r) => r.id);
+    const seen: unknown[] = [];
+    let next: Record<string, unknown> | null = {};
+    for (let turn = 0; next && turn < 10; turn += 1) {
+      const { status, body } = await page({ limit: 2, ...next });
+      expect(status).toBe(200);
+      expect(body.contacts.length).toBeLessThanOrEqual(2);
+      expect(body.counts).toEqual(turn === 0 ? { all: 6, known: 5, anonymous: 1 } : undefined);
+      seen.push(...body.contacts.map((c: Row) => c.id));
+      next = body.next;
+    }
+    expect(seen).toEqual(whole);
+    // Locked ones are redacted here too.
+    expect(byId((await page({ limit: 50 })).body.contacts, ct.c4)).toMatchObject({ locked: true, name: null, email: null });
+  });
+
+  it('a page of one shelf, or of a search, never names a locked contact', async () => {
+    const ids = async (query: Record<string, unknown>) =>
+      ((await page({ limit: 50, ...query })).body.contacts as Row[]).map((r) => r.id);
+    expect(await ids({ shelf: 'known' })).toEqual([ct.spam, ct.c2, ct.c1]);
+    expect(await ids({ shelf: 'anonymous' })).toEqual([ct.anon]);
+    expect(await ids({ q: 'ADA@' })).toEqual([ct.c1]);
+    expect(await ids({ q: 'cleo' })).toEqual([]);
+    // What was typed is text: no wildcard, no filter syntax.
+    for (const q of ['%', '_', '"', 'a,b)', '\\']) expect(await ids({ q })).toEqual([]);
+  });
+
+  it('a malformed page is refused', async () => {
+    for (const query of [{ limit: 0 }, { limit: 101 }, { limit: 'x' }, { limit: 5, shelf: 'none' }, { limit: 5, before: 'x' }]) {
+      expect((await page(query)).status).toBe(400);
+    }
   });
 
   it('a locked contact cannot be opened, edited, looked up or have its chats read', async () => {

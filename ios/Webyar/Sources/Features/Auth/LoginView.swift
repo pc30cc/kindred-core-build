@@ -55,7 +55,7 @@ struct LoginView: View {
                         // language picker on a short screen.
                         Spacer(minLength: Theme.Space.lg)
 
-                        if AuthPalette.isNight {
+                        if AuthPalette.inCards {
                             AuthNightHead(title: StyleStr.loginHeadline(language), subtitle: Str.loginSubtitle(language))
                         } else {
                             hero
@@ -76,7 +76,7 @@ struct LoginView: View {
                                 isAuth: true,
                                 action: submit
                             )
-                            .padding(.top, AuthPalette.isNight ? Theme.Space.lg : Theme.Space.xl + Theme.Space.xs)
+                            .padding(.top, AuthPalette.inCards ? Theme.Space.lg : Theme.Space.xl + Theme.Space.xs)
 
                             NavigationLink {
                                 PasswordResetView(prefilledEmail: email)
@@ -91,12 +91,12 @@ struct LoginView: View {
                             .buttonStyle(.plain)
                             .padding(.top, Theme.Space.xs)
                         }
-                        .padding(.top, Theme.Space.xxl + Theme.Space.xs)
+                        .padding(.top, AuthPalette.inCards ? Theme.Space.md : Theme.Space.xxl + Theme.Space.xs)
 
                         Spacer(minLength: Theme.Space.xxl)
 
                         SignInLinks(
-                            website: appState.signInWebsiteLink,
+                            website: AuthPalette.showsWebsite ? appState.signInWebsiteLink : nil,
                             legal: appState.siteLegalLinks,
                             language: language
                         )

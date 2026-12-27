@@ -20,9 +20,14 @@ import SwiftUI
 /// is the difference between a transition and a cut.
 struct AuthBackdrop: View {
     var body: some View {
-        if AuthPalette.isNight {
-            NightSky()
-                .ignoresSafeArea()
+        if AuthPalette.inCards {
+            // The app's own page, by day or by night as the phone is.
+            LinearGradient(
+                colors: [AuthPalette.glow.opacity(0.10), .clear], startPoint: .top, endPoint: .center
+            )
+            .background(Theme.Palette.background)
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
         } else {
             day
         }
@@ -46,52 +51,48 @@ struct AuthBackdrop: View {
 
 // MARK: - Head
 
-/// The head of sign in on the night sky: the brand's symbol in white and what
-/// the product does while nobody is watching, set large from the reading edge.
+/// The head of sign in: the brand's symbol and what the product does while
+/// nobody is watching, on the card every page of the app begins with.
 struct AuthNightHead: View {
     let title: String
     let subtitle: String
 
-    @ScaledMetric(relativeTo: .largeTitle) private var symbol: CGFloat = 50
+    @ScaledMetric(relativeTo: .largeTitle) private var symbol: CGFloat = 46
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             NightSymbol(height: min(symbol, 72))
-                .padding(.bottom, Theme.Space.xl)
+                .padding(.bottom, Theme.Space.lg)
 
             Text(title)
-                .font(.app(.largeTitle, .bold))
-                .foregroundStyle(.white)
+                .font(.app(.title2, .bold))
+                .foregroundStyle(Theme.Palette.label)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
 
             Text(subtitle)
-                .font(.app(.body))
-                .foregroundStyle(Night.secondaryText)
+                .font(.app(.subheadline))
+                .foregroundStyle(Night.quiet)
                 .padding(.top, Theme.Space.sm)
         }
         .multilineTextAlignment(.leading)
+        .padding(Theme.Space.xl)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .headCard()
     }
 }
 
-/// What holds the form on the night sky: a pane of glass. Nothing at all
-/// where the screens are not a night sky.
+/// What holds the form: a card of the app's own, where the form is not one
+/// itself.
 struct AuthPanel<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
         let stack = VStack(spacing: 0) { content }
-        if AuthPalette.isNight {
-            let pane = RoundedRectangle(cornerRadius: 36, style: .continuous)
+        if AuthPalette.inCards {
             stack
                 .padding(Theme.Space.lg)
-                .background(pane.fill(.ultraThinMaterial))
-                .background(pane.fill(.white.opacity(0.06)))
-                .overlay(pane.strokeBorder(
-                    LinearGradient(colors: [.white.opacity(0.34), .white.opacity(0.10)], startPoint: .top, endPoint: .bottom),
-                    lineWidth: 1
-                ))
+                .headCard(showsMark: false)
         } else {
             stack
         }
@@ -114,7 +115,7 @@ struct AuthCard<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        if AuthPalette.isNight {
+        if AuthPalette.inCards {
             // Each field is a capsule of its own there (`AuthFieldRow`).
             content
         } else {
@@ -148,12 +149,12 @@ struct AuthCard<Content: View>: View {
 /// site, which says nothing and breaks the moment a row gains an accessory.
 enum AuthField {
     /// The room a row without an accessory leaves at its end.
-    static let trailing: CGFloat = AuthPalette.isNight ? 0 : Theme.Space.md
+    static let trailing: CGFloat = AuthPalette.inCards ? 0 : Theme.Space.md
 
-    /// What an empty field says. The system's grey is too faint for the dark
-    /// capsules of the night sky; nil leaves it to the system.
+    /// What an empty field says. The system's grey is too faint on the tinted
+    /// capsules; nil leaves it to the system.
     static func prompt(_ text: String) -> Text? {
-        AuthPalette.isNight ? Text(text).foregroundStyle(.white.opacity(0.62)) : nil
+        AuthPalette.inCards ? Text(text).foregroundStyle(Theme.Palette.labelSecondary) : nil
     }
 
     /// The icon column. Fixed rather than sized to the glyph, which is the
@@ -199,25 +200,25 @@ struct AuthFieldRow<Content: View, Trailing: View>: View {
 
             trailing
         }
-        .frame(minHeight: AuthPalette.isNight ? 58 : Theme.Size.minTouchTarget + 6)
-        .padding(.leading, AuthPalette.isNight ? Theme.Space.xs : 0)
-        .padding(.trailing, AuthPalette.isNight ? Theme.Space.md : Theme.Space.xs)
+        .frame(minHeight: AuthPalette.inCards ? 58 : Theme.Size.minTouchTarget + 6)
+        .padding(.leading, AuthPalette.inCards ? Theme.Space.xs : 0)
+        .padding(.trailing, AuthPalette.inCards ? Theme.Space.md : Theme.Space.xs)
         .modifier(AuthNightField(isActive: isActive))
         .environment(\.layoutDirection, .leftToRight)
     }
 }
 
-/// A field on the night sky: a dark capsule, whose edge lights up in turquoise
-/// while the caret is in it.
+/// A field as a capsule of its own, whose edge lights up in turquoise while
+/// the caret is in it.
 private struct AuthNightField: ViewModifier {
     let isActive: Bool
 
     func body(content: Content) -> some View {
-        if AuthPalette.isNight {
+        if AuthPalette.inCards {
             content
-                .background(Capsule().fill(Night.ink.opacity(0.55)))
+                .background(Capsule().fill(Night.fill))
                 .overlay(Capsule().strokeBorder(
-                    isActive ? AuthPalette.link : .white.opacity(0.18), lineWidth: isActive ? 1.5 : 1
+                    isActive ? AuthPalette.link : Night.edge, lineWidth: isActive ? 1.5 : 1
                 ))
                 .background(Capsule().stroke(AuthPalette.glow.opacity(isActive ? 0.26 : 0), lineWidth: 9))
                 .contentShape(Capsule())
@@ -232,7 +233,7 @@ private struct AuthNightField: ViewModifier {
 /// capsules that stand apart.
 struct AuthFieldDivider: View {
     var body: some View {
-        if !AuthPalette.isNight {
+        if !AuthPalette.inCards {
             Divider()
                 .padding(.leading, AuthField.gutter)
         }
@@ -246,7 +247,7 @@ struct AuthFieldGroup<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(spacing: AuthPalette.isNight ? Theme.Space.md : 0) {
+        VStack(spacing: AuthPalette.inCards ? Theme.Space.md : 0) {
             content
         }
         .environment(\.layoutDirection, .leftToRight)
@@ -330,7 +331,7 @@ struct AuthFootFade: View {
     var body: some View {
         VStack(spacing: 0) {
             Rectangle()
-            if AuthPalette.isNight, isOn {
+            if AuthPalette.inCards, isOn {
                 LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
                     .frame(height: Theme.Space.sm)
                 Color.clear.frame(height: BrandFooter.clearance)

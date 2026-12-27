@@ -138,8 +138,10 @@ struct DeleteAccountView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .inboxPage()
         .dismissesKeyboardOnTap()
         .navigationTitle(Str.deleteAccount(language))
+        .pageBar(Str.deleteAccount(language), icon: "person.crop.circle.badge.xmark")
         .navigationBarTitleDisplayMode(.inline)
         .animation(Theme.Motion.standard, value: blockedBy)
         // Typing is the answer to both things this screen says in red — "you

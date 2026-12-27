@@ -16,6 +16,7 @@ struct CallScreen: View {
     /// Whether the header and controls are on screen. They get out of the
     /// way of a full-screen picture and come back on a tap.
     @State private var chromeVisible = true
+    @Environment(AppState.self) private var appState: AppState?
     @State private var hideTask: Task<Void, Never>?
     /// Where the header, the controls and the safe area are over the
     /// picture, for the small picture to settle clear of them.
@@ -93,11 +94,28 @@ struct CallScreen: View {
                 return
             }
             chromeVisible = true
+            #if BRAND_RESPOK
             Task {
                 try? await Task.sleep(for: .seconds(2))
                 onClose()
             }
+            #endif
         }
+        #if !BRAND_RESPOK
+        // A task rather than the change above: a call can be over before this
+        // screen has drawn once, and nothing changes after that.
+        .task(id: session.phase.isLive) {
+            guard !session.phase.isLive, !isLeaving else { return }
+            for _ in 0..<3 {
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+                onClose()
+                // Asked for while the screen was still sliding up, it stays:
+                // asked again, and a button in case that is not enough.
+                needsWayOut = true
+            }
+        }
+        #endif
     }
 
     /// A connected video call fills the screen, and keeps filling it.
@@ -114,6 +132,13 @@ struct CallScreen: View {
     private var keepsScreenAwake: Bool {
         session.channel == .video && session.phase.isLive
     }
+
+    #if !BRAND_RESPOK
+    /// End was pressed here.
+    @State private var isLeaving = false
+    /// The call is over and its screen did not go by itself.
+    @State private var needsWayOut = false
+    #endif
 
     private var faceSize: CGFloat { min(scaledFace, 200) }
 
@@ -139,6 +164,71 @@ struct CallScreen: View {
     /// state under it, the controls on their tray at the bottom — the
     /// colleague call's layout (`TeamCallScreen`).
     private var portrait: some View {
+        #if BRAND_RESPOK
+        classic
+        #else
+        pair
+        #endif
+    }
+
+    #if !BRAND_RESPOK
+    /// The two of them and what runs between them, the name and the state,
+    /// and one wide way out at the foot. The tools come once there is a call
+    /// to use them on.
+    private var pair: some View {
+        VStack(spacing: 0) {
+            CallPill(
+                text: session.channel == .video ? Str.teamCallLogVideo(language) : Str.teamCallLogVoice(language),
+                icon: session.channel.icon
+            )
+            .padding(.top, Theme.Space.sm)
+            Spacer(minLength: Theme.Space.lg)
+            CallPair(
+                link: link,
+                icon: session.channel.icon,
+                myName: appState?.session.user?.displayName ?? "",
+                myAvatarURL: appState?.myAvatarURL,
+                peerSize: min(scaledFace, 160) * 0.86
+            ) {
+                face(size: min(scaledFace, 160) * 0.86)
+            }
+            header
+                .padding(.top, Theme.Space.xxl)
+            Spacer(minLength: Theme.Space.lg)
+            VStack(spacing: Theme.Space.xl) {
+                if session.phase == .connected {
+                    HStack(alignment: .top, spacing: Theme.Space.xxl) { tools }
+                        .transition(.opacity)
+                }
+                // Gone with the call: the outcome is read, and the screen
+                // closes by itself.
+                if needsWayOut {
+                    CallWideButton(icon: "xmark", title: Str.done(language), role: .plain, action: onClose)
+                } else {
+                    CallWideButton(icon: "phone.down.fill", title: Str.hangUpCall(language), role: .end, action: end)
+                        .goneWhenOver(!session.phase.isLive)
+                }
+            }
+            .animation(.easeInOut(duration: 0.3), value: session.phase)
+        }
+        .padding(.horizontal, Theme.Space.xl)
+        .padding(.bottom, Theme.Space.lg)
+        // Presented from the chat, whose sides are physical: in Persian the
+        // other one is on the left here as in a colleague's call.
+        .environment(\.layoutDirection, language.layoutDirection)
+    }
+
+    private var link: CallLink {
+        switch session.phase {
+        case .waiting: .reaching
+        case .connecting: .joining
+        case .connected: .live
+        case .ended: .over
+        }
+    }
+    #endif
+
+    private var classic: some View {
         VStack(spacing: 0) {
             CallPill(
                 text: session.channel == .video ? Str.teamCallLogVideo(language) : Str.teamCallLogVoice(language),
@@ -275,62 +365,80 @@ struct CallScreen: View {
     /// The middle of the audio layout: their face, and a ring while the
     /// invitation is still out.
     private var stage: some View {
-        CallHalo(diameter: faceSize, ringing: session.phase == .waiting) {
-            Avatar(
-                name: session.contactName,
-                imageURL: session.contactAvatarURL,
-                size: faceSize,
-                os: session.visitor?.device?.os,
-                device: session.visitor?.device?.device,
-                countryCode: session.visitor?.geo?.countryCode
-            )
-        }
+        CallHalo(diameter: faceSize, ringing: session.phase == .waiting) { face(size: faceSize) }
+    }
+
+    private func face(size: CGFloat) -> some View {
+        Avatar(
+            name: session.contactName,
+            imageURL: session.contactAvatarURL,
+            size: size,
+            os: session.visitor?.device?.os,
+            device: session.visitor?.device?.device,
+            countryCode: session.visitor?.geo?.countryCode
+        )
     }
 
     private var controls: some View {
         HStack(alignment: .top, spacing: Theme.Space.xl) {
-            if session.phase.isLive {
-                CallButton(
-                    icon: session.isMuted ? "mic.slash.fill" : "mic.fill",
-                    title: Str.mute(language),
-                    isOn: session.isMuted
-                ) {
-                    session.toggleMute()
-                }
-                .disabled(session.phase != .connected)
-
-                if session.channel == .video {
-                    CallButton(
-                        icon: session.isCameraOn ? "video.fill" : "video.slash.fill",
-                        title: Str.camera(language),
-                        isOn: !session.isCameraOn
-                    ) {
-                        session.toggleCamera()
-                    }
-                    .disabled(session.phase != .connected)
-                } else {
-                    CallButton(
-                        icon: session.isSpeakerOn ? "speaker.wave.2.fill" : "speaker.fill",
-                        title: Str.speaker(language),
-                        isOn: session.isSpeakerOn
-                    ) {
-                        session.toggleSpeaker()
-                    }
-                    .disabled(session.phase != .connected)
-                }
-            }
+            if session.phase.isLive { tools }
 
             CallButton(
                 icon: "phone.down.fill",
                 title: session.phase.isLive ? Str.hangUpCall(language) : Str.done(language),
-                tint: Theme.Palette.danger
+                tint: Theme.Palette.danger,
+                action: end
+            )
+        }
+    }
+
+    private func end() {
+        #if BRAND_RESPOK
+        if session.phase.isLive {
+            Task { await session.hangUp() }
+        } else {
+            onClose()
+        }
+        #else
+        // One press ends the call and closes the screen: whoever hung up does
+        // not need to be told that they did.
+        guard !isLeaving else { return }
+        isLeaving = true
+        Task { await session.leave() }
+        onClose()
+        #endif
+    }
+
+    /// The microphone, and the camera or the speaker.
+    @ViewBuilder
+    private var tools: some View {
+        CallButton(
+            icon: session.isMuted ? "mic.slash.fill" : "mic.fill",
+            title: Str.mute(language),
+            isOn: session.isMuted
+        ) {
+            session.toggleMute()
+        }
+        .disabled(session.phase != .connected)
+
+        if session.channel == .video {
+            CallButton(
+                icon: session.isCameraOn ? "video.fill" : "video.slash.fill",
+                title: Str.camera(language),
+                isOn: !session.isCameraOn
             ) {
-                if session.phase.isLive {
-                    Task { await session.hangUp() }
-                } else {
-                    onClose()
-                }
+                session.toggleCamera()
             }
+            .disabled(session.phase != .connected)
+        } else {
+            CallButton(
+                icon: session.isSpeakerOn ? "speaker.wave.2.fill" : "speaker.fill",
+                title: Str.speaker(language),
+                isOn: session.isSpeakerOn
+            ) {
+                session.toggleSpeaker()
+            }
+            .disabled(session.phase != .connected)
         }
     }
 }
@@ -619,6 +727,19 @@ struct CallButton: View {
 
     private var diameter: CGFloat { prominent ? 78 : 62 }
 
+    /// Round in RESPOK, a rounded square in WebYar.
+    private var corner: CGFloat {
+        #if BRAND_RESPOK
+        diameter / 2
+        #else
+        diameter * 0.36
+        #endif
+    }
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: corner, style: corner * 2 == diameter ? .circular : .continuous)
+    }
+
     var body: some View {
         VStack(spacing: Theme.Space.sm) {
             Button(action: action) {
@@ -627,10 +748,10 @@ struct CallButton: View {
                     .foregroundStyle(tint == nil && isOn ? .black : .white)
                     .frame(width: diameter, height: diameter)
                     .background(
-                        Circle().fill(tint ?? (isOn ? .white : .white.opacity(0.16)))
+                        shape.fill(tint ?? (isOn ? .white : .white.opacity(0.16)))
                     )
                     .overlay(
-                        Circle().strokeBorder(.white.opacity(tint == nil && !isOn ? 0.12 : 0), lineWidth: 1)
+                        shape.strokeBorder(.white.opacity(tint == nil && !isOn ? 0.12 : 0), lineWidth: 1)
                     )
                     .shadow(color: (tint ?? .clear).opacity(prominent ? 0.45 : 0), radius: 14, y: 6)
                     .modifier(Beckon(active: beckons && !reduceMotion))
@@ -653,7 +774,7 @@ struct CallButton: View {
 }
 
 /// A press shrinks the control a little, as the system's call buttons do.
-private struct CallButtonPress: ButtonStyle {
+struct CallButtonPress: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.92 : 1)
@@ -662,13 +783,14 @@ private struct CallButtonPress: ButtonStyle {
 }
 
 /// Answer's slow breath while a call rings.
-private struct Beckon: ViewModifier {
+struct Beckon: ViewModifier {
     let active: Bool
+    var scale: CGFloat = 1.07
 
     func body(content: Content) -> some View {
         if active {
             content.phaseAnimator([false, true]) { view, up in
-                view.scaleEffect(up ? 1.07 : 1)
+                view.scaleEffect(up ? scale : 1)
             } animation: { _ in
                 .easeInOut(duration: 0.9)
             }

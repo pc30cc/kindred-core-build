@@ -59,7 +59,14 @@ enum Theme {
         static let rowMinHeight: CGFloat = 60
         /// The floating tab bar's own height: one item plus the capsule's
         /// padding above and below it.
-        static let floatingBarHeight: CGFloat = minTouchTarget + 4 + Space.sm * 2
+        static let floatingBarHeight: CGFloat = floatingBarItemHeight + Space.sm * 2
+
+        /// A tab in the bar; WebYar's stands a little taller.
+        #if BRAND_RESPOK
+        static let floatingBarItemHeight: CGFloat = minTouchTarget + 4
+        #else
+        static let floatingBarItemHeight: CGFloat = minTouchTarget + 11
+        #endif
 
         /// How far the bar's bottom edge sits from the bottom of the screen —
         /// not from the safe area, which it deliberately reaches into.
@@ -98,11 +105,20 @@ enum Theme {
         /// brand blue, which reads as broken instead of as "not yet". The same
         /// values are mirrored in the asset catalog's `AccentColor` so system
         /// controls still pick the brand up on their own.
+        #if BRAND_RESPOK
         static let brand = Color(uiColor: UIColor { traits in
             traits.userInterfaceStyle == .dark
                 ? UIColor(red: 0.353, green: 0.580, blue: 1.000, alpha: 1)
                 : UIColor(red: 0.231, green: 0.478, blue: 0.949, alpha: 1)
         })
+        #else
+        /// WebYar's deep turquoise: 5:1 under white words by day.
+        static let brand = Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0.106, green: 0.620, blue: 0.541, alpha: 1)
+                : UIColor(red: 0.043, green: 0.490, blue: 0.424, alpha: 1)
+        })
+        #endif
 
         /// Page background behind grouped content.
         static let background = Color(uiColor: .systemGroupedBackground)
@@ -162,12 +178,27 @@ enum Theme {
                 : UIColor(red: 0.486, green: 0.302, blue: 0.859, alpha: 0.12)
         })
 
+        /// The ground of a message the AI wrote, in WebYar's transcript.
+        static let aiBubble = Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0.196, green: 0.169, blue: 0.286, alpha: 1)
+                : UIColor(red: 0.918, green: 0.890, blue: 0.980, alpha: 1)
+        })
+
         static let danger = Color(uiColor: .systemRed)
         static let success = Color(uiColor: .systemGreen)
         static let warning = Color(uiColor: .systemOrange)
 
         /// Outgoing chat bubble — the brand tint carries it.
+        #if BRAND_RESPOK
         static let bubbleOutgoing = brand
+        #else
+        static let bubbleOutgoing = Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0.055, green: 0.443, blue: 0.388, alpha: 1)
+                : UIColor(red: 0.043, green: 0.490, blue: 0.424, alpha: 1)
+        })
+        #endif
         static let bubbleOutgoingText = Color.white
         /// Incoming chat bubble.
         ///

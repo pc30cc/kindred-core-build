@@ -92,6 +92,11 @@ protocol WebyarAPI: SupportAPI, EmailAPI {
     // Asks the platform where it lives, before anything else talks to it.
     func refreshOrigin() async
     func contacts(workspaceID: String) async throws -> [Contact]
+    /// `limit` contacts of a shelf after `after`, the newest first, narrowed
+    /// to those `words` are found in when there are any.
+    func contactsPage(
+        workspaceID: String, shelf: ContactsShelf, words: String, after: ContactsCursor?, limit: Int
+    ) async throws -> ContactsPage
     func visitorIntel(workspaceID: String, conversationIDs: [String]) async throws -> [String: VisitorProfile]
     func visitorIntel(workspaceID: String, contactIDs: [String]) async throws -> [String: VisitorProfile]
 
@@ -218,6 +223,15 @@ protocol WebyarAPI: SupportAPI, EmailAPI {
     func analyticsEvents(workspaceID: String, range: AnalyticsDateRange) async throws -> WebAnalyticsRows<WebAnalyticsEvent>
 }
 
+extension WebyarAPI {
+    /// Everybody at once, as a server without pages answers.
+    func contactsPage(
+        workspaceID: String, shelf: ContactsShelf, words: String, after: ContactsCursor?, limit: Int
+    ) async throws -> ContactsPage {
+        ContactsPage(contacts: try await contacts(workspaceID: workspaceID), isWhole: true)
+    }
+}
+
 extension APIClient: WebyarAPI {}
 
 /// Chooses the backend for this launch.
@@ -342,6 +356,8 @@ enum SampleRoute: String {
     case emailThread
     case notifications
     case colleagues, colleagueThread
+    /// A colleague's call, rung from here and ringing here.
+    case colleagueCall, colleagueRing
     case visitors, analytics
     /// A thread with a visitor who never gave a name — the case where a
     /// `{{contact.name}}` in a saved reply has nothing to resolve to.

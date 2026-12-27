@@ -6,8 +6,7 @@ import XCTest
 /// "The sign-in screen's site address"; owner, 2026-11-02: "don't show the
 /// address, make it a link"): labelled with the Settings website row's name —
 /// the word, never the address — and opening the brand's site in the
-/// language on screen, WebYar's Persian at the root and every other
-/// language under its code.
+/// language on screen, asked for by its code.
 @MainActor
 final class SignInWebsiteLinkTests: XCTestCase {
     private static let siteKey = "platform.siteURL"
@@ -56,7 +55,7 @@ final class SignInWebsiteLinkTests: XCTestCase {
         defer { appState.language = original }
 
         let expected: [Language: String] = [
-            .fa: "https://webyar.ai",
+            .fa: "https://webyar.ai/fa",
             .en: "https://webyar.ai/en",
             .tr: "https://webyar.ai/tr",
             .ar: "https://webyar.ai/ar",

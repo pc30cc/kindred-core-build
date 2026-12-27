@@ -418,11 +418,23 @@ struct Composer: View {
                     .transition(.scale(scale: 0.8, anchor: .bottomLeading).combined(with: .opacity))
                 }
 
+                #if BRAND_RESPOK
                 HStack(alignment: .bottom, spacing: 0) {
                     leadingControls
                     textArea
                     sendButton
                 }
+                #else
+                // Two decks: the words have the whole width, and the tools
+                // stand in a row under them with Send at its end.
+                textArea
+                    .padding(.horizontal, Theme.Space.xs)
+                HStack(spacing: Theme.Space.sm) {
+                    leadingControls
+                    Spacer(minLength: 0)
+                    sendButton
+                }
+                #endif
             }
             .composerPill()
             .onTapGesture { isWriting = true }

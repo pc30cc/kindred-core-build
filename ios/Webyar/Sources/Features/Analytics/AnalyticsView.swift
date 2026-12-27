@@ -37,6 +37,7 @@ struct AnalyticsView: View {
         }
         .background(Theme.Palette.background)
         .navigationTitle(Str.analyticsTitle(language))
+        .rootBar(Str.analyticsTitle(language), icon: AppTab.analytics.selectedIcon)
         .navigationBarTitleDisplayMode(.inline)
         .floatingTabBarInset()
         .refreshable {

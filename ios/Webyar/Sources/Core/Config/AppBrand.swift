@@ -63,7 +63,7 @@ enum AppBrand {
     static let realtimeName = "webyar-ios"
     static let jalaliDates = true
     static let rialAsToman = true
-    /// Persian at the site's root, every other language under its code (owner, 2026-11-01).
+    /// Every link asks the site for the app's language by its code (`SiteLinks`).
     static let localizedSitePaths = true
     static let analyticsUTCOffset = 12_600
     #endif

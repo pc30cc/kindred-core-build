@@ -75,7 +75,8 @@ struct SettingsView: View {
         // The site's address and name are Super Admin's (Mobile App → iOS →
         // In-app settings).
         // In the language on screen, on WebYar's own site (`SiteLinks`).
-        if let website = appState.siteWebsiteURL {
+        // WebYar shows no way out to its site, here or on the sign-in page.
+        if AuthPalette.showsWebsite, let website = appState.siteWebsiteURL {
             links.append(.init(kind: .website, title: appState.websiteLabel, url: website))
         }
         // Super Admin → Mobile App → App Store record; WebYar's follow the
@@ -274,6 +275,7 @@ struct SettingsView: View {
             }
         }
         .navigationTitle(Str.tabSettings(language))
+        .rootBar(Str.tabSettings(language), icon: AppTab.settings.selectedIcon)
         .navigationBarTitleDisplayMode(.inline)
         .floatingTabBarInset()
         .task { await loadProfile() }

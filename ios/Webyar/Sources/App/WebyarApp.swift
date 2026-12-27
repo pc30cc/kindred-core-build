@@ -49,10 +49,7 @@ struct WebyarApp: App {
                 // when their language changes.
                 .id(appState.language)
                 // nil means "follow the device", which is what `.system` is.
-                // Sign in is a night sky in WebYar, whatever the device wears.
-                .preferredColorScheme(
-                    AuthPalette.isNight && appState.session == .signedOut ? .dark : appState.appearance.colorScheme
-                )
+                .preferredColorScheme(appState.appearance.colorScheme)
                 .brandLoading()
         }
     }

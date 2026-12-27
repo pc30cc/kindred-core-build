@@ -968,6 +968,12 @@ over unchanged. A full disk stops Postgres too.
     their backend's: keep them equal. The merge (`2c127b59b`, 06:53 UTC)
     deployed 19 apps by itself; 23, 26, 35, 38, 39, 42 and 43 were queued by
     hand and all were live at 07:06, with the relay's bounce watcher.
+    Then 448 (WebYar's own App Review demo), applied by hand to WebYar on
+    2026-12-27 11:27:33 UTC (owner; ledger 413), with one
+    `SELECT public.app_review_seed()` in the same transaction, after a dry
+    run. Sign-in address and password unchanged. The old functions, the old
+    demo rows and the logs: `/root/webyar-migrate-448/`. RESPOK by its
+    migrator on push; its demo stays as it was.
   - A migration that adds a table to `public` also names it in one of the four
     purge lists of 331 (`admin_reset_operational_tables`, `…_settings_…`,
     `…_identity_…`, `…_permanent_…`: what Super Admin → Database deletes and

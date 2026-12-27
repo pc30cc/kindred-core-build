@@ -20,6 +20,8 @@ enum A11y {
     static let searchField = "search.field"
     /// The floating tab bar, whose position the keyboard must not change.
     static let tabBar = "tab.bar"
+    /// Contacts: cards or a list.
+    static let contactsLook = "contacts.look"
     /// The chat composer's text field.
     static let composerField = "composer.field"
     /// A workspace row in Settings. One per workspace the operator belongs to.

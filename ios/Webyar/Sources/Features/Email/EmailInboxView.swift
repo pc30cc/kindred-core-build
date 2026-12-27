@@ -104,7 +104,7 @@ struct EmailInboxView: View {
                     Button {
                         withAnimation(Theme.Motion.standard) { showsFolders = true }
                     } label: {
-                        Image(systemName: "line.3.horizontal")
+                        Image(systemName: "line.3.horizontal").barBubble()
                     }
                     .accessibilityLabel(EmailStr.folders(language))
                     .accessibilityIdentifier(A11y.emailFolders)
@@ -115,10 +115,11 @@ struct EmailInboxView: View {
                         if !isSearching { model.query = "" }
                     }
                 } label: {
-                    Image(systemName: "magnifyingglass")
+                    Image(systemName: "magnifyingglass").barBubble(isLit: isSearching)
                 }
                 .accessibilityLabel(Str.search(language))
             }
+            .withoutGlass()
         }
         .task(id: "\(workspaceID ?? "-")|\(provider ?? "-")") {
             model.language = language

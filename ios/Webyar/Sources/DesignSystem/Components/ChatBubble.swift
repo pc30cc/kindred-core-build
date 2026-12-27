@@ -16,8 +16,13 @@ struct ChatBubble: Shape {
     /// How far the beak reaches past the body of the bubble.
     ///
     /// The caller pads the content by this much on the beak's side, so the
-    /// last word never sits underneath it.
+    /// last word never sits underneath it. WebYar's bubble has no beak: the
+    /// corner at the speaker's foot is drawn tight instead.
+    #if BRAND_RESPOK
     static let beak: CGFloat = 6
+    #else
+    static let beak: CGFloat = 0
+    #endif
 
     var radius: CGFloat = Theme.Radius.xl
     var hasBeak: Bool = false
@@ -44,9 +49,22 @@ struct ChatBubble: Shape {
             return Path(roundedRect: rect, cornerRadius: r, style: .continuous)
         }
 
+        #if BRAND_RESPOK
         return beakedPath(in: rect)
+        #else
+        let r = min(radius, min(rect.width, rect.height) / 2)
+        let tight = min(r, 5)
+        return UnevenRoundedRectangle(
+            topLeadingRadius: r,
+            bottomLeadingRadius: pointsRight ? r : tight,
+            bottomTrailingRadius: pointsRight ? tight : r,
+            topTrailingRadius: r,
+            style: .continuous
+        ).path(in: rect)
+        #endif
     }
 
+    #if BRAND_RESPOK
     /// Built with the beak on the right; mirrored in place when it is not.
     private func beakedPath(in rect: CGRect) -> Path {
         var p = Path()
@@ -75,6 +93,7 @@ struct ChatBubble: Shape {
         // x ↦ 2·midX − x: the same curve, hinged on the bubble's centre line.
         return p.applying(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 2 * rect.midX, ty: 0))
     }
+    #endif
 }
 
 extension View {

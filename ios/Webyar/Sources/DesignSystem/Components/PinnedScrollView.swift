@@ -75,6 +75,21 @@ struct PinnedScrollView<Content: View>: View {
                     guard Date.now < settleUntil || isNearBottom else { return }
                     proxy.scrollTo(Self.anchorID, anchor: .bottom)
                 }
+                .onChange(of: metrics.visibleHeight) { old, new in
+                    // The keyboard, or a composer growing by a line, has
+                    // covered the foot of the transcript. Answered here, once
+                    // the room has really gone, because a scroll made when
+                    // the keyboard is only announced aims at the old bottom
+                    // and moves nothing (seen on iOS 26.4).
+                    guard let old, let new, new < old - 0.5, let distance = metrics.distanceToBottom,
+                          distance - (old - new) < threshold else { return }
+                    Task { @MainActor in
+                        await Task.yield()
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            proxy.scrollTo(Self.anchorID, anchor: .bottom)
+                        }
+                    }
+                }
                 .onChange(of: revision) {
                     guard isNearBottom else { return }
                     // A new row's photo or file card lays out a beat after the
@@ -213,13 +228,18 @@ private struct TranscriptGeometryReader: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
             content.onScrollGeometryChange(for: TranscriptGeometry.self) { geometry in
-                let visibleBottom = geometry.contentOffset.y + geometry.containerSize.height
+                // `visibleRect`, not the offset plus `containerSize`: on
+                // iOS 26 the container is what the bars leave free, which put
+                // the end 279 points away with the reader standing on it, so
+                // nothing was ever followed.
+                let visibleBottom = geometry.visibleRect.maxY
                 return TranscriptGeometry(
                     height: geometry.contentSize.height,
                     offset: geometry.contentOffset.y + geometry.contentInsets.top,
                     // Zero at the very end, whatever the bars and the
                     // composer cover.
-                    distanceToBottom: geometry.contentSize.height + geometry.contentInsets.bottom - visibleBottom
+                    distanceToBottom: geometry.contentSize.height + geometry.contentInsets.bottom - visibleBottom,
+                    visibleHeight: geometry.visibleRect.height - geometry.contentInsets.bottom
                 )
             } action: { _, geometry in
                 metrics.apply(geometry)
@@ -270,6 +290,9 @@ final class ScrollMetrics {
     /// How far the end of the transcript is below the visible part, when the
     /// scroll view says so itself (iOS 18 and later).
     private(set) var distanceToBottom: CGFloat?
+    /// The height nothing covers at the foot: less while the keyboard is up.
+    /// iOS 18 and later.
+    private(set) var visibleHeight: CGFloat?
 
     nonisolated init() {}
 
@@ -277,6 +300,7 @@ final class ScrollMetrics {
         height = geometry.height
         offset = geometry.offset
         distanceToBottom = geometry.distanceToBottom
+        visibleHeight = geometry.visibleHeight
     }
 }
 
@@ -284,6 +308,7 @@ struct TranscriptGeometry: Equatable, Sendable {
     var height: CGFloat = 0
     var offset: CGFloat = 0
     var distanceToBottom: CGFloat?
+    var visibleHeight: CGFloat?
 }
 
 private struct TranscriptGeometryKey: PreferenceKey {

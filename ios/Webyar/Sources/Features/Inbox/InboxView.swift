@@ -80,7 +80,7 @@ struct InboxView: View {
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { inboxMenu }
+                ToolbarItem(placement: .topBarLeading) { inboxMenu }.withoutGlass()
                 toolbarButtons
             }
             .floatingTabBarInset()
@@ -377,6 +377,7 @@ struct InboxView: View {
                 conversationRows
             }
         }
+        .inboxPage()
         .navigationDestination(for: Conversation.self) { conversation in
             ChatView(conversation: conversation)
         }
@@ -404,6 +405,7 @@ struct InboxView: View {
             // anything when it lands.
             ForEach(0..<8, id: \.self) { _ in
                 ConversationRowSkeleton()
+                    .inboxRow()
                     .listRowInsets(rowInsets)
             }
 
@@ -421,7 +423,7 @@ struct InboxView: View {
             let rows = model.visible(in: workspaceID)
             if rows.isEmpty {
                 EmptyStateView(
-                    systemImage: model.searchText.isEmpty ? "tray" : "magnifyingglass",
+                    systemImage: model.searchText.isEmpty ? AppTab.inbox.icon : "magnifyingglass",
                     title: model.searchText.isEmpty
                         ? Str.inboxEmptyTitle(language)
                         : Str.noResults(language),
@@ -449,6 +451,7 @@ struct InboxView: View {
                             currentUserID: appState.session.user?.id
                         )
                     }
+                    .inboxRow(unread: conversation.hasUnread)
                     .listRowInsets(rowInsets)
                     .accessibilityIdentifier(A11y.conversationRow(conversation.id))
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -470,6 +473,7 @@ struct InboxView: View {
         case .loading:
             ForEach(0..<8, id: \.self) { _ in
                 ContactRowSkeleton()
+                    .inboxRow()
                     .listRowInsets(rowInsets)
             }
 
@@ -504,6 +508,7 @@ struct InboxView: View {
                             .opacity(0)
                         ColleagueRow(colleague: colleague, language: language, locale: locale)
                     }
+                    .inboxRow()
                     .listRowInsets(rowInsets)
                 }
             }
@@ -513,7 +518,30 @@ struct InboxView: View {
     /// The queues worked in all day and Colleagues — then, as the Android app
     /// has them, an envelope that opens the mailbox, with its unread dot, and
     /// three lines that open every inbox there is.
+    @ViewBuilder
     private var strip: some View {
+        #if BRAND_RESPOK
+        plainStrip
+        #else
+        InboxHead(
+            selection: stripSelection,
+            items: appState.inboxStrip(automated: model.counts?.automated),
+            counts: model.counts,
+            colleaguesUnread: colleagues.unreadTotal,
+            unread: stripUnread,
+            waiting: content.isLoaded ? inboxBadge?.conversations : nil,
+            workspace: appState.selectedWorkspace?.name ?? "",
+            email: appState.emailInboxVisible ? email.unread : nil,
+            elsewhere: elsewhere,
+            language: language,
+            onEmail: { path.append(InboxRoute.email) },
+            onEveryInbox: { showsEveryInbox = true }
+        )
+        .listRowBackground(Color.clear)
+        #endif
+    }
+
+    private var plainStrip: some View {
         HStack(spacing: Theme.Space.xs + 2) {
             FilterPicker(
                 selection: stripSelection,
@@ -658,6 +686,7 @@ struct InboxView: View {
                 }
             }
         } label: {
+            #if BRAND_RESPOK
             HStack(spacing: Theme.Space.xs) {
                 Text(showsColleagues
                      ? Str.colleagues(language)
@@ -669,6 +698,15 @@ struct InboxView: View {
                     .foregroundStyle(Theme.Palette.labelSecondary)
             }
             .contentShape(Rectangle())
+            #else
+            BarTitle(
+                title: showsColleagues
+                    ? Str.colleagues(language)
+                    : model.channel?.title(language) ?? model.filter.headerTitle(language),
+                icon: showsColleagues ? "person.2.fill" : model.channel?.icon ?? AppTab.inbox.selectedIcon,
+                opensMenu: true
+            )
+            #endif
         }
         .accessibilityLabel(Str.allInboxes(language))
         .accessibilityIdentifier(A11y.inboxTitleMenu)
@@ -685,6 +723,7 @@ struct InboxView: View {
                 Image(systemName: model.fieldFilter.isEmpty
                       ? "line.3.horizontal.decrease.circle"
                       : "line.3.horizontal.decrease.circle.fill")
+                    .barBubble(isLit: !model.fieldFilter.isEmpty)
             }
             .accessibilityLabel(Str.filters(language))
             .accessibilityIdentifier(A11y.inboxFilter)
@@ -695,10 +734,12 @@ struct InboxView: View {
                 isSearching.toggle()
             } label: {
                 Image(systemName: "magnifyingglass")
+                    .barBubble(isLit: isSearching)
             }
             .accessibilityLabel(Str.search(language))
             .accessibilityIdentifier(A11y.inboxSearch)
         }
+        .withoutGlass()
     }
 
     /// A queue is current only when no channel is laid over it.
@@ -718,10 +759,12 @@ struct InboxView: View {
     }
 
     private var rowInsets: EdgeInsets {
-        EdgeInsets(
-            top: Theme.Space.md,
+        // Between cards, half the gap on either side.
+        let gap = InboxRowStyle.isCard ? Theme.Space.xs + 1 : Theme.Space.md
+        return EdgeInsets(
+            top: gap,
             leading: Theme.screenInset,
-            bottom: Theme.Space.md,
+            bottom: gap,
             trailing: Theme.screenInset
         )
     }
@@ -734,7 +777,7 @@ struct InboxView: View {
             } label: {
                 Label(Str.reopen(language), systemImage: "arrow.uturn.backward")
             }
-            .tint(Theme.Palette.brand)
+            .tint(InboxRowStyle.accent)
         } else {
             Button {
                 Task { await model.setStatus(.resolved, for: conversation, appState: appState) }
@@ -755,7 +798,7 @@ struct InboxView: View {
             } label: {
                 Label(Str.claim(language), systemImage: "person.crop.circle.badge.checkmark")
             }
-            .tint(Theme.Palette.brand)
+            .tint(InboxRowStyle.accent)
         }
     }
 
@@ -919,11 +962,11 @@ struct ConversationRow: View {
                             StatusPill(text: Str.filterResolved(language), tint: Theme.Palette.success)
                         }
                         if isMine {
-                            StatusPill(text: Str.assignedToYou(language), tint: Theme.Palette.brand)
+                            StatusPill(text: Str.assignedToYou(language), tint: InboxRowStyle.accent)
                         }
                         Spacer(minLength: 0)
                         if let count = conversation.unreadCount, count > 0 {
-                            UnreadBadge(count: count)
+                            UnreadBadge(count: count, fill: InboxRowStyle.badge, text: InboxRowStyle.badgeText)
                         }
                     }
                     .padding(.top, Theme.Space.xxs)

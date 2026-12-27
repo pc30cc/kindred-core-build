@@ -318,10 +318,36 @@ final class SupportChatModel {
     /// The first look. Later ones are `refresh` and the signals.
     func open(workspaceID: String?) async {
         self.workspaceID = workspaceID
-        guard !opened else { return }
+        guard !opened else {
+            // Here again: what was on screen shows at once, and `follow`
+            // reads what happened meanwhile. A chat that ended before the
+            // last visit was over gives way to a fresh page.
+            if var content = state.content, content.endedHereID != nil {
+                content.endedHereID = nil
+                state = .loaded(content)
+            }
+            if state.content == nil {
+                state = .loading
+                await refresh()
+            }
+            return
+        }
         opened = true
         await refresh()
     }
+
+    /// One chat for as long as the same person is signed in: opened again it
+    /// is there at once, with what was half written, and a message or a file
+    /// still on its way when the page was left goes on to the team.
+    static func session(of userID: String?) -> SupportChatModel {
+        let userID = userID ?? ""
+        if let kept = current, kept.userID == userID { return kept.model }
+        let model = SupportChatModel()
+        current = (userID, model)
+        return model
+    }
+
+    private static var current: (userID: String, model: SupportChatModel)?
 
     func refresh() async {
         async let statusRead: Void = loadStatus()

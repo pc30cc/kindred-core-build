@@ -225,24 +225,24 @@ private struct AnalyticsNightHead: View {
         }
         .padding(Theme.Space.xl)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .nightCard()
+        .headCard()
     }
 
     private func liveNow(_ count: Int) -> some View {
         HStack(spacing: Theme.Space.sm) {
             Circle()
-                .fill(count > 0 ? Night.light : Color.white.opacity(0.45))
+                .fill(count > 0 ? Night.lit : Theme.Palette.labelTertiary)
                 .frame(width: 9, height: 9)
-                .shadow(color: Night.light.opacity(count > 0 ? 0.9 : 0), radius: 5)
+                .shadow(color: Night.lit.opacity(count > 0 ? 0.9 : 0), radius: 5)
                 .accessibilityHidden(true)
             Text(Str.analyticsLiveNow(language).filling("count", with: AnalyticsFormat.count(count, language)))
                 .font(.app(.footnote, .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.Palette.label)
                 .contentTransition(.numericText())
         }
         .padding(.horizontal, Theme.Space.md)
         .frame(minHeight: 32)
-        .background(Capsule().fill(.white.opacity(0.13)))
+        .background(Capsule().fill(Night.fill))
     }
 
     @ViewBuilder
@@ -252,19 +252,19 @@ private struct AnalyticsNightHead: View {
             Text(now.map { AnalyticsFormat.count($0.uniqueVisitors ?? 0, language) } ?? "—")
                 .font(.app(fixed: min(numberSize, 88), .bold))
                 .monospacedDigit()
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.Palette.label)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
                 .contentTransition(.numericText())
             Text(StyleStr.visitorsInDays(language)
                 .filling("count", with: AnalyticsFormat.count(model.range.rawValue, language)))
                 .font(.app(.body))
-                .foregroundStyle(Night.secondaryText)
+                .foregroundStyle(Night.quiet)
                 .fixedSize(horizontal: false, vertical: true)
             if let change = AnalyticsViewModel.change(
                 now?.uniqueVisitors.map(Double.init), model.previous?.uniqueVisitors.map(Double.init)
             ) {
-                AnalyticsChange(change: change, higherIsBetter: true, language: language, onNight: true)
+                AnalyticsChange(change: change, higherIsBetter: true, language: language)
                     .padding(.top, Theme.Space.xxs)
             }
         }
@@ -285,10 +285,10 @@ private struct AnalyticsNightHead: View {
                         .font(.app(.footnote, .semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
-                        .foregroundStyle(selected ? Night.onTurquoise : .white)
+                        .foregroundStyle(selected ? Night.onTurquoise : Theme.Palette.label)
                         .padding(.horizontal, Theme.Space.xs)
                         .frame(maxWidth: .infinity, minHeight: 36)
-                        .background(Capsule().fill(selected ? Night.light : .clear))
+                        .background(Capsule().fill(selected ? AnyShapeStyle(Night.chosen) : AnyShapeStyle(.clear)))
                         .frame(minHeight: Theme.Size.minTouchTarget)
                         .contentShape(Rectangle())
                 }
@@ -297,7 +297,7 @@ private struct AnalyticsNightHead: View {
             }
         }
         .padding(.horizontal, Theme.Space.xs)
-        .background(Capsule().fill(.white.opacity(0.10)))
+        .background(Capsule().fill(Night.fill))
     }
 
     @ViewBuilder
@@ -306,14 +306,14 @@ private struct AnalyticsNightHead: View {
         if model.overview == nil {
             if !model.failed {
                 ProgressView()
-                    .loaderTint(.white)
+                    .loaderTint(Night.accent)
                     .controlSize(.large)
                     .frame(maxWidth: .infinity, minHeight: 190)
             }
         } else if days.allSatisfy({ $0.value == 0 }) {
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                Text(Str.analyticsNoData(language)).font(.app(.headline)).foregroundStyle(.white)
-                Text(Str.analyticsNoDataHint(language)).font(.app(.footnote)).foregroundStyle(Night.secondaryText)
+                Text(Str.analyticsNoData(language)).font(.app(.headline)).foregroundStyle(Theme.Palette.label)
+                Text(Str.analyticsNoDataHint(language)).font(.app(.footnote)).foregroundStyle(Theme.Palette.labelSecondary)
             }
             .padding(.vertical, Theme.Space.lg)
         } else {
@@ -338,17 +338,17 @@ private struct AnalyticsNightHead: View {
         let day = marked(days)
         let isTouched = day != nil && day?.id == touched
         return HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
-            Circle().fill(isTouched ? Color.white : Night.saffron).frame(width: 8, height: 8).accessibilityHidden(true)
+            Circle().fill(isTouched ? Theme.Palette.label : Night.saffron).frame(width: 8, height: 8).accessibilityHidden(true)
             if let day {
                 let date = AnalyticsFormat.dayLabel(day.date, language, long: true)
                 Text(verbatim: isTouched ? date : "\(StyleStr.busiestDay(language)): \(date)")
                     .font(.app(.footnote))
-                    .foregroundStyle(Night.secondaryText)
+                    .foregroundStyle(Night.quiet)
                 Spacer(minLength: Theme.Space.xs)
                 Text(verbatim: "\(AnalyticsFormat.count(day.value, language)) \(showsViews ? Str.analyticsViewsUnit(language) : Str.analyticsVisitsUnit(language))")
                     .font(.app(.footnote, .bold))
                     .monospacedDigit()
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.Palette.label)
             }
         }
         .accessibilityElement(children: .combine)
@@ -368,9 +368,9 @@ private struct AnalyticsNightHead: View {
                 .cornerRadius(min(4, width / 2))
                 .foregroundStyle(
                     day.id == mark
-                        ? (touched == nil ? AnyShapeStyle(Night.saffron) : AnyShapeStyle(Color.white))
+                        ? (touched == nil ? AnyShapeStyle(Night.saffron) : AnyShapeStyle(Theme.Palette.label))
                         : AnyShapeStyle(LinearGradient(
-                            colors: [Night.light, Night.turquoise.opacity(0.55)], startPoint: .top, endPoint: .bottom
+                            colors: [Night.lit, Night.turquoise.opacity(0.55)], startPoint: .top, endPoint: .bottom
                         ))
                 )
                 .accessibilityLabel(AnalyticsFormat.dayLabel(day.date, language, long: true))
@@ -385,7 +385,7 @@ private struct AnalyticsNightHead: View {
                         if let index = value.as(Int.self), days.indices.contains(index) {
                             Text(AnalyticsFormat.dayLabel(days[index].date, language))
                                 .font(.app(.caption2))
-                                .foregroundStyle(Night.secondaryText)
+                                .foregroundStyle(Night.quiet)
                                 // Side by side in the chart's width, so past
                                 // this size they would only be cut.
                                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)
@@ -408,10 +408,10 @@ private struct AnalyticsNightHead: View {
         } label: {
             Text(title)
                 .font(.app(.subheadline, selected ? .semibold : .regular))
-                .foregroundStyle(selected ? Color.white : Night.secondaryText)
+                .foregroundStyle(selected ? Theme.Palette.label : Night.quiet)
                 .padding(.bottom, 6)
                 .overlay(alignment: .bottom) {
-                    Capsule().fill(selected ? Night.light : .clear).frame(height: 3)
+                    Capsule().fill(selected ? Night.lit : .clear).frame(height: 3)
                 }
                 .frame(minHeight: Theme.Size.minTouchTarget)
                 .contentShape(Rectangle())
@@ -427,14 +427,13 @@ struct AnalyticsChange: View {
     let change: Double
     let higherIsBetter: Bool
     let language: Language
-    var onNight = false
 
     var body: some View {
         let flat = abs(change) < 0.005
         let good = (change > 0) == higherIsBetter
         let color: Color = flat
-            ? (onNight ? Night.secondaryText : Theme.Palette.labelSecondary)
-            : good ? (onNight ? Night.light : Night.accent) : (onNight ? Night.saffron : Theme.Palette.danger)
+            ? Theme.Palette.labelSecondary
+            : good ? Night.accent : Theme.Palette.danger
         let words = flat ? StyleStr.sameAsBefore(language)
             : change > 0 ? StyleStr.moreThanBefore(language) : StyleStr.lessThanBefore(language)
         HStack(spacing: Theme.Space.xs) {
@@ -633,6 +632,7 @@ private struct AnalyticsDetail: View {
         }
         .background(Theme.Palette.background)
         .navigationTitle(AnalyticsFormat.sectionTitle(section, language))
+        .pageBar(AnalyticsFormat.sectionTitle(section, language), icon: "chart.bar.fill")
         .navigationBarTitleDisplayMode(.inline)
         .floatingTabBarInset()
         .refreshable {
@@ -747,10 +747,10 @@ private struct AnalyticsDetail: View {
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 Text(Str.analyticsLeader(language))
                     .font(.app(.footnote, .semibold))
-                    .foregroundStyle(Night.light)
+                    .foregroundStyle(Night.accent)
                 Text([item.leading, item.label].compactMap { $0 }.joined(separator: " "))
                     .font(.app(.title2, .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.Palette.label)
                     .lineLimit(2)
                     .truncationMode(.middle)
                     .latin(item.latin)
@@ -759,12 +759,12 @@ private struct AnalyticsDetail: View {
             Text(AnalyticsFormat.percent(Double(item.value) / Double(max(1, total)), language))
                 .font(.app(.largeTitle, .bold))
                 .monospacedDigit()
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.Palette.label)
                 .fixedSize()
         }
         .padding(Theme.Space.xl)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .nightCard(radius: 28)
+        .headCard(radius: 28)
         .accessibilityElement(children: .combine)
     }
 

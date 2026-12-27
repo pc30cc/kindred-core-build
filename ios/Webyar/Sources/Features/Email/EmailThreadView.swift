@@ -57,6 +57,7 @@ struct EmailThreadView: View {
         .background(Theme.Palette.background)
         .overlay(alignment: .bottom) { banners }
         .navigationTitle(Str.emailInbox(language))
+        .pageBar(Str.emailInbox(language), icon: "envelope.fill")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
         .quickLookPreview($preview)

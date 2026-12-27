@@ -110,6 +110,8 @@ struct NotificationSettingsView: View {
 
     var body: some View {
         List {
+            SettingsPageHead(icon: "bell.badge.fill", text: StyleStr.notificationsHint(language))
+
             permissionSection
 
             if push.isAllowed {
@@ -141,7 +143,9 @@ struct NotificationSettingsView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .inboxPage()
         .navigationTitle(Str.notifications(language))
+        .pageBar(Str.notifications(language), icon: "bell.fill")
         .navigationBarTitleDisplayMode(.inline)
         .disabled(model.isLoading)
         .task {

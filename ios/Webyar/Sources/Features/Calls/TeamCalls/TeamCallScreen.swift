@@ -31,6 +31,7 @@ struct TeamCallScreen: View {
     let language: Language
 
     @State private var chromeVisible = true
+    @Environment(AppState.self) private var appState: AppState?
     @State private var hideTask: Task<Void, Never>?
     /// Where the header, the controls and the safe area are over the
     /// picture, for the small picture to settle clear of them (`VideoStage`).
@@ -131,7 +132,7 @@ struct TeamCallScreen: View {
 
             Spacer(minLength: Theme.Space.xl)
 
-            CallHalo(diameter: faceSize, ringing: true) { face }
+            stage
 
             Text(call.peerName(language))
                 .font(.app(.largeTitle, .bold))
@@ -144,6 +145,7 @@ struct TeamCallScreen: View {
 
             Spacer(minLength: Theme.Space.xl)
 
+            #if BRAND_RESPOK
             HStack(alignment: .top) {
                 CallButton(icon: "phone.down.fill", title: Str.teamCallDecline(language), tint: Theme.Palette.danger, prominent: true) {
                     manager.end()
@@ -155,6 +157,17 @@ struct TeamCallScreen: View {
             }
             .padding(.horizontal, Theme.Space.xl)
             .padding(.bottom, Theme.Space.xl)
+            #else
+            HStack(spacing: Theme.Space.md) {
+                CallWideButton(icon: "phone.down.fill", title: Str.teamCallDecline(language), role: .end) {
+                    manager.end()
+                }
+                CallWideButton(icon: call.channel.icon, title: Str.teamCallAnswer(language), role: .answer, beckons: true) {
+                    manager.answer()
+                }
+            }
+            .padding(.bottom, Theme.Space.sm)
+            #endif
         }
         .padding(.horizontal, Theme.Space.xl)
         .padding(.vertical, Theme.Space.lg)
@@ -166,11 +179,15 @@ struct TeamCallScreen: View {
         VStack(spacing: 0) {
             topBar
             Spacer(minLength: Theme.Space.lg)
-            CallHalo(diameter: faceSize, ringing: call.isRinging) { face }
+            stage
             header
                 .padding(.top, Theme.Space.xxl)
             Spacer(minLength: Theme.Space.lg)
+            #if BRAND_RESPOK
             controls
+            #else
+            wideControls
+            #endif
         }
         .padding(.horizontal, Theme.Space.lg)
         .padding(.top, Theme.Space.sm)
@@ -256,10 +273,54 @@ struct TeamCallScreen: View {
 
     // MARK: - Pieces
 
+    /// Who is on the call: the colleague's face with the ring flowing out of
+    /// it in RESPOK; the two of them in WebYar.
+    @ViewBuilder
+    private var stage: some View {
+        #if BRAND_RESPOK
+        CallHalo(diameter: faceSize, ringing: call.isRinging) { face(size: faceSize) }
+        #else
+        let size = min(scaledFace, 160) * 0.86
+        CallPair(
+            link: link,
+            icon: call.channel.icon,
+            myName: appState?.session.user?.displayName ?? "",
+            myAvatarURL: appState?.myAvatarURL,
+            peerSize: size
+        ) {
+            face(size: size)
+        }
+        #endif
+    }
+
+    #if !BRAND_RESPOK
+    private var link: CallLink {
+        switch call.phase {
+        case .calling: .reaching
+        case .ringing: call.direction == .incoming ? .arriving : .reaching
+        case .connecting: .joining
+        case .live: .live
+        case .ended: .over
+        }
+    }
+
+    /// The tools, and one wide way out under them.
+    private var wideControls: some View {
+        VStack(spacing: Theme.Space.xl) {
+            HStack(alignment: .top, spacing: 0) { tools }
+            CallWideButton(icon: "phone.down.fill", title: Str.teamCallHangUp(language), role: .end) { manager.end() }
+        }
+        // Gone with the call: the outcome is read, and the screen closes by
+        // itself (`CallManager.finish`).
+        .goneWhenOver(call.phase.isOver)
+        .padding(.horizontal, Theme.Space.sm)
+    }
+    #endif
+
     /// The colleague's face: their photo, or the member silhouette — never
     /// their initials.
-    private var face: some View {
-        Avatar(name: call.peerName(language), imageURL: call.peerAvatarURL, size: faceSize, subject: .member)
+    private func face(size: CGFloat) -> some View {
+        Avatar(name: call.peerName(language), imageURL: call.peerAvatarURL, size: size, subject: .member)
     }
 
     private var header: some View {
@@ -339,41 +400,7 @@ struct TeamCallScreen: View {
         } else {
             CallControlTray {
                 HStack(alignment: .top, spacing: 0) {
-                    CallButton(
-                        icon: call.isMuted ? "mic.slash.fill" : "mic.fill",
-                        title: call.isMuted ? Str.teamCallUnmute(language) : Str.teamCallMute(language),
-                        isOn: call.isMuted
-                    ) {
-                        manager.toggleMute()
-                    }
-                    .frame(maxWidth: .infinity)
-
-                    if call.channel == .video {
-                        CallButton(
-                            icon: call.isCameraOn ? "video.fill" : "video.slash.fill",
-                            title: Str.teamCallCamera(language),
-                            isOn: !call.isCameraOn
-                        ) {
-                            manager.toggleCamera()
-                        }
-                        .disabled(!call.isLive)
-                        .frame(maxWidth: .infinity)
-
-                        CallButton(icon: "arrow.triangle.2.circlepath.camera", title: Str.teamCallSwitchCamera(language)) {
-                            manager.switchCamera()
-                        }
-                        .disabled(!call.isLive || !call.isCameraOn)
-                        .frame(maxWidth: .infinity)
-                    } else {
-                        CallButton(
-                            icon: call.isSpeakerOn ? "speaker.wave.2.fill" : "speaker.fill",
-                            title: Str.teamCallSpeaker(language),
-                            isOn: call.isSpeakerOn
-                        ) {
-                            manager.toggleSpeaker()
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
+                    tools
 
                     CallButton(icon: "phone.down.fill", title: Str.teamCallHangUp(language), tint: Theme.Palette.danger) {
                         manager.end()
@@ -381,6 +408,46 @@ struct TeamCallScreen: View {
                     .frame(maxWidth: .infinity)
                 }
             }
+        }
+    }
+
+    /// The microphone, and the camera and its flip, or the speaker.
+    @ViewBuilder
+    private var tools: some View {
+        CallButton(
+            icon: call.isMuted ? "mic.slash.fill" : "mic.fill",
+            title: call.isMuted ? Str.teamCallUnmute(language) : Str.teamCallMute(language),
+            isOn: call.isMuted
+        ) {
+            manager.toggleMute()
+        }
+        .frame(maxWidth: .infinity)
+
+        if call.channel == .video {
+            CallButton(
+                icon: call.isCameraOn ? "video.fill" : "video.slash.fill",
+                title: Str.teamCallCamera(language),
+                isOn: !call.isCameraOn
+            ) {
+                manager.toggleCamera()
+            }
+            .disabled(!call.isLive)
+            .frame(maxWidth: .infinity)
+
+            CallButton(icon: "arrow.triangle.2.circlepath.camera", title: Str.teamCallSwitchCamera(language)) {
+                manager.switchCamera()
+            }
+            .disabled(!call.isLive || !call.isCameraOn)
+            .frame(maxWidth: .infinity)
+        } else {
+            CallButton(
+                icon: call.isSpeakerOn ? "speaker.wave.2.fill" : "speaker.fill",
+                title: Str.teamCallSpeaker(language),
+                isOn: call.isSpeakerOn
+            ) {
+                manager.toggleSpeaker()
+            }
+            .frame(maxWidth: .infinity)
         }
     }
 }

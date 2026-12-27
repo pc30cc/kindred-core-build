@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// "Night and light": the ink sky with turquoise, sea-blue and saffron light
-/// on it that WebYar wears on sign in, at the head of Analytics and at the
-/// head of Settings.
+/// WebYar's own colours. Every screen is day or night as the phone is, never
+/// a piece of one inside the other: every colour used on a page below has a
+/// step for each. Only a call is always night.
 enum Night {
     /// The sky: #0B0E18.
     static let ink = Color(red: 0.043, green: 0.055, blue: 0.094)
@@ -23,98 +23,42 @@ enum Night {
             : UIColor(red: 0.043, green: 0.490, blue: 0.424, alpha: 1)
     })
 
-    static let secondaryText = Color.white.opacity(0.78)
-    static let hairline = Color.white.opacity(0.16)
-}
-
-/// The sky itself. Drawn once and still: it is a ground, not an animation.
-struct NightSky: View {
-    enum Scene {
-        /// Behind a whole screen.
-        case screen
-        /// Behind a card at the head of a page.
-        case card
-    }
-
-    var scene: Scene = .screen
-
-    private struct Glow {
-        let color: Color
-        /// The centre and the radii, as shares of the width and the height.
-        let x, y, width, height: CGFloat
-        var opacity: Double = 1
-    }
-
-    private var glows: [Glow] {
-        let sea = Color(red: 0.043, green: 0.373, blue: 0.490)
-        let green = Color(red: 0.059, green: 0.682, blue: 0.584)
-        let deep = Color(red: 0.043, green: 0.490, blue: 0.424)
-        return switch scene {
-        case .screen: [
-            Glow(color: green, x: 0.90, y: 0.10, width: 0.86, height: 0.32, opacity: 0.92),
-            Glow(color: sea, x: 0.18, y: 0.32, width: 0.74, height: 0.30),
-            Glow(color: Night.saffron, x: 0.98, y: 0.40, width: 0.46, height: 0.17, opacity: 0.58),
-            Glow(color: deep, x: 0.46, y: 0.78, width: 0.90, height: 0.28, opacity: 0.72),
-        ]
-        case .card: [
-            Glow(color: green, x: 0.96, y: 0.00, width: 0.80, height: 0.85, opacity: 0.80),
-            Glow(color: sea, x: 0.08, y: 0.55, width: 0.70, height: 0.80, opacity: 0.90),
-            Glow(color: Night.saffron, x: 1.02, y: 0.92, width: 0.36, height: 0.44, opacity: 0.42),
-        ]
-        }
-    }
-
-    var body: some View {
-        Canvas { context, size in
-            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Night.ink))
-            let unit = Path(ellipseIn: CGRect(x: -1, y: -1, width: 2, height: 2))
-            for glow in glows {
-                var light = context
-                light.translateBy(x: glow.x * size.width, y: glow.y * size.height)
-                light.scaleBy(x: glow.width * size.width, y: glow.height * size.height)
-                let fade = Gradient(stops: [
-                    .init(color: glow.color.opacity(glow.opacity), location: 0),
-                    .init(color: glow.color.opacity(glow.opacity * 0.82), location: 0.30),
-                    .init(color: glow.color.opacity(glow.opacity * 0.34), location: 0.64),
-                    .init(color: glow.color.opacity(0), location: 1),
-                ])
-                light.fill(unit, with: .radialGradient(fade, center: .zero, startRadius: 0, endRadius: 1))
-            }
-            drawWaves(context, size)
-        }
-        .accessibilityHidden(true)
-    }
-
-    /// Fine lines of light across the sky.
-    private func drawWaves(_ context: GraphicsContext, _ size: CGSize) {
-        let lines = scene == .screen ? 16 : 11
-        let top = scene == .screen ? size.height * 0.36 : size.height * 0.30
-        let step = scene == .screen ? size.height / 97 : size.height / 34
-        for index in 0..<lines {
-            let i = CGFloat(index)
-            var wave = Path()
-            wave.move(to: CGPoint(x: -20, y: top + i * step))
-            wave.addCurve(
-                to: CGPoint(x: size.width + 24, y: top - step * 9 + i * step * 1.4),
-                control1: CGPoint(x: size.width * 0.24, y: top - step * 11 + i * step * 1.7),
-                control2: CGPoint(x: size.width * 0.48, y: top + step * 15 - i * step * 0.5)
-            )
-            context.stroke(wave, with: .color(.white.opacity(0.03 + Double(index) * 0.010)), lineWidth: 1)
-        }
-    }
+    /// Something lit on a page: turquoise by day, brighter by night.
+    static let lit = Color(uiColor: UIColor { traits in
+        UIColor(traits.userInterfaceStyle == .dark ? light : turquoise)
+    })
+    /// What a control on a head card rests on.
+    static let fill = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(white: 1, alpha: 0.10)
+            : UIColor(red: 0.05, green: 0.10, blue: 0.14, alpha: 0.055)
+    })
+    /// Quieter words on a head card, over the mark in its corner, where the
+    /// system's own secondary label is too faint.
+    static let quiet = Theme.Palette.label.opacity(0.72)
+    /// The edge of a card or a bar.
+    static let edge = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(white: 1, alpha: 0.12)
+            : UIColor(red: 0.043, green: 0.490, blue: 0.424, alpha: 0.14)
+    })
+    /// What is chosen: turquoise in both, with `onTurquoise` on it.
+    static let chosen = LinearGradient(
+        colors: [Color(red: 0.290, green: 0.890, blue: 0.773), turquoise],
+        startPoint: .topLeading, endPoint: .bottomTrailing
+    )
 }
 
 extension View {
-    /// Puts the content on a rounded piece of the night sky. Its words are
-    /// read on the dark, whatever the page around it wears.
-    func nightCard(radius: CGFloat = 32) -> some View {
-        background(NightSky(scene: .card))
-            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(Night.hairline, lineWidth: 1)
-            )
-            .environment(\.colorScheme, .dark)
+    /// The card at the head of a page: the page's own card, with the brand's
+    /// mark large and faint, coming out of its far corner.
+    func headCard(radius: CGFloat = 32, showsMark: Bool = true) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return background {
+            shape.fill(Theme.Palette.surface)
+            if showsMark { HeadMark().clipShape(shape) }
+        }
+        .overlay(shape.strokeBorder(Night.edge, lineWidth: 1))
     }
 
     /// A plain card of the ordinary page, in the same rounder shape.
@@ -125,7 +69,28 @@ extension View {
     }
 }
 
-/// The brand's symbol in white, still, for the head of sign in.
+/// The brand's symbol as a watermark: a little taller than a low card and
+/// never larger than a hand on a tall one, cut by the card's far corner.
+private struct HeadMark: View {
+    var body: some View {
+        #if BRAND_RESPOK
+        EmptyView()
+        #else
+        GeometryReader { card in
+            let height = min(210, card.size.height * 1.12)
+            BubbleLoader(height: height, tint: Night.turquoise, isAnimating: false)
+                .opacity(0.09)
+                .padding(.trailing, -height * 0.16)
+                .padding(.top, -height * 0.10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        #endif
+    }
+}
+
+/// The brand's symbol, still, for the head of sign in.
 struct NightSymbol: View {
     var height: CGFloat = 54
 
@@ -133,7 +98,7 @@ struct NightSymbol: View {
         #if BRAND_RESPOK
         EmptyView()
         #else
-        BubbleLoader(height: height, tint: .white, isAnimating: false)
+        BubbleLoader(height: height, tint: Night.turquoise, isAnimating: false)
             .accessibilityHidden(true)
         #endif
     }

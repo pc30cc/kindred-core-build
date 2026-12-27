@@ -44,16 +44,7 @@ struct FloatingTabBar<Tab: Hashable>: View {
         }
         .padding(.horizontal, Theme.Space.sm)
         .padding(.vertical, Theme.Space.sm)
-        .background(
-            Capsule(style: .continuous)
-                .fill(.ultraThinMaterial)
-        )
-        .overlay(
-            // A hairline keeps the capsule's edge defined against a light
-            // background, where the material alone almost disappears.
-            Capsule(style: .continuous)
-                .strokeBorder(Theme.Palette.separator.opacity(0.35), lineWidth: 0.5)
-        )
+        .background { ground }
         .shadow(color: .black.opacity(0.14), radius: 18, x: 0, y: 6)
         .padding(.horizontal, Theme.Space.xl)
         // Measured from the bottom of the screen rather than from the bottom
@@ -73,6 +64,57 @@ struct FloatingTabBar<Tab: Hashable>: View {
         .accessibilityIdentifier(A11y.tabBar)
     }
 
+    /// What the bar is made of: a capsule of the system's material in
+    /// RESPOK, a rounded card in WebYar, day or night as the page is.
+    @ViewBuilder
+    private var ground: some View {
+        #if BRAND_RESPOK
+        Capsule(style: .continuous)
+            .fill(.ultraThinMaterial)
+            .overlay(
+                // A hairline keeps the capsule's edge defined against a light
+                // background, where the material alone almost disappears.
+                Capsule(style: .continuous)
+                    .strokeBorder(Theme.Palette.separator.opacity(0.35), lineWidth: 0.5)
+            )
+        #else
+        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        shape.fill(.regularMaterial)
+            .overlay(shape.fill(Theme.Palette.surface.opacity(0.72)))
+            .overlay(shape.strokeBorder(Night.edge, lineWidth: 1))
+        #endif
+    }
+
+    #if !BRAND_RESPOK
+    /// An item of WebYar's bar. The open tab stands on a turquoise tile that
+    /// stays inside the bar, its corners following the bar's own, and slides
+    /// from tab to tab.
+    private func face(_ item: Item, isSelected: Bool) -> some View {
+        let tile = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        return VStack(spacing: Theme.Space.xs) {
+            Image(systemName: isSelected ? item.selectedIcon : item.icon)
+                .font(.system(size: 20, weight: isSelected ? .semibold : .medium))
+                .modifier(TabBadge(count: item.badge))
+                .frame(height: 24)
+            Text(item.title)
+                .font(.app(size: 11, isSelected ? .bold : .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .padding(.horizontal, Theme.Space.xs)
+        }
+        .foregroundStyle(isSelected ? Night.onTurquoise : Theme.Palette.labelSecondary)
+        .frame(maxWidth: .infinity)
+        .frame(height: Theme.Size.floatingBarItemHeight)
+        .background {
+            if isSelected {
+                tile.fill(Night.chosen)
+                    .matchedGeometryEffect(id: "selection", in: bubble)
+            }
+        }
+        .contentShape(tile)
+    }
+    #endif
+
     private func button(for item: Item) -> some View {
         let isSelected = item.tab == selection
 
@@ -83,6 +125,7 @@ struct FloatingTabBar<Tab: Hashable>: View {
                 selection = item.tab
             }
         } label: {
+            #if BRAND_RESPOK
             VStack(spacing: Theme.Space.xxs) {
                 Image(systemName: isSelected ? item.selectedIcon : item.icon)
                     .font(.system(size: 18, weight: .medium))
@@ -107,6 +150,9 @@ struct FloatingTabBar<Tab: Hashable>: View {
                 }
             }
             .contentShape(Capsule())
+            #else
+            face(item, isSelected: isSelected)
+            #endif
         }
         .buttonStyle(.plain)
         .accessibilityLabel(item.title)

@@ -56,11 +56,28 @@ struct SupportSettingsSection: View {
 /// the team's hours; a message is delivered all the same.
 struct SupportChatView: View {
     @Environment(AppState.self) private var appState
+
+    var body: some View {
+        SupportChatPage(model: .session(of: appState.session.user?.id))
+    }
+}
+
+private struct SupportChatPage: View {
+    let model: SupportChatModel
+
+    @Environment(AppState.self) private var appState
     @Environment(\.scenePhase) private var scenePhase
-    @State private var model = SupportChatModel()
     @FocusState private var isWriting: Bool
 
     private var language: Language { appState.language }
+
+    private var teamTitle: String {
+        #if BRAND_RESPOK
+        model.status?.teamName ?? SupportStr.title(language)
+        #else
+        StyleStr.supportTeam(language)
+        #endif
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -77,7 +94,7 @@ struct SupportChatView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 SupportBarTitle(
-                    title: model.status?.teamName ?? SupportStr.title(language),
+                    title: teamTitle,
                     subtitle: nil,
                     online: model.status?.online,
                     avatarURL: model.status?.teamAvatar,
@@ -88,13 +105,19 @@ struct SupportChatView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 if !(model.content?.closed.isEmpty ?? true) {
                     NavigationLink(value: SettingsRoute.supportClosed) {
+                        #if BRAND_RESPOK
                         Label(SupportStr.closedAction(language), systemImage: "clock.arrow.circlepath")
                             .labelStyle(.titleAndIcon)
                             .font(.app(.subheadline, .medium))
+                        #else
+                        Image(systemName: "clock.arrow.circlepath").barBubble()
+                        #endif
                     }
+                    .accessibilityLabel(SupportStr.closedAction(language))
                     .accessibilityIdentifier(A11y.supportClosedButton)
                 }
             }
+            .withoutGlass()
         }
         .task {
             model.language = language
@@ -142,6 +165,11 @@ struct SupportChatView: View {
 
         case .loaded(let content):
             if content.isEmpty {
+                #if !BRAND_RESPOK
+                SupportWelcome(status: model.status, language: language)
+                .contentShape(Rectangle())
+                .onTapGesture { isWriting = false }
+                #else
                 EmptyStateView(
                     systemImage: "bubble.left.and.text.bubble.right",
                     title: SupportStr.greeting(language),
@@ -151,6 +179,7 @@ struct SupportChatView: View {
                 .accessibilityIdentifier(A11y.supportGreeting)
                 .contentShape(Rectangle())
                 .onTapGesture { isWriting = false }
+                #endif
             } else {
                 SupportTranscript(
                     conversations: content.shown.map { [$0] } ?? [],
@@ -260,12 +289,14 @@ struct SupportClosedListView: View {
                         .accessibilityIdentifier(A11y.supportClosedRow(conversation.id))
                     }
                     .listStyle(.insetGrouped)
+                    .inboxPage()
                     .accessibilityIdentifier(A11y.supportClosedList)
                 }
             }
         }
         .background(Theme.Palette.background)
         .navigationTitle(SupportStr.closedTitle(language))
+        .pageBar(SupportStr.closedTitle(language), icon: "clock.arrow.circlepath")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             model.language = language

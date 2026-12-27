@@ -66,6 +66,7 @@ struct TransferSheet: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle(Str.transferConversation(language))
+            .pageBar(Str.transferConversation(language), icon: "arrow.left.arrow.right")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -178,6 +179,7 @@ struct TagsSheet: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle(Str.tags(language))
+            .pageBar(Str.tags(language), icon: "tag.fill")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -218,6 +220,7 @@ struct NotesSheet: View {
         NavigationStack {
             list
                 .navigationTitle(Str.internalNotes(language))
+                .pageBar(Str.internalNotes(language), icon: "note.text")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {

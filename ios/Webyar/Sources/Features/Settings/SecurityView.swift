@@ -200,6 +200,8 @@ struct SecurityView: View {
         @Bindable var model = model
 
         List {
+            SettingsPageHead(icon: "lock.shield.fill", text: StyleStr.securityHint(language))
+
             Section {
                 SecureField(Str.currentPassword(language), text: $model.currentPassword)
                     .textContentType(.password)
@@ -300,8 +302,10 @@ struct SecurityView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .inboxPage()
         .dismissesKeyboardOnTap()
         .navigationTitle(Str.security(language))
+        .pageBar(Str.security(language), icon: "lock.fill")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.load(appState: appState) }
         .confirmationDialog(

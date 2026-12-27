@@ -5,9 +5,9 @@ import SwiftUI
 /// tile behind `BrandMark`. Each from its brand kit.
 ///
 /// Not the interface's tint. That is `Theme.Palette.brand`, mirrored in the
-/// asset catalog's AccentColor, and it is the same blue in both apps — the
-/// Mac's RESPOK target made the same call: buttons and links are the UI's
-/// theme, the icon, mark and loader are the brand's.
+/// asset catalog's AccentColor: blue in RESPOK, WebYar's own turquoise in
+/// WebYar. Buttons and links are the UI's theme, the icon, mark and loader
+/// are the brand's.
 enum BrandPalette {
     #if BRAND_RESPOK
     // RESPOK brand kit, Thread / Signal: Signal #FF5A3C, Signal Deep #D3361A,
@@ -62,12 +62,14 @@ enum BrandPalette {
 /// The screens before the app proper (sign in, password reset) in each brand's
 /// own colours, as its site's sign-in page wears them: RESPOK's call to action is
 /// Signal running into Signal Deep with Ink text, its links Signal Deep (Signal in
-/// dark mode), as src/themes/authPalette.css on respok.app; WebYar's are light
-/// turquoise on a night sky (`Night`), in light and dark mode alike.
+/// dark mode), as src/themes/authPalette.css on respok.app; WebYar's are the
+/// app's own cards and turquoise (`Night`), by day or by night as the phone is.
 enum AuthPalette {
     #if BRAND_RESPOK
-    /// Whether these screens are the night sky (`NightSky`), always dark.
-    static let isNight = false
+    /// Whether these screens are laid out in WebYar's cards (`headCard`).
+    static let inCards = false
+    /// The website's link under the form (owner, 2026-12-27: not in WebYar).
+    static let showsWebsite = true
     /// hsl(9 78% 44%): the site's Signal Deep, a shade deeper than the kit's to
     /// keep 4.5:1 as text on Paper.
     private static let signalDeep = Color(red: 0.783, green: 0.200, blue: 0.097)
@@ -95,14 +97,17 @@ enum AuthPalette {
     /// The pool of light behind the form: Signal, as the site's aurora.
     static let glow = BrandPalette.bright
     #else
-    static let isNight = true
+    static let inCards = true
+    static let showsWebsite = false
     static let action = AnyShapeStyle(LinearGradient(
         colors: [Night.light, Night.turquoise], startPoint: .leading, endPoint: .trailing
     ))
     static let actionLabel = Night.onTurquoise
-    /// The dimmed fill lets the night through, where the dark ink vanishes.
-    static let actionLabelDimmed = Color.white
-    static let link = Night.light
+    /// The dimmed fill lets the page through: ink on a light one, white on a dark one.
+    static let actionLabelDimmed = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .white : UIColor(Night.onTurquoise)
+    })
+    static let link = Night.accent
     static let glow = Night.turquoise
     #endif
 }

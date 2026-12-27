@@ -100,6 +100,51 @@ struct SupportBarTitle: View {
     }
 }
 
+#if !BRAND_RESPOK
+/// A chat nobody has written in yet: who answers and whether they are there,
+/// on the card with the faint mark.
+struct SupportWelcome: View {
+    let status: SupportStatus?
+    let language: Language
+
+    var body: some View {
+        ScrollView {
+            head
+                .padding(.horizontal, Theme.screenInset)
+                .padding(.vertical, Theme.Space.md)
+        }
+    }
+
+    private var head: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.lg) {
+            HStack(spacing: Theme.Space.md) {
+                SupportTeamMark(online: nil, avatarURL: status?.teamAvatar, size: 58)
+                if let status {
+                    SupportPresenceLine(online: status.online, language: language)
+                        .padding(.horizontal, Theme.Space.md)
+                        .frame(minHeight: 32)
+                        .background(Capsule().fill(Night.fill))
+                }
+            }
+            VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                Text(SupportStr.greeting(language))
+                    .font(.app(.title2, .bold))
+                    .foregroundStyle(Theme.Palette.label)
+                Text(BrandStr.greetingBody(language))
+                    .font(.app(.subheadline))
+                    .foregroundStyle(Night.quiet)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(A11y.supportGreeting)
+        }
+        .padding(Theme.Space.xl)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .headCard()
+    }
+}
+#endif
+
 // MARK: - Transcript
 
 /// `conversations` as bubbles, each ended one closed by its line and its
@@ -553,7 +598,11 @@ struct SupportOfflineBanner: View {
     let language: Language
 
     @Environment(\.locale) private var locale
+    #if BRAND_RESPOK
     @State private var isExpanded = true
+    #else
+    @State private var isExpanded = false
+    #endif
 
     private var lines: [String] { status.hours.map { SupportHoursText.lines($0, language: language) } ?? [] }
     private var zone: String? {
@@ -614,12 +663,16 @@ struct SupportOfflineBanner: View {
                 }
             }
         }
+        #if BRAND_RESPOK
         .padding(Theme.Space.md)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
                 .fill(Theme.Palette.brand.opacity(0.09))
         )
+        #else
+        .pageCard()
+        #endif
         .padding(.horizontal, Theme.screenInset)
         .padding(.vertical, Theme.Space.sm)
         .accessibilityElement(children: .contain)

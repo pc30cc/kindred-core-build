@@ -31,6 +31,7 @@ import { markAiManaged } from './handoffState.js';
 import { markedAiManaged, readConversationHold, type ConversationHold } from './conversationHold.js';
 import { languageDisplayName } from './language.js';
 import { renderTranscript, TRANSCRIPT_RULE } from './conversationTranscript.js';
+import { workspaceLocaleBeyondRegion } from './workspaceLanguage.js';
 import { baseLocale, visitorAllowList, visitorReplyLocale, workspaceDefaultReplyLocale } from './replyLanguage.js';
 import { getPlatformAllowedLocales } from '../platformRegion.js';
 import { resolveAIConfig, executeAICompletion } from '../ai/index.js';
@@ -192,7 +193,9 @@ async function writeAndDeliver(
   const requested = baseLocale(input.locale);
   // instructions.reply_language 'workspace_default': the workspace's default
   // language when it is allowed; otherwise the visitor's rule below.
-  const pinnedLocale = await workspaceDefaultReplyLocale(config, input.workspaceId, settings, allowed);
+  // WebYar: a workspace whose own language is not Persian writes in it.
+  const pinnedLocale = await workspaceLocaleBeyondRegion(config, input.workspaceId)
+    || await workspaceDefaultReplyLocale(config, input.workspaceId, settings, allowed);
   let responseLocale: string;
   if (pinnedLocale) responseLocale = pinnedLocale;
   else if (allowed.length === 1) responseLocale = allowed[0];

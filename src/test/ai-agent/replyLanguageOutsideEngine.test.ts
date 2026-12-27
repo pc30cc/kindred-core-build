@@ -17,6 +17,7 @@ type Row = Record<string, unknown>;
 const h = vi.hoisted(() => ({
   settings: {} as Row,
   platform: ['en', 'fa', 'tr'] as string[],
+  edition: 'international' as string,
   workspaceRow: null as Row | null,
   visitorText: 'Hello, where is my order?',
   prompts: [] as string[],
@@ -54,6 +55,7 @@ vi.mock('../../../server/services/ai-agent/settings.js', async (importOriginal) 
 vi.mock('../../../server/services/platformRegion.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/platformRegion.js')>()),
   getPlatformAllowedLocales: async () => h.platform,
+  getPlatformEditionOrNull: async () => h.edition,
   clampLocaleToPlatformRegion: async (_config: unknown, locale?: string) => {
     const l = String(locale || '').toLowerCase().split('-')[0];
     return h.platform.includes(l) ? l : h.platform[0];
@@ -115,6 +117,7 @@ const withReplyLanguage = (reply_language?: string, extra: Row = {}) => makeSett
 beforeEach(() => {
   h.messages = null;
   h.platform = ['en', 'fa', 'tr'];
+  h.edition = 'international';
   h.workspaceRow = { default_locale: 'tr' };
   h.visitorText = 'Hello, where is my order?';
   h.settings = withReplyLanguage();
@@ -141,6 +144,15 @@ describe('"Say now" follows the reply language', () => {
     h.settings = withReplyLanguage('workspace_default');
     expect(await sayNowLanguage('en')).toBe('fa');
   });
+});
+
+it('"Say now" on WebYar: Persian in a Persian workspace, English in one set to English', async () => {
+  h.platform = ['fa'];
+  h.edition = 'iran';
+  h.workspaceRow = { default_locale: 'fa' };
+  expect(await sayNowLanguage('en')).toBe('fa');
+  h.workspaceRow = { default_locale: 'en' };
+  expect(await sayNowLanguage('fa')).toBe('en');
 });
 
 describe('"Say now" and what the visitor wrote', () => {

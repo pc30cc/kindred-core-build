@@ -100,6 +100,11 @@ dashboard, its sign-in pages, Super Admin and operators' push and API texts;
 what visitors and customers read (widget, AI, Telegram, every e-mail,
 operators' included, help center, knowledge base) keeps the region's
 languages (Persian only in Iran; in Multi the active languages serve both).
+WebYar's AI answers in Persian whatever the visitor writes in; RESPOK's in the
+visitor's language (owner, 2026-12-27). A WebYar workspace is Persian
+(migration 449); one whose `workspaces.default_locale` is `en` or `tr` answers
+in that language (`server/services/ai-agent/workspaceLanguage.ts`), as App
+Review's sample shop does; the review notes say so.
 The default shows for everyone who has not picked a language in a switcher
 (`app-locale-choice`; in Iran the old `app-locale` is never a pick).
 One rule, `shared/panelLanguages.ts`; details in
@@ -974,6 +979,12 @@ over unchanged. A full disk stops Postgres too.
     run. Sign-in address and password unchanged. The old functions, the old
     demo rows and the logs: `/root/webyar-migrate-448/`. RESPOK by its
     migrator on push; its demo stays as it was.
+    Then 449 (a workspace's language follows the edition), applied by hand to
+    WebYar on 2026-12-27 12:35:53 UTC (owner; ledger 414) after a dry run: all
+    15 workspaces became Persian, then App Review's was set back to English
+    (`default_locale`), which its AI answers in. The values before and the log:
+    `/root/webyar-migrate-449/`. RESPOK by its migrator on push; it changes
+    nothing there.
   - A migration that adds a table to `public` also names it in one of the four
     purge lists of 331 (`admin_reset_operational_tables`, `…_settings_…`,
     `…_identity_…`, `…_permanent_…`: what Super Admin → Database deletes and

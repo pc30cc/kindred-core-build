@@ -105,7 +105,11 @@ What visitors and customers read keeps the region's rule
 (`getPlatformAllowedLocales`, `clampLocaleToPlatformRegion`,
 `allowedLocalesFor`): in Iran the chat widget, AI replies, Telegram, e-mail
 templates, knowledge base and canned responses stay Persian, whatever the
-panel's languages are. So do these, though operators or the public reach
+panel's languages are. One exception (owner, 2026-12-27): in a workspace whose
+own language (`workspaces.default_locale`) is English or Turkish the AI's
+answer, the operator's AI draft and "Send with AI" are in that language
+(`server/services/ai-agent/workspaceLanguage.ts`). WebYar's workspaces are
+Persian (migration 449). So do these, though operators or the public reach
 them from the panel:
 
 - E-mails to operators (transcripts, digests, offline messages) are written

@@ -36,6 +36,7 @@ import { resolveAIConfig as e7_resolveAIConfig, executeAICompletion as e7_execut
 import { routeEntriesOf } from '../../services/ai/routing.js';
 import { checkEntitlementFromDB } from '../../middleware/featureGating.js';
 import { getPlatformAllowedLocales } from '../../services/platformRegion.js';
+import { workspaceLocaleBeyondRegion } from '../../services/ai-agent/workspaceLanguage.js';
 import { visitorReplyLocale, workspaceDefaultReplyLocale } from '../../services/ai-agent/replyLanguage.js';
 import { resolveClarificationPolicy } from '../../services/ai-agent/clarification.js';
 import { detectLimitErrorReason } from '../../services/ai-agent/limitHandoff.js';
@@ -318,7 +319,9 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
   // instructions.reply_language 'workspace_default': the draft is in the
   // language the AI itself answers in, the workspace's default when it is an
   // allowed one (services/ai-agent/replyLanguage.ts); else the rule below.
-  const pinnedLocale = await workspaceDefaultReplyLocale(config, workspaceId, settings, allowed);
+  // WebYar: a workspace whose own language is not Persian drafts in it.
+  const pinnedLocale = await workspaceLocaleBeyondRegion(config, workspaceId)
+    || await workspaceDefaultReplyLocale(config, workspaceId, settings, allowed);
   let responseLocale: string;
   if (pinnedLocale) {
     responseLocale = pinnedLocale;

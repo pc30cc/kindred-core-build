@@ -20,12 +20,16 @@
  * that) ∩ the platform's visitor languages (getPlatformAllowedLocales, the
  * region lock; Iran: Persian only). When the two have nothing in common the
  * platform's list applies, as the engine always did.
+ *
+ * One rule stands before all of it, in the Iranian edition only: a workspace
+ * whose own language is not Persian answers in it (workspaceLanguage.ts).
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { getPlatformAllowedLocales } from '../platformRegion.js';
 import type { ReplyLanguage } from './settings.js';
 import { decideResponseLanguage, saysLanguage } from './language.js';
+import { workspaceLocaleBeyondRegion } from './workspaceLanguage.js';
 
 /** 'fa-IR' → 'fa'; '' for nothing. */
 export function baseLocale(v: unknown): string {
@@ -228,6 +232,7 @@ export async function firstMessageReplyLocale(
   message: string,
 ): Promise<string> {
   const allowList = visitorAllowList(settings.allowed_locales, await getPlatformAllowedLocales(config));
-  return await workspaceDefaultReplyLocale(config, workspaceId, settings, allowList)
+  return await workspaceLocaleBeyondRegion(config, workspaceId)
+    || await workspaceDefaultReplyLocale(config, workspaceId, settings, allowList)
     || (await visitorReplyLocale(config, workspaceId, [message], allowList)).locale;
 }

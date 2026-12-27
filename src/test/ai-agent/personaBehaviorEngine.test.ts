@@ -98,7 +98,7 @@ vi.mock('../../../server/services/ai-agent/spamGuard.js', () => ({ isConversatio
 vi.mock('../../../server/services/ai-agent/queryBuilder.js', () => ({ buildRetrievalQuery: async () => makeBuiltQuery() }));
 vi.mock('../../../server/services/ai-agent/runtimeConfig.js', () => ({ loadAiAgentRuntimeConfig: async () => null }));
 vi.mock('../../../server/services/ai-agent/platformGuards.js', () => ({ isAutoAnswerAllowedForWorkspace: async () => ({ allowed: true }) }));
-vi.mock('../../../server/services/platformRegion.js', () => ({ getPlatformAllowedLocales: async () => platformLocales }));
+vi.mock('../../../server/services/platformRegion.js', () => ({ getPlatformAllowedLocales: async () => platformLocales, getPlatformEditionOrNull: async () => 'iran' }));
 vi.mock('../../../server/services/ai-agent/workspaceContext.js', () => ({ loadWorkspaceContext: async () => null }));
 vi.mock('../../../server/services/ai-agent/learning/candidates.js', () => ({ maybeCreateLearningCandidateFromAiSkip: vi.fn(async () => {}) }));
 vi.mock('../../../server/services/ai-agent/runtime/conversationState.js', async (importOriginal) => ({
@@ -231,6 +231,24 @@ describe('a message that does not say its language', () => {
     seedDb({ browser: 'de-DE' });
     await ask('SP-1237');
     expect(answered()).toEqual(['fa', 'workspace_fallback']);
+  });
+});
+
+describe("WebYar: the workspace's own language", () => {
+  beforeEach(() => { platformLocales = ['fa']; });
+
+  it('a Persian workspace answers an English question in Persian', async () => {
+    seedDb({ defaultLocale: 'fa' });
+    await ask('When will my order arrive?', { shownLocale: 'en' });
+    expect(replyRun().metadata.locale).toBe('fa');
+  });
+
+  it('a workspace set to English answers in English, on a messenger whose bot speaks Persian too', async () => {
+    seedDb({ defaultLocale: 'en' });
+    await ask('When will my order arrive?', { locale: 'fa', shownLocale: 'fa' });
+    expect(replyRun().metadata.locale).toBe('en');
+    expect(replyRun().metadata.language.language_decision_source).toBe('workspace_default');
+    expect(aiCalls[0].systemPrompt).toContain('Response language: en');
   });
 });
 

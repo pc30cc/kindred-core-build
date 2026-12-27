@@ -39,7 +39,7 @@ describe('content_translation', () => {
   it('no migration turns it on', () => {
     for (const file of readdirSync('database/migrations')) {
       const sql = readFileSync(`database/migrations/${file}`, 'utf8');
-      // As a key ("content_translation":true); 449d's functions only begin with the word.
+      // As a key ("content_translation":true); 461d's functions only begin with the word.
       expect(sql, file).not.toMatch(/["']content_translation["']/);
     }
   });

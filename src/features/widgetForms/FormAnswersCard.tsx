@@ -40,7 +40,7 @@ export function FormAnswersCard(props: Props) {
     void refetch();
   }, [refreshToken, refetch]);
 
-  // Not this member's to read, or not there before migration 450: nothing to say.
+  // Not this member's to read, or not there before migration 462: nothing to say.
   const refused = read.error instanceof AiAgentApiError && [403, 404, 409].includes(read.error.status);
   if (!submissions.length && (!read.isError || refused)) return null;
 

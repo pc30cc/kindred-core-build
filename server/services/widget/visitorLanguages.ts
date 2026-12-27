@@ -1,9 +1,9 @@
 /**
  * The visitor languages on the server (docs/visitor-widget/P2A.md): the Super
- * Admin's list in the database (migration 449), which languages this build
+ * Admin's list in the database (migration 461), which languages this build
  * can serve, and the words of a pack language the server itself writes.
  *
- * Every read tolerates a database from before 449: no column reads as "not
+ * Every read tolerates a database from before 461: no column reads as "not
  * set up", which is the widgets exactly as they were.
  */
 import { existsSync, readFileSync } from 'node:fs';
@@ -32,22 +32,22 @@ type DbError = { code?: string; message?: string; details?: string } | null | un
 const isMissing = (error: DbError, column: RegExp): boolean =>
   ['42703', 'PGRST204'].includes(String(error?.code || '')) && column.test(`${error?.message || ''} ${error?.details || ''}`);
 
-/** widget_edition_settings has no visitor_languages column (or is not there): 449 is not applied. */
+/** widget_edition_settings has no visitor_languages column (or is not there): 461 is not applied. */
 export function isVisitorLanguagesColumnMissing(error: DbError): boolean {
   return isRelationMissing(error, 'widget_edition_settings') || isMissing(error, /visitor_languages/);
 }
 
-/** widget_settings has no widget_languages column yet (before 449). */
+/** widget_settings has no widget_languages column yet (before 461). */
 export function isWidgetLanguagesColumnMissing(error: DbError): boolean {
   return isMissing(error, /widget_languages/);
 }
 
-/** The answer a save gives while 449 is not applied (409). */
+/** The answer a save gives while 461 is not applied (409). */
 export const VISITOR_LANGUAGES_MIGRATION_REQUIRED = { error: 'visitor_languages_migration_required' } as const;
 
 export interface VisitorLanguageRows {
   byEdition: Partial<Record<Edition, VisitorLanguagePolicy>>;
-  /** False before 449. */
+  /** False before 461. */
   ready: boolean;
   /** The read failed for another reason: the snapshot is degraded and keeps its previous list. */
   error: boolean;
@@ -79,7 +79,7 @@ export interface EditionVisitorLanguagesRow {
   updatedAt: string | null;
 }
 
-/** The edition's list, read fresh (Super Admin). A failed read other than "before 449" throws. */
+/** The edition's list, read fresh (Super Admin). A failed read other than "before 461" throws. */
 export async function readEditionVisitorLanguages(config: ServerConfig, edition: Edition): Promise<EditionVisitorLanguagesRow> {
   const { data, error } = await getServiceClient(config)
     .from('widget_edition_settings')
@@ -106,22 +106,22 @@ export function saveEditionVisitorLanguages(config: ServerConfig, edition: Editi
     .single();
 }
 
-/** The answer a save gives while 449e is not applied (409). */
+/** The answer a save gives while 461e is not applied (409). */
 export const VISITOR_MAIL_MIGRATION_REQUIRED = { error: 'ai_languages_migration_required' } as const;
 
 export interface VisitorMailSwitch {
-  /** False before migration 449e. */
+  /** False before migration 461e. */
   ready: boolean;
   /** The reply e-mail follows the visitor's language beyond the region's (services/visitorMailLanguage.ts). */
   enabled: boolean;
 }
 
-/** 449e is not applied. Of a statement that names no other column 449 may lack, so the code is enough. */
+/** 461e is not applied. Of a statement that names no other column 461 may lack, so the code is enough. */
 export function isVisitorMailColumnMissing(error: DbError): boolean {
   return isRelationMissing(error, 'widget_edition_settings') || ['42703', 'PGRST204'].includes(String(error?.code || ''));
 }
 
-/** The edition's switch, read fresh. A failed read other than "before 449e" throws. */
+/** The edition's switch, read fresh. A failed read other than "before 461e" throws. */
 export async function readVisitorMailSwitch(config: ServerConfig, edition: Edition): Promise<VisitorMailSwitch> {
   const { data, error } = await getServiceClient(config)
     .from('widget_edition_settings')
@@ -181,7 +181,7 @@ export function visitorLanguageChecks(id: string): VisitorLanguageReview | null 
 }
 
 export interface PlatformVisitorLanguages {
-  /** False before migration 449. */
+  /** False before migration 461. */
   ready: boolean;
   /** The Super Admin set visitor languages up; without it widgets speak the region's languages. */
   on: boolean;

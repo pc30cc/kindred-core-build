@@ -122,7 +122,7 @@ describe('the tickets of the Inbox', () => {
     expect(subjects).toEqual(['این پیام به درخواست بازدیدکننده پاک شده است', 'Deleted at the visitor\'s request']);
   });
 
-  it('cost nobody the list: before migration 452, and while they cannot be read', async () => {
+  it('cost nobody the list: before migration 464, and while they cannot be read', async () => {
     const id = conversation();
     ticket(id, 'ABCD-EFGH-JKMN');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);

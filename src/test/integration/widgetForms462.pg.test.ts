@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * 450 — the widget's forms, against a database built by the whole migration
+ * 462 — the widget's forms, against a database built by the whole migration
  * chain: one pre-chat form per workspace, a retry that writes nothing twice,
  * translations that go with what they translate, erasure with the contact and the conversation, and
  * the file run again.
@@ -16,11 +16,11 @@ import { applyMigrationSql } from './pgMigrationChain';
 
 const DSN = process.env.TEST_DATABASE_URL;
 const suite = DSN ? describe : describe.skip;
-const SQL = readFileSync(resolve(process.cwd(), 'database/migrations/450_widget_forms.sql'), 'utf8');
+const SQL = readFileSync(resolve(process.cwd(), 'database/migrations/462_widget_forms.sql'), 'utf8');
 const TABLES = ['widget_forms', 'widget_form_submissions'];
 type Row = Record<string, unknown>;
 
-suite('450 — forms (real PostgreSQL)', () => {
+suite('462 — forms (real PostgreSQL)', () => {
   let base: FullChainDatabase;
   const ws = randomUUID();
   const owner = randomUUID();
@@ -36,10 +36,10 @@ suite('450 — forms (real PostgreSQL)', () => {
     [ws, formId, row.client_submission_id, row.visitor_id, row.contact_id, row.conversation_id]);
   };
   beforeAll(async () => {
-    base = await createFullChainDatabase(DSN!, `widget_forms_450_${Date.now()}`);
-    await q(`INSERT INTO auth.users (id, email) VALUES ($1, 'owner450@example.test')`, [owner]);
-    await q(`INSERT INTO public.profiles (id, email) VALUES ($1, 'owner450@example.test') ON CONFLICT DO NOTHING`, [owner]);
-    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'W', 'w-450', $2)`, [ws, owner]);
+    base = await createFullChainDatabase(DSN!, `widget_forms_462_${Date.now()}`);
+    await q(`INSERT INTO auth.users (id, email) VALUES ($1, 'owner462@example.test')`, [owner]);
+    await q(`INSERT INTO public.profiles (id, email) VALUES ($1, 'owner462@example.test') ON CONFLICT DO NOTHING`, [owner]);
+    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'W', 'w-462', $2)`, [ws, owner]);
     await q(`INSERT INTO public.widget_settings (workspace_id) VALUES ($1) ON CONFLICT DO NOTHING`, [ws]);
   }, 600_000);
   afterAll(async () => { await base?.drop(); });

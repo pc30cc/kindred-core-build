@@ -328,7 +328,7 @@ suite('the help center in several languages (real PostgreSQL)', () => {
       expect([pages, seen]).toEqual([2, ['Returns', 'Sizes', 'Kargo', 'Secret returns']]);
     });
 
-    it('categories; and before 449d both still list, with no translation to compare', async () => {
+    it('categories; and before 461d both still list, with no translation to compare', async () => {
       expect((await list('kb_category')).texts.map(short)).toEqual([
         [category, 'name', 'Orders', 'label', 200, 'en'], [category, 'description', 'All about orders', 'text', 2000, 'en'],
       ]);

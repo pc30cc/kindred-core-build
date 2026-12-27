@@ -34,7 +34,7 @@ describe('ai_multilingual_answers', () => {
 
   it('no migration turns it on', () => {
     for (const file of readdirSync('database/migrations')) {
-      // As a key; 449e's comments only name it.
+      // As a key; 461e's comments only name it.
       expect(readFileSync(`database/migrations/${file}`, 'utf8'), file).not.toMatch(/["']ai_multilingual_answers["']/);
     }
   });

@@ -1,4 +1,4 @@
--- 453 — What a visitor can do with their chat (docs/visitor-widget/P6.md).
+-- 465 — What a visitor can do with their chat (docs/visitor-widget/P6.md).
 --
 --   widget_settings.chat_menu_enabled          the menu of the chat's bar where
 --     a template had none, and the language in every template's menu;
@@ -54,7 +54,7 @@ DO $guard$
 BEGIN
   IF to_regprocedure('public.conversation_message_turn(text, text, jsonb)') IS NULL
      OR to_regclass('public.conversation_transcript_emails') IS NULL THEN
-    RAISE EXCEPTION '453 needs 276 and 284 (conversation_transcript_emails or conversation_message_turn is missing)';
+    RAISE EXCEPTION '465 needs 276 and 284 (conversation_transcript_emails or conversation_message_turn is missing)';
   END IF;
 END $guard$;
 
@@ -68,26 +68,26 @@ ALTER TABLE public.widget_settings
   ADD COLUMN IF NOT EXISTS rating_reminder_enabled  boolean NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS rating_style             text    NOT NULL DEFAULT 'auto';
 COMMENT ON COLUMN public.widget_settings.chat_menu_enabled IS
-  'The chat''s bar has a menu (sound, past chats) where the template had none, and the language in every template''s. Migration 453.';
+  'The chat''s bar has a menu (sound, past chats) where the template had none, and the language in every template''s. Migration 465.';
 COMMENT ON COLUMN public.widget_settings.chat_window_enabled IS
-  'The visitor may open the chat in a window of its own; their tabs keep in step. Migration 453.';
+  'The visitor may open the chat in a window of its own; their tabs keep in step. Migration 465.';
 COMMENT ON COLUMN public.widget_settings.end_chat_enabled IS
-  'The visitor may end their own conversation. Migration 453.';
+  'The visitor may end their own conversation. Migration 465.';
 COMMENT ON COLUMN public.widget_settings.chat_export_enabled IS
-  'The visitor may print their own conversation, or save it with the browser. Migration 453.';
+  'The visitor may print their own conversation, or save it with the browser. Migration 465.';
 COMMENT ON COLUMN public.widget_settings.transcript_email_enabled IS
-  'The visitor may have the transcript mailed to their own confirmed address; nothing while the platform sends visitors no mail (shared/visitorEmail.ts). Migration 453.';
+  'The visitor may have the transcript mailed to their own confirmed address; nothing while the platform sends visitors no mail (shared/visitorEmail.ts). Migration 465.';
 COMMENT ON COLUMN public.widget_settings.rating_reminder_enabled IS
-  'One e-mail, a day later, for a chat the AI solved that was not rated; nothing while the platform sends visitors no mail (shared/visitorEmail.ts). Migration 453.';
+  'One e-mail, a day later, for a chat the AI solved that was not rated; nothing while the platform sends visitors no mail (shared/visitorEmail.ts). Migration 465.';
 COMMENT ON COLUMN public.widget_settings.rating_style IS
-  'How the widget asks for a rating: auto (the template''s own look), stars, faces or numbers. What is stored stays 1 to 5. Migration 453.';
-DO $m453$
+  'How the widget asks for a rating: auto (the template''s own look), stars, faces or numbers. What is stored stays 1 to 5. Migration 465.';
+DO $m465$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'widget_settings_rating_style_check' AND conrelid = 'public.widget_settings'::regclass) THEN
     ALTER TABLE public.widget_settings
       ADD CONSTRAINT widget_settings_rating_style_check CHECK (rating_style IN ('auto', 'stars', 'faces', 'numbers'));
   END IF;
-END $m453$;
+END $m465$;
 
 -- 2. The visitor ends the chat. outcome:
 --   'closed'       it was open, pending or resolved and is ended now;
@@ -276,13 +276,13 @@ BEGIN
 END;
 $fn_end$;
 COMMENT ON FUNCTION public.conversation_close_by_visitor(uuid, uuid, jsonb, text, jsonb) IS
-  'The visitor ends their own widget conversation: row-locked, once, with closed_reason ''visitor'', the timeline event and the closed line in one transaction; refused while a call is live. Server-only. Migration 453.';
+  'The visitor ends their own widget conversation: row-locked, once, with closed_reason ''visitor'', the timeline event and the closed line in one transaction; refused while a call is live. Server-only. Migration 465.';
 
 -- 3. The transcript mail: a row is taken BEFORE the mail goes out ('sending'),
 -- so two processes never send one more than the limits allow. One that was
 -- never settled (a crash) counts as sent. The numbers are the caller's
 -- (server/services/visitorTranscript.ts).
-DO $m453$
+DO $m465$
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint
@@ -294,7 +294,7 @@ BEGIN
     ALTER TABLE public.conversation_transcript_emails
       ADD CONSTRAINT conversation_transcript_emails_status_check CHECK (status IN ('sent', 'failed', 'sending'));
   END IF;
-END $m453$;
+END $m465$;
 
 CREATE OR REPLACE FUNCTION public.visitor_transcript_claim(
   p_workspace_id uuid,
@@ -346,7 +346,7 @@ BEGIN
 END;
 $fn_claim$;
 COMMENT ON FUNCTION public.visitor_transcript_claim(uuid, uuid, integer, integer, integer) IS
-  'Takes the right to mail one transcript (a ''sending'' row of conversation_transcript_emails), or says which limit refuses it. Server-only. Migration 453.';
+  'Takes the right to mail one transcript (a ''sending'' row of conversation_transcript_emails), or says which limit refuses it. Server-only. Migration 465.';
 
 -- 4. The one reminder of a rating.
 CREATE TABLE IF NOT EXISTS public.visitor_rating_reminders (
@@ -372,7 +372,7 @@ CREATE INDEX IF NOT EXISTS visitor_rating_reminders_conversation_idx
 CREATE INDEX IF NOT EXISTS visitor_rating_reminders_workspace_idx
   ON public.visitor_rating_reminders (workspace_id);
 COMMENT ON TABLE public.visitor_rating_reminders IS
-  'Per closed line of a chat the AI solved: when its one rating reminder is looked at (due_at) and what came of it (outcome; NULL: it waits). Written only while the platform sends visitors mail. No address, no text. Server-only. Migration 453.';
+  'Per closed line of a chat the AI solved: when its one rating reminder is looked at (due_at) and what came of it (outcome; NULL: it waits). Written only while the platform sends visitors mail. No address, no text. Server-only. Migration 465.';
 
 CREATE OR REPLACE FUNCTION public.visitor_rating_reminder_schedule(
   p_workspace_id uuid,
@@ -421,12 +421,12 @@ AS $fn$
   RETURNING r.closed_message_id, r.workspace_id, r.conversation_id, r.due_at;
 $fn$;
 COMMENT ON FUNCTION public.visitor_rating_reminder_schedule(uuid, uuid, uuid, integer) IS
-  'Notes one rating reminder for the closed line of a chat the AI solved; true when it was not noted before. Server-only. Migration 453.';
+  'Notes one rating reminder for the closed line of a chat the AI solved; true when it was not noted before. Server-only. Migration 465.';
 COMMENT ON FUNCTION public.visitor_rating_reminder_take(integer, integer) IS
-  'Takes the due visitor_rating_reminders for a while (p_hold_seconds); one that is not settled in it is taken again. Server-only. Migration 453.';
+  'Takes the due visitor_rating_reminders for a while (p_hold_seconds); one that is not settled in it is taken again. Server-only. Migration 465.';
 
 -- 5. The backend's alone.
-DO $m453$
+DO $m465$
 DECLARE
   f text;
   r text;
@@ -460,7 +460,7 @@ BEGIN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', f);
     END IF;
   END LOOP;
-END $m453$;
+END $m465$;
 
 -- 6. Super Admin → Database (331): made by use, emptied with the conversations.
 DO $purge$

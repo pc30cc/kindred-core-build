@@ -363,7 +363,7 @@ suite('content translations, edited (real PostgreSQL)', () => {
     }
   });
 
-  it('before 449d a list is the originals, and a save says what is missing', async () => {
+  it('before 461d a list is the originals, and a save says what is missing', async () => {
     const view = await one('department', 'name', sales);
     await world.q('ALTER TABLE public.workspace_content_translations RENAME TO wct_away');
     try {

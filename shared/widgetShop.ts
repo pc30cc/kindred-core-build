@@ -15,10 +15,10 @@ import { WIDGET_CART_KEY, WIDGET_COUPONS_KEY, WIDGET_PRODUCT_CARDS_KEY } from '.
 /** The connector capability: the store's own plugin answers the cart protocol, and its owner turned it on there. */
 export const SHOP_CART_CAPABILITY = 'cart.v1';
 
-/** Before migration 451: a save of a switch or a coupon answers 409 with it. */
+/** Before migration 463: a save of a switch or a coupon answers 409 with it. */
 export const SHOP_MIGRATION_REQUIRED = { error: 'shop_migration_required' } as const;
 
-/** Each part's column of widget_settings (migration 451) and its plan key. */
+/** Each part's column of widget_settings (migration 463) and its plan key. */
 export const SHOP_SWITCHES = {
   products: { column: 'shop_cards_enabled', planKey: WIDGET_PRODUCT_CARDS_KEY },
   cart: { column: 'shop_cart_enabled', planKey: WIDGET_CART_KEY },
@@ -330,7 +330,7 @@ export interface CartAuthorizationPayload {
 
 export type CouponState = 'on' | 'off' | 'scheduled' | 'ended';
 
-/** A coupon as the workspace wrote it (workspace_coupons, migration 451). */
+/** A coupon as the workspace wrote it (workspace_coupons, migration 463). */
 export interface WorkspaceCoupon {
   id: string;
   code: string;

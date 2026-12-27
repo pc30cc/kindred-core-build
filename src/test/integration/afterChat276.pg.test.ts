@@ -14,7 +14,7 @@
  *       `rated` event; Operator Activity counts it for the named operator;
  *   A3  the transcript: sent with the seeded `visitor_conversation_transcript`
  *       template in Persian (Iranian edition), escaped, to the contact's
- *       address the visitor said yes to (`confirm`, migration 453); the ledger
+ *       address the visitor said yes to (`confirm`, migration 465); the ledger
  *       counts it; the 10-minute pause, the 3 per conversation and the 100 per
  *       workspace a day hold on real rows;
  *   A4  before 276 (the tables renamed away) every read answers "nothing to
@@ -134,7 +134,7 @@ suite('after-chat features on a real database (276)', () => {
       SUPABASE_ANON_KEY: 'legacy-anon-key-value',
       SUPABASE_SERVICE_ROLE_KEY: 'legacy-service-role-key-value-at-least-32',
       CORS_ORIGINS: 'http://127.0.0.1',
-      // Every plan key on (the transcript has one of its own, migration 453).
+      // Every plan key on (the transcript has one of its own, migration 465).
       SELF_HOST_BILLING_MODE: 'unlimited',
     });
     delete process.env.DATABASE_MODE;

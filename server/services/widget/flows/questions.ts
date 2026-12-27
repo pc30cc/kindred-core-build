@@ -1,6 +1,6 @@
 /**
  * A question of the AI's Q&A that starts a guided flow (`ai_agent_qna.flow_id`,
- * migration 450c): a suggested question pressed in the widget then starts it,
+ * migration 462c): a suggested question pressed in the widget then starts it,
  * as a quick topic does. The id is a mark: while the flow cannot be started
  * the question is an ordinary one, and is sent.
  */
@@ -13,7 +13,7 @@ import { readLiveFlowIds } from './store.js';
 
 const NONE: ReadonlyMap<string, string> = new Map();
 
-/** The flow each of these questions starts now. None without the plan, before 450c, or while it cannot be read: a visitor always gets the questions. */
+/** The flow each of these questions starts now. None without the plan, before 462c, or while it cannot be read: a visitor always gets the questions. */
 export async function questionFlows(config: ServerConfig, workspaceId: string, questionIds: readonly string[]): Promise<ReadonlyMap<string, string>> {
   try {
     if (!questionIds.length || !(await resolveWidgetCapability(config, workspaceId, VISITOR_FLOWS_KEY))) return NONE;

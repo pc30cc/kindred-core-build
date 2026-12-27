@@ -75,7 +75,7 @@ export function WidgetCallsCard({ workspaceId, settings, onSave, look = 'widget'
   const plan = useWorkspaceEffectiveEntitlements(workspaceId);
   const planned = (part: CallPart) => !plan.data || plan.data.features?.[CALL_SWITCHES[part].planKey]?.value === true;
   const stored = (part: CallPart) => settings[CALL_SWITCHES[part].column] === true;
-  // Before migration 454 there is no column to save to.
+  // Before migration 466 there is no column to save to.
   const ready = PARTS.every((part) => typeof settings[CALL_SWITCHES[part].column] === 'boolean');
   // The Super Admin's own switch for sharing, asked where it decides something.
   const { data: center } = useCallCenterSettings(ready && !plan.loading && planned('share') ? workspaceId : null);

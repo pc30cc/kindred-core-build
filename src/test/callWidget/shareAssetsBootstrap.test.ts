@@ -85,7 +85,7 @@ describe('the files that show a screen', () => {
     expect(assets.presentation_panel_script_url).toBe('/call-widget/presentation-default-panel.js');
   });
 
-  it('are not there with any one of them off, before migration 454, or while the plan cannot be read', async () => {
+  it('are not there with any one of them off, before migration 466, or while the plan cannot be read', async () => {
     const names = async () => (await bootstrap()).text;
     db.platform_call_center_settings[0].screen_share_enabled = false;
     expect(await names()).not.toContain('share');

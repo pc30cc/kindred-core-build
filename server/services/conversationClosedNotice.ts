@@ -1,6 +1,6 @@
 /**
  * THE VISITOR-VISIBLE "CLOSED" LINE (issue #340, g1; the inactivity close,
- * migration 284; the visitor's own end, migration 453).
+ * migration 284; the visitor's own end, migration 465).
  *
  * When a widget conversation is closed, the thread gets ONE system message
  * the visitor sees, and under it, in a template that draws one, the rating
@@ -26,7 +26,7 @@
  *     nameless one;
  *   the visitor's own ("End chat", widget/controls/endChat.ts): the system's
  *     row with by and closed_reason 'visitor', inserted the same way by
- *     conversation_close_by_visitor (migration 453) and published at once.
+ *     conversation_close_by_visitor (migration 465) and published at once.
  *
  * `agent_*` is who closed it (nobody, for the last two), `operator_*` the one
  * a rating is about (ratedOperatorOf, the same for every kind): the assignee if

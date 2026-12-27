@@ -1,4 +1,4 @@
--- 452 — Tickets a visitor opens in the chat widget (docs/visitor-widget/P5.md).
+-- 464 — Tickets a visitor opens in the chat widget (docs/visitor-widget/P5.md).
 --
 --   widget_settings.ticket_mode    how visitors are offered them: off, both
 --                                  (beside the chat and the leave-a-message
@@ -25,14 +25,14 @@
 -- live conversation of the visitor's own ticket, while it is theirs
 -- (visitor_live_conversation(), the one rule both functions ask).
 --
--- A guided flow may end with a ticket: 450b's outcomes get 'ticket'.
+-- A guided flow may end with a ticket: 462b's outcomes get 'ticket'.
 --
 -- Off for everyone: a plan key stands above it (shared/visitorWidgetPlanKeys.ts),
 -- no plan has it and none is named here. Before this file nothing of it is
 -- offered; a save of the setting answers 409 (tickets_migration_required).
 --
 -- Server-only (service_role); in the operational purge list of 331, as the
--- conversations are. Needs 331, 334 and 450b.
+-- conversations are. Needs 331, 334 and 462b.
 --
 -- Rollout: applied by hand on WebYar BEFORE the merge (CLAUDE.md, Migrations),
 -- after a dry run inside BEGIN … ROLLBACK; by its migrator on RESPOK, on push.
@@ -54,9 +54,9 @@ ALTER TABLE public.widget_settings DROP CONSTRAINT IF EXISTS widget_settings_tic
 ALTER TABLE public.widget_settings ADD CONSTRAINT widget_settings_ticket_form_object
   CHECK (jsonb_typeof(ticket_form) = 'object' AND octet_length(ticket_form::text) <= 8192);
 COMMENT ON COLUMN public.widget_settings.ticket_mode IS
-  'Tickets in the chat widget: off, both (beside the chat and the leave-a-message form) or prefer (in that form''s place). Migration 452.';
+  'Tickets in the chat widget: off, both (beside the chat and the leave-a-message form) or prefer (in that form''s place). Migration 464.';
 COMMENT ON COLUMN public.widget_settings.ticket_form IS
-  'What the ticket form asks and the owner''s own words (shared/visitorTickets.ts); {} is the default form. Migration 452.';
+  'What the ticket form asks and the owner''s own words (shared/visitorTickets.ts); {} is the default form. Migration 464.';
 
 -- 2. The tickets.
 CREATE TABLE IF NOT EXISTS public.visitor_tickets (
@@ -87,7 +87,7 @@ COMMENT ON COLUMN public.visitor_tickets.visitor_id IS
 COMMENT ON COLUMN public.visitor_tickets.delivered_at IS
   'When the team was told of it. NULL: a request sent again tells them.';
 
-DO $m452$
+DO $m464$
 BEGIN
   ALTER TABLE public.visitor_tickets ENABLE ROW LEVEL SECURITY;
   REVOKE ALL ON public.visitor_tickets FROM PUBLIC;
@@ -103,7 +103,7 @@ BEGIN
       CREATE POLICY service_role_only ON public.visitor_tickets FOR ALL TO service_role USING (true) WITH CHECK (true);
     END IF;
   END IF;
-END $m452$;
+END $m464$;
 
 -- 3. Whose a conversation is, inside the lock.
 --
@@ -214,7 +214,7 @@ BEGIN
 END;
 $fn_ticket$;
 
-DO $m452$
+DO $m464$
 DECLARE _function text;
 BEGIN
   FOREACH _function IN ARRAY ARRAY[
@@ -225,7 +225,7 @@ BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN EXECUTE format('REVOKE ALL ON FUNCTION %s FROM authenticated', _function); END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', _function); END IF;
   END LOOP;
-END $m452$;
+END $m464$;
 
 -- 5. 334's function with a fourth match.
 CREATE OR REPLACE FUNCTION public.ensure_active_conversation(p_workspace_id uuid, p_lock_key text, p_match_thread_key text DEFAULT NULL::text, p_match_session_id text DEFAULT NULL::text, p_match_contact_id uuid DEFAULT NULL::uuid, p_contact_id uuid DEFAULT NULL::uuid, p_visitor_session_id text DEFAULT NULL::text, p_subject text DEFAULT NULL::text, p_metadata jsonb DEFAULT '{}'::jsonb)
@@ -308,7 +308,7 @@ BEGIN
     END IF;
   END IF;
 
-  -- 4) A widget visitor's ticket (452): opened while this message was on its
+  -- 4) A widget visitor's ticket (464): opened while this message was on its
   -- way, under the same lock. Without it the two would be two live
   -- conversations of one visitor. Only while it is still theirs, and nobody
   -- who sent no ticket is matched here. An operator who reaches out past a
@@ -340,9 +340,9 @@ $function$;
 REVOKE ALL ON FUNCTION public.ensure_active_conversation(uuid, text, text, text, uuid, uuid, text, text, jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ensure_active_conversation(uuid, text, text, text, uuid, uuid, text, text, jsonb) TO service_role;
 
--- 6. A guided flow that ended with a ticket (450b). The CHECK is 450b's own,
+-- 6. A guided flow that ended with a ticket (462b). The CHECK is 462b's own,
 -- found by its column: it was given no name there.
-DO $m452$
+DO $m464$
 DECLARE _check record;
 BEGIN
   IF to_regclass('public.widget_flow_runs') IS NULL THEN RETURN; END IF;
@@ -354,7 +354,7 @@ BEGIN
     ALTER TABLE public.widget_flow_runs ADD CONSTRAINT widget_flow_runs_outcome_check
       CHECK (outcome IN ('finished', 'human', 'offline', 'ai', 'message', 'replaced', 'ticket'));
   END LOOP;
-END $m452$;
+END $m464$;
 
 -- 7. Super Admin → Database (331): data, as the conversations are.
 DO $purge$

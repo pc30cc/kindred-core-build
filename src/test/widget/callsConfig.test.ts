@@ -97,7 +97,7 @@ describe('config.calls', () => {
     }
   });
 
-  it('off, without the plan, with the chat off or before migration 454: the same bytes as before', async () => {
+  it('off, without the plan, with the chat off or before migration 466: the same bytes as before', async () => {
     const bare = JSON.stringify(await configOf());
     expect(bare).not.toMatch(/"calls"|runtime-calls|runtime-share/);
     for (const opts of [{ without: true }, { row: ALL, denied: ['widget_call_actions', 'call_screen_share'] }, { row: { call_screen_share_enabled: true }, platform: false }] as World[]) {

@@ -12,7 +12,7 @@ import type { WidgetSettings } from '@/types/models';
 import { CONTROL_COLUMNS, CONTROL_SWITCHES, RATING_STYLE_SWITCH, type ControlPart } from '../../../shared/widgetControls';
 import type { ChatTemplateOptions } from '../../../shared/chatTemplateCatalog';
 
-/** The row as migration 453 makes it: everything off, the template's own rating. */
+/** The row as migration 465 makes it: everything off, the template's own rating. */
 export const row = (patch: Partial<WidgetSettings> = {}): Partial<WidgetSettings> => ({
   chat_enabled: true, ...Object.fromEntries(CONTROL_COLUMNS.map((column) => [column, column === RATING_STYLE_SWITCH.column ? 'auto' : false])), ...patch,
 });

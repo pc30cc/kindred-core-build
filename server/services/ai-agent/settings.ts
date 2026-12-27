@@ -139,8 +139,8 @@ export interface AgentSettings {
   require_approval_for_learning?: boolean;
   /**
    * Answers in the visitor languages the Super Admin has Published, beyond the
-   * region's (migration 449e; answerLanguages.ts). Written only by
-   * PUT /api/ai-agent/answer-languages; undefined before 449e, which reads as
+   * region's (migration 461e; answerLanguages.ts). Written only by
+   * PUT /api/ai-agent/answer-languages; undefined before 461e, which reads as
    * off. Never in defaults(): creating the row must not need the migration.
    */
   multilingual_answers?: boolean;

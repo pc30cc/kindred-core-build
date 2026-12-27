@@ -1,6 +1,6 @@
 /**
  * The stored translations (`workspace_content_translations`,
- * `content_translation_units`, migration 449d; docs/visitor-widget/P2D.md §3).
+ * `content_translation_units`, migration 461d; docs/visitor-widget/P2D.md §3).
  * Server-only rows: an editor sees them through routes/contentTranslations.ts,
  * a visitor only the published text of the language they read (resolve.ts).
  */
@@ -18,17 +18,17 @@ const PAGE = 1_000;
 
 type DbError = { code?: string; message?: string; details?: string } | null | undefined;
 
-/** 449d is not applied: a table of it, or a function, is missing. */
+/** 461d is not applied: a table of it, or a function, is missing. */
 export function isContentSchemaMissing(error: unknown): boolean {
   const e = error as DbError;
   if (isRelationMissing(e, CONTENT_TRANSLATIONS_TABLE) || isRelationMissing(e, CONTENT_UNITS_TABLE)) return true;
   return ['42883', 'PGRST202'].includes(String(e?.code ?? '')) && /content_translation_/.test(`${e?.message ?? ''} ${e?.details ?? ''}`);
 }
 
-/** Before 449d nothing can be saved (409 `content_translation_migration_required`). */
+/** Before 461d nothing can be saved (409 `content_translation_migration_required`). */
 export class ContentSchemaMissingError extends Error {
   constructor() {
-    super('Content translation needs database migration 449d.');
+    super('Content translation needs database migration 461d.');
     this.name = 'ContentSchemaMissingError';
   }
 }
@@ -63,7 +63,7 @@ const ITEMS_A_READ = 100;
 
 const PUBLISHED_COLUMNS = 'kind, item_id, field, published_text, published_source_hash';
 
-/** The published texts of one language, of these kinds (and items). Throws ContentSchemaMissingError before 449d. */
+/** The published texts of one language, of these kinds (and items). Throws ContentSchemaMissingError before 461d. */
 export function readPublishedTexts(
   config: ServerConfig,
   where: { workspaceId: string; language: string; kinds: readonly string[]; itemIds?: readonly string[]; fields?: readonly string[] },
@@ -109,7 +109,7 @@ export const HTML_FIELD = 'content';
 const STATE_COLUMNS = 'id, kind, item_id, field, language, revision, draft_state, draft_origin, draft_source_hash, published_origin, published_source_hash, published_at';
 const ROW_COLUMNS = `${STATE_COLUMNS}, draft_text, published_text`;
 
-/** What contentTranslationStatus() reads, from the hashes: they are there exactly when the texts are (449d's CHECKs). */
+/** What contentTranslationStatus() reads, from the hashes: they are there exactly when the texts are (461d's CHECKs). */
 export function rowHalves(
   row: Pick<ContentRow, 'draft_state' | 'draft_source_hash' | 'published_source_hash'> | null | undefined,
 ): ContentTranslationHalves | null {
@@ -119,7 +119,7 @@ export function rowHalves(
   } : null;
 }
 
-/** The rows of a kind in a language; with `itemId` an article's text too. Throws ContentSchemaMissingError before 449d. */
+/** The rows of a kind in a language; with `itemId` an article's text too. Throws ContentSchemaMissingError before 461d. */
 export async function readRows(
   config: ServerConfig, where: { workspaceId: string; kind: string; language: string; itemId?: string },
 ): Promise<ContentRow[]> {
@@ -244,7 +244,7 @@ export async function readyUnits(config: ServerConfig, workspaceId: string, hash
   return ready;
 }
 
-/** The languages with a published text of these kinds. Throws ContentSchemaMissingError before 449d. */
+/** The languages with a published text of these kinds. Throws ContentSchemaMissingError before 461d. */
 export async function readPublishedLanguages(config: ServerConfig, where: { workspaceId: string; kinds: readonly string[] }): Promise<string[]> {
   const rows = await allRows<{ language: string }>('reading the languages of published translations', (from, to) =>
     getServiceClient(config).from(CONTENT_TRANSLATIONS_TABLE).select('language')

@@ -1,4 +1,4 @@
--- 449e: answers of the AI in every visitor language, and the reply e-mail in
+-- 461e: answers of the AI in every visitor language, and the reply e-mail in
 -- them (docs/visitor-widget/P2E.md, owner decision 8).
 --
 -- What it adds, all off or unread until someone turns it on:
@@ -39,7 +39,7 @@ ALTER TABLE public.ai_agent_settings
 ALTER TABLE public.widget_edition_settings
   ADD COLUMN IF NOT EXISTS visitor_mail_languages boolean NOT NULL DEFAULT false;
 
-DO $m449e$
+DO $m461e$
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint
@@ -52,7 +52,7 @@ BEGIN
       );
   END IF;
 END
-$m449e$;
+$m461e$;
 
 COMMENT ON COLUMN public.ai_agent_settings.multilingual_answers IS
   'The AI also answers in the visitor languages the Super Admin has Published. Needs the plan key ai_multilingual_answers.';

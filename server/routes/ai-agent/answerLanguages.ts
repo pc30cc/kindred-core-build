@@ -1,6 +1,6 @@
 /**
  * AI Agent router — the languages the workspace's AI answers visitors in
- * (plan key `ai_multilingual_answers`, migration 449e;
+ * (plan key `ai_multilingual_answers`, migration 461e;
  * docs/visitor-widget/P2E.md §9). The rule is shared/aiAnswerLanguages.ts.
  *
  *   GET /answer-languages?workspaceId=   any member: what the AI section's
@@ -13,7 +13,7 @@
  * Both behind requireModule('ai_assistant'). The PUT answers:
  *   400 invalid_params | answer_language_not_published (+ language)
  *   403 owner_or_admin_required | feature_not_available (never for turning it off)
- *   409 ai_languages_migration_required   before 449e
+ *   409 ai_languages_migration_required   before 461e
  *   503 answer_languages_unavailable      the plan, the published list or the
  *                                         settings cannot be read: nothing is saved
  *
@@ -82,7 +82,7 @@ async function readKnown(config: ServerConfig, workspaceId: string): Promise<Kno
   return { planAllows: allows, settings, published, today, pinned: await workspaceDefaultReplyLocale(config, workspaceId, settings, today) };
 }
 
-/** Migration 449e: before it the row has no such column. */
+/** Migration 461e: before it the row has no such column. */
 const isReady = (settings: Stored): boolean => settings.multilingual_answers !== undefined;
 
 const storedLanguages = (settings: Stored): string[] | null => (Array.isArray(settings.answer_languages) ? settings.answer_languages : null);

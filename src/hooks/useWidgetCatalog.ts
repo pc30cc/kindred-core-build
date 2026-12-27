@@ -129,7 +129,7 @@ export interface WorkspaceWidgetCatalog {
   starterExamples?: boolean;
   /** "Book a time" (shared/widgetBooking.ts). Absent on an older backend: it is not offered then. */
   booking?: {
-    /** False before migration 449c: the workspace has no link of its own to set. */
+    /** False before migration 461c: the workspace has no link of its own to set. */
     ready: boolean;
     /** The brand's link, in the platform's own workspace only. */
     brandUrl: string | null;

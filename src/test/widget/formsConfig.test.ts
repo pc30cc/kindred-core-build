@@ -3,7 +3,7 @@
  * GET /api/widget/config with the workspace's own forms
  * (docs/visitor-widget/P3A.md §4), through the real builder over the fake
  * database: what is there with them, and that nothing is without them, before
- * migration 450 or without the plan.
+ * migration 462 or without the plan.
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { Request } from 'express';

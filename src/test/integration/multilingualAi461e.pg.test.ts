@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * 449e — answers in every visitor language and the reply e-mail in them,
+ * 461e — answers in every visitor language and the reply e-mail in them,
  * against a database built by the whole migration chain: everything off at its
  * default, what the list takes and refuses, one template per language and
  * edition, the Super Admin's own wording kept, and the file run twice more.
@@ -19,20 +19,20 @@ import { visitorPackWords } from '../../../server/services/widget/visitorLanguag
 
 const DSN = process.env.TEST_DATABASE_URL;
 const suite = DSN ? describe : describe.skip;
-const SQL = readFileSync(resolve(process.cwd(), 'database/migrations/449e_multilingual_ai_and_visitor_mail.sql'), 'utf8');
+const SQL = readFileSync(resolve(process.cwd(), 'database/migrations/461e_multilingual_ai_and_visitor_mail.sql'), 'utf8');
 
-suite('449e — multilingual answers and visitor mail (real PostgreSQL)', () => {
+suite('461e — multilingual answers and visitor mail (real PostgreSQL)', () => {
   let base: FullChainDatabase;
   const ws = randomUUID();
   const q = async (sql: string, p: unknown[] = []) => (await base.db.query(sql, p)).rows as Array<Record<string, unknown>>;
   const list = (value: string[] | null) => q('UPDATE public.ai_agent_settings SET answer_languages = $1 WHERE workspace_id = $2 RETURNING answer_languages', [value, ws]);
 
   beforeAll(async () => {
-    base = await createFullChainDatabase(DSN!, `multilingual_449e_${Date.now()}`);
+    base = await createFullChainDatabase(DSN!, `multilingual_461e_${Date.now()}`);
     const owner = randomUUID();
-    await q(`INSERT INTO auth.users (id, email) VALUES ($1, 'owner449e@example.test')`, [owner]);
-    await q(`INSERT INTO public.profiles (id, email) VALUES ($1, 'owner449e@example.test') ON CONFLICT DO NOTHING`, [owner]);
-    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'W', 'w-449e', $2)`, [ws, owner]);
+    await q(`INSERT INTO auth.users (id, email) VALUES ($1, 'owner461e@example.test')`, [owner]);
+    await q(`INSERT INTO public.profiles (id, email) VALUES ($1, 'owner461e@example.test') ON CONFLICT DO NOTHING`, [owner]);
+    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'W', 'w-461e', $2)`, [ws, owner]);
     await q(`INSERT INTO public.ai_agent_settings (workspace_id) VALUES ($1) ON CONFLICT DO NOTHING`, [ws]);
     await q(`INSERT INTO public.widget_edition_settings (edition, chat_templates) VALUES ('international', '{}'::jsonb) ON CONFLICT DO NOTHING`);
   }, 600_000);

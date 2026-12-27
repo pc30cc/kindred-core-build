@@ -3,7 +3,7 @@
  * (docs/visitor-widget/P2E.md §8.2, owner decision 8), and its words.
  *
  * Off by default (`widget_edition_settings.visitor_mail_languages`, migration
- * 449e, per edition: Super Admin → Widget settings → Visitor languages), and
+ * 461e, per edition: Super Admin → Widget settings → Visitor languages), and
  * then only for a workspace whose plan has `visitor_mail_languages`. It
  * only ever adds: `visitorMailLanguage` answers null wherever today's choice
  * (resolveEmailScope) should stand, which is also what anything unreadable

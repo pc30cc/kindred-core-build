@@ -56,7 +56,7 @@ describe('screenShareGate', () => {
     expect(await gate({ platform: false })).toBe('screen_share_disabled');
     expect(await gate({ plan: 'no' })).toBe('plan_forbidden');
     expect(await gate({ workspace: false })).toBe('screen_share_disabled');
-    // Before migration 454 the workspace has no switch: off.
+    // Before migration 466 the workspace has no switch: off.
     expect(await gate({ workspace: null })).toBe('screen_share_disabled');
   });
 

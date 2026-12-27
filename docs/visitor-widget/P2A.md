@@ -11,7 +11,7 @@ both brands, as built (2026-12-25; local, not deployed). Translation of messages
 | Call center | Call center → Settings and Super Admin → Call center: the widget's language lists, bounded by the same Super Admin list |
 | Plan keys, flags | `widget_visitor_languages`, for the chat and the call widget (since decision 13; `PLAN_SWITCHES.md`). Without it: the region's languages |
 | Off by default | an empty list is off, and it is the default |
-| Migration | `449_widget_visitor_languages.sql`, before the code |
+| Migration | `461_widget_visitor_languages.sql`, before the code |
 
 Nothing set up by the Super Admin = today: same languages, same config bytes,
 same `runtime-en|fa|tr.js` file names (`src/test/widget/configBaseline.test.ts`).
@@ -167,7 +167,7 @@ node scripts/widget-packs.mjs check de fr                  # every problem of th
 
 ## 5. Server
 
-### 5.1 Storage: `449_widget_visitor_languages.sql`
+### 5.1 Storage: `461_widget_visitor_languages.sql`
 
 - `widget_edition_settings.visitor_languages jsonb NOT NULL DEFAULT '{}'`
   (object, at most 4 kB): `{ "enabled": [ids], "fallback": id|null }`.
@@ -217,7 +217,7 @@ workspace's own (all of them when that intersection is empty).
 4. The platform's fallback.
 5. The first language offered.
 
-A list that is empty, unreadable, or before migration 449: off, as today. The
+A list that is empty, unreadable, or before migration 461: off, as today. The
 last good list is kept for a failed read.
 
 ### 5.4 Super Admin routes
@@ -245,7 +245,7 @@ last good list is kept for a failed read.
 
 `widget_language` accepts a registry id in any case and stores its
 exact form; `widget_languages` is null or 1-60 registry ids (400 otherwise);
-409 `visitor_languages_migration_required` before 449.
+409 `visitor_languages_migration_required` before 461.
 
 And:
 - `GET /:ws` gets `visitor_languages: { on: boolean, offered: {id,name,dir}[],
@@ -423,7 +423,7 @@ never from translations.
 
 | Case | What happens |
 |---|---|
-| Migration 449 missing | Widgets as before; the two saves answer 409 |
+| Migration 461 missing | Widgets as before; the two saves answer 409 |
 | Older loader or cached runtime with a new server | Sends no `ui_language`; runs the pack language's `runtimeUrl`, which carries its words |
 | New files with an older server | No `config.language`: today's behaviour |
 | A language taken off the list | The next `/config` answers another one; the stored pick is dropped |
@@ -468,7 +468,7 @@ New `runtime-lang.js` 2,000 B (1,389 now), `runtime-lang.css` 1,200 B
   `src/test/kb/widgetKbVisitorLanguage.test.ts`,
   `src/test/callWidget/{callVisitorLanguages,callWidgetVisitorLanguages}.test.ts`,
   `src/test/admin/visitorLanguagesSection.test.tsx`.
-- PostgreSQL: `widgetVisitorLanguages449`, `visitorReplyEmail310`.
+- PostgreSQL: `widgetVisitorLanguages461`, `visitorReplyEmail310`.
 
 Where it is proven: `e2e/widgetLanguages.spec.ts` (hermetic, the build's files,
 API in memory), `e2e/callWidgetLanguages.spec.ts` (hermetic, both brands × 20),
@@ -511,7 +511,7 @@ help center's own web pages keep the site's languages, and nothing was run in Sa
 
 ## 14. Rollout and way back
 
-449 by hand on WebYar before the merge, by the migrator on RESPOK. The deploy
+461 by hand on WebYar before the merge, by the migrator on RESPOK. The deploy
 changes nothing a visitor sees. Turning it on: Super Admin → Widget settings →
 Widget templates → Visitor languages, **and** "Widget in Several Languages" in each plan that gets
 them (Plans → the plan → New widget and chat features). Way back: that switch, or

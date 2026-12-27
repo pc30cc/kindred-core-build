@@ -17,7 +17,7 @@ import { visitorFormWords } from '../visitorWords.js';
 import { asPublicForm, planHasForms } from './publicForms.js';
 import { isFormsTableMissing, WIDGET_FORM_COLUMNS, widgetFormOf, type WidgetForm } from './store.js';
 
-/** One form of the workspace, on or off, or null. None before migration 450. Throws when it cannot be read. */
+/** One form of the workspace, on or off, or null. None before migration 462. Throws when it cannot be read. */
 export async function readWidgetForm(sb: ServiceClient, workspaceId: string, formId: string): Promise<WidgetForm | null> {
   const { data, error } = await sb.from('widget_forms').select(WIDGET_FORM_COLUMNS).eq('workspace_id', workspaceId).eq('id', formId).maybeSingle();
   if (error) {

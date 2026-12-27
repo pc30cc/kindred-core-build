@@ -17,7 +17,7 @@ and 280b (`chat_route_claim` and its helpers) and 284 (the inactivity close;
 only while unassigned). 438 gives the Manual queue out once the workspace
 assigns automatically.
 A visitor who ends their own chat: `server/services/widget/controls/endChat.ts`
-and migration 453 ("A visitor ends their chat", below).
+and migration 465 ("A visitor ends their chat", below).
 
 ## How it works
 
@@ -639,7 +639,7 @@ per channel.
 
 Where the plan has `widget_end_chat` and the workspace switched it on (Widget →
 Chat tools; both off by default), the visitor can end their own widget
-conversation from the chat's menu (migration 453,
+conversation from the chat's menu (migration 465,
 `POST /api/widget/conversations/:id/close`; contract:
 `docs/visitor-widget/P6.md`, §5.1). It is a third kind of end beside the
 team's and the quiet period's: `closed_reason` and `closed_by` are `visitor`,
@@ -683,7 +683,7 @@ never `operator` or `inactivity`.
   "Resolved": it is nobody's resolve. One an operator had resolved before the
   visitor ended it stays that operator's (`endedAfterResolve`,
   `shared/inactivityClose.ts`). The rating is the same card and the same scale.
-- **Before 453** the switch cannot be saved (409
+- **Before 465** the switch cannot be saved (409
   `chat_controls_migration_required`), nobody is offered it and the route answers
   that it is off (403). To stop it: the workspace's switch, or the plan's key; a
   widget that is open learns it from its next config, and the route refuses at

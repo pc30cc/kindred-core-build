@@ -581,7 +581,7 @@ SELECT status, count(*) FROM public.conversation_transcript_emails WHERE created
 ```
 
 **Turning the switch on** is a release of its own, and the owner's to ask for:
-the constant in `shared/visitorEmail.ts`, after migration 453 is live. It also
+the constant in `shared/visitorEmail.ts`, after migration 465 is live. It also
 turns on the away thread's email step and puts the two keys in the plan editor;
 no plan has either key and no workspace has either switch on. Settle one thing in
 that release: no migration ever marked the addresses visitors typed before typed

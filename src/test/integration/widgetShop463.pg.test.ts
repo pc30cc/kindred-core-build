@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * 451 — shopping in the chat, against a database built by the whole migration
+ * 463 — shopping in the chat, against a database built by the whole migration
  * chain: every switch off, coupons that are the server's alone, what a row may
  * hold, what goes with a coupon and a workspace, and the file run again.
  *
@@ -15,10 +15,10 @@ import { applyMigrationSql } from './pgMigrationChain';
 
 const DSN = process.env.TEST_DATABASE_URL;
 const suite = DSN ? describe : describe.skip;
-const SQL = readFileSync(resolve(process.cwd(), 'database/migrations/451_widget_shop.sql'), 'utf8');
+const SQL = readFileSync(resolve(process.cwd(), 'database/migrations/463_widget_shop.sql'), 'utf8');
 type Row = Record<string, unknown>;
 
-suite('451 — shopping in the chat (real PostgreSQL)', () => {
+suite('463 — shopping in the chat (real PostgreSQL)', () => {
   let base: FullChainDatabase;
   const [ws, other, owner] = [randomUUID(), randomUUID(), randomUUID()];
   const q = async (sql: string, p: unknown[] = []) => (await base.db.query(sql, p)).rows as Row[];
@@ -35,10 +35,10 @@ suite('451 — shopping in the chat (real PostgreSQL)', () => {
       (SELECT count(*)::int FROM public.workspace_coupons) AS rows`))[0];
 
   beforeAll(async () => {
-    base = await createFullChainDatabase(DSN!, `widget_shop_451_${Date.now()}`);
-    await q(`INSERT INTO auth.users (id, email) VALUES ($1, 'owner451@example.test')`, [owner]);
-    await q(`INSERT INTO public.profiles (id, email) VALUES ($1, 'owner451@example.test') ON CONFLICT DO NOTHING`, [owner]);
-    for (const [id, slug] of [[ws, 'w-451'], [other, 'w-451b']]) await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'W', $2, $3)`, [id, slug, owner]);
+    base = await createFullChainDatabase(DSN!, `widget_shop_463_${Date.now()}`);
+    await q(`INSERT INTO auth.users (id, email) VALUES ($1, 'owner463@example.test')`, [owner]);
+    await q(`INSERT INTO public.profiles (id, email) VALUES ($1, 'owner463@example.test') ON CONFLICT DO NOTHING`, [owner]);
+    for (const [id, slug] of [[ws, 'w-463'], [other, 'w-463b']]) await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'W', $2, $3)`, [id, slug, owner]);
   }, 600_000);
   afterAll(async () => { await base?.drop(); });
 

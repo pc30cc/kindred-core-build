@@ -1,6 +1,6 @@
 /**
  * AI Agent router — two-way translation of a website conversation (plan key
- * `ai_message_translation`, migration 449b; docs/visitor-widget/P2B.md §4-§6).
+ * `ai_message_translation`, migration 461b; docs/visitor-widget/P2B.md §4-§6).
  *
  *   GET   /translation/settings?workspace_id&conversation_id
  *   PUT   /translation/settings           on or off, the visitor's language

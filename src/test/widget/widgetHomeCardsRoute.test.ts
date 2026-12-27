@@ -1,8 +1,8 @@
 // @vitest-environment node
 /**
  * PATCH /api/widget-settings/:ws with `home_cards` and
- * `reply_time_estimate_enabled` (migration 448): what is stored, what is
- * refused by name, the plan, a database from before 448, and the uploaded
+ * `reply_time_estimate_enabled` (migration 460): what is stored, what is
+ * refused by name, the plan, a database from before 460, and the uploaded
  * pictures a save no longer names. (The upload route: with its own tests.)
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -144,7 +144,7 @@ describe('PATCH home_cards', () => {
     expect(state.deleted).toHaveLength(1);
   });
 
-  it('before migration 448: 409 by name, no picture deleted', async () => {
+  it('before migration 460: 409 by name, no picture deleted', async () => {
     state.row = { workspace_id: WS_ID };
     state.updateError = { code: 'PGRST204', message: "Could not find the 'home_cards' column of 'widget_settings' in the schema cache" };
     const cards = await save({ home_cards: [picture('a', key(1))] });

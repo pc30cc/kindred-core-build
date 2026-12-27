@@ -59,7 +59,7 @@ export function ChatControlsSection({ settings, gives, includes, template, langu
   const id = useId();
   const onSale = useKeysOnSale(CONTROLS_PLAN_KEYS);
 
-  // Before migration 453 the page works as before; this part says it is on its way.
+  // Before migration 465 the page works as before; this part says it is on its way.
   if (typeof settings[CONTROL_SWITCHES.menu.column] !== 'boolean') return <Line dir={dir} data-controls-updating>{t('chatControls.updating')}</Line>;
 
   const planned = (part: ControlPart) => gives(CONTROL_SWITCHES[part].planKey);

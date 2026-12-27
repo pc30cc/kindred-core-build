@@ -43,7 +43,7 @@ The brief's P2 list, as far as it applies here:
 | 6 durable identity | the unit row: workspace, source text, format, languages; the run key names its try |
 | Prove it | exhausted credit, no price, failover, double press, late result: §12, on the unit store. Conversation items (agent switching, duplicate sends, mail) are P2B's |
 
-## 2. Database: `449d_content_translations.sql` (done)
+## 2. Database: `461d_content_translations.sql` (done)
 
 Applied by hand on WebYar **before** the merge, after a dry run in `BEGIN … ROLLBACK`; by RESPOK's migrator on
 push. Re-runnable, writes no data. No header index (both tables are new). Needs 280a/379b, 331, 413.
@@ -121,7 +121,7 @@ texts.find(kind, itemId, field, original)   // null when there is none
 texts.outOfDate(kind, itemId, field, original)   // there is one, and the original no longer says it: find() gives null
 ```
 
-Never throws. `texts === NO_CONTENT_TEXTS` (plan off, nothing published, unreadable, before 449d): **take the
+Never throws. `texts === NO_CONTENT_TEXTS` (plan off, nothing published, unreadable, before 461d): **take the
 path of today and rebuild nothing**, so the bytes are the same. Order for one text: the owner's own words in
 exactly this language → `texts` → today's original with its fallbacks.
 
@@ -332,7 +332,7 @@ person may not edit are neither listed nor counted. Errors `{ error, code }`, th
 
 | Route | Request → answer |
 |---|---|
-| `GET /` | `ContentTranslationsOverview`. Works without the plan key and before 449d (`ready: false`) |
+| `GET /` | `ContentTranslationsOverview`. Works without the plan key and before 461d (`ready: false`) |
 | `GET /texts?kind&language&item&status&q&after` | `{ texts: ContentTextView[], next }`, 100 a page. An html text is null without `item` |
 | `PUT /texts` | `{ kind, item_id, field, language, text, source_hash, id, revision, publish? }` → `{ text }`. `id` and `revision` of the row as it was seen (null and 0: there was none); another row now → 409 `translation_changed`. A person's text is reviewed; origin stays `ai` when the AI's text was not changed. The same text with the new `source_hash` = "still right" |
 | `DELETE /texts` | `{ id, revision }` → `{ text }`; drops the draft; a row that was only a draft is gone |
@@ -345,7 +345,7 @@ person may not edit are neither listed nor counted. Errors `{ error, code }`, th
 | 400 `invalid_request`, `invalid_language`, `translation_empty`, `translation_too_long` | shape; a language the widget does not offer now; empty; over `max` |
 | 403 `content_permission_required`, `feature_not_available`, `ai_not_available` | role; plan; AI Assistant module |
 | 404 `content_not_found` | no such kind, item or text |
-| 409 `content_translation_migration_required` | a write before 449d |
+| 409 `content_translation_migration_required` | a write before 461d |
 | 409 `source_changed`, `translation_changed` | the original or the row is another one than was seen |
 | 409 `content_has_own_words` | the text's own screen has this language |
 | 409 `not_reviewed`, `item_incomplete`, `still_published` | publishing an AI draft; a `wholeItem` item without a current text for each non-empty original; `DELETE` on a row that is published and has no draft |
@@ -379,7 +379,7 @@ lane adds `page` and `ai`), `src/i18n/contentTranslationHelp.ts` (help-center la
 - "Mark all as reviewed": one confirmation that says how many nobody opened. "Publish all reviewed".
 - A 409 keeps what was typed and shows both. What is typed remembers the versions it was typed against, on the
   page and in the article's tab: a new read in between is told, and Save does not go over it unseen. Unsaved text: the panel's unsaved-changes guard.
-- One language, no text, no plan (`PlanLockedOverlay` look, with the counts), before 449d, read failure: a
+- One language, no text, no plan (`PlanLockedOverlay` look, with the counts), before 461d, read failure: a
   sentence of its own each. No plan never hides that published texts can be taken back.
 - 1440: languages beside the rows, original and translation next to each other. 390 and 320: one column, the
   language picker on top, no sideways scroll, targets of 44 px. Persian digits in Persian.
@@ -424,8 +424,8 @@ A file not named belongs to nobody: ask the lead. Tests named after a file go wi
 
 **server**: `server/services/contentTranslation/*` (but `resolve.ts`'s signature and `kinds/helpCenter.ts`),
 new `prompt.ts`, `translate.ts`, `estimate.ts`, `edit.ts`; `server/routes/contentTranslations.ts`; the label move
-in `server/routes/widgetSettings.ts`; 449d if it must change. Tests: `src/test/contentTranslation/{kinds,routes,
-aiTranslate,prompt}.test.ts`, `src/test/integration/contentTranslation{s449d,Read,Billing,Edit}.pg.test.ts`.
+in `server/routes/widgetSettings.ts`; 461d if it must change. Tests: `src/test/contentTranslation/{kinds,routes,
+aiTranslate,prompt}.test.ts`, `src/test/integration/contentTranslation{s461d,Read,Billing,Edit}.pg.test.ts`.
 Prove: every kind's `list()` over a fixture (unique keys, valid ids, `source.length ≤ max`, a word for each
 label); two editors, 409 and nothing lost; an AI draft unpublishable by route and SQL; double press, lost answer,
 retry after half a failure, credit gone at text 5 of 12, no price, next model answers: runs counted; an article
@@ -472,7 +472,7 @@ server-rendered `/help/:locale` pages and the sitemap (they need hreflang and ca
 
 ## 14. The foundation (done with this document)
 
-449d with `contentTranslations449d.pg` (whole chain, applied twice more); `types.ts`; the two shared modules;
+461d with `contentTranslations461d.pg` (whole chain, applied twice more); `types.ts`; the two shared modules;
 hashes, registry with one real kind, access, languages, resolver, overview and the mounted router with
 `contentTranslationRead.pg`; `complete.ts` with P2B's tests unchanged; the plan key everywhere it is read
 (`contentTranslationPlanKey`, `configBaseline`); the panel's client and first words. No settings column was
@@ -526,7 +526,7 @@ answer are byte for byte as before.
 
 ### 15.3 Rollout and the way back
 
-1. WebYar: dry-run 449d in `BEGIN … ROLLBACK`, apply it by hand, then merge. RESPOK: its migrator. Before it the
+1. WebYar: dry-run 461d in `BEGIN … ROLLBACK`, apply it by hand, then merge. RESPOK: its migrator. Before it the
    panel says the page is not ready and visitors read the originals.
 2. Check `/config` of a workspace (unchanged), then turn the key on for the plans the owner names, with `widget_visitor_languages` where
    visitors should read more than the region's languages.

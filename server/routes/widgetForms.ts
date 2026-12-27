@@ -1,6 +1,6 @@
 /**
  * The workspace's own widget forms and what visitors answered, for the panel
- * (plan key `advanced_forms`, migration 450; docs/visitor-widget/P3A.md §4.2).
+ * (plan key `advanced_forms`, migration 462; docs/visitor-widget/P3A.md §4.2).
  *
  *   GET    /api/widget-forms/:workspaceId               { available, forms }   any member
  *   POST   /api/widget-forms/:workspaceId               201 { form }           owner, admin

@@ -24,7 +24,7 @@ import { publicHttpsUrl } from './publicLink.js';
 /** The plan key (server/services/billing/capabilityRegistry.ts): off until a plan turns it on. */
 export const ADVANCED_FORMS_KEY = 'advanced_forms';
 
-/** The answer a panel save gives while migration 450 is not applied (409). */
+/** The answer a panel save gives while migration 462 is not applied (409). */
 export const FORMS_MIGRATION_REQUIRED = { error: 'forms_migration_required' } as const;
 
 /**

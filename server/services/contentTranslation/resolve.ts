@@ -9,7 +9,7 @@
  *
  * NO_CONTENT_TEXTS (compare with ===) means there is nothing to lay over: the
  * plan does not have it, nothing is published in the language, it cannot be
- * read, or migration 449d is missing. A caller then takes the path it took
+ * read, or migration 461d is missing. A caller then takes the path it took
  * before this feature, so that its answer has the same bytes. Never throws:
  * a translation is no reason to refuse a visitor anything.
  *
@@ -69,7 +69,7 @@ export function contentTextsOf(language: string, rows: readonly PublishedText[],
 const SNAPSHOT_KINDS = CONTENT_KINDS.filter((k) => k.served === 'snapshot').map((k) => k.id);
 
 const FRESH_MS = 60_000;
-/** After a failed read, or while 449d is missing. */
+/** After a failed read, or while 461d is missing. */
 const RETRY_MS = 10_000;
 
 interface Loaded { workspaceId: string; texts: ContentTexts; failed: boolean }

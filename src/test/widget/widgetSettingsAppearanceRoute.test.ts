@@ -31,7 +31,7 @@ const state = vi.hoisted(() => ({
   aiGreets: false,
   aiAnswers: false,
   uploads: 0,
-  /** widget_edition_settings.visitor_languages; null: the column is not there (before migration 449). */
+  /** widget_edition_settings.visitor_languages; null: the column is not there (before migration 461). */
   languages: {} as Record<string, unknown> | null,
   edition: 'international' as 'iran' | 'international' | null,
   shipped: new Set<string>(),
@@ -205,7 +205,7 @@ describe('PATCH widget_language and logo_url', () => {
     expect((await call('PATCH', '', { widget_language: 'ar' })).body).toEqual({ error: 'visitor_language_not_offered', id: 'ar' });
   });
 
-  it('before migration 449 a language pack is a 409, and `locale` never takes one', async () => {
+  it('before migration 461 a language pack is a 409, and `locale` never takes one', async () => {
     state.languages = null;
     expect(await call('PATCH', '', { widget_language: 'de' })).toMatchObject({ status: 409, body: { error: 'visitor_languages_migration_required' } });
     expect((await call('PATCH', '', { widget_language: 'fa' })).status).toBe(200);

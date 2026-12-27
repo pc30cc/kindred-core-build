@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * 454 — calls from the chat and a screen shown in a call, against a database
+ * 466 — calls from the chat and a screen shown in a call, against a database
  * built by the whole migration chain: both switches off, the platform's own
  * off, a share that ends with its call however it ends, the two conditional
  * updates that keep a recording and a share apart, and the file run again.
@@ -18,10 +18,10 @@ import { applyMigrationSql } from './pgMigrationChain';
 
 const DSN = process.env.TEST_DATABASE_URL;
 const suite = DSN ? describe : describe.skip;
-const SQL = readFileSync(resolve(process.cwd(), 'database/migrations/454_call_screen_share.sql'), 'utf8');
+const SQL = readFileSync(resolve(process.cwd(), 'database/migrations/466_call_screen_share.sql'), 'utf8');
 type Row = Record<string, unknown>;
 
-suite('454 — a screen shown in a call (real PostgreSQL)', () => {
+suite('466 — a screen shown in a call (real PostgreSQL)', () => {
   let base: FullChainDatabase;
   const [ws, owner] = [randomUUID(), randomUUID()];
   const q = async (sql: string, p: unknown[] = []) => (await base.db.query(sql, p)).rows as Row[];
@@ -48,10 +48,10 @@ suite('454 — a screen shown in a call (real PostgreSQL)', () => {
       (SELECT count(*)::int FROM public.call_sessions WHERE screen_share IS NOT NULL) AS shares`))[0];
 
   beforeAll(async () => {
-    base = await createFullChainDatabase(DSN!, `p7_share_454_${Date.now()}`);
-    await q(`INSERT INTO auth.users (id, email) VALUES ($1, 'owner454@example.test')`, [owner]);
-    await q(`INSERT INTO public.profiles (id, email) VALUES ($1, 'owner454@example.test') ON CONFLICT DO NOTHING`, [owner]);
-    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'W', 'w-454', $2)`, [ws, owner]);
+    base = await createFullChainDatabase(DSN!, `p7_share_466_${Date.now()}`);
+    await q(`INSERT INTO auth.users (id, email) VALUES ($1, 'owner466@example.test')`, [owner]);
+    await q(`INSERT INTO public.profiles (id, email) VALUES ($1, 'owner466@example.test') ON CONFLICT DO NOTHING`, [owner]);
+    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'W', 'w-466', $2)`, [ws, owner]);
   }, 600_000);
   afterAll(async () => { await base?.drop(); });
 

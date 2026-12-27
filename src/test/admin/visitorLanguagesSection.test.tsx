@@ -6,7 +6,7 @@
  * pass or has no files that cannot be published; a machine translation that
  * asks first; the fallback; the preview, which asks no route and saves
  * nothing; what a refused save says; an older backend; and the page before
- * migration 449.
+ * migration 461.
  *
  * @vitest-environment jsdom
  */
@@ -273,7 +273,7 @@ describe('what cannot be saved', () => {
     expect(state.puts).toEqual([{ enabled: ['en', 'de', 'es'], fallback: 'de' }]);
   });
 
-  it('before migration 449 the page is read only and says why', async () => {
+  it('before migration 461 the page is read only and says why', async () => {
     Object.assign(state.stored, { ready: false, enabled: [], preview: [], fallback: null });
     await mount();
     expect(screen.getByText(W.migrationNote)).toBeTruthy();

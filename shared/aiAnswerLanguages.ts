@@ -6,7 +6,7 @@
  * A plan feature: the Super Admin turns `ai_multilingual_answers` on per plan
  * (off by default, so off on every plan; no migration names it), and the
  * workspace turns it on for itself (`ai_agent_settings.multilingual_answers`,
- * migration 449e). Its languages are those the Super Admin has Published for
+ * migration 461e). Its languages are those the Super Admin has Published for
  * visitors, narrowed by the workspace's own list (`answer_languages`, null =
  * all of them). It needs neither the widget's language choice nor the
  * operators' translation, and turns neither on.
@@ -30,7 +30,7 @@ export function aiMultilingualPlanAllows(planValue: unknown): boolean {
 export interface AiAnswerLanguagesInput {
   /** The plan's effective `ai_multilingual_answers`; anything but `true` is off. */
   planValue: unknown;
-  /** `ai_agent_settings.multilingual_answers`; undefined before migration 449e. */
+  /** `ai_agent_settings.multilingual_answers`; undefined before migration 461e. */
   switchOn: unknown;
   /** `ai_agent_settings.answer_languages`; null = every published one. */
   chosen: readonly unknown[] | null | undefined;
@@ -62,7 +62,7 @@ export type AnswerLanguageRow = Pick<VisitorLanguage, 'id' | 'name' | 'english' 
 
 /** GET and PUT answer this. */
 export interface AnswerLanguagesView {
-  /** False before migration 449e: nothing can be saved. */
+  /** False before migration 461e: nothing can be saved. */
   ready: boolean;
   /** The plan has the key. Without it `published`, `chosen` and `effective` are empty (null). */
   available: boolean;

@@ -6,7 +6,7 @@ this document (the foundation, §11); everything else is a lane's (§12).
 
 | | |
 |---|---|
-| Migration | `449c_widget_booking_language_preview.sql` (done), before the code |
+| Migration | `461c_widget_booking_language_preview.sql` (done), before the code |
 | New plan keys, flags | since decision 13: `widget_quick_topics`, `widget_booking_page` (with quick topics); home cards keep `widget_home_cards`. `PLAN_SWITCHES.md` |
 | New config keys | `templateOptions.homeTopics`, `templateOptions.topics[].departmentId`, `availability.unknown`: each only when used |
 | New widget files | none. Every budget stays as it is |
@@ -59,12 +59,12 @@ this document (the foundation, §11); everything else is a lane's (§12).
 
 ## 2. Database (done)
 
-`449c`: `widget_settings.booking_url text NULL`, `widget_edition_settings.booking_url text NULL` (both: https,
+`461c`: `widget_settings.booking_url text NULL`, `widget_edition_settings.booking_url text NULL` (both: https,
 at most 2048), and a check that `visitor_languages.preview`, when there, is a list. Additive, re-runnable,
 writes no data, no table (no purge list), no RLS change. Proven over the full chain and twice more:
-`src/test/integration/widgetBookingPreview449c.pg.test.ts`.
+`src/test/integration/widgetBookingPreview461c.pg.test.ts`.
 
-| Before 449c | Then |
+| Before 461c | Then |
 |---|---|
 | Reads | `booking_url` absent = no link; the languages as today |
 | `PATCH /api/widget-settings/:ws` with `booking_url` | 409 `booking_migration_required` (done) |
@@ -186,7 +186,7 @@ pasted: a longer address stays whole, is refused with a text that names the 300,
 ### 4.2 Server
 
 - `PATCH /api/widget-settings/:ws { booking_url: string | null }` (done): 400 "Invalid input" with issue
-  `invalid_booking_url`; 403 `plan_upgrade_required` (`widget_booking_page`); 409 before 449c. `''` clears it.
+  `invalid_booking_url`; 403 `plan_upgrade_required` (`widget_booking_page`); 409 before 461c. `''` clears it.
 - On a save of `widget_template_options`, a topic's `departmentId` that is no department of this workspace that
   takes chats is dropped before the write (a deleted department must not block the save); the answer shows it
   gone. An unreadable list drops nothing. The Super Admin's catalog never stores a `departmentId`.
@@ -405,7 +405,7 @@ Patches: `/tmp/claude-0/s/325894114513/scratchpad/qa/patches/`; they applied cle
 
 ## 11. The foundation (done with this document)
 
-`449c` and its pg test; `types.ts`, `models.ts`; `shared/widgetBooking.ts`; topics, `homeTopics` and the
+`461c` and its pg test; `types.ts`, `models.ts`; `shared/widgetBooking.ts`; topics, `homeTopics` and the
 built-in contact words in `shared/chatTemplateCatalog.ts`; `shared/widgetStarterPresets.ts`; the three states in
 `shared/visitorLanguages.ts` and the two lines of `server/services/widget/visitorLanguages.ts`; the checks and
 the direction rule in `shared/visitorLanguagePack.ts`; `shared/visitorLanguageReview.{ts,json}`,
@@ -476,7 +476,7 @@ complete suite on a still tree.
 
 ## 13. Rollout (written down, not executed)
 
-1. Apply 449c by hand on WebYar before the merge; RESPOK's migrator applies it.
+1. Apply 461c by hand on WebYar before the merge; RESPOK's migrator applies it.
 2. After the deploy nothing is on. Per brand, in Super Admin → Widget settings → Widget templates: the booking
    link; the languages (Preview, look, Published).
 3. Per plan, after the owner names them: "Quick Topics in the Widget", "Book a Time", "Widget in Several Languages" and home cards in the plan

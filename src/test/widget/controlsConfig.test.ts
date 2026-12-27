@@ -87,7 +87,7 @@ describe('config.controls', () => {
     expect((await configOf({ id: 't2', row: { rating_style: 'stars' } })).controls).toMatchObject({ rating: 'stars', end: false });
   });
 
-  it.each(TEMPLATES)('off, without the plan or before migration 453: the same bytes as before (%s)', async (id, edition) => {
+  it.each(TEMPLATES)('off, without the plan or before migration 465: the same bytes as before (%s)', async (id, edition) => {
     const bare = JSON.stringify(await configOf({ id, edition }));
     expect(bare).not.toMatch(/"controls|runtime-(menu|window|print)/);
     for (const opts of [

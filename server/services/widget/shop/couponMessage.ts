@@ -24,7 +24,7 @@ export interface CouponMessage { body: string; metadata: { [SHOP_META_KEY]: Shop
 
 /** The language of the conversation: the visitor's as it is known there, else the widget's. */
 async function conversationLanguage(config: ServerConfig, conversationId: string, snap: WorkspaceWidgetSnapshot): Promise<string> {
-  // Before 449b, or while it cannot be read, nothing was chosen or detected.
+  // Before 461b, or while it cannot be read, nothing was chosen or detected.
   const kept = await readTranslationSettings(config, conversationId).catch(() => null);
   const { language } = await visitorLanguageOf(config, conversationId, kept);
   return language ?? widgetLocaleFor((snap.settings ?? {}) as { widget_language?: string | null; locale?: string | null }, null, await getPlatformAllowedLocales(config));

@@ -48,7 +48,7 @@
 1. تصمیم‌های ۱ تا ۴ گرفته شده است.
 2. اگر تصمیم ۲ «یک‌جا» است، P7 هم در شاخه است و بخش ۱۴ پر شده. آزمون کامل، روی کدی که دیگر عوض نمی‌شود، سبز است.
 3. شاخه با `main` یکی شده است. تا ۲۶ دسامبر `main` شانزده commit جلوتر بود، بدون مایگریشن تازه. پنج فایل در هر دو طرف عوض شده‌اند و دقت می‌خواهند: `src/i18n/locales/en.ts`، `fa.ts`، `tr.ts`، `src/pages/app/WidgetPage.tsx` و `vite.config.ts`.
-4. هیچ مایگریشن دیگری با شمارهٔ ۴۴۸ به بعد در `main` نیست.
+4. هیچ مایگریشن دیگری با شمارهٔ ۴۶۰ به بعد در `main` نیست.
 5. CI سبز است، یعنی همهٔ کارهایی که روی PR اجرا می‌شوند: `ci.yml`، `widget-quality.yml`، `widget-language-matrix.yml`، `call-widget-matrix.yml`، `store-plugins.yml` (آزمون دو افزونهٔ فروشگاه، بدون فروشگاه؛ تازه است و هنوز یک بار هم روی GitHub اجرا نشده) و بقیه. آزمون افزونه‌ها با فروشگاه واقعی در CI نیست (بخش ۱۱).
 6. فهرست مایگریشن‌های اجراشده (`public._schema_migrations`) در هر دو دیتابیس ۴۱۲ فایل دارد و آخرینش `447_start_over_keeps_ai_prices_whole.sql` است.
 7. آخرین پشتیبان موفق بوده است: وب‌یار در Coolify (هر روز 02:13 UTC) و نسخهٔ بیرون از سرور هر دو برند (03:00 UTC) در مدیریت کل ← دیتابیس. پشتیبان Coolify برای RESPOK باید روی سرور دیده شود.
@@ -79,27 +79,27 @@
 
 - فقط اضافه می‌کنند، و دوباره اجرا شدنشان چیزی را عوض نمی‌کند. به جدول‌های مالی و بایگانی دست نمی‌زنند.
 - **هیچ ایندکسی لازم نیست از پیش با `CREATE INDEX CONCURRENTLY` ساخته شود:** همهٔ ایندکس‌ها روی جدول‌های تازه و خالی‌اند، و سرآغاز هیچ فایلی چنین چیزی نمی‌خواهد.
-- backend قدیمی با آن‌ها کار می‌کند، چون چیزهای تازه را نمی‌بیند. از تابع‌هایی که گفتگوها از آن‌ها می‌گذرند فقط `ensure_active_conversation` عوض می‌شود (در 452، با همان ورودی‌ها)؛ هر گفتگوی تازه از آن می‌گذرد و برای همین در ۵.۵ جدا امتحان می‌شود. دو تابع دیگر هم عوض می‌شوند، `admin_reset_settings_tables` و `admin_reset_operational_tables`: فهرست جدول‌ها برای «حذف داده‌ها» در مدیریت کل ← دیتابیس، که فقط نام جدول‌های تازه به آن‌ها اضافه می‌شود. پس می‌شود روزها پیش از merge اجرایشان کرد.
+- backend قدیمی با آن‌ها کار می‌کند، چون چیزهای تازه را نمی‌بیند. از تابع‌هایی که گفتگوها از آن‌ها می‌گذرند فقط `ensure_active_conversation` عوض می‌شود (در 464، با همان ورودی‌ها)؛ هر گفتگوی تازه از آن می‌گذرد و برای همین در ۵.۵ جدا امتحان می‌شود. دو تابع دیگر هم عوض می‌شوند، `admin_reset_settings_tables` و `admin_reset_operational_tables`: فهرست جدول‌ها برای «حذف داده‌ها» در مدیریت کل ← دیتابیس، که فقط نام جدول‌های تازه به آن‌ها اضافه می‌شود. پس می‌شود روزها پیش از merge اجرایشان کرد.
 - backend تازه بدون آن‌ها هم کار می‌کند: امکان تازه را نشان نمی‌دهد و ذخیره‌اش خطای 409 با کد `…_migration_required` می‌گیرد. بعد از اجرای مایگریشن، بدون راه‌اندازی دوباره درست می‌شود.
 - هر فایل خودش `lock_timeout` پنج‌ثانیه‌ای دارد و قفل‌هایش در اجرای واقعی کوتاه‌اند. اگر فایلی پیش از انتشار عوض شد، `sha256` آن در این جدول هم باید عوض شود.
 
 | فایل (اول `sha256`) | چه اضافه می‌کند | قفل کوتاه روی این جدول‌های زنده | داده می‌نویسد؟ |
 |---|---|---|---|
-| `448_widget_first_impression` (`55c8f721622d`) | ستون‌های کارت‌های صفحهٔ اول و زمان پاسخ | `widget_settings` | نه |
-| `449_widget_visitor_languages` (`d64cd9e9e9d8`) | زبان‌های بازدیدکننده | `widget_edition_settings`، `widget_settings`، `platform_call_center_settings`، `call_center_settings` | نه |
-| `449b_message_translation` (`7922a6f4878a`) | ترجمهٔ پیام: دو جدول | `profiles`، `conversations`، `conversation_messages`، `workspaces` | نه |
-| `449c_widget_booking_language_preview` (`2d8276a1d7a8`) | لینک رزرو و پیش‌نمایش زبان؛ بعد از 449 | `widget_settings`، `widget_edition_settings` | نه |
-| `449d_content_translations` (`66f5409f1b5c`) | محتوای چندزبانه: دو جدول | `knowledge_base_articles`، `knowledge_base_categories`، `workspace_departments`، `widget_smart_rules`، `call_center_settings`، `workspaces` | نه |
-| `449e_multilingual_ai_and_visitor_mail` (`3d8394bd4755`) | پاسخ و ایمیل چندزبانه | `ai_agent_settings`، `widget_edition_settings` | **۳۴ سطر** در `email_templates` (۱۷ زبان برای هر برند)، فقط جایی که سطری نیست |
-| `450_widget_forms` (`d19ae3ebb6e5`) | فرم‌ها: دو جدول؛ بعد از 449d | `workspaces`، `contacts`، `conversations`، `conversation_messages` | یک سطر در `data_retention_policies`، خاموش |
-| `450b_widget_flows` (`17bda63dd6fa`) | گفتگوی مرحله‌ای: سه جدول؛ بعد از 449d | `workspaces`، `conversations`، `conversation_messages` | یک سطر در `data_retention_policies`، خاموش |
-| `450c_qna_question_starts_a_flow` (`fbd3ab0bea99`) | یک ستون: گفتگوی مرحله‌ایِ هر پرسش پیشنهادی | `ai_agent_qna` | نه |
-| `451_widget_shop` (`a165326e2a1a`) | کلیدهای خرید و جدول کد تخفیف؛ بعد از 449d | `widget_settings`، `workspaces` | نه |
-| `452_visitor_tickets` (`22fa9f409afb`) | تیکت: دو ستون، یک جدول، دو تابع تازه و `ensure_active_conversation` که حالا تیکت باز بازدیدکننده را هم پیدا می‌کند؛ بعد از 450b | `widget_settings`، `workspaces`، `conversations`، `workspace_departments` | نه |
-| `453_visitor_chat_controls` (`166d333c653e`) | ابزارهای گفتگو: هفت ستون، یک جدول و تابع‌های پایان گفتگو، متن گفتگو و یادآوری امتیاز | `widget_settings`، `conversation_transcript_emails`، `workspaces`، `conversations` | **۶ سطر** در `email_templates` (`visitor_rating_reminder`، سه زبان برای هر برند)، فقط جایی که سطری نیست |
-| 454 (P7) | **بعد از merge آن پر شود (بخش ۱۴)** | | |
+| `460_widget_first_impression` (`0f310c0157fd`) | ستون‌های کارت‌های صفحهٔ اول و زمان پاسخ | `widget_settings` | نه |
+| `461_widget_visitor_languages` (`85049f8326a1`) | زبان‌های بازدیدکننده | `widget_edition_settings`، `widget_settings`، `platform_call_center_settings`، `call_center_settings` | نه |
+| `461b_message_translation` (`b3b5e274f3e9`) | ترجمهٔ پیام: دو جدول | `profiles`، `conversations`، `conversation_messages`، `workspaces` | نه |
+| `461c_widget_booking_language_preview` (`c4806c0dd969`) | لینک رزرو و پیش‌نمایش زبان؛ بعد از 461 | `widget_settings`، `widget_edition_settings` | نه |
+| `461d_content_translations` (`4b59eb1eeccc`) | محتوای چندزبانه: دو جدول | `knowledge_base_articles`، `knowledge_base_categories`، `workspace_departments`، `widget_smart_rules`، `call_center_settings`، `workspaces` | نه |
+| `461e_multilingual_ai_and_visitor_mail` (`20a5551d4e71`) | پاسخ و ایمیل چندزبانه | `ai_agent_settings`، `widget_edition_settings` | **۳۴ سطر** در `email_templates` (۱۷ زبان برای هر برند)، فقط جایی که سطری نیست |
+| `462_widget_forms` (`efdafe30d904`) | فرم‌ها: دو جدول؛ بعد از 461d | `workspaces`، `contacts`، `conversations`، `conversation_messages` | یک سطر در `data_retention_policies`، خاموش |
+| `462b_widget_flows` (`bfbd0c1aac5c`) | گفتگوی مرحله‌ای: سه جدول؛ بعد از 461d | `workspaces`، `conversations`، `conversation_messages` | یک سطر در `data_retention_policies`، خاموش |
+| `462c_qna_question_starts_a_flow` (`9e4e155c3438`) | یک ستون: گفتگوی مرحله‌ایِ هر پرسش پیشنهادی | `ai_agent_qna` | نه |
+| `463_widget_shop` (`8126a8dccb8f`) | کلیدهای خرید و جدول کد تخفیف؛ بعد از 461d | `widget_settings`، `workspaces` | نه |
+| `464_visitor_tickets` (`030899d0eb4b`) | تیکت: دو ستون، یک جدول، دو تابع تازه و `ensure_active_conversation` که حالا تیکت باز بازدیدکننده را هم پیدا می‌کند؛ بعد از 462b | `widget_settings`، `workspaces`، `conversations`، `workspace_departments` | نه |
+| `465_visitor_chat_controls` (`d80ca9fa124f`) | ابزارهای گفتگو: هفت ستون، یک جدول و تابع‌های پایان گفتگو، متن گفتگو و یادآوری امتیاز | `widget_settings`، `conversation_transcript_emails`، `workspaces`، `conversations` | **۶ سطر** در `email_templates` (`visitor_rating_reminder`، سه زبان برای هر برند)، فقط جایی که سطری نیست |
+| `466_call_screen_share` (`1ea1945b7fdf`) | تماس از گفتگو و اشتراک صفحه: سه ستون و یک تریگر | `widget_settings`، `call_sessions` | نه |
 
-**فایل 334 را بعد از 452 جداگانه دوباره اجرا نکنید:** نسخهٔ قدیمی `ensure_active_conversation` را برمی‌گرداند و پیام بعدی یک بازدیدکننده دیگر تیکت بازش را پیدا نمی‌کند.
+**فایل 334 را بعد از 464 جداگانه دوباره اجرا نکنید:** نسخهٔ قدیمی `ensure_active_conversation` را برمی‌گرداند و پیام بعدی یک بازدیدکننده دیگر تیکت بازش را پیدا نمی‌کند.
 
 ## ۵. دیتابیس وب‌یار: با دست، پیش از merge
 
@@ -111,27 +111,27 @@
 
 ```bash
 umask 077; set -o pipefail
-C=oqzy9q4ovntam9jgf7nxzqun; D=webyar; K=/root/webyar-migrate-448
+C=oqzy9q4ovntam9jgf7nxzqun; D=webyar; K=/root/webyar-migrate-460
 COMMIT=PUT_THE_FULL_COMMIT_ID_HERE
 B=https://raw.githubusercontent.com/pc30cc/kindred-core-build/$COMMIT
-F="448_widget_first_impression 449_widget_visitor_languages 449b_message_translation
-449c_widget_booking_language_preview 449d_content_translations 449e_multilingual_ai_and_visitor_mail
-450_widget_forms 450b_widget_flows 450c_qna_question_starts_a_flow 451_widget_shop
-452_visitor_tickets 453_visitor_chat_controls"
+F="460_widget_first_impression 461_widget_visitor_languages 461b_message_translation
+461c_widget_booking_language_preview 461d_content_translations 461e_multilingual_ai_and_visitor_mail
+462_widget_forms 462b_widget_flows 462c_qna_question_starts_a_flow 463_widget_shop
+464_visitor_tickets 465_visitor_chat_controls 466_call_screen_share"
 mkdir -p $K/scripts $K/database/migrations
 curl -fsSL $B/scripts/migrate-database.sh -o $K/scripts/migrate-database.sh
 for f in $F; do curl -fsSL $B/database/migrations/$f.sql -o $K/database/migrations/$f.sql; done
 ( cd $K/database/migrations && sha256sum *.sql | cut -c1-12,65- )
 ```
 
-خروجی باید با `sha256`های بخش ۴ یکی باشد. نام فایل P7 بعد از آمدنش به `F` اضافه شود.
+خروجی باید با `sha256`های بخش ۴ یکی باشد.
 
 **۵.۲ پشتیبان.** دادهٔ مشتری دارد؛ همان‌جا بماند و جایی فرستاده نشود:
 
 ```bash
-docker exec $C pg_dump -U postgres -Fc $D > $K/pre-448-full.dump
-docker exec $C pg_dump -U postgres -s $D > $K/pre-448-schema.sql
-docker exec -i $C pg_restore -l < $K/pre-448-full.dump | grep -c 'TABLE DATA'
+docker exec $C pg_dump -U postgres -Fc $D > $K/pre-460-full.dump
+docker exec $C pg_dump -U postgres -s $D > $K/pre-460-schema.sql
+docker exec -i $C pg_restore -l < $K/pre-460-full.dump | grep -c 'TABLE DATA'
 ```
 
 عدد آخر باید چندصد باشد (در دیتابیس آزمایشی ۳۵۰). صفر یا خطا یعنی پشتیبان به درد نمی‌خورد؛ بایستید.
@@ -142,14 +142,14 @@ docker exec -i $C pg_restore -l < $K/pre-448-full.dump | grep -c 'TABLE DATA'
 Q="SELECT (SELECT count(*) FROM public.email_templates) AS templates, (SELECT count(*) FROM public.data_retention_policies) AS policies;"
 { echo 'BEGIN;'; echo "$Q"
   for run in 1 2; do
-    for f in $F; do echo "\\i /tmp/m448/database/migrations/$f.sql"; done
+    for f in $F; do echo "\\i /tmp/m460/database/migrations/$f.sql"; done
     echo "$Q"
   done
   echo 'ROLLBACK;'; } > $K/dry-run.sql
-docker exec $C mkdir -p /tmp/m448
-docker cp $K/database $C:/tmp/m448/
+docker exec $C mkdir -p /tmp/m460
+docker cp $K/database $C:/tmp/m460/
 docker exec -i $C psql -X -U postgres -d $D -v ON_ERROR_STOP=1 < $K/dry-run.sql | tee $K/dry-run.log; echo "exit $?"
-docker exec $C rm -rf /tmp/m448
+docker exec $C rm -rf /tmp/m460
 ```
 
 باید `exit 0` بدهد. از سه شمارش، دومی ۴۰ قالب ایمیل و ۲ سیاست نگهداشت بیشتر از اولی است، و سومی با دومی یکی است. اگر خطا بدهد همان‌جا می‌ایستد و چیزی در دیتابیس نمی‌ماند.
@@ -157,20 +157,20 @@ docker exec $C rm -rf /tmp/m448
 **۵.۴ اجرای واقعی**، بعد از موافقت شما با نتیجهٔ آزمایش:
 
 ```bash
-docker exec $C mkdir -p /tmp/m448
-docker cp $K/scripts $C:/tmp/m448/
-docker cp $K/database $C:/tmp/m448/
+docker exec $C mkdir -p /tmp/m460
+docker cp $K/scripts $C:/tmp/m460/
+docker cp $K/database $C:/tmp/m460/
 docker exec -e DATABASE_URL=postgresql://postgres@/$D -e PGOPTIONS='-c lock_timeout=5s' $C \
-  bash /tmp/m448/scripts/migrate-database.sh 2>&1 | tee -a $K/apply.log
+  bash /tmp/m460/scripts/migrate-database.sh 2>&1 | tee -a $K/apply.log
 ```
 
-باید بگوید `Applied: 12`. دستور آخر را یک بار دیگر بزنید: `Applied: 0, already up to date: 12`. بعد `docker exec $C rm -rf /tmp/m448`. اگر وسط کار ایستاد، فایل‌های تمام‌شده ثبت شده‌اند و همان دستور از فایل ناتمام ادامه می‌دهد.
+باید بگوید `Applied: 13`. دستور آخر را یک بار دیگر بزنید: `Applied: 0, already up to date: 13`. بعد `docker exec $C rm -rf /tmp/m460`. اگر وسط کار ایستاد، فایل‌های تمام‌شده ثبت شده‌اند و همان دستور از فایل ناتمام ادامه می‌دهد.
 
 **۵.۵ بررسی:**
 
 ```sql
 SELECT count(*) FROM public._schema_migrations;   -- 424
-SELECT filename, applied_at FROM public._schema_migrations WHERE filename >= '448' ORDER BY 1;
+SELECT filename, applied_at FROM public._schema_migrations WHERE filename >= '460' ORDER BY 1;
 SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relrowsecurity   -- 12
    AND relname IN ('conversation_translation_settings','message_translations','workspace_content_translations',
        'content_translation_units','widget_forms','widget_form_submissions','widget_flows','widget_flow_revisions',
@@ -188,7 +188,7 @@ SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid;   -- nothing
 بعد با همان backend قدیمی، روی سایت خود پلتفرم:
 
 - ویجت و پنل را یک بار باز کنید: باید مثل قبل باشند.
-- در یک پنجرهٔ ناشناس، گفتگوی **تازه‌ای** شروع کنید، دو پیام بفرستید و از صندوق ورودی جواب بدهید: باید فقط یک گفتگو ساخته شده باشد. این همان تابعی است که 452 عوض کرده.
+- در یک پنجرهٔ ناشناس، گفتگوی **تازه‌ای** شروع کنید، دو پیام بفرستید و از صندوق ورودی جواب بدهید: باید فقط یک گفتگو ساخته شده باشد. این همان تابعی است که 464 عوض کرده.
 
 **۵.۶ ثبت:** نام هر فایل با ساعت UTC آن در فهرست مایگریشن‌های `CLAUDE.md`، در همان PR و پیش از merge؛ و در پایگاه دانش روی مک.
 
@@ -196,7 +196,7 @@ SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid;   -- nothing
 
 اپ 40 (migrator) بعد از هر merge مایگریشن‌ها را خودش اجرا می‌کند و منتظر کسی نمی‌ماند. پس **آزمایش آن باید پیش از merge انجام شود**:
 
-1. گام‌های ۵.۱ تا ۵.۳ را با `C=k6pnithcamskd4trrpo6jabv` و `K=/root/respok-migrate-448` تکرار کنید. `D` نام دیتابیسی است که در `DATABASE_URL` اپ 32 آمده (باید روی سرور دیده شود). از پوشهٔ وب‌یار استفاده نکنید.
+1. گام‌های ۵.۱ تا ۵.۳ را با `C=k6pnithcamskd4trrpo6jabv` و `K=/root/respok-migrate-460` تکرار کنید. `D` نام دیتابیسی است که در `DATABASE_URL` اپ 32 آمده (باید روی سرور دیده شود). از پوشهٔ وب‌یار استفاده نکنید.
 2. فایل `/data/respok/migrator/overlay.sql` را بخوانید (باید روی سرور دیده شود). بعد از مایگریشن‌ها اجرا می‌شود و فقط باید نام و مقدارهای وب‌یار را عوض کند. اگر یکی از این‌ها در آن بود، بایستید:
    - قالب‌های ایمیل زبان‌های تازه یا `visitor_rating_reminder` را پاک یا بازنویسی می‌کند؛
    - بدون شرط روی `widget_settings` یا `widget_edition_settings` می‌نویسد؛
@@ -482,7 +482,7 @@ docker logs --since 1h $(docker ps --format '{{.Names}}' | grep "^$UUID-") 2>&1 
 
 P5 و P6 در همهٔ بخش‌های بالا آمده‌اند. فقط P7 (تماس و درخواست تماس از داخل گفتگو، اشتراک صفحه) مانده است.
 
-| پرسش | P7، مایگریشن 454 |
+| پرسش | P7، مایگریشن 466 |
 |---|---|
 | نام فایل و `sha256` | پر شود |
 | جدول‌ها و قفل‌های زنده | پر شود |
@@ -494,14 +494,14 @@ P5 و P6 در همهٔ بخش‌های بالا آمده‌اند. فقط P7 (ت
 
 **تا ۲۷ دسامبر این‌ها معلوم است.** P7 هنوز ساخته می‌شود، پس پیش از پر کردن جدول دوباره بررسی شود:
 
-- 454 به جدول زندهٔ `call_sessions` ستون و تریگر اضافه می‌کند.
+- 466 به جدول زندهٔ `call_sessions` ستون و تریگر اضافه می‌کند.
 - دو کلید می‌آورد (`widget_call_actions` و `call_screen_share`)؛ با ۲۴ کلید امروز می‌شود **۲۶**، که ۲۴ تای آن در ویرایش پلن دیده می‌شود.
 - اشتراک صفحه کلید سومی هم دارد: مدیریت کل ← مرکز تماس ← قابلیت‌ها. نمایش صفحه از ایران از رلهٔ ایران می‌گذرد و پهنای باند آن را مصرف می‌کند.
 - P7 مجوز اتصال همهٔ تماس‌ها را عوض می‌کند (فقط دوربین و میکروفون). پس بخش ۹ باید تماس همکاران و تماس از اپ‌های موبایل را هم امتحان کند.
 
 **سپس در این سند عوض شود:**
 
-- عدد ۴۲۴ در بخش‌های ۵ و ۶ (می‌شود ۴۲۵) و `Applied: 12` در ۵.۴؛
+- عدد ۴۲۴ در بخش‌های ۵ و ۶ (می‌شود ۴۲۵) و `Applied: 13` در ۵.۴؛
 - فهرست `F` در ۵.۱، جدول بخش ۴ و «دوازده فایل» در همان بخش؛
 - عدد ۲۴ کلید در بخش‌های ۱، ۳ و ۱۳، پرس‌وجوی بخش ۹، و جدول‌های ۱۰.۲ و ۱۳.۲؛
 - حجم اولین باز شدن ویجت در بخش‌های ۱ و ۹، و تصمیم ۱۴؛

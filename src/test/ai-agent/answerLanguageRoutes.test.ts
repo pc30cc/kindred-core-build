@@ -138,7 +138,7 @@ describe('reading', () => {
     expect((await get()).body.pinned).toBeNull();
   });
 
-  it('before migration 449e nothing can be saved, and everything reads as off', async () => {
+  it('before migration 461e nothing can be saved, and everything reads as off', async () => {
     delete state.settings.multilingual_answers;
     delete state.settings.answer_languages;
     expect((await get()).body).toMatchObject({ ready: false, available: true, enabled: false, chosen: null, effective: ['en', 'tr'] });

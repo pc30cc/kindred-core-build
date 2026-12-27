@@ -24,7 +24,7 @@ import {
 } from './widgetForms.js';
 import type { TicketWordKey } from './widgetTicketWords.js';
 
-/** The answer a panel save gives while migration 452 is not applied (409). */
+/** The answer a panel save gives while migration 464 is not applied (409). */
 export const TICKETS_MIGRATION_REQUIRED = { error: 'tickets_migration_required' } as const;
 
 /**
@@ -108,7 +108,7 @@ export function readTicketForm(stored: unknown): TicketFormSetting {
   };
 }
 
-/** How tickets are offered to visitors now: 'off' without the plan, with the chat off, and before migration 452. */
+/** How tickets are offered to visitors now: 'off' without the plan, with the chat off, and before migration 464. */
 export function ticketMode(
   features: Readonly<Record<string, boolean>> | null | undefined, settings: Readonly<Record<string, unknown>> | null | undefined,
 ): TicketMode {

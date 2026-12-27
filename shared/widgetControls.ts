@@ -15,10 +15,10 @@ import {
 } from './visitorWidgetPlanKeys.js';
 import type { ControlWordKey } from './widgetControlsWords.js';
 
-/** Before migration 453: a save of one of the columns below answers 409 with it. */
+/** Before migration 465: a save of one of the columns below answers 409 with it. */
 export const CONTROLS_MIGRATION_REQUIRED = { error: 'chat_controls_migration_required' } as const;
 
-/** Each part's column of widget_settings (migration 453) and its plan key. */
+/** Each part's column of widget_settings (migration 465) and its plan key. */
 export const CONTROL_SWITCHES = {
   /** The menu where a template had none (sound, past chats), and the language in every template's menu. */
   menu: { column: 'chat_menu_enabled', planKey: WIDGET_CHAT_MENU_KEY },

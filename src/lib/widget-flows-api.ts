@@ -33,7 +33,7 @@ export interface FlowDetail extends FlowSummary {
 }
 
 export interface WidgetFlowsList {
-  /** False before migration 450b. */
+  /** False before migration 462b. */
   available: boolean;
   /** The plan has the flows. */
   planned: boolean;

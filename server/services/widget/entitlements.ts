@@ -57,11 +57,11 @@ export const WIDGET_SETTING_CAPABILITY: Record<string, string> = {
   show_team_avatars: 'widget_team_avatars',
   show_logo: 'widget_workspace_logo',
   reply_time_estimate_enabled: WIDGET_REPLY_ESTIMATE_KEY,
-  // Shopping in the chat (migration 451): one switch per part.
+  // Shopping in the chat (migration 463): one switch per part.
   ...Object.fromEntries(Object.values(SHOP_SWITCHES).map(({ column, planKey }) => [column, planKey])),
-  // What a visitor can do with their chat (migration 453): one switch per part.
+  // What a visitor can do with their chat (migration 465): one switch per part.
   ...Object.fromEntries(Object.values(CONTROL_SWITCHES).map(({ column, planKey }) => [column, planKey])),
-  // Calls from the chat, and a screen shown in a call (migration 454).
+  // Calls from the chat, and a screen shown in a call (migration 466).
   ...Object.fromEntries(Object.values(CALL_SWITCHES).map(({ column, planKey }) => [column, planKey])),
 };
 
@@ -110,7 +110,7 @@ export const WIDGET_CUSTOMIZATION_CAPABILITY: Record<string, { capability: strin
   // the Super Admin's option defaults.
   widget_template_id: { capability: 'widget_appearance', reset: null },
   widget_template_options: { capability: 'widget_appearance', reset: {} },
-  // The page the "book a time" topic opens (migration 449c).
+  // The page the "book a time" topic opens (migration 461c).
   booking_url: { capability: WIDGET_BOOKING_KEY, reset: null },
   // The rest of the Appearance editor without a capability of its own: what a
   // workspace that chose nothing has (the brand's colour, the workspace's
@@ -119,14 +119,14 @@ export const WIDGET_CUSTOMIZATION_CAPABILITY: Record<string, { capability: strin
   position: { capability: 'widget_appearance', reset: 'bottom-right' },
   brand_name: { capability: 'widget_appearance', reset: null },
   widget_language: { capability: 'widget_appearance', reset: 'auto' },
-  // The visitor languages the workspace offers (migration 449): all of the platform's.
+  // The visitor languages the workspace offers (migration 461): all of the platform's.
   widget_languages: { capability: WIDGET_VISITOR_LANGUAGES_KEY, reset: null },
-  // The home cards (migration 448): kept as stored, shown to nobody.
+  // The home cards (migration 460): kept as stored, shown to nobody.
   home_cards: { capability: 'widget_home_cards', reset: [] },
-  // Tickets (migration 452): kept as stored, offered to nobody.
+  // Tickets (migration 464): kept as stored, offered to nobody.
   ticket_mode: { capability: WIDGET_TICKETS_KEY, reset: 'off' },
   ticket_form: { capability: WIDGET_TICKETS_KEY, reset: {} },
-  // The look of a rating (migration 453): the template's own.
+  // The look of a rating (migration 465): the template's own.
   [RATING_STYLE_SWITCH.column]: { capability: RATING_STYLE_SWITCH.planKey, reset: 'auto' },
 };
 

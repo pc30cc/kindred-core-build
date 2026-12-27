@@ -73,7 +73,7 @@ describe('what the plan lacks', () => {
     onSale.keys = [];
   });
 
-  it('with no plan to sell it, one line says so; before migration 453 one line says it is on its way', () => {
+  it('with no plan to sell it, one line says so; before migration 465 one line says it is on its way', () => {
     const view = show({ plan: [] });
     expect(document.querySelector('[data-controls-none]')!.textContent).toBe(W.none);
     expect(document.querySelectorAll('[role="switch"], [role="radio"]')).toHaveLength(0);

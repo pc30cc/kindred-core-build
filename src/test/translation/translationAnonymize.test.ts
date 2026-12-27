@@ -3,7 +3,7 @@
  * Erasing a contact (server/services/privacy/anonymizer.ts) takes the
  * translations of their conversations with it, the operators' own words
  * behind the sent ones included, and what language they write in; nobody
- * else's, and nothing fails before migration 449b.
+ * else's, and nothing fails before migration 461b.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
@@ -58,7 +58,7 @@ describe('erasing a contact', () => {
     expect(mine).not.toBe(theirs);
   });
 
-  it('a database before 449b has nothing of them to delete', async () => {
+  it('a database before 461b has nothing of them to delete', async () => {
     state.db.missing.add('message_translations').add('conversation_translation_settings');
     await expect(erase()).resolves.toMatchObject({ ai_texts_deleted: 0 });
   });

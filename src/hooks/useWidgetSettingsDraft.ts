@@ -86,7 +86,7 @@ export function widgetSaveErrorMessage(err: unknown, t: Translate): string {
   if (e.code === 'chat_controls_migration_required') return t('chatControls.errors.chat_controls_migration_required');
   if (e.code === 'visitor_email_disabled') return t('chatControls.errors.visitor_email_disabled');
   if (e.code === 'reply_estimate_migration_required') return t('replyEstimate.migration');
-  // The booking link: before migration 449c, or an address the server does not take.
+  // The booking link: before migration 461c, or an address the server does not take.
   const bookingCode = e.code === 'booking_migration_required' ? e.code : e.issues.find((issue) => issue.path === 'booking_url')?.message ?? '';
   if (Object.prototype.hasOwnProperty.call(widgetCatalogEn.booking.errors, bookingCode)) {
     return t(`widgetCatalog.booking.errors.${bookingCode}` as Parameters<Translate>[0]);

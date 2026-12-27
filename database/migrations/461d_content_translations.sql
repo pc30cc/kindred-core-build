@@ -1,4 +1,4 @@
--- 449d — A workspace's own texts in several languages (docs/visitor-widget/P2D.md).
+-- 461d — A workspace's own texts in several languages (docs/visitor-widget/P2D.md).
 --
 --   workspace_content_translations   one row per text and language: a draft
 --     half (what somebody or the AI wrote, reviewed or not) and a published
@@ -120,7 +120,7 @@ CREATE INDEX IF NOT EXISTS idx_content_translation_units_failed
 COMMENT ON TABLE public.content_translation_units IS
   'What the AI was asked to translate, once per source text and language, so that nothing is paid for twice. Server only.';
 
-DO $m449d$
+DO $m461d$
 DECLARE _table text;
 BEGIN
   FOREACH _table IN ARRAY ARRAY['workspace_content_translations', 'content_translation_units'] LOOP
@@ -139,7 +139,7 @@ BEGIN
       END IF;
     END IF;
   END LOOP;
-END $m449d$;
+END $m461d$;
 
 -- 3. A draft: _expected_revision 0 = "I saw no row"; else _row carries the
 -- `id` that was seen too, because a dropped draft and the one written after it
@@ -435,7 +435,7 @@ BEGIN
 END;
 $fn_form$;
 
-DO $m449d$
+DO $m461d$
 DECLARE _function text;
 BEGIN
   FOREACH _function IN ARRAY ARRAY[
@@ -456,9 +456,9 @@ BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN EXECUTE format('REVOKE ALL ON FUNCTION %s FROM authenticated', _function); END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', _function); END IF;
   END LOOP;
-END $m449d$;
+END $m461d$;
 
-DO $m449d$
+DO $m461d$
 DECLARE _t record;
 BEGIN
   FOR _t IN SELECT * FROM (VALUES
@@ -475,7 +475,7 @@ BEGIN
       WHEN (OLD.pre_call_form_schema IS DISTINCT FROM NEW.pre_call_form_schema AND jsonb_typeof(NEW.pre_call_form_schema) = 'array')
       EXECUTE FUNCTION public.tg_drop_call_form_translations();
   END IF;
-END $m449d$;
+END $m461d$;
 
 -- 12. Purge lists (331): the texts are settings, the AI's working copies are data.
 DO $purge$

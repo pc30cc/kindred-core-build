@@ -20,7 +20,7 @@ import { cleanTemplateText, textLength } from './chatTemplateCatalog.js';
 import { publicHttpsUrl } from './publicLink.js';
 import { formAnswerLine, type FormOption, type PublicForm } from './widgetForms.js';
 
-/** The answer a panel save gives while migration 450b is not applied (409). */
+/** The answer a panel save gives while migration 462b is not applied (409). */
 export const FLOWS_MIGRATION_REQUIRED = { error: 'flows_migration_required' } as const;
 
 /** `metadata.kind` of the one row that says what a visitor chose: the server's alone. */

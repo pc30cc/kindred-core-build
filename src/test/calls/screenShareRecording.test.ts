@@ -130,8 +130,8 @@ describe('the claim of a start', () => {
     expect(rowOf(call)).toMatchObject({ recording_state: 'pending', metadata: { operator_notes: ['n'], recording: { recording_id: null } } });
   });
 
-  it('before migration 454 it is what it was, and names no column that is not there', async () => {
-    world.before454 = true;
+  it('before migration 466 it is what it was, and names no column that is not there', async () => {
+    world.before466 = true;
     const call = chatCall();
     await start(call);
     expect(rowOf(call).recording_state).toBe('pending');

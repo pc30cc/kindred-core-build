@@ -19,7 +19,7 @@ export interface FakeServer {
   planned: boolean;
   /** The AI assistant is in the plan. */
   ai: boolean;
-  /** Whether migration 452 is there. */
+  /** Whether migration 464 is there. */
   migrated: boolean;
   settings: Record<string, unknown>;
   departments: { id: string; name: string }[];

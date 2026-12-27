@@ -1,4 +1,4 @@
--- 451 — Shopping inside the chat (docs/visitor-widget/P4.md).
+-- 463 — Shopping inside the chat (docs/visitor-widget/P4.md).
 --
 --   widget_settings.shop_cards_enabled     product cards of the connected store;
 --   widget_settings.shop_cart_enabled      "Add to cart" on those cards;
@@ -21,11 +21,11 @@
 -- ledger in the store's database.
 --
 -- Server-only (service_role); in the settings purge list of 331. A coupon's
--- translations (449d) are deleted with it by the trigger below.
+-- translations (461d) are deleted with it by the trigger below.
 -- Before this file nothing of it is offered; a save answers 409
 -- (shop_migration_required).
 --
--- Needs 169, 331, 413 and 449d.
+-- Needs 169, 331, 413 and 461d.
 --
 -- Rollout: applied by hand on WebYar BEFORE the merge (CLAUDE.md, Migrations),
 -- after a dry run inside BEGIN … ROLLBACK; by its migrator on RESPOK, on push.
@@ -42,11 +42,11 @@ ALTER TABLE public.widget_settings
   ADD COLUMN IF NOT EXISTS shop_cart_enabled    boolean NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS shop_coupons_enabled boolean NOT NULL DEFAULT false;
 COMMENT ON COLUMN public.widget_settings.shop_cards_enabled IS
-  'The chat shows products of the connected store as cards. Migration 451.';
+  'The chat shows products of the connected store as cards. Migration 463.';
 COMMENT ON COLUMN public.widget_settings.shop_cart_enabled IS
-  'A product card offers "Add to cart" where the store''s own plugin allows it; nothing without shop_cards_enabled. Migration 451.';
+  'A product card offers "Add to cart" where the store''s own plugin allows it; nothing without shop_cards_enabled. Migration 463.';
 COMMENT ON COLUMN public.widget_settings.shop_coupons_enabled IS
-  'The workspace''s coupons may be shown in the chat. Migration 451.';
+  'The workspace''s coupons may be shown in the chat. Migration 463.';
 
 -- 2. The coupons.
 CREATE TABLE IF NOT EXISTS public.workspace_coupons (
@@ -71,7 +71,7 @@ CREATE INDEX IF NOT EXISTS idx_workspace_coupons_workspace ON public.workspace_c
 COMMENT ON TABLE public.workspace_coupons IS
   'Coupons a workspace offers in its chat widget (shared/widgetShop.ts). The code is the shop''s own; nothing here makes or changes one there. Server only.';
 
-DO $m451$
+DO $m463$
 BEGIN
   ALTER TABLE public.workspace_coupons ENABLE ROW LEVEL SECURITY;
   REVOKE ALL ON public.workspace_coupons FROM PUBLIC;
@@ -87,7 +87,7 @@ BEGIN
       CREATE POLICY service_role_only ON public.workspace_coupons FOR ALL TO service_role USING (true) WITH CHECK (true);
     END IF;
   END IF;
-END $m451$;
+END $m463$;
 
 -- 3. A deleted coupon takes its translations along.
 CREATE OR REPLACE FUNCTION public.tg_drop_coupon_translations()
@@ -99,12 +99,12 @@ BEGIN
   RETURN OLD;
 END;
 $fn_drop$;
-DO $m451$
+DO $m463$
 BEGIN
   REVOKE ALL ON FUNCTION public.tg_drop_coupon_translations() FROM PUBLIC;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN REVOKE ALL ON FUNCTION public.tg_drop_coupon_translations() FROM anon; END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN REVOKE ALL ON FUNCTION public.tg_drop_coupon_translations() FROM authenticated; END IF;
-END $m451$;
+END $m463$;
 DROP TRIGGER IF EXISTS trg_drop_coupon_translations ON public.workspace_coupons;
 CREATE TRIGGER trg_drop_coupon_translations AFTER DELETE ON public.workspace_coupons
   FOR EACH ROW EXECUTE FUNCTION public.tg_drop_coupon_translations();

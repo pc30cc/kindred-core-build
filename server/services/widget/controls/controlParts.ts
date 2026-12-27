@@ -57,7 +57,7 @@ export function publicControlsConfig(input: {
 /**
  * Whether a workspace has one part NOW: its row and its plan, read for this
  * request. `unread` when either cannot be (the caller answers 503 and does
- * nothing); before migration 453 there is no column, and the part is off.
+ * nothing); before migration 465 there is no column, and the part is off.
  */
 export async function controlPartNow(config: ServerConfig, workspaceId: string, part: ControlPart): Promise<'on' | 'off' | 'unread'> {
   if (CONTROL_MAIL_PARTS.includes(part) && !VISITOR_EMAIL_FEATURES_ENABLED) return 'off';

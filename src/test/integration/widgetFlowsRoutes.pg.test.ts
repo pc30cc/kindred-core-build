@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * The widget's guided flows (migration 450b; docs/visitor-widget/P3B.md §4)
+ * The widget's guided flows (migration 462b; docs/visitor-widget/P3B.md §4)
  * through the real panel and widget routes, on a database built by the whole
  * chain: writing, publishing and bringing back a flow, over whose version; a
  * visitor's way through one, which makes no conversation until somebody has to
@@ -939,7 +939,7 @@ suite('guided flows, by the routes (real PostgreSQL)', () => {
     });
   });
 
-  it('before 450b nothing is offered and nothing fails', async () => {
+  it('before 462b nothing is offered and nothing fails', async () => {
     for (const table of ['widget_flow_runs', 'widget_flow_revisions', 'widget_flows']) await q(`ALTER TABLE public.${table} RENAME TO ${table}_away`);
     await q(`NOTIFY pgrst, 'reload schema'`);
     await new Promise((resolve) => setTimeout(resolve, 500));

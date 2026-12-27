@@ -1,12 +1,12 @@
 // @vitest-environment node
 /**
- * A visitor's tickets (migration 452; docs/visitor-widget/P5.md §5) through
+ * A visitor's tickets (migration 464; docs/visitor-widget/P5.md §5) through
  * the real widget, Inbox and settings routes, on a database built by the whole
  * chain: the form as each visitor is asked it; one submission that gives one
  * ticket, whatever is sent twice, at once, or again after an answer that was
  * lost; a live conversation that becomes one; files, contacts and
  * conversations that are not theirs; the month's number; away, closed and
- * followed up; the Inbox; the plan, the setting and a database without 452;
+ * followed up; the Inbox; the plan, the setting and a database without 464;
  * and what a ticket never is: a thread of the platform's support, or a call to
  * a WHMCS.
  *
@@ -1200,13 +1200,13 @@ suite('a visitor\'s tickets, by the routes (real PostgreSQL)', () => {
   });
 
   // The last one: it takes the table away.
-  it('before migration 452 everything else is as it was, and a save says what it waits for', async () => {
+  it('before migration 464 everything else is as it was, and a save says what it waits for', async () => {
     const visit = newVisitor();
     const { ticket } = await open(visit);
     await q('DROP FUNCTION public.visitor_ticket_create(uuid, text, uuid, text, text, text, uuid, text, uuid, uuid, uuid, text, jsonb, jsonb, text[], boolean)');
     await q('DROP TABLE public.visitor_tickets CASCADE');
     await q('ALTER TABLE public.widget_settings DROP COLUMN ticket_mode, DROP COLUMN ticket_form');
-    // ensure_active_conversation() as it was: with 452's it would read the table.
+    // ensure_active_conversation() as it was: with 464's it would read the table.
     await applyMigrationSql(world.base.db, readFileSync(resolve(process.cwd(), 'database/migrations/334_widget_contact_match_own_channel.sql'), 'utf8'));
     forget();
     const id = ticket.conversation_id;

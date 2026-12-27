@@ -1,5 +1,5 @@
 /**
- * What visitors answered (`widget_form_submissions`, migration 450): checking
+ * What visitors answered (`widget_form_submissions`, migration 462): checking
  * an answer against the form as it is now, keeping it once, and the details it
  * is saved to (docs/visitor-widget/P3A.md §4). Nothing here logs an answer.
  */

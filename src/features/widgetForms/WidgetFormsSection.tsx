@@ -71,7 +71,7 @@ export function WidgetFormsSection({ workspaceId, language }: { workspaceId: str
 
   if (!workspaceId) return null;
   if (!read.data) {
-    // Before migration 450 the page works as before; this part says it is on its way.
+    // Before migration 462 the page works as before; this part says it is on its way.
     if (read.isError) {
       return formErrorCode(read.error) === 'forms_migration_required'
         ? <Updating text={w('updating')} />

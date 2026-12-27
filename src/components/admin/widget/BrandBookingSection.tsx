@@ -3,7 +3,7 @@
  * goes for this brand (GET / PUT /api/admin/widget-booking). It reaches the
  * platform's own widget only; a customer's workspace has its own link
  * (Widget → Appearance). Without one those topics start a conversation. Before
- * migration 449c the card is read only.
+ * migration 461c the card is read only.
  */
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CalendarClock, Info, Loader2 } from 'lucide-react';

@@ -1,4 +1,4 @@
--- 450 — The widget's forms (docs/visitor-widget/P3A.md).
+-- 462 — The widget's forms (docs/visitor-widget/P3A.md).
 --
 --   widget_forms             the forms a workspace writes: what is asked after
 --     the pre-chat form's own fields and the leave-a-message form's (one row
@@ -11,7 +11,7 @@
 --     (request_hash tells it from corrected answers, which are refused).
 --
 -- A trigger takes the translations of a field, an option or a form that is
--- gone along (449d keeps them by item). created_by and updated_by are cleared
+-- gone along (461d keeps them by item). created_by and updated_by are cleared
 -- with a deleted member by 413, by NAME: keep the names.
 --
 -- A retention policy is seeded DISABLED, as 281's: nothing is deleted until a
@@ -22,7 +22,7 @@
 -- Before this file the server serves no form of the workspace's; a save answers
 -- 409 (forms_migration_required).
 --
--- Needs 169, 331, 413 and 449d.
+-- Needs 169, 331, 413 and 461d.
 --
 -- Rollout: applied by hand on WebYar BEFORE the merge (CLAUDE.md, Migrations),
 -- after a dry run inside BEGIN … ROLLBACK; by its migrator on RESPOK, on push.
@@ -93,7 +93,7 @@ COMMENT ON COLUMN public.widget_form_submissions.request_hash IS
 COMMENT ON COLUMN public.widget_form_submissions.conversation_id IS
   'NULL for a pre-chat form until the visitor''s first message.';
 
-DO $m450$
+DO $m462$
 DECLARE _table text;
 BEGIN
   FOREACH _table IN ARRAY ARRAY['widget_forms', 'widget_form_submissions'] LOOP
@@ -112,7 +112,7 @@ BEGIN
       END IF;
     END IF;
   END LOOP;
-END $m450$;
+END $m462$;
 
 -- 3. A form, a field or an option that is gone takes its translations along.
 CREATE OR REPLACE FUNCTION public.tg_drop_widget_form_translations()
@@ -141,14 +141,14 @@ DROP TRIGGER IF EXISTS trg_drop_widget_form_translations ON public.widget_forms;
 CREATE TRIGGER trg_drop_widget_form_translations AFTER DELETE OR UPDATE OF document ON public.widget_forms
   FOR EACH ROW EXECUTE FUNCTION public.tg_drop_widget_form_translations();
 
-DO $m450$
+DO $m462$
 DECLARE _function text := 'public.tg_drop_widget_form_translations()';
 BEGIN
   EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', _function);
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN EXECUTE format('REVOKE ALL ON FUNCTION %s FROM anon', _function); END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN EXECUTE format('REVOKE ALL ON FUNCTION %s FROM authenticated', _function); END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', _function); END IF;
-END $m450$;
+END $m462$;
 
 -- 4. How long they are kept: said, and off.
 INSERT INTO public.data_retention_policies

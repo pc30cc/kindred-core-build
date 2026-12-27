@@ -105,7 +105,7 @@ describe('noting a chat', () => {
     expect(h.db.rpcs).toEqual([]);
   });
 
-  it('never fails who called it, and says nothing before 453', async () => {
+  it('never fails who called it, and says nothing before 465', async () => {
     schedule = () => ({ data: null, error: { code: '42883', message: 'function does not exist' } });
     await noteRatingReminder(config, CHAT);
     expect(logged).toEqual([]);
@@ -149,7 +149,7 @@ describe('a pass', () => {
     expect(noted().map((r) => r.outcome)).toEqual([null, 'off', null]);
   });
 
-  it('before 453 there is nothing to take, and nothing is said of it', async () => {
+  it('before 465 there is nothing to take, and nothing is said of it', async () => {
     const rpc = h.db.rpc!;
     h.db.rpc = (fn, args) => (fn === 'visitor_rating_reminder_take' ? { data: null, error: { code: 'PGRST202', message: 'no such function' } } : rpc(fn, args));
     expect(await runVisitorRatingReminderOnce(config)).toEqual({});

@@ -63,7 +63,7 @@ describe('config.shop', () => {
     expect((await configOf({ row: ALL, denied: ['widget_product_cards'] })).shop).toMatchObject({ products: false, cart: false, coupons: true });
   });
 
-  it('off, without the plan, with the chat off or before migration 451: the same bytes as before', async () => {
+  it('off, without the plan, with the chat off or before migration 463: the same bytes as before', async () => {
     const bare = JSON.stringify(await configOf());
     expect(bare).not.toMatch(/"shop|runtime-shop/);
     for (const opts of [
@@ -88,7 +88,7 @@ describe('the workspace\'s coupons', () => {
     expect(await readCoupon(sb, 'other-ws', ID)).toBeNull();
   });
 
-  it('a read that fails throws; before migration 451 there is none', async () => {
+  it('a read that fails throws; before migration 463 there is none', async () => {
     const failing = (error: { code: string; message: string }) => {
       const q: Record<string, unknown> = {};
       for (const m of ['select', 'eq', 'order', 'limit', 'maybeSingle']) q[m] = () => q;

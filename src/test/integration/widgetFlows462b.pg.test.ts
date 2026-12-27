@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * 450b — the guided flows, against a database built by the whole migration
+ * 462b — the guided flows, against a database built by the whole migration
  * chain: a revision that stays what it was, one publish of two editors, one
  * active run per visitor, one move per step however often and by however many
  * it is asked, what goes with a visitor, a conversation and a workspace, and
@@ -17,13 +17,13 @@ import { applyMigrationSql } from './pgMigrationChain';
 
 const DSN = process.env.TEST_DATABASE_URL;
 const suite = DSN ? describe : describe.skip;
-const SQL = readFileSync(resolve(process.cwd(), 'database/migrations/450b_widget_flows.sql'), 'utf8');
+const SQL = readFileSync(resolve(process.cwd(), 'database/migrations/462b_widget_flows.sql'), 'utf8');
 const TABLES = ['widget_flows', 'widget_flow_revisions', 'widget_flow_runs'];
 const FUNCTIONS = ['widget_flow_publish', 'widget_flow_start', 'widget_flow_advance'];
 type Row = Record<string, unknown>;
 interface Answer { result: string; revision?: number; run?: Row }
 
-suite('450b — guided flows (real PostgreSQL)', () => {
+suite('462b — guided flows (real PostgreSQL)', () => {
   let base: FullChainDatabase;
   const ws = randomUUID();
   const owner = randomUUID();
@@ -41,10 +41,10 @@ suite('450b — guided flows (real PostgreSQL)', () => {
     [ws, visitor, run, over.action ?? randomUUID(), step, step === null ? null : over.node ?? 'step01', over.to ?? 'step01', over.status ?? 'active', over.outcome ?? null]))[0].a as Answer;
 
   beforeAll(async () => {
-    base = await createFullChainDatabase(DSN!, `widget_flows_450b_${Date.now()}`);
-    await q(`INSERT INTO auth.users (id, email) VALUES ($1, 'owner450b@example.test')`, [owner]);
-    await q(`INSERT INTO public.profiles (id, email) VALUES ($1, 'owner450b@example.test') ON CONFLICT DO NOTHING`, [owner]);
-    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'W', 'w-450b', $2)`, [ws, owner]);
+    base = await createFullChainDatabase(DSN!, `widget_flows_462b_${Date.now()}`);
+    await q(`INSERT INTO auth.users (id, email) VALUES ($1, 'owner462b@example.test')`, [owner]);
+    await q(`INSERT INTO public.profiles (id, email) VALUES ($1, 'owner462b@example.test') ON CONFLICT DO NOTHING`, [owner]);
+    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'W', 'w-462b', $2)`, [ws, owner]);
   }, 600_000);
   afterAll(async () => { await base?.drop(); });
 
@@ -134,7 +134,7 @@ suite('450b — guided flows (real PostgreSQL)', () => {
     expect(await q('SELECT 1 FROM public.widget_flow_runs WHERE id = $1', [run!.id])).toEqual([]);
 
     const gone = randomUUID();
-    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'G', 'g-450b', $2)`, [gone, owner]);
+    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'G', 'g-462b', $2)`, [gone, owner]);
     const theirs = await live(gone);
     await q('DELETE FROM public.workspaces WHERE id = $1', [gone]);
     expect(await q('SELECT 1 FROM public.widget_flow_revisions WHERE flow_id = $1', [theirs])).toEqual([]);

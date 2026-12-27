@@ -54,7 +54,7 @@ export function WidgetTicketsSection({ workspaceId, ...props }: Props & { worksp
   const { t, dir, locale } = useTranslation();
   if (!workspaceId) return null;
   if (typeof props.settings.ticket_mode === 'string') return <TicketSettings workspaceId={workspaceId} {...props} />;
-  // Before migration 452 the page works as before; this part says it is on its way.
+  // Before migration 464 the page works as before; this part says it is on its way.
   return (
     <Card className="card-elevated" dir={dir} data-tickets-updating>
       <CardContent className="flex items-start gap-2 p-4 text-sm text-muted-foreground"><Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />{ticketWords(t, locale)('updating')}</CardContent>

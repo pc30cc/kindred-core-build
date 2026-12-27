@@ -59,7 +59,7 @@ beforeAll(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(NOW) });
   for (const k of ['log', 'warn', 'error'] as const) vi.spyOn(console, k).mockImplementation(() => {});
 });
-beforeEach(() => { __resetKnowledgeLanguagesForTests(); w.plan = true; w.published = []; });
+beforeEach(() => { __resetKnowledgeLanguagesForTests(); w.plan = true; w.published = []; delete w.edition; });
 
 function world(model: FakeModel, options: { settings?: Record<string, unknown>; says?: string; tables?: Record<string, Record<string, unknown>[]> } = {}) {
   w.world = createTurnWorld({
@@ -105,6 +105,26 @@ describe('Say now', () => {
     expect(sent()).toEqual(['It costs EUR 12.50.']);
     expect(count().all).toBe(1);
     expect(answerPrompt()).not.toContain('Deutsch');
+  });
+});
+
+describe('WebYar, a workspace whose own language is English', () => {
+  const say = async (visitor: string, multilingual_answers = true) => {
+    world(modelThat(READ, 'EUR 7.90'), { says: visitor, settings: { multilingual_answers } });
+    w.edition = 'iran';
+    w.world.platformLocales = ['fa'];
+    delete (w.world.db.tables.conversation_messages[0].metadata as Record<string, unknown>).ui_language;
+    await operatorSayNow(CONFIG, { workspaceId: WS, conversationId: CONVERSATION, operatorId: 'op-1', body: 'EUR 7.90' });
+    return /OUTPUT LANGUAGE: .*?\((\w+)\)\./.exec(answerPrompt())?.[1];
+  };
+
+  it('every visitor language on: what the visitor wrote first, the workspace\'s own when they wrote nothing that says one', async () => {
+    expect(await say(ASKED)).toBe('de');
+    expect(await say('12345')).toBe('en');
+  });
+
+  it('off: the workspace\'s own, whatever they write in', async () => {
+    expect(await say(ASKED, false)).toBe('en');
   });
 });
 

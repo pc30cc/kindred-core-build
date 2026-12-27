@@ -283,7 +283,7 @@ function replyRequest(input: {
   workspaceId: string; to: string; workspace: string; site: string; url: string; locale: VisitorMailLocale; visitorLanguage: string | null; stopUrl: string;
 }): EmailRequest {
   const language = input.visitorLanguage ?? input.locale;
-  // Sent as it is only when the template (migrations 310 and 449e) is missing.
+  // Sent as it is only when the template (migrations 310 and 461e) is missing.
   const subject = (visitorMailWords(language) ?? VISITOR_MAIL_WORDS.en).subject.split('{site}').join(input.site);
   return {
     workspaceId: input.workspaceId,

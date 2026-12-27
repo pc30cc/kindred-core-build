@@ -10,7 +10,7 @@
  *
  * What the visitor reads is the message itself (`conversation_messages.body`).
  * An operator's original, and every translation, live in the server-only table
- * `message_translations` (migration 449b): in no message's metadata, no
+ * `message_translations` (migration 461b): in no message's metadata, no
  * realtime event and no answer to a widget.
  *
  * Pure: no I/O.
@@ -164,7 +164,7 @@ export function translationOperationText(op: TranslationOperation): string {
 
 /**
  * The billing run's operation key of one try. A new try is new work with a run
- * of its own; the same words as message_translation_claim() in 449b, which
+ * of its own; the same words as message_translation_claim() in 461b, which
  * reads the run of a try whose worker went away.
  */
 export function translationRunKey(translationId: string, attempt: number): string {

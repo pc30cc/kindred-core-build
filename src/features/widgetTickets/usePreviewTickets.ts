@@ -2,7 +2,7 @@
  * Tickets in the widget page's live preview: what visitors get of them with
  * the settings as they are being edited (`config.tickets`), and the form of a
  * visitor nobody knows yet. Null while they get none: without the plan, with
- * tickets or the chat off, before migration 452, and until the words are here.
+ * tickets or the chat off, before migration 464, and until the words are here.
  */
 import { useMemo } from 'react';
 import { usePreviewTicketWords, usePreviewWords } from '@/features/widgetForms/usePreviewLook';

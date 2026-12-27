@@ -4,7 +4,7 @@
  * time, each original beside its translation. Owners and admins see every
  * kind, whoever edits the help center only that: the server says which. A
  * widget with one language, a workspace without texts, a plan without the
- * feature and a server before migration 449d each say so in a sentence.
+ * feature and a server before migration 461d each say so in a sentence.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCheck, Languages, Send, Sparkles } from 'lucide-react';

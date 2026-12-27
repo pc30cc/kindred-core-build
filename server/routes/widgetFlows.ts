@@ -1,6 +1,6 @@
 /**
  * The workspace's guided flows and what visitors chose in them, for the panel
- * (plan key `visitor_flows`, migration 450b; docs/visitor-widget/P3B.md §4.2).
+ * (plan key `visitor_flows`, migration 462b; docs/visitor-widget/P3B.md §4.2).
  *
  *   GET    /api/widget-flows/:workspaceId                { available, planned, limit, flows, questions? }
  *   POST   /api/widget-flows/:workspaceId                201 { flow }
@@ -214,7 +214,7 @@ widgetFlowsRouter.get('/:workspaceId', async (req, res) => {
     const [lives, there, asked] = await Promise.all([
       readRevisionDocuments(by.sb, by.workspaceId, flows.flatMap((f) => (f.liveRevision ? [{ flowId: f.id, revision: f.liveRevision }] : []))),
       flows.length ? null : by.sb.from('widget_flows').select('id').eq('workspace_id', by.workspaceId).limit(1),
-      // The questions of the AI's Q&A that start one (450c).
+      // The questions of the AI's Q&A that start one (462c).
       by.sb.from('ai_agent_qna').select('flow_id, question').eq('workspace_id', by.workspaceId).not('flow_id', 'is', null).order('created_at').limit(200),
     ]);
     if (asked.error && !isMissingColumnError(asked.error)) throw new Error(`reading the questions that start a flow: ${asked.error.message}`);

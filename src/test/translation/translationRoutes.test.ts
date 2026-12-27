@@ -194,7 +194,7 @@ describe('refusals, before anything billable', () => {
     }
   });
 
-  it('before migration 449b: everything off, and said so', async () => {
+  it('before migration 461b: everything off, and said so', async () => {
     state.db.missing.add('conversation_translation_settings').add('message_translations');
     state.db.missingColumns = { profiles: ['chat_reading_language'] };
     expect((await settings()).body).toMatchObject({ ready: false, enabled: false, reading_language: 'tr' });

@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * 449d — a workspace's own texts in several languages, against a database
+ * 461d — a workspace's own texts in several languages, against a database
  * built by the whole migration chain: only a reviewed draft is published,
  * nothing is written over somebody else's change, the AI's working copies are
  * paid for once (two connections at once, a worker that went away), a deleted
@@ -21,14 +21,14 @@ import { VISITOR_LANGUAGE_IDS } from '../../../shared/visitorLanguages';
 
 const DSN = process.env.TEST_DATABASE_URL;
 const suite = DSN ? describe : describe.skip;
-const SQL = readFileSync(resolve(process.cwd(), 'database/migrations/449d_content_translations.sql'), 'utf8');
+const SQL = readFileSync(resolve(process.cwd(), 'database/migrations/461d_content_translations.sql'), 'utf8');
 const sha = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
 
 type Row = Record<string, unknown>;
 type Saved = Row & { id: string; revision: number };
 interface Claim { outcome: string; unit: Row & { id: string; lease_token: string; attempt: number; status: string } }
 
-suite('449d — content translations (real PostgreSQL)', () => {
+suite('461d — content translations (real PostgreSQL)', () => {
   let base: FullChainDatabase;
   let other: pg.Client;
   const ws = randomUUID();
@@ -68,12 +68,12 @@ suite('449d — content translations (real PostgreSQL)', () => {
   };
 
   beforeAll(async () => {
-    base = await createFullChainDatabase(DSN!, `content_translations_449d_${Date.now()}`);
+    base = await createFullChainDatabase(DSN!, `content_translations_461d_${Date.now()}`);
     other = new pg.Client({ connectionString: base.url });
     await other.connect();
-    await q(`INSERT INTO auth.users (id, email) VALUES ($1, 'owner449d@example.test')`, [owner]);
-    await q(`INSERT INTO public.profiles (id, email) VALUES ($1, 'owner449d@example.test') ON CONFLICT DO NOTHING`, [owner]);
-    for (const [id, slug] of [[ws, 'w-449d'], [elsewhere, 'w-449d-2']]) {
+    await q(`INSERT INTO auth.users (id, email) VALUES ($1, 'owner461d@example.test')`, [owner]);
+    await q(`INSERT INTO public.profiles (id, email) VALUES ($1, 'owner461d@example.test') ON CONFLICT DO NOTHING`, [owner]);
+    for (const [id, slug] of [[ws, 'w-461d'], [elsewhere, 'w-461d-2']]) {
       await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'W', $2, $3)`, [id, slug, owner]);
     }
   }, 600_000);

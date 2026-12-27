@@ -2,7 +2,7 @@
  * Super Admin → Widget settings: the brand's booking link
  * (docs/visitor-widget/P2C.md §3). Only a full https address is sent, an
  * emptied field as none; what is stored is shown; a refusal is said in the
- * dashboard's language and the edit stays; before migration 449c it is read
+ * dashboard's language and the edit stays; before migration 461c it is read
  * only; a failed read has its own state.
  *
  * @vitest-environment jsdom
@@ -105,7 +105,7 @@ describe('the brand\'s booking link', () => {
     expect(input.value).toBe('https://example.com/demo');
   });
 
-  it('before migration 449c it is read only and says why', async () => {
+  it('before migration 461c it is read only and says why', async () => {
     srv.stored.ready = false;
     mount();
     expect((await field()).disabled).toBe(true);

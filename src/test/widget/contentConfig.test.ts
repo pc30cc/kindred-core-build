@@ -5,7 +5,7 @@
  * routes over the fake database: GET /config, POST /bootstrap, GET
  * /availability and the department list. A German visitor reads the published
  * German and no other language, draft or preview; with the plan key off, no
- * row, or migration 449d missing, every answer is byte for byte what it was.
+ * row, or migration 461d missing, every answer is byte for byte what it was.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';

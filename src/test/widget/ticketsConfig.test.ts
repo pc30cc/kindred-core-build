@@ -80,7 +80,7 @@ describe('config.tickets', () => {
     expect((await configOf({ row: { ...ON, ticket_mode: 'prefer' } })).tickets!.mode).toBe('prefer');
   });
 
-  it('off, without the plan, with the chat off or before migration 452: the same bytes as before', async () => {
+  it('off, without the plan, with the chat off or before migration 464: the same bytes as before', async () => {
     const bare = JSON.stringify(await configOf());
     expect(bare).not.toMatch(/"tickets?"|runtime-ticket/);
     for (const opts of [{ without: true }, { row: { ...ON, ticket_mode: 'off' } }, { row: ON, denied: ['widget_tickets'] }]) expect(JSON.stringify(await configOf(opts))).toBe(bare);

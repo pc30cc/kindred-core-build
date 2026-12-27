@@ -368,7 +368,7 @@ export async function createOpenConversation(
   const linkSessionId = ownSessionId || await resolveCookieVisitorSessionId(supabase, req, workspaceId);
   // Without a session and a contact nothing says whose it is: while there are
   // tickets it names its visitor, by which a ticket they send at the same
-  // moment finds it (visitor_ticket_create, migration 452).
+  // moment finds it (visitor_ticket_create, migration 464).
   const namesVisitor = !!signedVisitorId && !linkSessionId && !contactId && await ticketsAreOn(config, workspaceId);
   const { data: ensured, error: convErr } = await supabase.rpc('ensure_active_conversation', {
     p_workspace_id: workspaceId,

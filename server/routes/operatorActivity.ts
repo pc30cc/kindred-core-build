@@ -41,7 +41,7 @@
  * is reported on its own line (`totals.csat_ai_avg` / `csat_ai_count`).
  *
  * RESOLVED, CLOSED AUTOMATICALLY and ENDED BY THE VISITOR (migrations 284 and
- * 453, shared/inactivityClose.ts conversationEndOf): `conversations_resolved`
+ * 465, shared/inactivityClose.ts conversationEndOf): `conversations_resolved`
  * counts an operator's resolve or close, and a resolve the system or the
  * visitor closed later; `conversations_auto_closed` the conversations the
  * system closed from open or pending after the quiet period;

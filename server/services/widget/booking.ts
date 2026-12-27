@@ -1,11 +1,11 @@
 /**
  * The chat widget's "book a time" on the server (docs/visitor-widget/P2C.md
- * §4): each brand's booking link in the database (migration 449c,
+ * §4): each brand's booking link in the database (migration 461c,
  * widget_edition_settings.booking_url, Super Admin), which link a workspace's
  * booking topics open, and the departments a topic may name. The order of the
  * links is shared/widgetBooking.ts.
  *
- * Every read tolerates a database from before 449c: no column reads as "no
+ * Every read tolerates a database from before 461c: no column reads as "no
  * link", and a booking topic starts a conversation.
  */
 import type { ServerConfig } from '../../config.js';
@@ -19,18 +19,18 @@ import { isPlatformWorkspace } from '../platformHosts.js';
 
 type DbError = { code?: string; message?: string; details?: string } | null | undefined;
 
-/** There is no booking_url column yet, on the workspace's row or the edition's (449c is not applied). */
+/** There is no booking_url column yet, on the workspace's row or the edition's (461c is not applied). */
 export function isBookingColumnMissing(error: DbError): boolean {
   return isRelationMissing(error, 'widget_edition_settings')
     || (['42703', 'PGRST204'].includes(String(error?.code || '')) && /booking_url/.test(`${error?.message || ''} ${error?.details || ''}`));
 }
 
-/** The answer a write gives while 449c is not applied. */
+/** The answer a write gives while 461c is not applied. */
 export const BOOKING_MIGRATION_REQUIRED = { error: 'booking_migration_required' } as const;
 
 export interface BookingRows {
   byEdition: Partial<Record<Edition, string>>;
-  /** False before 449c. */
+  /** False before 461c. */
   ready: boolean;
   /** The read failed for another reason: the snapshot is degraded and keeps its previous links. */
   error: boolean;
@@ -63,7 +63,7 @@ export interface EditionBookingRow {
   updatedAt: string | null;
 }
 
-/** The edition's link, read fresh (Super Admin). A failed read other than "before 449c" throws. */
+/** The edition's link, read fresh (Super Admin). A failed read other than "before 461c" throws. */
 export async function readEditionBooking(config: ServerConfig, edition: Edition): Promise<EditionBookingRow> {
   const { data, error } = await getServiceClient(config)
     .from('widget_edition_settings')

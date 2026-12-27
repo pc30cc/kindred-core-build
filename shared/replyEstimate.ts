@@ -1,6 +1,6 @@
 /**
  * What the widget may say about how fast the team replies (docs/visitor-widget/P1.md §5),
- * from the figures of `widget_reply_estimate()` (migration 448, which holds
+ * from the figures of `widget_reply_estimate()` (migration 460, which holds
  * the calculation's rules). Opt-in (`widget_settings.reply_time_estimate_enabled`),
  * and only while the owner wrote no reply time of their own (`reply_time_text`
  * null; '' hides the line).

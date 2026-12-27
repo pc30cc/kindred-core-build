@@ -153,7 +153,7 @@ export const EMAIL_TEMPLATE_CATALOG: readonly EmailTemplateCatalogEntry[] = [
   // visitorReplyEmail.ts: a visitor who left before the team answered (rows from migration 310).
   sent('visitor_reply_notice', 'notification', ['workspace', 'site', 'action_url'], { kind: 'notification' }),
   // visitorRatingReminder.ts: one a day after a chat the AI solved; none while the platform sends visitors no mail
-  // (shared/visitorEmail.ts; rows from migration 453).
+  // (shared/visitorEmail.ts; rows from migration 465).
   sent('visitor_rating_reminder', 'notification', ['workspace', 'site', 'action_url'], { kind: 'notification' }),
   // ai/healthAlerts.ts: a dead AI model, a rejected key or an empty quota,
   // to the platform admins (owner decision 8; rows from migration 307b).

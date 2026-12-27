@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * A chat its visitor ended (closed_reason 'visitor', migration 453) in the
+ * A chat its visitor ended (closed_reason 'visitor', migration 465) in the
  * operator activity report: counted for the operator who had it as "ended by
  * the visitor", never as their resolve nor as closed automatically; a resolve
  * of theirs that the visitor ended later stays their resolve. The rest of the

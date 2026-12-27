@@ -165,7 +165,7 @@ export interface QnaEntry {
   answer: string;
   locale: string;
   enabled: boolean;
-  /** The guided flow it starts in the widget (migration 450c); absent before it. */
+  /** The guided flow it starts in the widget (migration 462c); absent before it. */
   flow_id?: string | null;
   created_at: string;
   updated_at: string;

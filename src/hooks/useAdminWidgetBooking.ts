@@ -1,6 +1,6 @@
 /**
  * Super Admin → Widget settings: the brand's booking link
- * (GET / PUT /api/admin/widget-booking, the running edition's; migration 449c,
+ * (GET / PUT /api/admin/widget-booking, the running edition's; migration 461c,
  * shared/widgetBooking.ts). A failed request keeps the server's code, so the
  * card explains it in the dashboard's language.
  */
@@ -10,7 +10,7 @@ import type { Edition } from '../../shared/edition';
 
 export interface AdminWidgetBooking {
   edition: Edition;
-  /** False before migration 449c: nothing can be saved. */
+  /** False before migration 461c: nothing can be saved. */
   ready: boolean;
   bookingUrl: string | null;
   updatedAt: string | null;

@@ -2,7 +2,7 @@
 import type { ServiceClient } from '../../../supabase.js';
 import { readTicketForm, TICKET_MODES, type TicketFormSetting, type TicketMode } from '../../../../shared/visitorTickets.js';
 
-/** Off with the default form before migration 452. Throws when the row cannot be read. */
+/** Off with the default form before migration 464. Throws when the row cannot be read. */
 export async function readTicketSettings(sb: ServiceClient, workspaceId: string): Promise<{ mode: TicketMode; form: TicketFormSetting }> {
   const { data, error } = await sb.from('widget_settings').select('ticket_mode, ticket_form').eq('workspace_id', workspaceId).maybeSingle();
   if (error && !['42703', 'PGRST204'].includes(String(error.code))) throw new Error(`reading the ticket setting: ${error.message}`);

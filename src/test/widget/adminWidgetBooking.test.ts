@@ -3,9 +3,9 @@
  * Super Admin → Widget settings → the brand's booking link:
  * GET / PUT /api/admin/widget-booking (server/routes/adminWidgetBooking.ts),
  * the running edition's page for "book a time"
- * (widget_edition_settings.booking_url, migration 449c).
+ * (widget_edition_settings.booking_url, migration 461c).
  *
- *   - only a platform admin; 503 while the edition is unknown; 409 before 449c;
+ *   - only a platform admin; 503 while the edition is unknown; 409 before 461c;
  *   - an https page or none; audited with the old and the new one, published
  *     as `platform` after the write;
  *   - the edition's row is shared with the template catalog and the visitor
@@ -143,7 +143,7 @@ describe('the brand\'s booking link', () => {
     expect(state.published).toEqual([]);
   });
 
-  it('503 while the edition is unknown, 409 before 449c, 500 for a failed write: nothing published', async () => {
+  it('503 while the edition is unknown, 409 before 461c, 500 for a failed write: nothing published', async () => {
     state.edition = null;
     expect((await get()).status).toBe(503);
     expect((await put({ bookingUrl: LINK })).status).toBe(503);

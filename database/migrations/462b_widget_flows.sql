@@ -1,4 +1,4 @@
--- 450b — The widget's guided flows (docs/visitor-widget/P3B.md).
+-- 462b — The widget's guided flows (docs/visitor-widget/P3B.md).
 --
 --   widget_flows            the flows a workspace writes: the draft its editor
 --     saves (draft_version counts the saves, so that two editors never
@@ -23,10 +23,10 @@
 -- hand-over were written: a retry finishes what a crash left.
 --
 -- A trigger takes the translations of a step that is in neither the draft nor
--- the live revision along (449d keeps them by item). created_by and updated_by
+-- the live revision along (461d keeps them by item). created_by and updated_by
 -- are cleared with a deleted member by 413, by NAME: keep the names.
 --
--- A retention policy is seeded DISABLED, as 450's: nothing is deleted until a
+-- A retention policy is seeded DISABLED, as 462's: nothing is deleted until a
 -- Super Admin turns it on, and 171's fence holds the delete then.
 --
 -- Server-only (service_role). The flows and their revisions are in the settings
@@ -34,7 +34,7 @@
 -- Before this file the server offers no flow; a save answers 409
 -- (flows_migration_required).
 --
--- Needs 169, 331, 413 and 449d; not 450 (a flow without a form step).
+-- Needs 169, 331, 413 and 461d; not 462 (a flow without a form step).
 --
 -- Rollout: applied by hand on WebYar BEFORE the merge (CLAUDE.md, Migrations),
 -- after a dry run inside BEGIN … ROLLBACK; by its migrator on RESPOK, on push.
@@ -120,7 +120,7 @@ COMMENT ON COLUMN public.widget_flow_runs.earlier IS
 COMMENT ON COLUMN public.widget_flow_runs.settled_step IS
   'The move whose conversation, messages and hand-over are written. Behind `step`, a retry or the next read finishes them.';
 
-DO $m450b$
+DO $m462b$
 DECLARE _table text;
 BEGIN
   FOREACH _table IN ARRAY ARRAY['widget_flows', 'widget_flow_revisions', 'widget_flow_runs'] LOOP
@@ -139,7 +139,7 @@ BEGIN
       END IF;
     END IF;
   END LOOP;
-END $m450b$;
+END $m462b$;
 
 -- 4. A revision stays what it was. Its author is cleared with their account
 --    (413); its row goes only with its flow.
@@ -289,7 +289,7 @@ BEGIN
 END;
 $fn_advance$;
 
-DO $m450b$
+DO $m462b$
 DECLARE _function text;
 BEGIN
   FOREACH _function IN ARRAY ARRAY[
@@ -303,7 +303,7 @@ BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN EXECUTE format('REVOKE ALL ON FUNCTION %s FROM authenticated', _function); END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', _function); END IF;
   END LOOP;
-END $m450b$;
+END $m462b$;
 
 -- 9. How long they are kept: said, and off.
 INSERT INTO public.data_retention_policies

@@ -1,6 +1,6 @@
 /**
  * Who may translate, a conversation's translation settings and a member's
- * reading language (docs/visitor-widget/P2B.md §2.2 and §4; migration 449b).
+ * reading language (docs/visitor-widget/P2B.md §2.2 and §4; migration 461b).
  *
  * Three languages, each with one source: the widget's is only a hint, the
  * visitor's is the operator's choice, else what their messages were found to
@@ -54,7 +54,7 @@ export async function memberReadingLanguage(config: ServerConfig, userId: string
     getServiceClient(config).from('profiles').select('chat_reading_language').eq('id', userId).maybeSingle(),
     operatorLocale(config, userId),
   ]);
-  // Before 449b nobody has chosen one.
+  // Before 461b nobody has chosen one.
   if (error && !isColumnMissing(error)) throw translationDbError('reading a reading language', error);
   return readingLanguage((data as { chat_reading_language?: unknown } | null)?.chat_reading_language, panel);
 }
@@ -78,7 +78,7 @@ export interface TranslationSettingsRow {
 
 const SETTINGS_COLUMNS = 'conversation_id, enabled, visitor_language, detected_visitor_language';
 
-/** The conversation's row, or null (off). Throws TranslationSchemaMissingError before 449b. */
+/** The conversation's row, or null (off). Throws TranslationSchemaMissingError before 461b. */
 export async function readTranslationSettings(config: ServerConfig, conversationId: string): Promise<TranslationSettingsRow | null> {
   const { data, error } = await getServiceClient(config)
     .from(TRANSLATION_SETTINGS_TABLE).select(SETTINGS_COLUMNS).eq('conversation_id', conversationId).maybeSingle();

@@ -1,5 +1,5 @@
 /**
- * A question of the AI's Q&A starts a guided flow (migration 450c): its field
+ * A question of the AI's Q&A starts a guided flow (migration 462c): its field
  * in the Knowledge Base's Q&A editor, in the panel's three languages, and the
  * question among what starts a flow on the flows' page.
  */

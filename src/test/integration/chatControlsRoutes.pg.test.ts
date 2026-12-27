@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * "End chat" and the printout (migration 453; docs/visitor-widget/P6.md §5)
+ * "End chat" and the printout (migration 465; docs/visitor-widget/P6.md §5)
  * through the real widget and Inbox routes, on a database built by the whole
  * chain, with the data layer production runs on:
  *

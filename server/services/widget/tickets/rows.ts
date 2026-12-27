@@ -1,10 +1,10 @@
-/** The rows of `visitor_tickets` (migration 452; docs/visitor-widget/P5.md §3). */
+/** The rows of `visitor_tickets` (migration 464; docs/visitor-widget/P5.md §3). */
 import { randomBytes } from 'node:crypto';
 import type { ServiceClient } from '../../../supabase.js';
 import { ticketReference, type TicketSource } from '../../../../shared/visitorTickets.js';
 import { LIVE_CONVERSATION_STATUSES, scopeOrFilter, WIDGET_CHANNEL_FILTER, type VisitorConversationScope } from '../visitorConversations.js';
 
-/** Before migration 452 there are no tickets. */
+/** Before migration 464 there are no tickets. */
 export const ticketsMissing = (error: { code?: string | null } | null | undefined): boolean => ['42P01', 'PGRST205'].includes(String(error?.code));
 
 /** Whether a conversation is a ticket already. Throws when that cannot be read. */
@@ -27,7 +27,7 @@ export interface TicketRow {
 }
 const TICKET_COLUMNS = 'id, conversation_id, reference, source, department_id, client_ticket_id, request_hash, follow_up_of, delivered_at, created_at';
 
-/** One ticket by its id or its conversation, whoever's it is: whose it is follows from the conversation. Null before 452. */
+/** One ticket by its id or its conversation, whoever's it is: whose it is follows from the conversation. Null before 464. */
 export async function readTicket(sb: ServiceClient, by: 'id' | 'conversation_id', id: string): Promise<TicketRow | null> {
   const { data, error } = await sb.from('visitor_tickets').select(TICKET_COLUMNS).eq(by, id).maybeSingle();
   if (error && !ticketsMissing(error)) throw new Error(`reading a ticket: ${error.message}`);

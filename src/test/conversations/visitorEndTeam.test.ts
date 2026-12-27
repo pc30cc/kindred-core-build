@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * A chat its visitor ended ("End chat", migration 453), as the team's side
+ * A chat its visitor ended ("End chat", migration 465), as the team's side
  * of the server treats it:
  *
  *   - its closed line (conversationClosedNotice.ts, by 'visitor') names

@@ -62,7 +62,7 @@ const SEEDED_AFTER_291: Record<string, string> = {
   visitor_reply_notice: '310_visitor_reply_email.sql',
   card_transfer_waiting: '440_card_transfer_mails.sql',
   billing_transfer_rejected: '440_card_transfer_mails.sql',
-  visitor_rating_reminder: '453_visitor_chat_controls.sql',
+  visitor_rating_reminder: '465_visitor_chat_controls.sql',
 };
 /** The rows this test edits before 291, which 291 keeps. */
 const EDITED = ['iran/password_reset/en', 'international/visitor_conversation_transcript/tr'];
@@ -153,7 +153,7 @@ suite('291 — the content of every sent email template (real PostgreSQL)', () =
     const after = await rows('slug = ANY($1)', [SLUGS]);
     const inThree = (r: Row) => ['fa', 'en', 'tr'].includes(r.locale);
     expect(after.filter(inThree)).toHaveLength(SLUGS.length * 6);
-    // Another language is only the visitor's reply mail (449e: seventeen, both editions).
+    // Another language is only the visitor's reply mail (461e: seventeen, both editions).
     const more = after.filter((r) => !inThree(r));
     expect([...new Set(more.map((r) => r.slug))]).toEqual(['visitor_reply_notice']);
     expect(more).toHaveLength(17 * 2);

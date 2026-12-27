@@ -39,7 +39,7 @@ const state = vi.hoisted(() => ({
   template: 't2',
   options: {} as Record<string, unknown>,
   provider: true,
-  /** The plan has the transcript (migration 453: a plan key of its own). */
+  /** The plan has the transcript (migration 465: a plan key of its own). */
   plan: true,
   edition: 'iran' as 'iran' | 'international',
   brandName: 'فروشگاه <b>آبی</b>' as string | null,
@@ -389,7 +389,7 @@ describe('GET …/csat', () => {
     state.options = { csat: false };
     expect((await csat(cid)).body).toMatchObject({ rateable: false });
     // Every template rates (the option on by default), and every one offers
-    // the transcript a workspace has (migration 453).
+    // the transcript a workspace has (migration 465).
     state.options = {};
     state.template = 't1';
     expect((await csat(cid)).body).toMatchObject({ rateable: true, transcript: { available: true } });
@@ -562,7 +562,7 @@ describe('the transcript: availability (GET …/csat)', () => {
       const { cid: c } = answeredAndClosed(contact);
       expect((await csat(c)).body.transcript, JSON.stringify(contact)).toEqual({ available: false, to: null });
     }
-    // Every template offers it: t1 and t2 in their own menu, the others in the menu of migration 453.
+    // Every template offers it: t1 and t2 in their own menu, the others in the menu of migration 465.
     for (const t of ['t1', 'default', 'intl']) {
       state.template = t;
       expect((await csat(cid)).body.transcript.available, t).toBe(true);

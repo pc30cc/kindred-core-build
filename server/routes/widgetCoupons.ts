@@ -1,6 +1,6 @@
 /**
  * The coupons a workspace offers in its chat widget (plan key
- * `widget_coupons`, migration 451; docs/visitor-widget/P4.md §4.5).
+ * `widget_coupons`, migration 463; docs/visitor-widget/P4.md §4.5).
  *
  *   GET    /api/widget-coupons/:workspaceId           { coupons, allowed, stores }
  *   POST   /api/widget-coupons/:workspaceId           201 { coupon }
@@ -106,7 +106,7 @@ async function told(by: Editor, action: string, id: string, before: Row | null, 
   });
 }
 
-/** Runs it on the coupon the address names; without one, before 451 or on a failure, answers. The row, so that one written by hand can be put right or deleted. */
+/** Runs it on the coupon the address names; without one, before 463 or on a failure, answers. The row, so that one written by hand can be put right or deleted. */
 async function withCoupon(req: Request, res: Response, work: (by: Editor, row: Row, id: string) => Promise<unknown>): Promise<void> {
   const by = await editor(req, res);
   if (!by) return;

@@ -42,7 +42,7 @@ Lanes build §4.2 to §7. Where this document and the types in `shared/widgetFlo
 
 ## 2. Data
 
-Migration `database/migrations/450b_widget_flows.sql` (needs 169, 331, 413, 449d; not 450). Server only, RLS on.
+Migration `database/migrations/462b_widget_flows.sql` (needs 169, 331, 413, 461d; not 462). Server only, RLS on.
 
 | Table | Rows |
 |---|---|
@@ -65,9 +65,9 @@ At most one active run per workspace and visitor (partial unique index). Functio
 `replaced`. `settled_step` is the server's mark that the conversation, rows and hand-over of moves up to it are written.
 
 Retention: `widget_flow_runs`, 180 days after the last step, seeded **disabled**. Purge lists: flows and revisions
-settings, runs operational. Before 450b: no flow is offered, visitor routes answer 404, panel saves 409.
+settings, runs operational. Before 462b: no flow is offered, visitor routes answer 404, panel saves 409.
 
-`450c_qna_question_starts_a_flow.sql` adds `ai_agent_qna.flow_id` (a mark, no foreign key; no data): the flow a suggested
+`462c_qna_question_starts_a_flow.sql` adds `ai_agent_qna.flow_id` (a mark, no foreign key; no data): the flow a suggested
 question of the AI's Q&A starts. Before it a save that names one answers 409 `flows_migration_required`.
 
 ## 3. Shared modules (done)
@@ -122,7 +122,7 @@ interface FlowDetail extends FlowSummary { draft: FlowDocument; images: Record<s
 
 | Route | Body → answer |
 |---|---|
-| `GET /:ws` | `{ available, planned, limit: 20, flows: FlowSummary[] }`; `available: false` before 450b |
+| `GET /:ws` | `{ available, planned, limit: 20, flows: FlowSummary[] }`; `available: false` before 462b |
 | `POST /:ws` | `{ name, draft? }` → 201 `{ flow: FlowDetail }` |
 | `GET /:ws/:id` | `{ flow }` |
 | `PUT /:ws/:id` | `{ expected_version, name?, draft? }` → `{ flow }` |
@@ -182,7 +182,7 @@ type Act = { do: 'choose'; choice } | { do: 'department'; department_id } | { do
 |---|---|---|
 | 400 | `invalid_request`; a form error as P3A's (`{ error, field, form: true }`) | marks the field, keeps the answers |
 | 403 | the chat's own gates, as `/message` | the message Core has for it |
-| 404 | `flow_not_found`: not live, not in the plan, before 450b, another visitor's | `words.gone`, the composer |
+| 404 | `flow_not_found`: not live, not in the plan, before 462b, another visitor's | `words.gone`, the composer |
 | 409 | `flow_stale { state }`; `form_changed { form }` | repaints with `words.moved`; the form again |
 | 410 | `flow_ended { state }` | `words.gone`, the composer and a button `words.human` |
 | 503 | `entitlements_unavailable` | `words.failed`, the press may be repeated |
@@ -310,7 +310,7 @@ Q&A part. Owner and admin.
 
 | Case | What happens |
 |---|---|
-| 450b missing | no flow offered; panel says it is being set up; no 500 |
+| 462b missing | no flow offered; panel says it is being set up; no 500 |
 | plan taken away | entry points lead to the team at the next load; a run ends at its next act; everything is kept |
 | plan unreadable | 503 on writes and acts; `/config` offers none; nothing is ended |
 | flow paused | as the plan, for that flow |
@@ -321,10 +321,10 @@ Q&A part. Owner and admin.
 ## 9. File ownership
 
 Shared files are marked with the part a lane may touch; re-read before each edit. The foundation's files are changed only to
-repair a bug, and the answer says so: `shared/widgetFlows.ts`, `shared/widgetFlowWords.ts`, `450b_widget_flows.sql`, `types.ts`,
+repair a bug, and the answer says so: `shared/widgetFlows.ts`, `shared/widgetFlowWords.ts`, `462b_widget_flows.sql`, `types.ts`,
 `shared/visitorWidgetPlanKeys.ts`, `shared/{chatTemplateCatalog,widgetHomeCards,contentTranslation,visitorLanguagePack}.ts`,
 `src/lib/widget/{smartRules,smartEngine}.ts`, `server/services/widget/flows/{store,publicFlows}.ts`, `configSnapshot.ts`,
-`contentTranslation/kinds/widgetFlows.ts`, `src/test/widget/{widgetFlows,flowsConfig}.test.ts`, `widgetFlows450b.pg.test.ts`.
+`contentTranslation/kinds/widgetFlows.ts`, `src/test/widget/{widgetFlows,flowsConfig}.test.ts`, `widgetFlows462b.pg.test.ts`.
 
 **Server**: new `server/routes/{widgetFlows,widgetVisitorFlows}.ts`, `server/services/widget/openConversation.ts`,
 `server/services/widget/flows/{world,runs,settle,references,images,views}.ts`; in `server/index.ts` the mount; `server/routes/widget.ts` (sub-router,
@@ -360,7 +360,7 @@ widget and panel. The API of the module may grow by optional keys only.
 
 Also run `src/test/{widget,callWidget,storage,plans,privacy,database,ci}`, with no "Unhandled Errors".
 
-**Rollout.** WebYar: dry-run 450b in `BEGIN … ROLLBACK`, apply by hand, then merge; RESPOK's migrator on push. Nothing shows until a
+**Rollout.** WebYar: dry-run 462b in `BEGIN … ROLLBACK`, apply by hand, then merge; RESPOK's migrator on push. Nothing shows until a
 plan has the key and a workspace publishes a flow and starts it from somewhere. **Way back**: the key off; older code reads none of it.
 
 ## 11. Decisions
@@ -432,5 +432,5 @@ There is no feature flag besides the plan key.
 - The words of 17 languages are machine-made; the owner has them read.
 - The widget learns that the team came back at its ordinary availability refresh (the panel opened, or once a minute), not at once.
 
-**Way back** after 450b: turn the key off (runs end at their next act, everything is kept). The tables may stay; older code reads
+**Way back** after 462b: turn the key off (runs end at their next act, everything is kept). The tables may stay; older code reads
 none of them.

@@ -47,7 +47,7 @@ export function WidgetFlowsSection({ workspaceId, languages, language }: { works
       : read.isError ? <Updating text={w('updating')} /> : <SkeletonCard lines={3} />;
   }
   const { available, planned, limit, flows } = read.data;
-  // Before migration 450b the page works as before; this part says it is on its way.
+  // Before migration 462b the page works as before; this part says it is on its way.
   if (!available) return <Updating text={w('updating')} />;
 
   const failed = (err: unknown) => {

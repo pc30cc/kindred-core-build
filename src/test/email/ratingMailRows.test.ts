@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
  * The rating reminder's words are written once (shared/ratingMailWords.ts):
- * the rows migration 453 gives a database are those, they name the workspace
+ * the rows migration 465 gives a database are those, they name the workspace
  * and the site and nothing else, and no language is a copy of another
  * (docs/visitor-widget/P6.md §9.2).
  */
@@ -11,12 +11,12 @@ import { resolve } from 'node:path';
 import { RATING_MAIL_SLUG, RATING_MAIL_WORDS, ratingMailTemplateRow } from '../../../shared/ratingMailWords';
 import { VISITOR_MAIL_WORDS } from '../../../shared/visitorMailWords';
 
-const SQL = readFileSync(resolve(process.cwd(), 'database/migrations/453_visitor_chat_controls.sql'), 'utf8').replace(/\s*\n\s*/g, ' ');
+const SQL = readFileSync(resolve(process.cwd(), 'database/migrations/465_visitor_chat_controls.sql'), 'utf8').replace(/\s*\n\s*/g, ' ');
 /** A text as the migrations write it: quoted, its empty lines as chr(10)||chr(10). */
 const literal = (text: string) => text.split('\n\n').map((part) => `'${part.replace(/'/g, "''")}'`).join(' || chr(10) || chr(10) || ');
 
 describe('the rating reminder', () => {
-  it.each(['en', 'fa', 'tr'] as const)('%s: migration 453 says the table\'s words, and nothing about the chat', (id) => {
+  it.each(['en', 'fa', 'tr'] as const)('%s: migration 465 says the table\'s words, and nothing about the chat', (id) => {
     const row = ratingMailTemplateRow(RATING_MAIL_WORDS[id]);
     expect(SQL).toContain(`('${RATING_MAIL_SLUG}', '${id}', ${literal(row.subject)}, ${literal(row.html)}, ${literal(row.text)})`);
     expect([...new Set(`${row.subject}${row.html}${row.text}`.match(/\{\w+\}/g))].sort()).toEqual(['{action_url}', '{site}', '{workspace}']);

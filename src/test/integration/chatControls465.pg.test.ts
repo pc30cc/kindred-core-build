@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * 453 — what a visitor can do with their chat, against a database built by
+ * 465 — what a visitor can do with their chat, against a database built by
  * the whole migration chain: every switch off; the visitor's end in one
  * transaction, once, whoever else ends the conversation at that moment, with
  * its own reason and 287's words for what it was; no other channel, no live
@@ -23,12 +23,12 @@ import { threadEndPatch } from '../../../server/services/conversationLifecycle';
 
 const DSN = process.env.TEST_DATABASE_URL;
 const suite = DSN ? describe : describe.skip;
-const SQL = readFileSync(resolve(process.cwd(), 'database/migrations/453_visitor_chat_controls.sql'), 'utf8');
+const SQL = readFileSync(resolve(process.cwd(), 'database/migrations/465_visitor_chat_controls.sql'), 'utf8');
 type Row = Record<string, unknown>;
 const END = 'SELECT * FROM public.conversation_close_by_visitor($1, $2, $3, $4, $5)';
 const LINE = 'The conversation was closed';
 
-suite('453 — what a visitor can do with their chat (real PostgreSQL)', () => {
+suite('465 — what a visitor can do with their chat (real PostgreSQL)', () => {
   let base: FullChainDatabase;
   const [ws, other, owner] = [randomUUID(), randomUUID(), randomUUID()];
   const q = async (sql: string, p: unknown[] = []) => (await base.db.query(sql, p)).rows as Row[];
@@ -50,10 +50,10 @@ suite('453 — what a visitor can do with their chat (real PostgreSQL)', () => {
   const events = (cid: string) => q('SELECT event_type, actor_type, actor_id, payload FROM public.conversation_events WHERE conversation_id = $1', [cid]);
 
   beforeAll(async () => {
-    base = await createFullChainDatabase(DSN!, `p6_controls_453_${Date.now()}`);
-    await q(`INSERT INTO auth.users (id, email) VALUES ($1, 'owner453@example.test')`, [owner]);
-    await q(`INSERT INTO public.profiles (id, email) VALUES ($1, 'owner453@example.test') ON CONFLICT DO NOTHING`, [owner]);
-    for (const [id, slug] of [[ws, 'w-453'], [other, 'w-453b']]) await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'W', $2, $3)`, [id, slug, owner]);
+    base = await createFullChainDatabase(DSN!, `p6_controls_465_${Date.now()}`);
+    await q(`INSERT INTO auth.users (id, email) VALUES ($1, 'owner465@example.test')`, [owner]);
+    await q(`INSERT INTO public.profiles (id, email) VALUES ($1, 'owner465@example.test') ON CONFLICT DO NOTHING`, [owner]);
+    for (const [id, slug] of [[ws, 'w-465'], [other, 'w-465b']]) await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'W', $2, $3)`, [id, slug, owner]);
   }, 600_000);
   afterAll(async () => { await base?.drop(); });
 

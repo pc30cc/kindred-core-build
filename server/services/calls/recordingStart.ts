@@ -10,7 +10,7 @@
  * `onStarting`).
  *
  * A recording takes the whole room, so it starts only while nobody shows a
- * screen (`screen_share`, migration 454; screenShare.ts claims the same row
+ * screen (`screen_share`, migration 466; screenShare.ts claims the same row
  * the other way round): of a start and a share at once, one wins.
  */
 import type { getServiceClient } from '../../supabase.js';
@@ -85,7 +85,7 @@ export async function claimRecordingStart(
 ): Promise<void> {
   let asked = false;
   for (let attempt = 0; attempt < 4; attempt++) {
-    // The whole row: before migration 454 it has no `screen_share`, and nobody shows.
+    // The whole row: before migration 466 it has no `screen_share`, and nobody shows.
     const call = await mustDb(
       await sb
         .from('call_sessions')

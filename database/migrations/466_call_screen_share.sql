@@ -1,4 +1,4 @@
--- 454 — Calls from the chat, and a screen shown in a call
+-- 466 — Calls from the chat, and a screen shown in a call
 -- (docs/visitor-widget/P7.md).
 --
 --   widget_settings.call_actions_enabled        the chat offers the call
@@ -40,15 +40,15 @@ ALTER TABLE public.widget_settings
   ADD COLUMN IF NOT EXISTS call_actions_enabled      boolean NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS call_screen_share_enabled boolean NOT NULL DEFAULT false;
 COMMENT ON COLUMN public.widget_settings.call_actions_enabled IS
-  'The chat offers the call center''s voice call, video call and callback, where the call widget itself is on the page and allows them. Migration 454.';
+  'The chat offers the call center''s voice call, video call and callback, where the call widget itself is on the page and allows them. Migration 466.';
 COMMENT ON COLUMN public.widget_settings.call_screen_share_enabled IS
-  'A screen may be shown in this workspace''s live calls; the platform''s own switch is needed too. Migration 454.';
+  'A screen may be shown in this workspace''s live calls; the platform''s own switch is needed too. Migration 466.';
 
 -- 2. Who shows a screen in a call.
 ALTER TABLE public.call_sessions
   ADD COLUMN IF NOT EXISTS screen_share jsonb;
 COMMENT ON COLUMN public.call_sessions.screen_share IS
-  'Who shows a screen in this call now (shared/callScreenShare.ts StoredScreenShare), NULL for nobody. Server only: no route answers it. Migration 454.';
+  'Who shows a screen in this call now (shared/callScreenShare.ts StoredScreenShare), NULL for nobody. Server only: no route answers it. Migration 466.';
 
 -- 3. A call that is over shows nothing.
 CREATE OR REPLACE FUNCTION public.tg_call_sessions_share_ends()
@@ -59,12 +59,12 @@ BEGIN
   RETURN NEW;
 END;
 $fn_share$;
-DO $m454$
+DO $m466$
 BEGIN
   REVOKE ALL ON FUNCTION public.tg_call_sessions_share_ends() FROM PUBLIC;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN REVOKE ALL ON FUNCTION public.tg_call_sessions_share_ends() FROM anon; END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN REVOKE ALL ON FUNCTION public.tg_call_sessions_share_ends() FROM authenticated; END IF;
-END $m454$;
+END $m466$;
 DROP TRIGGER IF EXISTS trg_call_sessions_share_ends ON public.call_sessions;
 CREATE TRIGGER trg_call_sessions_share_ends
   BEFORE UPDATE OF state, screen_share ON public.call_sessions

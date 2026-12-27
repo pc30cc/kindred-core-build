@@ -1,4 +1,4 @@
--- 449 — The languages visitors read the widgets in (docs/visitor-widget/P2A.md).
+-- 461 — The languages visitors read the widgets in (docs/visitor-widget/P2A.md).
 --
 --   widget_edition_settings.visitor_languages   the Super Admin's list per
 --     edition, { enabled: [ids], fallback: id | null }
@@ -33,7 +33,7 @@ ALTER TABLE public.widget_edition_settings
 ALTER TABLE public.widget_settings
   ADD COLUMN IF NOT EXISTS widget_languages text[];
 
-DO $m449$
+DO $m461$
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint
@@ -94,11 +94,11 @@ BEGIN
       CHECK (widget_default_locale IS NULL OR widget_default_locale ~ '^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$');
   END IF;
 END
-$m449$;
+$m461$;
 
 COMMENT ON COLUMN public.widget_edition_settings.visitor_languages IS
-  'The languages visitors may read the widgets in, { enabled: [ids], fallback: id | null } (shared/visitorLanguages.ts); {} = not set up: today''s languages. Migration 449.';
+  'The languages visitors may read the widgets in, { enabled: [ids], fallback: id | null } (shared/visitorLanguages.ts); {} = not set up: today''s languages. Migration 461.';
 COMMENT ON COLUMN public.widget_settings.widget_languages IS
-  'The languages of the platform''s list this workspace offers its visitors while widget_language is ''auto''; NULL = all of them. Migration 449.';
+  'The languages of the platform''s list this workspace offers its visitors while widget_language is ''auto''; NULL = all of them. Migration 461.';
 
 RESET lock_timeout;

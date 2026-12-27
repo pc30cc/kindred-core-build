@@ -30,7 +30,7 @@ async function contentHashes(config: ServerConfig, workspaceId: string, ids: str
   const { data, error } = await db.rpc('content_translation_article_hashes', { _workspace_id: workspaceId, _article_ids: ids });
   if (!error) return new Map(((data ?? []) as Array<{ article_id: string; content_hash: string }>).map((r) => [r.article_id, r.content_hash]));
   if (!isContentSchemaMissing(error)) throw contentDbError('reading the articles\' hashes', error);
-  // Before 449d there is no translation to compare with: only which articles have a text.
+  // Before 461d there is no translation to compare with: only which articles have a text.
   const written = await selectInChunks<{ id: string }>(ids, (chunk) => db.from('knowledge_base_articles').select('id')
     .eq('workspace_id', workspaceId).in('id', chunk).neq('content', ''), 'kb-content-translation');
   return new Map(written.map((r) => [r.id, sourceHash('')]));

@@ -1,4 +1,4 @@
--- 450c — A question of the AI's Q&A may start a guided flow (docs/visitor-widget/P3B.md).
+-- 462c — A question of the AI's Q&A may start a guided flow (docs/visitor-widget/P3B.md).
 --
 --   ai_agent_qna.flow_id   the flow the chat widget starts when a visitor
 --     presses this suggested question; NULL = none, which is every question
@@ -12,7 +12,7 @@
 -- question a flow answers 409 (`flows_migration_required`), the widget gets
 -- none, and everything else is as before.
 --
--- Needs 239 only; of use once 450b is there.
+-- Needs 239 only; of use once 462b is there.
 --
 -- Rollout: applied by hand on WebYar BEFORE the merge (CLAUDE.md, Migrations),
 -- after a dry run inside BEGIN … ROLLBACK; by its migrator on RESPOK, on push.
@@ -27,6 +27,6 @@ ALTER TABLE public.ai_agent_qna
   ADD COLUMN IF NOT EXISTS flow_id uuid;
 
 COMMENT ON COLUMN public.ai_agent_qna.flow_id IS
-  'The guided flow (widget_flows) the chat widget starts when a visitor presses this suggested question; NULL = the question is sent. A mark without a foreign key: one that cannot be started now is ignored. Migration 450c.';
+  'The guided flow (widget_flows) the chat widget starts when a visitor presses this suggested question; NULL = the question is sent. A mark without a foreign key: one that cannot be started now is ignored. Migration 462c.';
 
 RESET lock_timeout;

@@ -4,7 +4,7 @@
  * each other about them.
  *
  * One person of a call shows their screen at a time. Who that is stands in
- * `call_sessions.screen_share` (migration 454); everything else is worked out
+ * `call_sessions.screen_share` (migration 466); everything else is worked out
  * from the call's row and from who is in the room. A call that is recorded, or
  * about to be, shares nothing, and one that shares is not recorded: a
  * recording takes the whole room, a shown screen included.
@@ -18,10 +18,10 @@ import { CALL_SCREEN_SHARE_KEY, WIDGET_CALL_ACTIONS_KEY } from './visitorWidgetP
 
 // ─── What is switched on ──────────────────────────────────────────────────
 
-/** Before migration 454: a save of either switch answers 409 with it. */
+/** Before migration 466: a save of either switch answers 409 with it. */
 export const CALLS_MIGRATION_REQUIRED = { error: 'calls_migration_required' } as const;
 
-/** Each part's column of widget_settings (migration 454) and its plan key. */
+/** Each part's column of widget_settings (migration 466) and its plan key. */
 export const CALL_SWITCHES = {
   /** Voice, video and callback offered inside the chat; the call center's own server decides which of them there are. */
   actions: { column: 'call_actions_enabled', planKey: WIDGET_CALL_ACTIONS_KEY },

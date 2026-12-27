@@ -614,7 +614,7 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
     await q(`UPDATE public.email_templates SET subject = 'EDITED' WHERE slug = 'visitor_reply_notice' AND edition = 'iran' AND locale = 'fa'`);
     for (const file of [FILE, '436_visitor_reply_notice_hold.sql']) await applyMigrationSql(db, readFileSync(resolve(DIR, file), 'utf8'));
     const rows = await q(`SELECT edition, locale, subject FROM public.email_templates WHERE slug = 'visitor_reply_notice'`);
-    // 310's own three languages; 449e adds the other visitor languages (its test: multilingualAi449e).
+    // 310's own three languages; 461e adds the other visitor languages (its test: multilingualAi461e).
     expect(rows.filter((r) => ['en', 'fa', 'tr'].includes(String(r.locale)))).toHaveLength(6);
     expect(new Set(rows.map((r) => `${r.edition} ${r.locale}`)).size).toBe(rows.length);
     expect(rows.filter((r) => r.subject === 'EDITED')).toHaveLength(1);

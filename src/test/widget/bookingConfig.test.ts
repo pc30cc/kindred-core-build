@@ -129,7 +129,7 @@ describe('the link in the platform snapshot', () => {
     expect(await snapshots.getWidgetPlatformSnapshot(config)).toMatchObject({ degraded: true, bookingUrls: { international: OWN } });
   });
 
-  it('before 449c there is no link and nothing is degraded', async () => {
+  it('before 461c there is no link and nothing is degraded', async () => {
     await setUp();
     const from = holder.db.client.from;
     holder.db.client.from = ((table: string) => {

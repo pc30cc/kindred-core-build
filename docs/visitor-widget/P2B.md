@@ -12,7 +12,7 @@ P2A (`shared/visitorLanguages.ts`).
 | Per conversation | Off until an operator turns it on after reading that it uses AI credit |
 | Panel | Inbox (`InboxPage`) and the phone's web thread (`MobileConversationPage`). No UI in the native apps |
 | Visitor's widget | **Unchanged.** No module, no script, no budget line, no `/api/widget/config` key, no `WIDGET_CAPABILITY_KEYS` entry: the visitor gets ordinary messages |
-| Migration | `449b_message_translation.sql`, by hand on WebYar before the code |
+| Migration | `461b_message_translation.sql`, by hand on WebYar before the code |
 | Tariff | None. Ordinary AI credit at the price of the model that answers |
 
 ## 1. Requirements
@@ -30,13 +30,13 @@ P2A (`shared/visitorLanguages.ts`).
 | 4. Inbound failure: original and retry | §5.3 | `translatedBubble.test.tsx`, browser |
 | 4. Outbound failure: draft kept, retry or original | §9.3 | `outgoingTranslation.test.tsx` |
 | 4. Existing apps keep sending | Without `translation` the send is as today (§6.3) | `sendTranslated.test.ts`, `translationUnknownFields.test.ts` |
-| 4. No loops, no stale answers | §5.3, §9.4; lease and trigger §3 | `messageTranslation449b.pg.test.ts` (done), `outgoingTranslation.test.tsx` |
+| 4. No loops, no stale answers | §5.3, §9.4; lease and trigger §3 | `messageTranslation461b.pg.test.ts` (done), `outgoingTranslation.test.tsx` |
 | 4. Never an untranslated reply in silence | §9.3: while on, only "Send translation" or "Send original" sends | `outgoingTranslation.test.tsx` |
 | 5. Checks before billable work | §5.1, §6.1 order | `translationRoutes.test.ts` |
 | 5. Guarded run, attempts, route, BYOK, failover, rate card | §7 | `translationBilling.pg.test.ts` |
 | 5. METER_ONLY and ENFORCED, no second charge, no tariff | §7 | `translationBilling.pg.test.ts` |
 | 5. Policy shown before opt-in | §9.1; the server refuses without `accept_consumption` | both |
-| 6. Durable operation identity, reuse, reconciliation | §2.1, §3 claim | `messageTranslation449b.pg.test.ts` (done) |
+| 6. Durable operation identity, reuse, reconciliation | §2.1, §3 claim | `messageTranslation461b.pg.test.ts` (done) |
 | 6. Provider mocks | Only a fake AI Runtime (`e2e/harness/fakeAiRuntime.ts`, or `vi.mock`) | all |
 
 | "Prove it" | Test (file: title starts with) |
@@ -127,7 +127,7 @@ What counts as a code or a number:
 `splitQuote(text)`: a reply's leading "> …" lines and its own words (§5.2).
 `protectText(text, { quotes: true })` also keeps quoted lines lower down.
 
-## 3. Database: `449b_message_translation.sql` (done)
+## 3. Database: `461b_message_translation.sql` (done)
 
 - `profiles.chat_reading_language text NULL`: NULL = the panel's language.
 - `conversation_translation_settings`: `conversation_id` (PK), `workspace_id`,
@@ -174,7 +174,7 @@ File `server/routes/ai-agent/translation.ts`, mounted in the AI agent router
 
 **`GET /translation/settings?workspace_id&conversation_id`** → 200
 `ThreadTranslationSettings`. Needs `authorizeMember` and `canUseInbox`.
-`ready: false`, everything off, when 449b is missing. It makes no AI call.
+`ready: false`, everything off, when 461b is missing. It makes no AI call.
 `feature_not_available` (403) without the plan key or the module; the panel
 does not ask then (`sections.plan.feature(AI_MESSAGE_TRANSLATION_KEY)`).
 
@@ -340,11 +340,11 @@ that a person repeats, or a lost worker whose use was not counted.
 message, from `readMessagesTranslations` (`server/services/translation/read.ts`): inbound rows whose target is the caller's reading
 language (the newest per message), outbound by `message_id`, else `send_key`.
 Only for a widget conversation that has a settings row, so others pay one
-indexed read. A failed read, or 449b missing: no field, the thread opens.
+indexed read. A failed read, or 461b missing: no field, the thread opens.
 Stored translations stay readable when the plan or the switch is off.
 
 Beside `messages`, `translation_on`: `true` where translation is on, `null` when
-that could not be read, and **absent** everywhere else (off, no row, 449b
+that could not be read, and **absent** everywhere else (off, no row, 461b
 missing, another channel). The panel's gate (§9.3) needs it: a thread can be on
 with nothing translated in it yet.
 
@@ -369,7 +369,7 @@ thread as read with `translation_on`, the box's draft and the plan.
 
 | `gate` | When | A reply |
 |---|---|---|
-| `off` | The plan (key or module), the role, the channel or the settings say no; the AI is switched off or hidden by the platform (`ai_agent_platform_disabled`) or not in the plan (`ai_assistant_plan_required`); 449b missing; an older server | Goes as always |
+| `off` | The plan (key or module), the role, the channel or the settings say no; the AI is switched off or hidden by the platform (`ai_agent_platform_disabled`) or not in the plan (`ai_assistant_plan_required`); 461b missing; an older server | Goes as always |
 | `wait` | It is being read | Waits |
 | `on` | Translation is on here | Is previewed first |
 | `unknown` | It could not be read | Only "Send original" sends |
@@ -479,7 +479,7 @@ DOM hooks: `data-translation="bar|bubble|preview"`,
 
 | When | What happens |
 |---|---|
-| 449b missing | `ready: false`, no UI; writes 409; thread and send as today |
+| 461b missing | `ready: false`, no UI; writes 409; thread and send as today |
 | Plan key off, module off, kill switch | No UI, routes 403; stored translations still show; send as today |
 | Kill switch or plan lost while a panel is open | The next answer of the settings route turns the gate `off`: replies go as always |
 | Settings unreadable | Routes 503 `translation_unavailable`; no AI call |
@@ -489,7 +489,7 @@ DOM hooks: `data-translation="bar|bubble|preview"`,
 | Older backend, newer panel | `GET /translation/settings` 404: treated as not available |
 
 **Rollout.**
-1. Apply `449b_message_translation.sql` by hand on WebYar's database before the
+1. Apply `461b_message_translation.sql` by hand on WebYar's database before the
    code is merged (dry run in `BEGIN … ROLLBACK` first; RESPOK's migrator applies
    it on the push). It writes no data.
 2. Deploy the backend and the panel, in either order. Nothing changes: the key
@@ -500,7 +500,7 @@ DOM hooks: `data-translation="bar|bubble|preview"`,
 
 **Going back.** Turn the plan key off: no more calls, the buttons go, replies go
 as always, what was translated stays readable. The code can be rolled back with
-449b in place; an older backend ignores its tables. Dropping them would lose
+461b in place; an older backend ignores its tables. Dropping them would lose
 what the operators wrote behind their translated replies: do not.
 
 ## 11. Privacy
@@ -517,7 +517,7 @@ translations are derived and left out.
 |---|---|
 | `conversations/messageTranslationShared.test.ts`, `plans/messageTranslationPlanKey.test.tsx` | Protected text, languages, identity; the plan key |
 | `translation/translateText.test.ts`, `translationRoutes.test.ts`, `sendTranslated.test.ts`, `translationPrivacy.test.ts`, `translationAnonymize.test.ts` | The server on an in-memory database and a fake AI Runtime over HTTP |
-| `integration/messageTranslation449b.pg.test.ts`, `messageTranslationStore.pg.test.ts` (two processes, one crashing between answer and store), `translationBilling.pg.test.ts` (runs, usage events and settlements in both modes), `sendTranslated.pg.test.ts` | PostgreSQL |
+| `integration/messageTranslation461b.pg.test.ts`, `messageTranslationStore.pg.test.ts` (two processes, one crashing between answer and store), `translationBilling.pg.test.ts` (runs, usage events and settlements in both modes), `sendTranslated.pg.test.ts` | PostgreSQL |
 | `native/translationUnknownFields.test.ts` | The four native decoders, by reading their source |
 | `translation/threadTranslationBar.test.tsx`, `translatedBubble.test.tsx`, `outgoingTranslation.test.tsx`, `useThreadTranslation.test.tsx`, `mobileTranslation.test.tsx`, `translationWords.test.ts` | The panel |
 | `e2e/messageTranslationFullStack.spec.ts` | The real backend, PostgreSQL, widget and panel with the fake runtime: both editions, all six chat templates; the panel's bar, ready and failed preview at 1440, 390 and 320 px; the phone app's thread at 390 and 320. In CI's full-stack step |

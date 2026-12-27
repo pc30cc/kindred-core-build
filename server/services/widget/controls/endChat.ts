@@ -1,6 +1,6 @@
 /**
  * "END CHAT": the visitor ends their own widget conversation
- * (docs/visitor-widget/P6.md §5.1; migration 453).
+ * (docs/visitor-widget/P6.md §5.1; migration 465).
  *
  * The end itself is one SQL function under the conversation's row lock
  * (conversation_close_by_visitor): the status, the close markers with their

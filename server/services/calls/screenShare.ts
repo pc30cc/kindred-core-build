@@ -2,7 +2,7 @@
  * A screen shown in a call: who may start, who shows now, and how it ends
  * (docs/visitor-widget/P7.md §6).
  *
- * `call_sessions.screen_share` (migration 454) says who shows, one at a time,
+ * `call_sessions.screen_share` (migration 466) says who shows, one at a time,
  * and is written here only. A recording takes the whole room, a shown screen
  * included, so the two never run together: a share is claimed on the row from
  * a state in which nothing is recorded, and a recording starts from a row on
@@ -14,7 +14,7 @@
  * cannot be asked the row goes on saying that somebody does. What comes too
  * late or twice changes nothing newer, because a share is ended by its own id.
  *
- * Every read takes the whole row: before migration 454 it has no such column,
+ * Every read takes the whole row: before migration 466 it has no such column,
  * which reads as nobody. Nobody is named: a participant is the identity the
  * room knows already, the call's history gets the side and the reason, and a
  * log the call's id and a code. Colleague calls share nothing.

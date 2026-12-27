@@ -48,7 +48,7 @@ vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeServ
 // The transcript by email as it comes back once visitor email is switched on
 // (shared/visitorEmail.ts; off since 2026-10-21, see visitorEmailSwitch.test.ts).
 vi.mock('../../../shared/visitorEmail.js', () => ({ VISITOR_EMAIL_FEATURES_ENABLED: true, VISITOR_EMAIL_TEMPLATE_OPTIONS: ['transcriptEmail'] }));
-// The transcript has a plan key and a switch of its own (migration 453): this workspace has both.
+// The transcript has a plan key and a switch of its own (migration 465): this workspace has both.
 vi.mock('../../../server/services/widget/entitlements.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/services/widget/entitlements.js')>()),
   resolveWidgetCapability: async (_c: unknown, _ws: string, key: string) => key === 'widget_transcript_email',

@@ -3,7 +3,7 @@
  * GET /api/widget/config with guided flows (docs/visitor-widget/P3B.md §4.1),
  * through the real builder over the fake database: what is there with a live
  * one, what each place that starts one becomes without it, and that nothing is
- * without a live flow, before migration 450b or without the plan.
+ * without a live flow, before migration 462b or without the plan.
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { Request } from 'express';

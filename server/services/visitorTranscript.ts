@@ -1,5 +1,5 @@
 /**
- * THE TRANSCRIPT BY EMAIL (issue #340 g1; migrations 276 and 453).
+ * THE TRANSCRIPT BY EMAIL (issue #340 g1; migrations 276 and 465).
  *
  * A visitor asks, from the rating card or the chat's menu, for their
  * conversation to be mailed to them. Rules (owner, 2026-10-17;

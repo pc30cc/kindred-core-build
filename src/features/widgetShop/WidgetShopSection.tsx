@@ -41,7 +41,7 @@ export function WidgetShopSection({ workspaceId, settings, planned, includes, on
   if (!workspaceId) return null;
   const stored = (part: ShopPart) => settings[SHOP_SWITCHES[part].column] === true;
 
-  // Before migration 451 the page works as before; this part says it is on its way.
+  // Before migration 463 the page works as before; this part says it is on its way.
   if (typeof settings[SHOP_SWITCHES.products.column] !== 'boolean') {
     return (
       <Card className="card-elevated" dir={dir} data-shop-updating>

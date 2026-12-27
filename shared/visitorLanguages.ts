@@ -139,7 +139,7 @@ export function preferredVisitorLanguage(header: unknown, allowed: readonly stri
 export const VISITOR_LANGUAGE_STATES = ['disabled', 'preview', 'published'] as const;
 export type VisitorLanguageState = (typeof VISITOR_LANGUAGE_STATES)[number];
 
-/** `widget_edition_settings.visitor_languages` (migrations 449, 449c). */
+/** `widget_edition_settings.visitor_languages` (migrations 461, 461c). */
 export interface VisitorLanguagePolicy {
   /** Published: the languages widgets may speak, in the order a selector lists them. [] = not set up: today's languages. */
   enabled: string[];

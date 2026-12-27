@@ -51,7 +51,7 @@ export interface AdminVisitorLanguage {
 
 export interface AdminVisitorLanguages {
   edition: Edition;
-  /** False before migration 449: nothing can be saved. */
+  /** False before migration 461: nothing can be saved. */
   ready: boolean;
   /** Published, in the widget's order. */
   enabled: string[];
@@ -62,7 +62,7 @@ export interface AdminVisitorLanguages {
   /** What widgets speak while the list is empty, and what the AI and the e-mails do unless turned on for more. */
   regionLanguages: string[];
   updatedAt: string | null;
-  /** The reply e-mail in the visitor's language; `ready` is false before migration 449e. Absent on an older backend. */
+  /** The reply e-mail in the visitor's language; `ready` is false before migration 461e. Absent on an older backend. */
   mail?: { ready: boolean; enabled: boolean };
 }
 

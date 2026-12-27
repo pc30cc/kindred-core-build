@@ -371,7 +371,7 @@ function WidgetPageContent() {
   const bookingPlanned = planGives(WIDGET_BOOKING_KEY);
   const queuePlacePlanned = planGives(WIDGET_QUEUE_PLACE_KEY);
   const flowsPlanned = planGives(VISITOR_FLOWS_KEY);
-  // What can start a flow gets them (topics, contact cards, smart actions); nothing before migration 450b.
+  // What can start a flow gets them (topics, contact cards, smart actions); nothing before migration 462b.
   const { data: flowsRead } = useWidgetFlows(workspace?.id);
   const flowOffer = useMemo<FlowOffer | undefined>(
     () => (flowsRead?.available === true ? { flows: flowsRead.flows, planned: flowsPlanned } : undefined),
@@ -380,12 +380,12 @@ function WidgetPageContent() {
   // Without the plan the tab is there for what is stored, and where another plan on sale has it.
   const flowsOnSale = useKeysOnSale(FLOWS_ONLY).length > 0;
   const flowsTabShown = flowsPlanned || flowsOnSale || !!flowsRead?.flows.length || tab === 'flows';
-  // Tickets: the same rule, with the stored mode (none before migration 452).
+  // Tickets: the same rule, with the stored mode (none before migration 464).
   const ticketsPlanned = planGives(WIDGET_TICKETS_KEY);
   const ticketsOnSale = useKeysOnSale(TICKETS_ONLY).length > 0;
   const ticketsTabShown = ticketsPlanned || ticketsOnSale || (widget?.ticket_mode ?? 'off') !== 'off' || tab === 'tickets';
   const previewTickets = usePreviewTickets(workspace?.id, live, { tickets: ticketsPlanned, attachments: capAllowed('widget_attachments') }, shownLanguage);
-  // Shopping in the chat: the same rule, with what is stored of it (nothing before migration 451).
+  // Shopping in the chat: the same rule, with what is stored of it (nothing before migration 463).
   const shopPlanned: ShopParts = {
     products: planGives(SHOP_SWITCHES.products.planKey), cart: planGives(SHOP_SWITCHES.cart.planKey), coupons: planGives(SHOP_SWITCHES.coupons.planKey),
   };
@@ -394,7 +394,7 @@ function WidgetPageContent() {
   const { data: couponsRead } = useCoupons(workspace?.id, { enabled: typeof widget?.shop_coupons_enabled === 'boolean' });
   const shopTabShown = shopTabPlanned || shopOnSale || tab === 'shop' || !!couponsRead?.coupons.length
     || Object.values(SHOP_SWITCHES).some(({ column }) => widget?.[column] === true);
-  // Chat tools: the same rule, with what is stored of them (nothing before migration 453).
+  // Chat tools: the same rule, with what is stored of them (nothing before migration 465).
   const toolsPlanned = CONTROLS_PLAN_KEYS.some(planGives);
   const toolsOnSale = useKeysOnSale(CONTROLS_PLAN_KEYS).length > 0;
   const toolsTabShown = toolsPlanned || toolsOnSale || tab === 'tools' || (widget?.rating_style ?? 'auto') !== 'auto'
@@ -428,7 +428,7 @@ function WidgetPageContent() {
   /**
    * "Book a time" (shared/widgetBooking.ts): this workspace's link, else, in
    * the platform's own workspace, the brand's. The field needs the column of
-   * migration 449c; an address not finished yet stays in the draft.
+   * migration 461c; an address not finished yet stays in the draft.
    */
   const booking = templateView?.booking ?? null;
   const bookingUrl = bookingPlanned && booking
@@ -440,7 +440,7 @@ function WidgetPageContent() {
     && !!previewTemplate.options.topics?.some((topic) => topicAction(topic) === 'booking');
 
   /**
-   * The home screen's cards (migration 448: without its column there is no
+   * The home screen's cards (migration 460: without its column there is no
    * editor). They reach the server only as a whole, valid list. A plan that
    * was read and lacks them keeps the editor only for what is stored.
    */
@@ -452,7 +452,7 @@ function WidgetPageContent() {
     setFields({ home_cards: next } as Partial<WidgetSettings>, { delay: 600, draftOnly: !!homeCardsProblem(next, workspace?.id ?? '') });
   useUnsavedChanges(examples.pending || !optionsSavable || homeCardsWait || bookingWaits);
 
-  // The measured reply time (migration 448), said while the owner wrote none.
+  // The measured reply time (migration 460), said while the owner wrote none.
   const estimateReady = typeof widget?.reply_time_estimate_enabled === 'boolean';
   const estimateAllowed = planGives(WIDGET_REPLY_ESTIMATE_KEY);
   const { data: replyEstimate, isError: replyEstimateFailed } = useWidgetReplyEstimate(workspace?.id, estimateReady && estimateAllowed);

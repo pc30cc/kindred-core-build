@@ -46,8 +46,8 @@ export const world = {
   planRecords: true,
   /** Tables whose every read and write fails. */
   down: new Set<string>(),
-  /** The call_sessions of before migration 454: no `screen_share`, and naming it is an error. */
-  before454: false,
+  /** The call_sessions of before migration 466: no `screen_share`, and naming it is an error. */
+  before466: false,
   /** Each runs once: right before the next write of a call, and right after the next read of one. */
   beforeCallWrite: null as (() => void) | null,
   afterCallRead: null as (() => void) | null,
@@ -55,7 +55,7 @@ export const world = {
 };
 
 let ticks = 0;
-/** A call's row as PostgreSQL leaves it after a write: `updated_at` moves, and a call that is over shows nothing (454). */
+/** A call's row as PostgreSQL leaves it after a write: `updated_at` moves, and a call that is over shows nothing (466). */
 function settled(row: Row): void {
   row.updated_at = new Date(Date.UTC(2026, 11, 1) + ++ticks).toISOString();
   if ('screen_share' in row && OVER.includes(String(row.state))) row.screen_share = null;
@@ -67,7 +67,7 @@ function from(table: string): FakeQuery {
   let writes = false;
   let refused: ReturnType<typeof failed> | null = null;
   const naming = (column: unknown) => {
-    if (table === 'call_sessions' && world.before454 && /\bscreen_share\b/.test(String(column))) refused = failed('column call_sessions.screen_share does not exist', '42703');
+    if (table === 'call_sessions' && world.before466 && /\bscreen_share\b/.test(String(column))) refused = failed('column call_sessions.screen_share does not exist', '42703');
   };
   for (const op of ['eq', 'neq', 'is', 'not', 'in', 'select'] as const) {
     const real = q[op] as (...args: unknown[]) => FakeQuery;
@@ -258,7 +258,7 @@ export function chatCall(extra: Row = {}): string {
     call_type: 'video', state: 'active', recording_enabled: false, recording_state: 'disabled', metadata: {}, visitor_session_id: null,
     initiated_by: ANN, initiated_by_type: 'operator', assigned_agent_id: null, transfer_from_agent_id: null, transfer_to_agent_id: null, department_id: null,
     started_at: minutesAgo(5), connected_at: minutesAgo(5), created_at: minutesAgo(6), ended_at: null, end_reason: null, ended_by: null, duration_seconds: null,
-    updated_at: minutesAgo(5), ...(world.before454 ? {} : { screen_share: null }), ...extra,
+    updated_at: minutesAgo(5), ...(world.before466 ? {} : { screen_share: null }), ...extra,
   });
   if (rowOf(id).provider_room_id) livekit.rooms[roomOf(id)] = [];
   return id;
@@ -451,7 +451,7 @@ export async function recordsCalls({ platform = true, workspace = true, consent 
 
 /** Everything as at the start: one workspace whose calls may show a screen, and no call. */
 export async function freshWorld(): Promise<void> {
-  Object.assign(world, { plan: 'yes', planRecords: true, before454: false, beforeCallWrite: null, afterCallRead: null, callReads: 0 });
+  Object.assign(world, { plan: 'yes', planRecords: true, before466: false, beforeCallWrite: null, afterCallRead: null, callReads: 0 });
   world.down.clear();
   Object.assign(livekit, { rooms: {}, fails: {}, failsOnce: {}, during: {}, after: {}, leavesScreens: false, egress: 0 });
   livekit.asked.length = 0;

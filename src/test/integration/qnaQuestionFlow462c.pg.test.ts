@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * 450c — a question of the AI's Q&A that starts a guided flow, through the
+ * 462c — a question of the AI's Q&A that starts a guided flow, through the
  * real panel and widget routes on a database built by the whole chain: saved
  * and taken away by the same rule as a quick topic's (`visitor_flows` for one
  * that is new, what is there already may be sent back), given to the widget
@@ -18,7 +18,7 @@ import { createTranslationPgWorld, everyPlanKeyBut, type Row, type TranslationPg
 const DSN = process.env.TEST_DATABASE_URL;
 const suite = DSN ? describe : describe.skip;
 const ORIGIN = 'https://shop.example';
-const SQL = readFileSync('database/migrations/450c_qna_question_starts_a_flow.sql', 'utf8');
+const SQL = readFileSync('database/migrations/462c_qna_question_starts_a_flow.sql', 'utf8');
 const FLOW = { v: 1, start: 'helpstep', steps: [{ id: 'helpstep', type: 'handoff', text: 'We will take it from here.' }] };
 
 suite('a question that starts a guided flow (real PostgreSQL)', () => {
@@ -60,7 +60,7 @@ suite('a question that starts a guided flow (real PostgreSQL)', () => {
   }
 
   beforeAll(async () => {
-    world = await createTranslationPgWorld(DSN!, 'qna_question_flow_450c');
+    world = await createTranslationPgWorld(DSN!, 'qna_question_flow_462c');
     ws = world.ws;
     world.app.use('/api/widget', (await import('../../../server/routes/widget.js')).widgetRouter);
     world.app.use('/api/widget-flows', (await import('../../../server/routes/widgetFlows.js')).widgetFlowsRouter);
@@ -119,7 +119,7 @@ suite('a question that starts a guided flow (real PostgreSQL)', () => {
     await q('DELETE FROM public.ai_agent_qna WHERE workspace_id = $1', [ws]);
   });
 
-  it('before 450c everything is as it was, and a question\'s flow is refused as not ready; the file runs twice', async () => {
+  it('before 462c everything is as it was, and a question\'s flow is refused as not ready; the file runs twice', async () => {
     const flow = await live('Later');
     await q('ALTER TABLE public.ai_agent_qna DROP COLUMN flow_id');
     const made = await add('Which sizes do you sell?');

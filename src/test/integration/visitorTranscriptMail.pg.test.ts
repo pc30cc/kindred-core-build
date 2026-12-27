@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
  * The transcript by e-mail (server/services/visitorTranscript.ts; migrations
- * 276 and 453; docs/visitor-widget/P6.md §9.1), from the widget's real routes
+ * 276 and 465; docs/visitor-widget/P6.md §9.1), from the widget's real routes
  * to the provider's door, on a database built by the whole chain, with the
  * platform's switch of visitor mail turned on (it ships off):
  *
@@ -150,7 +150,7 @@ suite('the transcript by e-mail, by its routes (real PostgreSQL)', () => {
     expect([sink.mails, await ledger(chat)]).toEqual([[], []]);
   });
 
-  it('a database before 453 has the offer refused, not mailed without a claim', async () => {
+  it('a database before 465 has the offer refused, not mailed without a claim', async () => {
     const chat = await answered();
     const { confirm } = await offer(chat);
     const fn = 'public.visitor_transcript_claim';

@@ -100,8 +100,8 @@ describe.each(HANDS)('%s', (_name, before, happens, then) => {
     expect(stops(call)).toEqual([]);
   });
 
-  it('before migration 454 it is as it was', async () => {
-    world.before454 = true;
+  it('before migration 466 it is as it was', async () => {
+    world.before466 = true;
     const call = deskCall();
     await bothIn(call);
     before(call);

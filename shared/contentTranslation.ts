@@ -10,7 +10,7 @@
  * pressed it after reading what it uses.
  *
  * The original stays in its own column and is never changed from here. A
- * translation is a row of `workspace_content_translations` (migration 449d)
+ * translation is a row of `workspace_content_translations` (migration 461d)
  * with a draft half and a published half; a visitor gets the published half of
  * the language they read, else the original. A per-language map a screen
  * already has (home cards, availability labels, smart engagement, call texts)
@@ -266,7 +266,7 @@ export function contentUnitIdentity(unit: { format: ContentFormat; max: number |
 
 /**
  * The billing run's operation key of one try of one unit; the same words as
- * content_translation_claim() in 449d, which reads the run of a try whose
+ * content_translation_claim() in 461d, which reads the run of a try whose
  * worker went away.
  */
 export function contentUnitRunKey(unitId: string, attempt: number): string {
@@ -334,7 +334,7 @@ export interface ContentTextView extends ContentTextKey {
 }
 
 export interface ContentTranslationsOverview {
-  /** False before 449d: nothing can be saved yet. */
+  /** False before 461d: nothing can be saved yet. */
   ready: boolean;
   /** The plan has it. Without it the page is a locked view with the counts. */
   allowed: boolean;

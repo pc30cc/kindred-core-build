@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * 449 — the visitor languages' columns and the call center's default
+ * 461 — the visitor languages' columns and the call center's default
  * language, against a database built by the whole migration chain: the
  * defaults change nothing, what the checks take and refuse, and the file run
  * twice more.
@@ -17,9 +17,9 @@ import { VISITOR_LANGUAGE_IDS } from '../../../shared/visitorLanguages';
 
 const DSN = process.env.TEST_DATABASE_URL;
 const suite = DSN ? describe : describe.skip;
-const SQL = readFileSync(resolve(process.cwd(), 'database/migrations/449_widget_visitor_languages.sql'), 'utf8');
+const SQL = readFileSync(resolve(process.cwd(), 'database/migrations/461_widget_visitor_languages.sql'), 'utf8');
 
-suite('449 — visitor languages (real PostgreSQL)', () => {
+suite('461 — visitor languages (real PostgreSQL)', () => {
   let base: FullChainDatabase;
   const ws = randomUUID();
   const q = async (sql: string, p: unknown[] = []) => (await base.db.query(sql, p)).rows as Array<Record<string, unknown>>;
@@ -30,11 +30,11 @@ suite('449 — visitor languages (real PostgreSQL)', () => {
   ));
 
   beforeAll(async () => {
-    base = await createFullChainDatabase(DSN!, `visitor_languages_449_${Date.now()}`);
+    base = await createFullChainDatabase(DSN!, `visitor_languages_461_${Date.now()}`);
     const owner = randomUUID();
-    await q(`INSERT INTO auth.users (id, email) VALUES ($1, 'owner449@example.test')`, [owner]);
-    await q(`INSERT INTO public.profiles (id, email) VALUES ($1, 'owner449@example.test') ON CONFLICT DO NOTHING`, [owner]);
-    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'W', 'w-449', $2)`, [ws, owner]);
+    await q(`INSERT INTO auth.users (id, email) VALUES ($1, 'owner461@example.test')`, [owner]);
+    await q(`INSERT INTO public.profiles (id, email) VALUES ($1, 'owner461@example.test') ON CONFLICT DO NOTHING`, [owner]);
+    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'W', 'w-461', $2)`, [ws, owner]);
     await q(`INSERT INTO public.widget_settings (workspace_id) VALUES ($1) ON CONFLICT DO NOTHING`, [ws]);
     await q(`INSERT INTO public.call_center_settings (workspace_id) VALUES ($1) ON CONFLICT DO NOTHING`, [ws]);
     await q(`INSERT INTO public.widget_edition_settings (edition, chat_templates) VALUES ('international', '{}'::jsonb) ON CONFLICT DO NOTHING`);

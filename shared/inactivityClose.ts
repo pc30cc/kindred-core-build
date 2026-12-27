@@ -50,7 +50,7 @@ export const INACTIVITY_CLOSE_CHANNEL_RACE_GRACE_SECONDS = 600;
  */
 export const INACTIVITY_CLOSE_MAX_UNTOUCHED_DAYS = 30;
 
-/** Who closed it: the system after the quiet period, an operator (the Inbox's PATCH), or the widget's visitor ("End chat", migration 453). */
+/** Who closed it: the system after the quiet period, an operator (the Inbox's PATCH), or the widget's visitor ("End chat", migration 465). */
 export type ClosedReason = 'inactivity' | 'operator' | 'visitor';
 /** Which inactivity close: the timer (with the widget visitor's line when they wrote; silent on every other channel) or the hand-run backlog (always silent). */
 export type ClosedSource = 'inactivity_timer' | 'inactivity_backlog';
@@ -60,7 +60,7 @@ export type ClosedOutcome = 'no_visitor_message' | 'human' | 'ai_resolved' | 'ai
 /**
  * The conversation metadata keys a close writes:
  *   closed_reason            'inactivity' (the timer, the backlog) | 'operator' (the PATCH) |
- *                            'visitor' (conversation_close_by_visitor, migration 453);
+ *                            'visitor' (conversation_close_by_visitor, migration 465);
  *   closed_by                'system' | 'agent' | 'visitor';
  *   closed_at                the close time (DB now(), YYYY-MM-DDTHH:MM:SS.mmmZ);
  *   closed_from              open, pending or resolved;

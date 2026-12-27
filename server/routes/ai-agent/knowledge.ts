@@ -123,7 +123,7 @@ async function findQnaByQuestion(
   return { id: hit?.id ?? null, error: null };
 }
 
-/** The guided flow the question starts in the widget (450c); '' and null are none. */
+/** The guided flow the question starts in the widget (462c); '' and null are none. */
 const qnaFlowSchema = z.union([z.literal('').transform(() => null), z.string().uuid().transform((id) => id.toLowerCase())]).nullable();
 
 const qnaSchema = z.object({

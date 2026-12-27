@@ -42,7 +42,7 @@ const state = vi.hoisted(() => ({
   platform: false as boolean | null,
   bookingUrls: {} as Record<string, string>,
   bookingReady: true,
-  /** The update fails as before migration 449c. */
+  /** The update fails as before migration 461c. */
   bookingMissing: false,
   departments: [] as Row[] | null,
   visible: [] as Row[],
@@ -211,7 +211,7 @@ describe('GET /:workspaceId/templates', () => {
       canChoose: true,
       // Not the platform's own workspace: no ready-made examples.
       starterExamples: false,
-      // The row of before migration 449c: no link can be stored yet.
+      // The row of before migration 461c: no link can be stored yet.
       booking: { ready: false, brandUrl: null, departments: [] },
     });
     const en = await templates('?locale=en');
@@ -401,7 +401,7 @@ describe('"book a time"', () => {
     expect(state.updates).toHaveLength(saves);
   });
 
-  it('PATCH booking_url: refused by a plan without it, which may still clear it; 409 before 449c', async () => {
+  it('PATCH booking_url: refused by a plan without it, which may still clear it; 409 before 461c', async () => {
     state.features = { ...VISITOR_WIDGET_PLAN, widget_booking_page: false };
     expect(await patch({ booking_url: 'https://cal.example/acme' })).toMatchObject({ status: 403, json: { error: 'plan_upgrade_required', denied: ['widget_booking_page'] } });
     expect((await patch({ booking_url: null })).status).toBe(200);

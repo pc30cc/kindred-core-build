@@ -11,7 +11,7 @@
  * language whose words did not pass cannot be published, and a machine
  * translation asks first. One save for the whole list. With nothing published
  * the widgets speak the platform's own languages, as they did before this
- * list existed. Before migration 449 the page is read only.
+ * list existed. Before migration 461 the page is read only.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as RadioGroupPrimitive from '@radix-ui/react-radio-group';

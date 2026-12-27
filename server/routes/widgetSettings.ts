@@ -173,7 +173,7 @@ widgetSettingsRouter.get('/:workspaceId', async (req, res) => {
       .select('hot_retention_days, enabled')
       .eq('policy_key', 'visitor_page_views')
       .maybeSingle(),
-    // The languages the Super Admin lets widgets speak (migration 449); null
+    // The languages the Super Admin lets widgets speak (migration 461); null
     // when they cannot be read, and the page then changes no language.
     platformVisitorLanguages(config).catch(() => null),
     resolveWidgetCapability(config, req.params.workspaceId, WIDGET_VISITOR_LANGUAGES_KEY, () => { planRead = false; }),
@@ -207,7 +207,7 @@ widgetSettingsRouter.get('/:workspaceId', async (req, res) => {
 // enabled, migration 275, and a plan with widget_appearance. A frontend shows
 // the picker only once this answers, so it works with an older backend too.
 // `booking` is what the "book a time" topic needs: whether a link can be
-// stored (migration 449c), the brand's link (the platform's own workspace
+// stored (migration 461c), the brand's link (the platform's own workspace
 // only) and the departments its conversation may go to.
 widgetSettingsRouter.get('/:workspaceId/templates', async (req, res) => {
   const config = serverConfigOf(req);
@@ -496,7 +496,7 @@ const widgetSettingsPatchSchema = z.object({
     .transform((v) => visitorLanguage(v)?.id ?? v.toLowerCase())
     .pipe(z.string().regex(/^(auto|[a-z]{2}|[a-z]{2}-[A-Z][A-Za-z]{1,3})$/)).optional(),
   // Which of the platform's visitor languages this widget offers while it is
-  // on automatic (migration 449); null = all of them. Unknown ids are refused.
+  // on automatic (migration 461); null = all of them. Unknown ids are refused.
   widget_languages: boundedArray(z.string().trim().max(16)
     .refine((v) => !!visitorLanguage(v), 'visitor_language_unknown')
     .transform((v) => visitorLanguage(v).id), 60, 1)
@@ -513,17 +513,17 @@ const widgetSettingsPatchSchema = z.object({
   // keys are dropped.
   widget_template_id: z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9-]{0,31}$/).nullable().optional(),
   widget_template_options: z.record(z.string(), z.unknown()).optional(),
-  // The home screen's cards (migration 448), each checked by
+  // The home screen's cards (migration 460), each checked by
   // shared/widgetHomeCards.ts below: [] clears them on any plan.
   home_cards: boundedArray(z.record(z.string(), z.unknown()), HOME_CARD_LIMITS.cards).optional(),
-  // The estimated reply time (migration 448), while reply_time_text is null.
+  // The estimated reply time (migration 460), while reply_time_text is null.
   reply_time_estimate_enabled: z.boolean().optional(),
-  // Shopping in the chat (migration 451, shared/widgetShop.ts): the product
+  // Shopping in the chat (migration 463, shared/widgetShop.ts): the product
   // cards, "Add to cart" on them, and the workspace's coupons.
   shop_cards_enabled: z.boolean().optional(),
   shop_cart_enabled: z.boolean().optional(),
   shop_coupons_enabled: z.boolean().optional(),
-  // Tickets (migration 452, shared/visitorTickets.ts): how visitors are offered
+  // Tickets (migration 464, shared/visitorTickets.ts): how visitors are offered
   // them, and what the form asks. {} is the default form, and stays {}: the
   // plan guard takes it back on any plan.
   ticket_mode: z.enum(TICKET_MODES).optional(),
@@ -533,7 +533,7 @@ const widgetSettingsPatchSchema = z.object({
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: form.problem, path: form.at ? form.at.split('.') : [] });
     return z.NEVER;
   }).optional(),
-  // What a visitor can do with their chat (migration 453, shared/widgetControls.ts):
+  // What a visitor can do with their chat (migration 465, shared/widgetControls.ts):
   // the menu, the separate window, "End chat", the printout, the two mails
   // (only while the platform sends visitors any) and the look of a rating.
   chat_menu_enabled: z.boolean().optional(),
@@ -543,11 +543,11 @@ const widgetSettingsPatchSchema = z.object({
   transcript_email_enabled: z.boolean().optional(),
   rating_reminder_enabled: z.boolean().optional(),
   rating_style: z.enum(RATING_STYLES).optional(),
-  // Calls from the chat, and a screen shown in a live call (migration 454,
+  // Calls from the chat, and a screen shown in a live call (migration 466,
   // shared/callScreenShare.ts).
   call_actions_enabled: z.boolean().optional(),
   call_screen_share_enabled: z.boolean().optional(),
-  // The page "book a time" opens (migration 449c, shared/widgetBooking.ts);
+  // The page "book a time" opens (migration 461c, shared/widgetBooking.ts);
   // '' and null clear it.
   booking_url: z.string().max(2000).nullable().transform((value, ctx) => {
     const booking = parseBookingUrl(value);
@@ -749,7 +749,7 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
         return res.status(400).json({ error: 'invalid_home_cards', issues: [{ path, message: cards.problem }] });
       }
       patch.home_cards = cards.value;
-      // What the save drops is deleted after it. Unreadable (before 448 there is
+      // What the save drops is deleted after it. Unreadable (before 460 there is
       // no column): nothing is deleted, and the save below answers.
       storedHomeCards = (await sb.from('widget_settings').select('home_cards').eq('workspace_id', workspaceId).maybeSingle()).data?.home_cards;
       // A card that starts a guided flow is that plan switch's: only one that is new, or names another flow, is refused.
@@ -782,23 +782,23 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
       if ('visitor_reply_email' in patch && ['42703', 'PGRST204'].includes(String(error.code)) && /visitor_reply_email/.test(error.message)) {
         return res.status(409).json({ error: 'visitor_reply_email_migration_required' });
       }
-      // Before migration 448 there are neither home cards nor an estimated reply time.
+      // Before migration 460 there are neither home cards nor an estimated reply time.
       if (['42703', 'PGRST204'].includes(String(error.code))) {
         if ('home_cards' in patch && /home_cards/.test(error.message)) return res.status(409).json({ error: 'home_cards_migration_required' });
         if ('reply_time_estimate_enabled' in patch && /reply_time_estimate_enabled/.test(error.message)) {
           return res.status(409).json({ error: 'reply_estimate_migration_required' });
         }
-        // Before migration 451 there is no shopping in the chat.
+        // Before migration 463 there is no shopping in the chat.
         if (Object.values(SHOP_SWITCHES).some(({ column }) => column in patch && error.message.includes(column))) return res.status(409).json(SHOP_MIGRATION_REQUIRED);
-        // Before migration 452 there are no tickets.
+        // Before migration 464 there are no tickets.
         if (['ticket_mode', 'ticket_form'].some((column) => column in patch && error.message.includes(column))) return res.status(409).json(TICKETS_MIGRATION_REQUIRED);
-        // Before migration 453 there is nothing a visitor can do with their chat.
+        // Before migration 465 there is nothing a visitor can do with their chat.
         if (CONTROL_COLUMNS.some((column) => column in patch && error.message.includes(column))) return res.status(409).json(CONTROLS_MIGRATION_REQUIRED);
-        // Before migration 454 there are neither calls from the chat nor a shown screen.
+        // Before migration 466 there are neither calls from the chat nor a shown screen.
         if (Object.values(CALL_SWITCHES).some(({ column }) => column in patch && error.message.includes(column))) return res.status(409).json(CALLS_MIGRATION_REQUIRED);
-        // Before migration 449c there is no booking link.
+        // Before migration 461c there is no booking link.
         if ('booking_url' in patch && isBookingColumnMissing(error)) return res.status(409).json(BOOKING_MIGRATION_REQUIRED);
-        // Before migration 449 there is no list of offered languages.
+        // Before migration 461 there is no list of offered languages.
         if ('widget_languages' in patch && isWidgetLanguagesColumnMissing(error)) return res.status(409).json(VISITOR_LANGUAGES_MIGRATION_REQUIRED);
       }
       return res.status(500).json({ error: error.message });

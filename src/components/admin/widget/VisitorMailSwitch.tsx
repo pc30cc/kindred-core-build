@@ -1,6 +1,6 @@
 /**
  * Super Admin → Widget settings → Visitor languages: "Mail visitors in their
- * widget's language" (PUT /api/admin/visitor-languages/mail, migration 449e,
+ * widget's language" (PUT /api/admin/visitor-languages/mail, migration 461e,
  * docs/visitor-widget/P2E.md §8.3). Apart from the list and saved by itself:
  * the list's unsaved edits stay as they are. Off, the reply e-mail keeps the
  * platform's languages; on, it follows a Published language its template has.

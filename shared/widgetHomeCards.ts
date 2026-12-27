@@ -1,7 +1,7 @@
 /**
  * The chat widget's home cards (docs/visitor-widget/P1.md §3): what a
  * workspace may put at the end of its widget's home screen, in every
- * template. Stored in `widget_settings.home_cards` (migration 448) as an
+ * template. Stored in `widget_settings.home_cards` (migration 460) as an
  * ordered list, [] by default, which draws nothing.
  *
  *   article   opens a published help article in the widget (never drawn while

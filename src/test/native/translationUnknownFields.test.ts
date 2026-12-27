@@ -1,6 +1,6 @@
 /**
  * The operators' thread carries a `translation` field on some messages since
- * migration 449b (docs/visitor-widget/P2B.md §8), and the native apps, the
+ * migration 461b (docs/visitor-widget/P2B.md §8), and the native apps, the
  * installed versions included, read the same answer and have no words for it.
  * What makes that safe is that each decoder leaves a field it does not know
  * alone. This holds the four of them to it: a decoder made strict fails here

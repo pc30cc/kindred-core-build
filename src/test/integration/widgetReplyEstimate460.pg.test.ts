@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * 448 — widget_reply_estimate(), against a database built by the whole
+ * 460 — widget_reply_estimate(), against a database built by the whole
  * migration chain: which conversations it counts and from when, an
  * unanswered one as the slowest, comparable hours, opening hours,
  * departments, the tenant, its grants, and the file run twice.
@@ -19,7 +19,7 @@ const DSN = process.env.TEST_DATABASE_URL;
 const suite = DSN ? describe : describe.skip;
 type Row = Record<string, unknown>;
 const DIR = resolve(process.cwd(), 'database/migrations');
-const FILE = '448_widget_first_impression.sql';
+const FILE = '460_widget_first_impression.sql';
 
 /** A Wednesday, 10:30 in UTC. */
 const NOW = new Date('2026-10-21T10:30:00Z');
@@ -27,10 +27,10 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 
-suite('448 — widget_reply_estimate (real PostgreSQL)', () => {
+suite('460 — widget_reply_estimate (real PostgreSQL)', () => {
   let admin: pg.Client;
   let db: pg.Client;
-  const name = `reply_estimate_448_${Date.now()}`;
+  const name = `reply_estimate_460_${Date.now()}`;
   const owner = randomUUID();
   const ws = randomUUID();
   const other = randomUUID();

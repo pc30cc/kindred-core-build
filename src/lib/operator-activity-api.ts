@@ -26,7 +26,7 @@ export interface OperatorActivityRow {
    */
   conversations_auto_closed?: number;
   /**
-   * Ended by the visitor ("End chat", migration 453) while open or pending:
+   * Ended by the visitor ("End chat", migration 465) while open or pending:
    * not a resolve. Absent from older servers (0).
    */
   conversations_closed_by_visitor?: number;

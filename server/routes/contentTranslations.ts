@@ -1,6 +1,6 @@
 /**
  * The workspace's own texts in several languages (plan key
- * `content_translation`, migration 449d; docs/visitor-widget/P2D.md §8), for
+ * `content_translation`, migration 461d; docs/visitor-widget/P2D.md §8), for
  * the panel's translations page and an article's translation tab.
  *
  *   GET /api/content-translations/:workspaceId   the languages, and how many

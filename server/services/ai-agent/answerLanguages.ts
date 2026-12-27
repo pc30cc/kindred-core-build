@@ -1,6 +1,6 @@
 /**
  * The languages this workspace's AI answers visitors in (plan key
- * `ai_multilingual_answers`, migration 449e). The rule is
+ * `ai_multilingual_answers`, migration 461e). The rule is
  * shared/aiAnswerLanguages.ts; this file reads what it needs, cheapest first:
  * the switch is on the settings row the caller already has, so a workspace
  * that never turned it on costs no read at all, and one whose plan lacks the

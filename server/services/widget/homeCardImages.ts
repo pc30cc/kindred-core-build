@@ -27,7 +27,7 @@ export async function homeCardImageUrls(
 /**
  * A settings row for the panel: each card with an uploaded picture also has
  * its address (`image_src`, which a save drops). A row from before migration
- * 448 is returned as it is.
+ * 460 is returned as it is.
  */
 export async function withHomeCardImages(
   config: ServerConfig,

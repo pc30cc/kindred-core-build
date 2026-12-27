@@ -1,6 +1,6 @@
 /**
  * The coupons a workspace wrote for its widget (`workspace_coupons`, migration
- * 451; shared/widgetShop.ts), as every reader gets them: checked on the way
+ * 463; shared/widgetShop.ts), as every reader gets them: checked on the way
  * out, so that a row written by hand is never more than what the editor could
  * save. A code leaves the server only through the visitor's own read of a
  * message that names the coupon, and the panel of its owner and admins.
@@ -11,7 +11,7 @@ import { cleanCouponInput, SHOP_LIMITS, type WorkspaceCoupon } from '../../../..
 
 export const COUPON_COLUMNS = 'id, workspace_id, code, title, terms, success, store_origin, starts_at, ends_at, enabled, version, updated_at';
 
-/** 451 is not applied: the workspace has no coupon. */
+/** 463 is not applied: the workspace has no coupon. */
 export const isCouponsTableMissing = (error: { code?: string; message?: string } | null | undefined): boolean => isRelationMissing(error, 'workspace_coupons');
 
 export function couponOf(row: Record<string, unknown>): WorkspaceCoupon | null {
@@ -20,7 +20,7 @@ export function couponOf(row: Record<string, unknown>): WorkspaceCoupon | null {
   return typeof row.id === 'string' && clean.ok ? { ...clean.value, id: row.id, version: Number(row.version) || 1 } : null;
 }
 
-/** Every coupon of the workspace, the newest first. None before 451. Throws when they cannot be read. */
+/** Every coupon of the workspace, the newest first. None before 463. Throws when they cannot be read. */
 export async function readCoupons(sb: ServiceClient, workspaceId: string): Promise<WorkspaceCoupon[]> {
   const { data, error } = await sb.from('workspace_coupons').select(COUPON_COLUMNS).eq('workspace_id', workspaceId)
     .order('created_at', { ascending: false }).order('id').limit(SHOP_LIMITS.coupons);

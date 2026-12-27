@@ -172,7 +172,7 @@ suite('content translations, read (real PostgreSQL)', () => {
     }
   });
 
-  it('before 449d visitors read the originals and the editor is told', async () => {
+  it('before 461d visitors read the originals and the editor is told', async () => {
     await world.q('ALTER TABLE public.workspace_content_translations RENAME TO wct_away');
     try {
       await world.forget();

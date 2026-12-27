@@ -1,4 +1,4 @@
--- 448 — The visitor widget's first impression (docs/visitor-widget/P1.md).
+-- 460 — The visitor widget's first impression (docs/visitor-widget/P1.md).
 --
 --   widget_settings.home_cards                    the home screen's cards
 --     (shared/widgetHomeCards.ts: featured article, linked image,
@@ -52,7 +52,7 @@ ALTER TABLE public.widget_settings
   ADD COLUMN IF NOT EXISTS home_cards jsonb NOT NULL DEFAULT '[]'::jsonb,
   ADD COLUMN IF NOT EXISTS reply_time_estimate_enabled boolean NOT NULL DEFAULT false;
 
-DO $m448$
+DO $m460$
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint
@@ -63,12 +63,12 @@ BEGIN
       CHECK (jsonb_typeof(home_cards) = 'array' AND octet_length(home_cards::text) <= 16384);
   END IF;
 END
-$m448$;
+$m460$;
 
 COMMENT ON COLUMN public.widget_settings.home_cards IS
-  'The chat widget''s home cards in their order (shared/widgetHomeCards.ts); [] = none. An uploaded image is its storage key under workspace/<id>/widget/, never a URL. Migration 448.';
+  'The chat widget''s home cards in their order (shared/widgetHomeCards.ts); [] = none. An uploaded image is its storage key under workspace/<id>/widget/, never a URL. Migration 460.';
 COMMENT ON COLUMN public.widget_settings.reply_time_estimate_enabled IS
-  'Show visitors an estimate made of the team''s own first replies (widget_reply_estimate) while reply_time_text is not set; off by default. Migration 448.';
+  'Show visitors an estimate made of the team''s own first replies (widget_reply_estimate) while reply_time_text is not set; off by default. Migration 460.';
 
 CREATE OR REPLACE FUNCTION public.widget_reply_estimate(
   p_workspace_id uuid,
@@ -180,9 +180,9 @@ AS $fn_reply_estimate$
 $fn_reply_estimate$;
 
 COMMENT ON FUNCTION public.widget_reply_estimate(uuid, text, timestamptz, integer[]) IS
-  'How long the first reply of a person took in a workspace''s widget conversations of the last 28 days: per department (NULL = all) and for comparable hours (within an hour of p_now''s time of day in p_timezone) or all of them, the number of conversations, how many were answered, and the median in seconds (NULL when half or more were not). Rules in the header of migration 448; what may be said from it: shared/replyEstimate.ts. Server-only.';
+  'How long the first reply of a person took in a workspace''s widget conversations of the last 28 days: per department (NULL = all) and for comparable hours (within an hour of p_now''s time of day in p_timezone) or all of them, the number of conversations, how many were answered, and the median in seconds (NULL when half or more were not). Rules in the header of migration 460; what may be said from it: shared/replyEstimate.ts. Server-only.';
 
-DO $m448$
+DO $m460$
 DECLARE
   r text;
 BEGIN
@@ -196,6 +196,6 @@ BEGIN
     GRANT EXECUTE ON FUNCTION public.widget_reply_estimate(uuid, text, timestamptz, integer[]) TO service_role;
   END IF;
 END
-$m448$;
+$m460$;
 
 RESET lock_timeout;

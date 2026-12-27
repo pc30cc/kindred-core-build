@@ -1,8 +1,8 @@
 // @vitest-environment node
 /**
- * 449c — the booking links and the languages in preview, against a database
+ * 461c — the booking links and the languages in preview, against a database
  * built by the whole migration chain: nothing is set up at its defaults, what
- * the checks take and refuse, what 449 stored stays, and the file run twice
+ * the checks take and refuse, what 461 stored stays, and the file run twice
  * more.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
@@ -18,9 +18,9 @@ import { parseBookingUrl } from '../../../shared/widgetBooking';
 
 const DSN = process.env.TEST_DATABASE_URL;
 const suite = DSN ? describe : describe.skip;
-const SQL = readFileSync(resolve(process.cwd(), 'database/migrations/449c_widget_booking_language_preview.sql'), 'utf8');
+const SQL = readFileSync(resolve(process.cwd(), 'database/migrations/461c_widget_booking_language_preview.sql'), 'utf8');
 
-suite('449c — booking links and preview languages (real PostgreSQL)', () => {
+suite('461c — booking links and preview languages (real PostgreSQL)', () => {
   let base: FullChainDatabase;
   const ws = randomUUID();
   const q = async (sql: string, p: unknown[] = []) => (await base.db.query(sql, p)).rows as Array<Record<string, unknown>>;
@@ -30,11 +30,11 @@ suite('449c — booking links and preview languages (real PostgreSQL)', () => {
   ];
 
   beforeAll(async () => {
-    base = await createFullChainDatabase(DSN!, `booking_449c_${Date.now()}`);
+    base = await createFullChainDatabase(DSN!, `booking_461c_${Date.now()}`);
     const owner = randomUUID();
-    await q(`INSERT INTO auth.users (id, email) VALUES ($1, 'owner449c@example.test')`, [owner]);
-    await q(`INSERT INTO public.profiles (id, email) VALUES ($1, 'owner449c@example.test') ON CONFLICT DO NOTHING`, [owner]);
-    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'W', 'w-449c', $2)`, [ws, owner]);
+    await q(`INSERT INTO auth.users (id, email) VALUES ($1, 'owner461c@example.test')`, [owner]);
+    await q(`INSERT INTO public.profiles (id, email) VALUES ($1, 'owner461c@example.test') ON CONFLICT DO NOTHING`, [owner]);
+    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'W', 'w-461c', $2)`, [ws, owner]);
     await q(`INSERT INTO public.widget_settings (workspace_id) VALUES ($1) ON CONFLICT DO NOTHING`, [ws]);
     await q(`INSERT INTO public.widget_edition_settings (edition, chat_templates) VALUES ('international', '{}'::jsonb) ON CONFLICT DO NOTHING`);
   }, 600_000);
@@ -59,7 +59,7 @@ suite('449c — booking links and preview languages (real PostgreSQL)', () => {
     }
   });
 
-  it('the preview is a list; what 449 stored has none and is still taken', async () => {
+  it('the preview is a list; what 461 stored has none and is still taken', async () => {
     await q(...languages({ enabled: ['en', 'de'], fallback: 'en' }));
     const wanted = parseVisitorLanguagePolicy({ enabled: ['en'], preview: ['de', 'fr'] });
     await q(...languages((wanted as { policy: unknown }).policy));

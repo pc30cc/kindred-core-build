@@ -273,8 +273,8 @@ suite('a call wanted by two at once (real PostgreSQL)', { timeout: 60_000 }, () 
     expect(await visitorShows(id)).toEqual(shows('visitor'));
   });
 
-  /** The server of this release on the database of the one before: 454 is applied by hand, first (CLAUDE.md). */
-  describe('before migration 454', () => {
+  /** The server of this release on the database of the one before: 466 is applied by hand, first (CLAUDE.md). */
+  describe('before migration 466', () => {
     beforeAll(async () => {
       await q(`DROP TRIGGER trg_call_sessions_share_ends ON public.call_sessions`);
       await q(`ALTER TABLE public.call_sessions DROP COLUMN screen_share`);

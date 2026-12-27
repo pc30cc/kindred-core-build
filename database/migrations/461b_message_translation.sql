@@ -1,4 +1,4 @@
--- 449b — Two-way translation of a website conversation
+-- 461b — Two-way translation of a website conversation
 -- (docs/visitor-widget/P2B.md; rules and limits: shared/messageTranslation.ts).
 --
 --   conversation_translation_settings   per conversation: on or off (off
@@ -42,7 +42,7 @@ SET lock_timeout = '5s';
 ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS chat_reading_language text;
 
-DO $m449b$
+DO $m461b$
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint
@@ -52,10 +52,10 @@ BEGIN
       ADD CONSTRAINT profiles_chat_reading_language_check
       CHECK (chat_reading_language IS NULL OR chat_reading_language ~ '^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$');
   END IF;
-END $m449b$;
+END $m461b$;
 
 COMMENT ON COLUMN public.profiles.chat_reading_language IS
-  'The language this person reads translated chats in (a language tag, shared/visitorLanguages.ts); NULL = the language of their panel. Migration 449b.';
+  'The language this person reads translated chats in (a language tag, shared/visitorLanguages.ts); NULL = the language of their panel. Migration 461b.';
 
 -- ─── 2. A conversation's setting ──────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS public.conversation_translation_settings (
@@ -77,7 +77,7 @@ CREATE INDEX IF NOT EXISTS idx_conversation_translation_settings_workspace
   ON public.conversation_translation_settings (workspace_id);
 
 COMMENT ON TABLE public.conversation_translation_settings IS
-  'Whether an operator turned translation on for a conversation (no row = off), and the visitor''s language: visitor_language is the operator''s choice, detected_visitor_language what the visitor''s own messages were found to be in. Server-only. Migration 449b.';
+  'Whether an operator turned translation on for a conversation (no row = off), and the visitor''s language: visitor_language is the operator''s choice, detected_visitor_language what the visitor''s own messages were found to be in. Server-only. Migration 461b.';
 
 -- ─── 3. The translations ──────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS public.message_translations (
@@ -151,9 +151,9 @@ CREATE INDEX IF NOT EXISTS idx_message_translations_unsent
   ON public.message_translations (created_at) WHERE direction = 'outbound' AND message_id IS NULL;
 
 COMMENT ON TABLE public.message_translations IS
-  'Translations of a website conversation''s messages, for its operators only: of a visitor''s message (inbound), and of a reply before it is sent (outbound, source_text being the operator''s own words; the body the visitor reads is corrected_text, else translated_text). operation_key is the SHA-256 of what makes two requests the same work (shared/messageTranslation.ts). Rows are claimed through message_translation_claim(). Server-only. Migration 449b.';
+  'Translations of a website conversation''s messages, for its operators only: of a visitor''s message (inbound), and of a reply before it is sent (outbound, source_text being the operator''s own words; the body the visitor reads is corrected_text, else translated_text). operation_key is the SHA-256 of what makes two requests the same work (shared/messageTranslation.ts). Rows are claimed through message_translation_claim(). Server-only. Migration 461b.';
 
-DO $m449b$
+DO $m461b$
 DECLARE
   _table text;
 BEGIN
@@ -176,7 +176,7 @@ BEGIN
       END IF;
     END IF;
   END LOOP;
-END $m449b$;
+END $m461b$;
 
 -- ─── 4. The claim ─────────────────────────────────────────────────────────
 -- _op: workspace_id, conversation_id, direction, message_id, draft_id,
@@ -301,7 +301,7 @@ END;
 $fn_translation_claim$;
 
 COMMENT ON FUNCTION public.message_translation_claim(jsonb, boolean, integer, integer) IS
-  'Claims one translation (message_translations.operation_key) for the caller, for a limited time: at most one worker asks the model for it. An expired claim whose billing run recorded usage becomes failed (answer_lost), never a second charge by itself. Migration 449b.';
+  'Claims one translation (message_translations.operation_key) for the caller, for a limited time: at most one worker asks the model for it. An expired claim whose billing run recorded usage becomes failed (answer_lost), never a second charge by itself. Migration 461b.';
 
 -- Stores what a claim's worker got: _result is { status: ready | failed |
 -- skipped, translated_text, source_language, error_code, skip_reason }. NULL,
@@ -338,9 +338,9 @@ END;
 $fn_translation_finish$;
 
 COMMENT ON FUNCTION public.message_translation_finish(uuid, uuid, jsonb) IS
-  'Stores the outcome of a claimed translation while the claim is still the caller''s (lease_token); NULL otherwise. Migration 449b.';
+  'Stores the outcome of a claimed translation while the claim is still the caller''s (lease_token); NULL otherwise. Migration 461b.';
 
-DO $m449b$
+DO $m461b$
 DECLARE
   _function text;
 BEGIN
@@ -359,7 +359,7 @@ BEGIN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', _function);
     END IF;
   END LOOP;
-END $m449b$;
+END $m461b$;
 
 -- ─── 5. The triggers ──────────────────────────────────────────────────────
 CREATE OR REPLACE FUNCTION public.tg_message_translations_touch_message()
@@ -388,7 +388,7 @@ BEGIN
 END;
 $fn_translation_drop$;
 
-DO $m449b$
+DO $m461b$
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_trigger
@@ -408,7 +408,7 @@ BEGIN
       FOR EACH ROW WHEN (OLD.body IS DISTINCT FROM NEW.body)
       EXECUTE FUNCTION public.tg_conversation_messages_drop_translations();
   END IF;
-END $m449b$;
+END $m461b$;
 
 -- ─── 6. "Delete the data" (331) ───────────────────────────────────────────
 DO $purge$

@@ -1,5 +1,5 @@
 /**
- * The forms a workspace wrote for its widget (`widget_forms`, migration 450;
+ * The forms a workspace wrote for its widget (`widget_forms`, migration 462;
  * shared/widgetForms.ts), as every reader gets them: checked on the way out,
  * so that a row written by hand is never more than what the editor could save.
  */
@@ -19,7 +19,7 @@ export interface WidgetForm {
 
 export const WIDGET_FORM_COLUMNS = 'id, placement, name, enabled, revision, document, updated_at';
 
-/** 450 is not applied: the workspace has no form. */
+/** 462 is not applied: the workspace has no form. */
 export function isFormsTableMissing(error: { code?: string; message?: string } | null | undefined): boolean {
   return isRelationMissing(error, 'widget_forms') || isRelationMissing(error, 'widget_form_submissions');
 }
@@ -38,7 +38,7 @@ export function widgetFormOf(row: Record<string, unknown>): WidgetForm | null {
   };
 }
 
-/** Every form of the workspace, in the order they were made. None before 450. Throws when they cannot be read. */
+/** Every form of the workspace, in the order they were made. None before 462. Throws when they cannot be read. */
 export async function readWidgetForms(sb: ServiceClient, workspaceId: string, where: { enabled?: true } = {}): Promise<WidgetForm[]> {
   let query = sb.from('widget_forms').select(WIDGET_FORM_COLUMNS).eq('workspace_id', workspaceId);
   if (where.enabled) query = query.eq('enabled', true);

@@ -7,7 +7,7 @@
  *
  * Which languages visitors may read the chat and the call widget in, in what
  * order, and which one they get when nothing else decides, for the running
- * edition (widget_edition_settings.visitor_languages, migration 449;
+ * edition (widget_edition_settings.visitor_languages, migration 461;
  * shared/visitorLanguages.ts, docs/visitor-widget/P2A.md). An empty list is
  * "not set up": widgets speak the region's languages, as before. The
  * dashboard and the help center never read this list; the AI's answers do
@@ -20,12 +20,12 @@
  * words passed the automatic checks (`checks`).
  *
  * PUT /mail is that switch, saved apart from the list: the reply e-mail in the
- * visitor's language (visitor_mail_languages, migration 449e; before it 409).
+ * visitor's language (visitor_mail_languages, migration 461e; before it 409).
  *
  * A save is audited (admin.visitor_languages.changed) and publishes
  * `platform`, so every backend process gives the new list on the next page
  * view. The edition comes from getPlatformEdition, which answers 503 rather
- * than show or write a guessed edition's row; before migration 449 a save
+ * than show or write a guessed edition's row; before migration 461 a save
  * answers 409.
  */
 import { Router } from 'express';

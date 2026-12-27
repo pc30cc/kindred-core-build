@@ -3,7 +3,7 @@
  * Super Admin → Widget settings → Visitor languages:
  * GET / PUT /api/admin/visitor-languages (server/routes/adminVisitorLanguages.ts),
  * the running edition's list (widget_edition_settings.visitor_languages,
- * migration 449).
+ * migration 461).
  *
  *   - only a platform admin (401 anonymous, 403 a member), nothing written;
  *   - only the running edition's row; 503 while the edition is unknown;
@@ -11,12 +11,12 @@
  *     and the new list, and publishes `platform` after the write;
  *   - a language this build has no files for cannot be added, and one already
  *     in the list never blocks a save;
- *   - before 449: GET answers ready: false, PUT 409;
+ *   - before 461: GET answers ready: false, PUT 409;
  *   - a preview is stored beside the list, stays when a save does not name
  *     it, and is never published by a save that did not say so; a language
  *     whose automatic checks failed is not published;
  *   - PUT /mail turns the reply e-mail in the visitor's language on or off
- *     (449e), apart from the list and touching nothing of it; before 449e 409.
+ *     (461e), apart from the list and touching nothing of it; before 461e 409.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
@@ -158,7 +158,7 @@ describe('GET', () => {
     expect((await get()).body).toMatchObject({ enabled: ['en', 'de'], fallback: 'en', regionLanguages: ['en', 'tr'], updatedAt: '2026-12-25T00:00:00Z' });
   });
 
-  it('503 while the edition is unknown; ready: false before migration 449', async () => {
+  it('503 while the edition is unknown; ready: false before migration 461', async () => {
     state.edition = null;
     expect((await get()).status).toBe(503);
     state.edition = 'iran';
@@ -247,7 +247,7 @@ describe('PUT', () => {
     expect((await put({ enabled: ['fa'], preview: ['fr', 'ar'], fallback: null })).body).toMatchObject({ enabled: ['fa'], preview: ['fr', 'ar'] });
   });
 
-  it('503 while the edition is unknown, 409 before migration 449, 500 for a failed write: nothing published', async () => {
+  it('503 while the edition is unknown, 409 before migration 461, 500 for a failed write: nothing published', async () => {
     state.edition = null;
     expect((await put({ enabled: ['de'], fallback: null })).status).toBe(503);
     state.edition = 'iran';
@@ -294,7 +294,7 @@ describe('the reply e-mail in the visitor\'s language', () => {
     expect(state.rows).toEqual({});
   });
 
-  it('before 449e the list still works and the switch says it is not ready; 503 while the edition is unknown', async () => {
+  it('before 461e the list still works and the switch says it is not ready; 503 while the edition is unknown', async () => {
     state.mailMissing = true;
     state.rows = { iran: { edition: 'iran', visitor_languages: { enabled: ['de'], fallback: null } } };
     expect((await get()).body).toMatchObject({ ready: true, enabled: ['de'], mail: { ready: false, enabled: false } });

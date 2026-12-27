@@ -4,7 +4,7 @@
  * footer and of the page its "stop" link opens. English, Persian and Turkish
  * are written here; every other visitor language is the `mail` section of its
  * pack, held to these keys by scripts/build/widgetLocales.mjs. The rows of
- * migrations 310 and 449e say the template's part of them (guard:
+ * migrations 310 and 461e say the template's part of them (guard:
  * src/test/email/visitorMailRows.test.ts); the Super Admin's own wording of a
  * row is the one that is sent.
  *

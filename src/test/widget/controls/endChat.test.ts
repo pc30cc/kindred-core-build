@@ -154,7 +154,7 @@ describe('"not now", with nothing done', () => {
 
   it.each([
     ['fails', { data: null, error: { code: '57014', message: 'canceling statement due to lock timeout' } }],
-    ['is not there (before 453)', { data: null, error: { code: '42883', message: 'function public.conversation_close_by_visitor does not exist' } }],
+    ['is not there (before 465)', { data: null, error: { code: '42883', message: 'function public.conversation_close_by_visitor does not exist' } }],
     ['answers nothing', { data: [], error: null }],
     ['answers something unknown', { data: [{ outcome: 'later' }], error: null }],
   ])('when the function %s; asked again, it ends', async (_how, broken) => {
@@ -246,7 +246,7 @@ describe('who may ask', () => {
     const off: Array<() => void> = [
       () => { state.plan = 'off'; }, () => { state.db.tables.widget_settings[0].end_chat_enabled = false; },
       () => { state.db.tables.widget_settings[0].chat_enabled = false; }, () => { state.db.tables.widget_settings = []; },
-      () => { delete state.db.tables.widget_settings[0].end_chat_enabled; }, // (before 453)
+      () => { delete state.db.tables.widget_settings[0].end_chat_enabled; }, // (before 465)
     ];
     for (const change of off) {
       Object.assign(state, { plan: 'on' });

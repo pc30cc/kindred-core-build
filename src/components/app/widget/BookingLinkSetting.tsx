@@ -1,6 +1,6 @@
 /**
  * Widget → Appearance, under the quick topics: the workspace's booking link
- * (`widget_settings.booking_url`, migration 449c; shared/widgetBooking.ts),
+ * (`widget_settings.booking_url`, migration 461c; shared/widgetBooking.ts),
  * the page every "book a time" topic opens. Shown while a topic uses it. An
  * address that is not one yet stays in the page's draft (WidgetPage). In the
  * platform's own workspace the line also says when the brand's link is used.

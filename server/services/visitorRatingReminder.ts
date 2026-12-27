@@ -1,6 +1,6 @@
 /**
  * "HOW WAS YOUR CHAT?": one e-mail, a day after a chat the AI solved, that
- * asks the visitor to rate it (docs/visitor-widget/P6.md §9.2; migration 453).
+ * asks the visitor to rate it (docs/visitor-widget/P6.md §9.2; migration 465).
  *
  * It stands behind the platform's own switch (shared/visitorEmail.ts), which
  * is off: until the Super Admin's platform sends visitors such mail, nothing
@@ -81,7 +81,7 @@ export interface RatingReminderMail {
 }
 
 function reminderRequest(mail: RatingReminderMail): EmailRequest {
-  // Sent as it is only when the template (migration 453) is missing.
+  // Sent as it is only when the template (migration 465) is missing.
   const subject = RATING_MAIL_WORDS[mail.locale].subject.split('{site}').join(mail.site);
   return {
     workspaceId: mail.workspaceId,

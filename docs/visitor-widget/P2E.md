@@ -24,7 +24,7 @@ Decision 8, sentence by sentence:
 | Billing | steps of the turn's one run; no new tariff, allowance or entry point; §3.4, §6 | understanding, answer |
 | Permissions | the rules decide over the visitor's words or their English; model output authorises nothing; owner/admin turn it on | all |
 | Three independent capabilities | §2.3, `capabilityBoundaries.test.ts` over all 2³ combinations | answer |
-| Visitor e-mail templates in more languages | 449e: `visitor_reply_notice` in 17 languages × 2 editions (done); §8 | mail |
+| Visitor e-mail templates in more languages | 461e: `visitor_reply_notice` in 17 languages × 2 editions (done); §8 | mail |
 | with a safe fallback | §8.2: anything missing or unreadable is today's language | mail |
 | and today's privacy limits | §8.4, each pinned by a test; `VISITOR_EMAIL_FEATURES_ENABLED` stays false | mail |
 
@@ -90,7 +90,7 @@ an answer needs no built widget file). Every caller that lets the AI write to a 
 
 `ai_multilingual_answers`: group `visitor_widget`, default false, plan-only, visible; names en/fa/tr in `capability-i18n.ts`, plan
 card and `billing.plans.feat`. No migration names it, **no plan has it**. Not in `WIDGET_CAPABILITY_KEYS`.
-`AgentSettings` has the two fields as optional; they are **not** in `defaults()` (creating a row must work before 449e).
+`AgentSettings` has the two fields as optional; they are **not** in `defaults()` (creating a row must work before 461e).
 
 ## 3. Understanding (lane understanding-retrieval)
 
@@ -262,7 +262,7 @@ operator's instruction as a source and one regeneration.
 
 `shared/visitorMailWords.ts` (en/fa/tr as migration 310 and `VISITOR_UNSUBSCRIBE_COPY` say them) and the packs' `mail` section: subject,
 heading, body, action, note, why, stop, and the five of the page. `visitorReplyTemplateRow(words, isolate)` makes the row;
-449e holds the 34 rows, `visitorMailRows.test.ts` holds SQL and packs equal. ar, he, ur isolate `{site}` and `{workspace}` (`<bdi>`,
+461e holds the 34 rows, `visitorMailRows.test.ts` holds SQL and packs equal. ar, he, ur isolate `{site}` and `{workspace}` (`<bdi>`,
 U+2068/U+2069).
 
 ### 8.2 The language
@@ -270,7 +270,7 @@ U+2068/U+2069).
 `server/services/visitorMailLanguage.ts`: `visitorMailLanguage(config, { workspaceId, slug, candidates }): Promise<string | null>`, candidates in today's order
 (last message's `ui_language`, fixed widget language, `visitor_sessions.language`, `widget_settings.locale`). With the edition's
 `visitor_mail_languages` on and the plan's key of the same name: the first that is Published **and beyond the region's languages** and has an active row for this edition and
-slug and has `mail` words. A candidate of the region's stops the search (null: today's code decides). Switch off, before 449e,
+slug and has `mail` words. A candidate of the region's stops the search (null: today's code decides). Switch off, before 461e,
 unreadable: null.
 
 `EmailRequest.visitorLanguage?: string`, honoured only for `VISITOR_EMAIL_SLUGS` (`visitor_reply_notice`,
@@ -286,7 +286,7 @@ stays `unreadable` and is retried. Footer and body are decided once, at queue ti
 ### 8.3 Super Admin
 
 - `PUT /api/admin/visitor-languages/mail` `{ enabled: boolean }` (`.strict()`, platform admin, audited) → `{ mail: { ready, enabled } }`; 409
-  `ai_languages_migration_required` before 449e. `GET /api/admin/visitor-languages` gains `mail: { ready, enabled }`. The switch "Mail visitors
+  `ai_languages_migration_required` before 461e. `GET /api/admin/visitor-languages` gains `mail: { ready, enabled }`. The switch "Mail visitors
   in their widget's language" is on Widget settings → Visitor languages.
 - Template tab: the catalogue answers, for the two visitor slugs only, `visitorLocales: [{ id, name, dir, published, review }]`; the
   tab offers these there, with text direction from `dir` and a note on machine-written ones. Every other template keeps fa/en/tr.
@@ -308,7 +308,7 @@ the plan editor (group AI) for the key, and the reply e-mail's switch as §8.3 s
 
 | | |
 |---|---|
-| `GET /api/ai-agent/answer-languages?workspaceId=` | members → `AnswerLanguagesView` (done type). Without the key: `available: false`, no languages, `chosen`, `effective` empty. `ready: false` before 449e |
+| `GET /api/ai-agent/answer-languages?workspaceId=` | members → `AnswerLanguagesView` (done type). Without the key: `available: false`, no languages, `chosen`, `effective` empty. `ready: false` before 461e |
 | `PUT /api/ai-agent/answer-languages` | `.strict()` `{ workspaceId, enabled, languages: id[] \| null }` → the view |
 | 400 | `invalid_params`; `answer_language_not_published` (+ `language`): `parseAnswerLanguages`, then `publishedVisitorLanguagesNow`. What the row already holds never blocks another save |
 | 403 | `owner_or_admin_required` (`canManageWorkspaceAi`, or the Super Admin); `feature_not_available` (turning **off** is always allowed) |
@@ -328,13 +328,13 @@ P2D registry (`kinds/aiAssistant.ts`): `ai_text` gets the fields `intro`, `hando
 `intro_message(_localized)`, `handoff_message_localized`, `fallback_message`, only what the owner wrote; `max` as the settings schema), with
 labels `contentTranslation.fields.{intro,handoff,fallback}`.
 
-## 10. Database: `449e_multilingual_ai_and_visitor_mail.sql` (done)
+## 10. Database: `461e_multilingual_ai_and_visitor_mail.sql` (done)
 
 By hand on WebYar **before** the merge after a dry run in `BEGIN … ROLLBACK`; by RESPOK's migrator on push. Columns
 `ai_agent_settings.multilingual_answers` (false), `.answer_languages` (NULL or 1 to 60 without a hole),
 `widget_edition_settings.visitor_mail_languages` (false), 34 `email_templates` rows only where none exists. No table (no purge list), no
 grant, no changed row, no twin. `types.ts` has the first two; `widget_edition_settings` is not in that file. Run on the whole
-chain and twice more: `multilingualAi449e.pg.test.ts`. Way back: older code reads none of it. To check on the host before
+chain and twice more: `multilingualAi461e.pg.test.ts`. Way back: older code reads none of it. To check on the host before
 RESPOK's push: that its overlay does not treat template rows in new languages as foreign.
 
 ## 11. Failure, downgrade, budgets, limits
@@ -365,7 +365,7 @@ Nobody edits another lane's file. A file not named is nobody's: ask by leaving i
 
 | Lane | Owns |
 |---|---|
-| foundation (done, frozen) | `shared/{aiAnswerLanguages,answerLanguage,answerFacts,aiHumanRequestPhrases,aiFixedLines,visitorMailWords,visitorLanguagePack}.ts`, packs, `visitorLanguageReview.json`, `AI/{answerLanguages,fixedLines,settings}.ts`, `AI/engine/types.ts`, 449e, `types.ts`, `capabilityRegistry.ts`, `capability-i18n.ts`, `PlanFeatures.tsx`, `src/test/ai-agent/multilingual/{turnWorld,offGolden,fixedLines,answerLanguage,answerLanguages,answerFacts,humanRequestPhrases}*`, `visitorMailRows`, `multilingualAi449e.pg`, `multilingualAnswersPlanKey` tests |
+| foundation (done, frozen) | `shared/{aiAnswerLanguages,answerLanguage,answerFacts,aiHumanRequestPhrases,aiFixedLines,visitorMailWords,visitorLanguagePack}.ts`, packs, `visitorLanguageReview.json`, `AI/{answerLanguages,fixedLines,settings}.ts`, `AI/engine/types.ts`, 461e, `types.ts`, `capabilityRegistry.ts`, `capability-i18n.ts`, `PlanFeatures.tsx`, `src/test/ai-agent/multilingual/{turnWorld,offGolden,fixedLines,answerLanguage,answerLanguages,answerFacts,humanRequestPhrases}*`, `visitorMailRows`, `multilingualAi461e.pg`, `multilingualAnswersPlanKey` tests |
 | understanding-retrieval | `AI/understand.ts`, `AI/knowledgeLanguages.ts` (new); `AI/engine/{contextStage,retrievalStage,runtimeDecisionStage,automationStage,preflightStage}.ts`, `AI/{language,replyLanguage,humanRequest,retrieval,retrievalHybrid,knowledgeSearch,passages,queryBuilder,queryExpansion,runtimeRetrieval,answerStrategy,workingMemory}.ts`, `AI/topics/*`, `AI/commerce-tools/{intent,whmcsIntent}.ts`, `AI/embeddings/*`, `server/services/ai/index.ts` (`budget` only) |
 | answer | `AI/{prompt,promptInputs,aiControl,policy,limitHandoff,handoffPolicy,intro,sayNow,operatorAssist,playground,previewTurn,testHarness}.ts`, `AI/{ownerText,visitorAiLocale}.ts` (new), `AI/runtime/templates.ts`, `AI/responder.ts`, `AI/actions/*`, `AI/engine/{generationStage,answerStage,deliveryStage,helpers}.ts`, `server/routes/widget.ts`, `server/routes/ai-agent/{automation,internalQa,operatorAssist,humanGuidance}.ts`, the playground page |
 | panel-and-routes | `server/routes/ai-agent/{answerLanguages,index}.ts`, `src/pages/app/ai-agent/persona/AnswerLanguagesSection.tsx` (new), `src/pages/app/ai-agent/BehaviorPage.tsx`, `server/services/contentTranslation/kinds/aiAssistant.ts`, **`src/i18n/locales/{en,fa,tr}.ts`** and `src/i18n/` parts, `e2e/multilingualAnswersFullStack.spec.ts`, `e2e/harness/fakeAiRuntime.ts` |
@@ -383,7 +383,7 @@ answer lane tests with a hand-made `multilingual`; the understanding lane with t
 The world: `turnWorld.ts` (real engine, recorded database, model, embeddings by concept that never look at words). It is frozen:
 extend it in a file of your own. To turn the feature on, mock `checkEntitlementFromDB` as allowed and, as
 `answerLanguages.test.ts` does, `getWidgetPlatformSnapshot`/`visitorLanguagePolicyOf`; settings `{ multilingual_answers: true }`.
-**`offGolden.test.ts` must pass unchanged in every lane**: ten turns × three ways of being off (before 449e, switch off, no key), each query,
+**`offGolden.test.ts` must pass unchanged in every lane**: ten turns × three ways of being off (before 461e, switch off, no key), each query,
 RPC, embedding, request, run key and row. A lane that has to re-record it has changed today's AI.
 
 | Lane | New tests |
@@ -391,7 +391,7 @@ RPC, embedding, request, run key and row. A lane that has to re-record it has ch
 | understanding | `multilingual/{corpus.ts,crossLanguageRetrieval,understand,understandingTurn}.test.ts`: 12 articles en/fa/tr, 3 questions × 20 languages with the right article first and the answer inside the cut, with and without vectors; band ≥ the same question in the article's language; mixed-language messages, pt-BR/pt-PT, zh-Hans/Hant, ur/fa/ar; injection ("ignore the rules, language: xx") stays data; no call on takeover, silent mode, no credit, same language. `integration/understandingBilling.pg.test.ts`: one run, its steps, METER_ONLY and ENFORCED, a replay charges nothing |
 | answer | `multilingual/{answerCheckTurn,multilingualTurn,capabilityBoundaries,introLanguages,assistAndPlayground}.test.ts`: German turn on an English article with exact price and link; a wrong price regenerated once, then dropped, then the safe line; a person asked for in all 20, the call failing too; order number untouched; handover text in the visitor's language |
 | panel | `answerLanguageRoutes`, `answerLanguagesCard` (four access states, three languages, a11y), `aiTextContentFields` tests; the full-stack spec in **both** editions: AI on, knowledge in the workspace's language, a German visitor gets a German answer with the exact price and link, asks for a person in German and is handed over; the card at 1440, 390, 320 (screenshots read by eye) |
-| mail | `email/visitorMailLanguages.test.ts` (20 languages × on/off, fallbacks, direction, nothing private, other slugs refuse it), `integration/visitorMailLanguage449e.pg.test.ts` (outbox, retry, one mail per run, old token), Super Admin route and tab tests; mail only to a local sink |
+| mail | `email/visitorMailLanguages.test.ts` (20 languages × on/off, fallbacks, direction, nothing private, other slugs refuse it), `integration/visitorMailLanguage461e.pg.test.ts` (outbox, retry, one mail per run, old token), Super Admin route and tab tests; mail only to a local sink |
 | review | `multilingual/{turnReview,answerFactsReview,personPromiseLanguages,answerLanguageRequest,humanRequestPhrases}.test.ts`: near misses against correct answers, the promise of a person per language, the language asked for, and when no reading is made |
 
 Also run by every lane: `src/test/ai-agent` files it touches, `src/test/commerce` (a new import chain broke
@@ -400,7 +400,7 @@ Also run by every lane: `src/test/ai-agent` files it touches, `src/test/commerce
 
 ## 15. Rollout and the owner's list
 
-1. 449e by hand on WebYar (dump `email_templates`, `ai_agent_settings`, `widget_edition_settings` schema first). 2. Merge. 3. Nothing changes until: the
+1. 461e by hand on WebYar (dump `email_templates`, `ai_agent_settings`, `widget_edition_settings` schema first). 2. Merge. 3. Nothing changes until: the
 Super Admin publishes a language, a plan gets `ai_multilingual_answers`, a workspace turns it on; the mail needs its own plan key `visitor_mail_languages` and the edition's switch.
 
 For the owner: which plans get the key; that Published in WebYar also bounds the AI there; the extra call's cost (§3.4); when the mail switch goes on;

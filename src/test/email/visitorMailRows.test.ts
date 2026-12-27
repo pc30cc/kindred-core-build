@@ -2,7 +2,7 @@
 /**
  * The reply e-mail's words are written once per language
  * (shared/visitorMailWords.ts and the packs' `mail` section): the templates
- * migrations 310 and 449e give a new database, and the words the footer and
+ * migrations 310 and 461e give a new database, and the words the footer and
  * the "stop" page use, are those (docs/visitor-widget/P2E.md §8).
  */
 import { describe, expect, it } from 'vitest';
@@ -32,9 +32,9 @@ describe('the reply e-mail in every visitor language', () => {
       .toBe(`${words.why.replace('{site}', 'acme.io')}\n${words.stop}: https://api.test/stop`);
   });
 
-  it.each(VISITOR_LANGUAGES.filter((l) => isPackLanguage(l.id)).map((l) => [l.id, l.dir] as const))('%s: migration 449e says the pack\'s words', (id, dir) => {
+  it.each(VISITOR_LANGUAGES.filter((l) => isPackLanguage(l.id)).map((l) => [l.id, l.dir] as const))('%s: migration 461e says the pack\'s words', (id, dir) => {
     const words = visitorPackWords(id, 'mail') as unknown as VisitorMailWords;
-    rowIn('449e_multilingual_ai_and_visitor_mail.sql', id, words, dir === 'rtl');
+    rowIn('461e_multilingual_ai_and_visitor_mail.sql', id, words, dir === 'rtl');
     // The placeholders of the template (templateCatalog.ts), and nothing a visitor typed.
     const row = visitorReplyTemplateRow(words, dir === 'rtl');
     const used = new Set(`${row.subject}${row.html}${row.text}`.match(/\{\w+\}/g));

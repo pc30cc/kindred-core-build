@@ -93,7 +93,7 @@ describe.each(Object.keys(ANSWERS))('%s', (name) => {
       expect(like(await ask(KNOWS)), JSON.stringify(over)).toBe(today);
     }
     await switches();
-    world.before454 = true;
+    world.before466 = true;
     delete db.widget_settings[0].call_screen_share_enabled;
     __resetWidgetConfigCachesForTests();
     expect(like(await ask(KNOWS))).toBe(today);

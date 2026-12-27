@@ -5,7 +5,7 @@
  * query, RPC, embedding input, model request, run key and stored row in order,
  * compared with what was recorded before the feature existed
  * (__golden__/off.json), in the three ways it can be off: a database before
- * migration 449e, a plan without the key, a switch that is off.
+ * migration 461e, a plan without the key, a switch that is off.
  *
  * The recording is today's behaviour, not a wish: a change of the AI that is
  * meant for everyone re-records it (vitest -u) and says so.
@@ -78,7 +78,7 @@ const TURNS: Record<string, Turn> = {
 
 /** How it can be off: what the settings row says, and what a plan would. */
 const OFF: Record<string, Record<string, unknown>> = {
-  'before migration 449e': {},
+  'before migration 461e': {},
   'the switch is off': { multilingual_answers: false, answer_languages: ['de', 'ur'] },
   'the plan has no key': { multilingual_answers: true, answer_languages: ['de', 'ur'] },
 };

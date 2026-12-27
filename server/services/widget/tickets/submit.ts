@@ -2,7 +2,7 @@
  * POST /api/widget/tickets (docs/visitor-widget/P5.md §5.1): one submission
  * gives one ticket. What was sent before under the same id is answered first,
  * whatever has changed since; then the form and its file are checked; the
- * ticket is made in one transaction (visitor_ticket_create, migration 452) and
+ * ticket is made in one transaction (visitor_ticket_create, migration 464) and
  * told to the team after it (deliver.ts). Nothing here logs what was written.
  */
 import type { ServerConfig } from '../../../config.js';

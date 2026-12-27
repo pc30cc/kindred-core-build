@@ -681,9 +681,9 @@ describe('endStaleShare, for a recording that wants to start', () => {
   });
 });
 
-describe('before migration 454', () => {
+describe('before migration 466', () => {
   it('nobody shows, nothing names the column, and the workspace has no switch to turn on', async () => {
-    world.before454 = true;
+    world.before466 = true;
     const call = chatCall();
     const { visitor } = await bothIn(call);
     delete db.widget_settings[0].call_screen_share_enabled;

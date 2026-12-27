@@ -1,5 +1,5 @@
 /**
- * The stored translations (`message_translations`, migration 449b;
+ * The stored translations (`message_translations`, migration 461b;
  * docs/visitor-widget/P2B.md §2.1 and §3): what makes two requests the same
  * work, the claim that lets one worker ask the model for it, and the shape a
  * member sees.
@@ -56,17 +56,17 @@ export interface TranslationRow {
 
 type DbError = { code?: string; message?: string; details?: string } | null | undefined;
 
-/** 449b is not applied: a table of it, or a function, is missing. */
+/** 461b is not applied: a table of it, or a function, is missing. */
 export function isTranslationSchemaMissing(error: unknown): boolean {
   const e = error as DbError;
   if (isRelationMissing(e, TRANSLATIONS_TABLE) || isRelationMissing(e, TRANSLATION_SETTINGS_TABLE)) return true;
   return ['42883', 'PGRST202'].includes(String(e?.code ?? '')) && /message_translation_/.test(`${e?.message ?? ''} ${e?.details ?? ''}`);
 }
 
-/** Before 449b nothing can be translated (409 `translation_migration_required`). */
+/** Before 461b nothing can be translated (409 `translation_migration_required`). */
 export class TranslationSchemaMissingError extends Error {
   constructor() {
-    super('Message translation needs database migration 449b.');
+    super('Message translation needs database migration 461b.');
     this.name = 'TranslationSchemaMissingError';
   }
 }

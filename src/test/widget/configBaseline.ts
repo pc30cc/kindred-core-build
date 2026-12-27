@@ -28,21 +28,21 @@ export const BASELINE_CASES = [
 
 /** Every widget_settings column added since the base commit, at its database default. */
 export const COLUMNS_AT_DEFAULT: Record<string, unknown> = {
-  // P1 (migration 448).
+  // P1 (migration 460).
   home_cards: [],
   reply_time_estimate_enabled: false,
-  // P2A (migration 449).
+  // P2A (migration 461).
   widget_languages: null,
-  // P2C (migration 449c).
+  // P2C (migration 461c).
   booking_url: null,
-  // P4 (migration 451).
+  // P4 (migration 463).
   shop_cards_enabled: false,
   shop_cart_enabled: false,
   shop_coupons_enabled: false,
-  // P5 (migration 452).
+  // P5 (migration 464).
   ticket_mode: 'off',
   ticket_form: {},
-  // P6 (migration 453).
+  // P6 (migration 465).
   chat_menu_enabled: false,
   chat_window_enabled: false,
   end_chat_enabled: false,
@@ -50,7 +50,7 @@ export const COLUMNS_AT_DEFAULT: Record<string, unknown> = {
   transcript_email_enabled: false,
   rating_reminder_enabled: false,
   rating_style: 'auto',
-  // P7 (migration 454).
+  // P7 (migration 466).
   call_actions_enabled: false,
   call_screen_share_enabled: false,
 };

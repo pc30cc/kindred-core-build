@@ -1,7 +1,7 @@
 /**
  * The estimated reply time a workspace may show its visitors
  * (`widget_settings.reply_time_estimate_enabled`, docs/visitor-widget/P1.md §5):
- * the figures of `widget_reply_estimate()` (migration 448, which holds the
+ * the figures of `widget_reply_estimate()` (migration 460, which holds the
  * rules), kept per workspace and hour. What may be said from them is
  * shared/replyEstimate.ts.
  *
@@ -41,7 +41,7 @@ export interface ReplyEstimateSettings {
   business_hours?: unknown;
 }
 
-/** `rows` null: the figures could not be read (or a database from before migration 448). */
+/** `rows` null: the figures could not be read (or a database from before migration 460). */
 interface Figures { rows: ReplyEstimateRow[] | null }
 
 const cache = new MemoCache<Figures>({

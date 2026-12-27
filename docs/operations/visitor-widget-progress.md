@@ -106,7 +106,7 @@ failed only because that cluster was `SQL_ASCII` with collation `C`; on a
 7. A rich message always carries readable text in `body`, so older widgets,
    the phone apps and mail show something useful.
 
-Migration numbers: P1 448, P2 449 (languages) and 449b (translation), P2C 449c, P2D 449d, P2E 449e, P3 450, P4 451, P5 452, P6 453, P7 454.
+Migration numbers: P1 460, P2 461 (languages) and 461b (translation), P2C 461c, P2D 461d, P2E 461e, P3 462, P4 463, P5 464, P6 465, P7 466.
 
 ## Decisions (safe defaults; the owner may change each)
 
@@ -134,7 +134,7 @@ Migration numbers: P1 448, P2 449 (languages) and 449b (translation), P2C 449c, 
 | D20 | A flow run starts without a conversation; the first step that needs a person, the AI, a form or typed text opens it through `ensure_active_conversation`, with one readable summary row (P3B) | browsing costs no chat quota |
 | D21 | The flow editor is a list, usable by keyboard, without a canvas; a card's picture comes from the workspace's own storage only (P3B) | accessible by construction; no third-party request |
 | D22 | **Withdrawn by the owner, 2026-12-26** (`OWNER_DECISIONS.md`, 12): the widget's own consent question, its modes and its region list. Nothing of it is in the tree | the owner wants no consent question |
-| D23 | The retention row of 450 (form answers, 24 months) is seeded disabled, as 281's; neither the panel nor the documents promise automatic deletion. The part on consent records is withdrawn with D22 | migration 171's fence |
+| D23 | The retention row of 462 (form answers, 24 months) is seeded disabled, as 281's; neither the panel nor the documents promise automatic deletion. The part on consent records is withdrawn with D22 | migration 171's fence |
 | D24 | Plan keys `visitor_flows` and `advanced_forms`, off everywhere. The part that gave every plan the consent question is withdrawn with D22 | the brief; the owner's decision 13 |
 | D25 | Form and flow texts are translated through P2D's registry; a sentence somebody agrees to falls back to its original when the translation is outdated. The part on consent texts is withdrawn with D22 | nobody agrees to words that are no longer the original's |
 
@@ -166,7 +166,7 @@ Migration numbers: P1 448, P2 449 (languages) and 449b (translation), P2C 449c, 
 ## P1: state
 
 Built and proven locally, not deployed. Contract: `docs/visitor-widget/P1.md`;
-migration `448_widget_first_impression.sql` goes before the code. Everything
+migration `460_widget_first_impression.sql` goes before the code. Everything
 new is off: the plan key `widget_home_cards`, the reply estimate, the queue
 place and the ready-made examples.
 
@@ -204,7 +204,7 @@ narrower screens and the pack languages).
 
 Twenty visitor languages for the chat and call widgets, built and proven
 locally, not deployed. As built: `docs/visitor-widget/P2A.md`; migration
-`449_widget_visitor_languages.sql` goes before the code. Off until the Super
+`461_widget_visitor_languages.sql` goes before the code. Off until the Super
 Admin names languages (Widget settings → Widget templates → Visitor languages).
 
 | Check | Where |
@@ -231,7 +231,7 @@ machine and unread by a native speaker (the panel says so), so which languages t
 
 Two-way translation of website conversations between a visitor and an operator,
 built and proven locally with a fake AI provider, not deployed. As built:
-`docs/visitor-widget/P2B.md`; migration `449b_message_translation.sql` goes
+`docs/visitor-widget/P2B.md`; migration `461b_message_translation.sql` goes
 before the code. Off until a plan has `ai_message_translation` (Super Admin →
 Plans → the plan → "AI Message Translation", module "AI Assistant" on) and an
 operator turns it on in a conversation (Inbox → its header → "Translate").
@@ -260,7 +260,7 @@ model on a test workspace before that.
 
 The owner's decisions 1 to 5, 7 and 9, built and proven locally, not deployed.
 Contract and as built: `docs/visitor-widget/P2C.md` (§14: what differs);
-migration `449c_widget_booking_language_preview.sql` goes before the code.
+migration `461c_widget_booking_language_preview.sql` goes before the code.
 
 | Check (2026-12-26, final files, the pinned Chromium 153) | Result |
 | --- | --- |
@@ -269,7 +269,7 @@ migration `449c_widget_booking_language_preview.sql` goes before the code.
 | Call widget: behaviour, placement, languages | 121 passed |
 | Both widgets in WebKitGTK (not Safari) | 16 passed |
 | The full language matrix after the review's fixes | 10 passed, nothing cut off; print `bfcb5764efc6` |
-| pg suites of the area (449, 449b, 449c, 448, 331, home cards, widget) | 215 passed (22 files) |
+| pg suites of the area (461, 461b, 461c, 460, 331, home cards, widget) | 215 passed (22 files) |
 
 Existing widgets change on purpose: the default reply line, the call widget's
 callback sentence, the presence check about once a minute, the header line
@@ -291,7 +291,7 @@ to publish, still unread by native speakers; a look on a real iPhone.
 The workspace's own texts in several languages, by hand or with AI Translate,
 built and proven locally, not deployed. Contract and as built:
 `docs/visitor-widget/P2D.md` (§15: what differs). Migration
-`449d_content_translations.sql` goes on WebYar by hand before the code. The plan
+`461d_content_translations.sql` goes on WebYar by hand before the code. The plan
 key `content_translation` is off everywhere until the Super Admin turns it on;
 AI Translate also needs the plan's AI Assistant.
 
@@ -316,7 +316,7 @@ fails without the fix. Decided with them:
 | Check after the fixes (2026-12-26) | Result |
 | --- | --- |
 | Unit suites of the area (translation, widget, call widget, calls, help center, settings, CI rules) | 522 files, 8,656 passed |
-| pg suites (449d, edit, read, billing, widgets, help center, database tools) | 15 files, 168 passed |
+| pg suites (461d, edit, read, billing, widgets, help center, database tools) | 15 files, 168 passed |
 | `e2e/contentTranslationFullStack.spec.ts`, `e2e/widgetContentLanguages.spec.ts` | 10 and 6 passed |
 | The language review and the layout print | unchanged, `c1e34d800089`: the matrix above still holds |
 
@@ -331,7 +331,7 @@ price texts needs a second person before it is published (today one press).
 The AI reads and answers in every Published visitor language, and the reply
 e-mail follows the visitor's; built and proven locally, not deployed. Contract
 and as built: `docs/visitor-widget/P2E.md` (§16: what differs, limits).
-Migration `449e_multilingual_ai_and_visitor_mail.sql` goes on WebYar by hand
+Migration `461e_multilingual_ai_and_visitor_mail.sql` goes on WebYar by hand
 before the code. Everything is off: the plan key `ai_multilingual_answers` (no
 plan has it), the workspace's switch, the Super Admin's mail switch. Off, a
 turn is today's to the byte (`multilingual/offGolden.test.ts`).
@@ -369,7 +369,7 @@ the feature is off (today it does not).
 Own fields before a chat, in the leave-a-message form and in a form sent from
 the Inbox; built and proven locally, not deployed. Contract and as built:
 `docs/visitor-widget/P3A.md` (§9: what differs, limits, what P3B takes).
-Migration `450_widget_forms.sql` goes on WebYar by hand before the code.
+Migration `462_widget_forms.sql` goes on WebYar by hand before the code.
 Everything is off: no plan has `advanced_forms`.
 
 The consent question built beside it was taken out whole the same day, on the
@@ -383,7 +383,7 @@ presence send the page's answer and the server holds them to it (P3A.md §4.8).
 | --- | --- |
 | Typechecks, eslint on every touched and new file | clean |
 | Unit suites (widget, panel, privacy, edition, i18n, architecture, security, perf, contentTranslation, plans, database, ci, inbox, contacts) | 658 files, 9,543 passed (three of them, on the language review, after the matrix below was measured again) |
-| pg suites: 450, the forms' routes, 331, privacy export and erasure, visitor privacy | 6 files, 86 passed |
+| pg suites: 462, the forms' routes, 331, privacy export and erasure, visitor privacy | 6 files, 86 passed |
 | pg suites of the widget, visitors, routing and content | 287 passed |
 | `e2e/formsFullStack.spec.ts`, both editions, six templates | 8 passed; 2.7 min |
 | Full language matrix, chat and call, twenty languages | 10 passed, no word cut off; `shared/visitorLanguageReview.json` updated |
@@ -436,7 +436,7 @@ renderer keeps 81 B.
 | P3A-8 | What is stored may be sent back or shortened without the plan's switch; what is new or changed is refused | a page saves whole lists, and an owner must be able to take one card off |
 | P3A-9 | On a touch screen Core marks the line tapped (`.is-on`, runtime-ext.js) and t1/t2 show its reply and copy by that, not by hover alone | the browsers of our tests (Chromium 153 and 159, touch emulated) leave nothing hovered after a tap, so the actions never showed; the test failed on the base commit `1608381a` too |
 
-For the owner: apply 450, choose the plans that get `advanced_forms`, have the
+For the owner: apply 462, choose the plans that get `advanced_forms`, have the
 17 machine-made language packs' new words read, decide the retention row
 (seeded disabled: nothing is deleted by age until it is turned on).
 
@@ -444,7 +444,7 @@ For the owner: apply 450, choose the plans that get `advanced_forms`, have the
 
 Step-by-step paths a workspace writes (choices, cards, departments, forms, the AI, a person), started from a topic, a home
 card or a smart action; built and proven locally, not deployed. Contract and as built: `docs/visitor-widget/P3B.md` (§12:
-what differs; decisions P3B-1 to 9). Migration `450b_widget_flows.sql` goes on WebYar by hand before the code. Everything is
+what differs; decisions P3B-1 to 9). Migration `462b_widget_flows.sql` goes on WebYar by hand before the code. Everything is
 off: the thirteenth plan switch, `visitor_flows`, is on no plan, and no flow starts by itself.
 
 | Check (2026-12-26, all lanes together) | Result |
@@ -470,13 +470,13 @@ with a single press instead of retries; the 80 and 16 widget pg files (162) ran 
 Sizes (gzip / budget): `runtime-flow.js` 2,202 / 7,000 and its sheet 833 / 2,000; ext 7,599 / 8,000; late 10,597 / 12,000; the
 tightest first open, `t2-intl`, 39,483 / 40,000. No budget was raised, no renderer changed.
 
-For the owner: apply 450b, choose the plans that get `visitor_flows`, have the new words of the 17 machine-made packs read,
+For the owner: apply 462b, choose the plans that get `visitor_flows`, have the new words of the 17 machine-made packs read,
 decide the retention row of the runs (180 days, seeded disabled).
 
 ### P4: shopping inside the chat
 
 Product cards, "Add to cart" in the store's own cart, and discount codes; built and proven locally, not deployed. Contract and
-as built: `docs/visitor-widget/P4.md` (§11). Migration `451_widget_shop.sql` goes on WebYar by hand before the code. Everything
+as built: `docs/visitor-widget/P4.md` (§11). Migration `463_widget_shop.sql` goes on WebYar by hand before the code. Everything
 is off: `widget_product_cards`, `widget_cart` and `widget_coupons` are on no plan, the workspace's three switches are off, and the
 cart also waits for the switch in the store plugin, whose versions with it (WooCommerce 1.3.0, OpenCart 1.2.0) are not signed or
 published.
@@ -504,7 +504,7 @@ was raised, no renderer changed.
 Decided in the review: a price a WooCommerce shop hides from visitors never leaves it, so a card of a plugin older than 1.3.0 (which cannot
 tell) shows no price; `none` in the cart protocol is final; a code nobody gave is withheld from every answer of a workspace with coupons.
 
-For the owner: apply 451, sign and publish the two plugins (P4.md §5.6), choose the plans, have the new words of the 17
+For the owner: apply 463, sign and publish the two plugins (P4.md §5.6), choose the plans, have the new words of the 17
 machine-made packs read. A question: may WooCommerce cards stay without a price until 1.3.0 is published (as now), or should the product
 cards be sold only after it?
 
@@ -513,7 +513,7 @@ cards be sold only after it?
 A visitor opens a ticket (subject, description, department, contact details, one file) from home, the chat, a guided flow or while the
 team is away, and follows it under "My tickets". It is an ordinary conversation of the workspace's own Inbox with a subject and a
 reference beside it. Built, integrated and reviewed locally, not deployed. Contract and as built: `docs/visitor-widget/P5.md` (§12).
-Migration `452_visitor_tickets.sql` goes on WebYar by hand before the code. Everything is off: the seventeenth plan switch,
+Migration `464_visitor_tickets.sql` goes on WebYar by hand before the code. Everything is off: the seventeenth plan switch,
 `widget_tickets`, is on no plan, and the workspace's own setting (`off`, `both`, `prefer`) is `off`.
 
 | Check (2026-12-27, all lanes together) | Result |
@@ -559,7 +559,7 @@ complete suites run once more on the merged tree of P5 to P8.
 | P5-7 | A reply to a ticket the team has just closed is given back to its writer, in the follow-up form; it opens no other chat | it would have been out of the ticket and of its own context |
 | P5-8 | Whatever a visitor sends beside a ticket that is being made (a message while the team is away, the message form after a lost answer) is in that ticket | one matter, one live conversation, one unit of the month |
 
-For the owner: apply 452, choose the plans that get `widget_tickets`, have the new words of the 17 machine-made packs read. Questions: should a ticket
+For the owner: apply 464, choose the plans that get `widget_tickets`, have the new words of the 17 machine-made packs read. Questions: should a ticket
 be spared the closing for quiet (today it closes like every chat after the workspace's 1 to 48 hours, never while the team owes an
 answer); should a ticket sent while everybody is away mail the team as the leave-a-message form does (today it does not);
 the switch "tickets" on the departments page is older and nothing reads it: use it or take it out; a price or a limit of its own for tickets
@@ -588,7 +588,7 @@ each does, what has none and why, and the rule for P4 to P8:
 
 Independent reads of P1 to P4 found faults that this work could repair itself; five lanes repaired them and one integration put them
 together. What was wrong and which test holds each repair: `docs/visitor-widget/EVIDENCE.md` §3.9. One migration came with it,
-`450c_qna_question_starts_a_flow.sql` (a column, no data; on WebYar by hand before the merge, after 450b). No plan key, budget or price was
+`462c_qna_question_starts_a_flow.sql` (a column, no data; on WebYar by hand before the merge, after 462b). No plan key, budget or price was
 added or raised, `/api/widget/config` with everything off is the text of before, and all of it stays off until its switch.
 
 | Run (2026-12-27, the repaired tree) | Result |

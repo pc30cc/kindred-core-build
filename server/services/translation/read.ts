@@ -5,7 +5,7 @@
  * reply the operator's own words behind what the visitor reads.
  *
  * Translations are an addition to the thread: a read that fails, or a
- * database before 449b, is a thread without the field. Stored ones stay
+ * database before 461b, is a thread without the field. Stored ones stay
  * readable when the plan or the conversation's switch is off. Operators only.
  */
 import type { ServerConfig } from '../../config.js';
@@ -50,7 +50,7 @@ export async function readMessagesTranslations(
     ]);
     return { on, byMessage: new Map([...inbound, ...outbound]) };
   } catch (err) {
-    // Before 449b nobody turned it on.
+    // Before 461b nobody turned it on.
     if (err instanceof TranslationSchemaMissingError) return { on: false, byMessage: none };
     console.warn('[translation] thread read without translations:', err instanceof Error ? err.message : err);
     return { on, byMessage: none };

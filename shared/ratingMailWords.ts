@@ -8,7 +8,7 @@
  * anything the visitor typed: {workspace} and {site} are the only names. It
  * is kept in the platform's three languages, like the transcript.
  *
- * Migration 453 gives a database these words as its rows (guard:
+ * Migration 465 gives a database these words as its rows (guard:
  * src/test/email/ratingMailRows.test.ts). Pure.
  */
 import { visitorReplyTemplateRow, type VisitorMailTemplateRow } from './visitorMailWords.js';

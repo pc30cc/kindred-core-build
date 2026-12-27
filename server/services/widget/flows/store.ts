@@ -1,6 +1,6 @@
 /**
  * The guided flows a workspace wrote for its widget (`widget_flows`,
- * `widget_flow_revisions`, `widget_flow_runs`, migration 450b;
+ * `widget_flow_revisions`, `widget_flow_runs`, migration 462b;
  * shared/widgetFlows.ts), as every reader gets them: checked on the way out,
  * so that a row written by hand is never more than what the editor could save.
  */
@@ -25,7 +25,7 @@ export interface WidgetFlow {
 
 export const WIDGET_FLOW_COLUMNS = 'id, workspace_id, name, status, draft, draft_version, live_revision, updated_at';
 
-/** 450b is not applied: the workspace has no flow. */
+/** 462b is not applied: the workspace has no flow. */
 export function isFlowsTableMissing(error: { code?: string; message?: string } | null | undefined): boolean {
   return ['widget_flows', 'widget_flow_revisions', 'widget_flow_runs'].some((table) => isRelationMissing(error, table));
 }
@@ -43,7 +43,7 @@ export function widgetFlowOf(row: Record<string, unknown>): WidgetFlow | null {
   };
 }
 
-/** Every flow of the workspace, in the order they were made. None before 450b. Throws when they cannot be read. */
+/** Every flow of the workspace, in the order they were made. None before 462b. Throws when they cannot be read. */
 export async function readWidgetFlows(sb: ServiceClient, workspaceId: string): Promise<WidgetFlow[]> {
   const { data, error } = await sb.from('widget_flows').select(WIDGET_FLOW_COLUMNS).eq('workspace_id', workspaceId).order('created_at').order('id');
   if (error) {
@@ -53,7 +53,7 @@ export async function readWidgetFlows(sb: ServiceClient, workspaceId: string): P
   return ((data ?? []) as Array<Record<string, unknown>>).flatMap((row) => widgetFlowOf(row) ?? []);
 }
 
-/** The ids of the flows a visitor can start now. None before 450b. Throws when they cannot be read. */
+/** The ids of the flows a visitor can start now. None before 462b. Throws when they cannot be read. */
 export async function readLiveFlowIds(sb: ServiceClient, workspaceId: string): Promise<string[]> {
   const { data, error } = await sb.from('widget_flows').select('id').eq('workspace_id', workspaceId).eq('status', 'live')
     .not('live_revision', 'is', null).order('created_at').order('id');

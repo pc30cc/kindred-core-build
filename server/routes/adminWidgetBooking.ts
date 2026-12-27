@@ -7,14 +7,14 @@
  *
  * The page the "book a time" topic opens in the platform's OWN workspace
  * while that workspace has no link of its own, for the running edition
- * (widget_edition_settings.booking_url, migration 449c;
+ * (widget_edition_settings.booking_url, migration 461c;
  * shared/widgetBooking.ts, docs/visitor-widget/P2C.md §4). A customer's
  * widget never gets it. Without one the topic starts a conversation.
  *
  * A save is audited (admin.widget_booking.changed) and publishes `platform`,
  * so every backend process gives the new link on the next page view. The
  * edition comes from getPlatformEdition, which answers 503 rather than show
- * or write a guessed edition's row; before migration 449c a save answers 409.
+ * or write a guessed edition's row; before migration 461c a save answers 409.
  */
 import { Router } from 'express';
 import type { Request } from 'express';

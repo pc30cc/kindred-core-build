@@ -31,7 +31,7 @@
  *       theirs, in the mail log too; one another contact has is that contact's;
  *   S17 a member's own export has their sessions and sign-ins, whole: when,
  *       from where, which browser, and nothing that proves a session;
- *   S18 the tickets of their conversations (migration 452): all of them in the
+ *   S18 the tickets of their conversations (migration 464): all of them in the
  *       export, without what only the request was told by; after the erasure
  *       the reference alone, and those of somebody else in the same browser as
  *       they were; both go on in a database without the table.
@@ -660,7 +660,7 @@ suite('privacy jobs cover the subject, whole and alone (real PostgreSQL)', () =>
     })));
     expect(exported.all).not.toContain('ZZZZ-ZZZZ-ZZZ2');
 
-    // Without the table (a database before 452) both do the rest.
+    // Without the table (a database before 464) both do the rest.
     await q('ALTER TABLE public.visitor_tickets RENAME TO visitor_tickets_away');
     try {
       expect((await exportOf('contact', nima)).counts).toMatchObject({ tickets: 0, conversations: 4 });

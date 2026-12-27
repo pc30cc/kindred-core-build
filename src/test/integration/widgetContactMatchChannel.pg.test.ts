@@ -7,7 +7,7 @@
  *       widget conversations only (no channel recorded, or 'widget'), newest
  *       first; another channel's is passed over and a new one is created. The
  *       two other keys, and EXECUTE for service_role only, are as before; a
- *       second run of 334 and of 452 (which adds a fourth match, a ticket's) changes nothing;
+ *       second run of 334 and of 464 (which adds a fourth match, a ticket's) changes nothing;
  *   C2  an address typed in the pre-chat form is a claim: the operator with
  *       that address who then writes to platform support gets a contact of
  *       their own with it, and the visitor keeps theirs without it;
@@ -148,7 +148,7 @@ suite('the website widget keeps to its own channel, on a real database', () => {
     expect(await ensure({ threadKey: 'telegram:7' })).toMatchObject({ id: theirs[1], created: false, matched_by: 'thread_key' });
   });
 
-  it('C1 a second run of 334 and of 452, which adds a fourth match to it, changes nothing, and EXECUTE stays with service_role', async () => {
+  it('C1 a second run of 334 and of 464, which adds a fourth match to it, changes nothing, and EXECUTE stays with service_role', async () => {
     const definition = () => one(
       `SELECT pg_get_functiondef(oid) AS def, prosecdef, proconfig,
               has_function_privilege('service_role', oid, 'EXECUTE') AS service,
@@ -158,7 +158,7 @@ suite('the website widget keeps to its own channel, on a real database', () => {
     );
     const before = await definition();
     expect(before).toMatchObject({ prosecdef: true, proconfig: ['search_path=public'], service: true, authenticated: false, anon: false });
-    for (const file of ['334_widget_contact_match_own_channel.sql', '452_visitor_tickets.sql']) {
+    for (const file of ['334_widget_contact_match_own_channel.sql', '464_visitor_tickets.sql']) {
       await applyMigrationSql(chain.db, readFileSync(resolve(process.cwd(), 'database/migrations', file), 'utf8'));
     }
     expect(await definition()).toEqual(before);

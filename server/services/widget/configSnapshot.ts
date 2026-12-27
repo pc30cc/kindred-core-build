@@ -192,17 +192,17 @@ export const DEFAULT_WIDGET_SETTINGS = {
   fab_icon_color: '#ffffff',
   fab_image_storage_key: null as string | null,
   fab_image_url: null as string | null,
-  // Migration 448: no cards, and no measured reply time.
+  // Migration 460: no cards, and no measured reply time.
   home_cards: [] as unknown,
   reply_time_estimate_enabled: false,
-  // Migration 451: no shopping in the chat.
+  // Migration 463: no shopping in the chat.
   shop_cards_enabled: false,
   shop_cart_enabled: false,
   shop_coupons_enabled: false,
-  // Migration 452: no tickets.
+  // Migration 464: no tickets.
   ticket_mode: 'off',
   ticket_form: {} as Record<string, unknown>,
-  // Migration 453: the chat keeps the controls it had.
+  // Migration 465: the chat keeps the controls it had.
   chat_menu_enabled: false,
   chat_window_enabled: false,
   end_chat_enabled: false,
@@ -210,10 +210,10 @@ export const DEFAULT_WIDGET_SETTINGS = {
   transcript_email_enabled: false,
   rating_reminder_enabled: false,
   rating_style: 'auto',
-  // Migration 454: no calls from the chat, and no screen shown in a call.
+  // Migration 466: no calls from the chat, and no screen shown in a call.
   call_actions_enabled: false,
   call_screen_share_enabled: false,
-  // Migration 449c: no page to book a time on.
+  // Migration 461c: no page to book a time on.
   booking_url: null as string | null,
   fab_text_color: '#ffffff',
   default_mode: 'chat',
@@ -459,9 +459,9 @@ export interface WorkspaceWidgetSnapshot {
   fabImageUrl: string | null;
   /** The uploaded pictures of the home cards, by storage key (empty without any). */
   homeImageUrls: ReadonlyMap<string, string>;
-  /** The workspace's own forms that are on, with the plan (migration 450). */
+  /** The workspace's own forms that are on, with the plan (migration 462). */
   forms: SnapshotForms;
-  /** The guided flows that are live, with the plan (migration 450b). */
+  /** The guided flows that are live, with the plan (migration 462b). */
   flowIds: string[];
   /** null = could not be read (resolves as every channel off). */
   callChannels: EffectiveCallChannels | null;
@@ -484,13 +484,13 @@ export interface WidgetPlatformSnapshot {
   chatTemplates: Partial<Record<Edition, unknown>>;
   /** False while widget_edition_settings does not exist (before 275). */
   chatTemplatesReady: boolean;
-  /** The Super Admin's visitor languages per edition (shared/visitorLanguages.ts); empty before migration 449. */
+  /** The Super Admin's visitor languages per edition (shared/visitorLanguages.ts); empty before migration 461. */
   visitorLanguages: Partial<Record<Edition, VisitorLanguagePolicy>>;
-  /** False while the column does not exist (before 449). */
+  /** False while the column does not exist (before 461). */
   visitorLanguagesReady: boolean;
-  /** Each brand's booking link (shared/widgetBooking.ts), for the platform's own workspace only; empty before migration 449c. */
+  /** Each brand's booking link (shared/widgetBooking.ts), for the platform's own workspace only; empty before migration 461c. */
   bookingUrls: Partial<Record<Edition, string>>;
-  /** False while the column does not exist (before 449c). */
+  /** False while the column does not exist (before 461c). */
   bookingReady: boolean;
 }
 
@@ -990,9 +990,9 @@ async function loadPlatformSnapshot(config: ServerConfig): Promise<WidgetPlatfor
     // default template, as before). A failed read marks the snapshot
     // degraded (5 s) and serves the last good catalog meanwhile.
     readChatTemplateRows(sb),
-    // The visitor languages, read apart: their column is newer (449).
+    // The visitor languages, read apart: their column is newer (461).
     readVisitorLanguageRows(sb),
-    // The brands' booking links, apart for the same reason (449c).
+    // The brands' booking links, apart for the same reason (461c).
     readBookingRows(sb),
   ]);
   // An older build finishing late never replaces a newer good read.

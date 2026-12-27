@@ -1,7 +1,7 @@
 /**
- * `visitor_transcript_claim` (migration 453) over fakeServiceDb's ledger, for
+ * `visitor_transcript_claim` (migration 465) over fakeServiceDb's ledger, for
  * the route tests that run on it. The SQL itself is proven in
- * src/test/integration/chatControls453.pg.test.ts.
+ * src/test/integration/chatControls465.pg.test.ts.
  */
 import { randomUUID } from 'node:crypto';
 import type { FakeServiceDb } from '../../conversations/fakeServiceDb';

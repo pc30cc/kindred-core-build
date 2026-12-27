@@ -7,7 +7,7 @@ import { VISITOR_LANGUAGE_IDS } from '../../../../shared/visitorLanguages';
 import type { FakeModel, ModelRequest, TurnWorld } from './turnWorld';
 
 /** `plan`: every key of the plan, or the keys it lacks. `published`: empty = every visitor language. */
-export interface Held { world: TurnWorld; plan: boolean | { without: readonly string[] }; published: readonly string[] }
+export interface Held { world: TurnWorld; plan: boolean | { without: readonly string[] }; published: readonly string[]; edition?: 'iran' }
 
 type Original = () => Promise<object>;
 const later = (of: () => Record<string, unknown>) => new Proxy({}, {
@@ -32,7 +32,7 @@ export const billing = async (w: Held, original: Original) => {
 };
 export const settings = async (w: Held, original: Original) => ({ ...(await original()), getOrCreateSettings: async () => w.world.settings });
 export const region = async (w: Held, original: Original) => ({
-  ...(await original()), getPlatformAllowedLocales: async () => w.world.platformLocales, getPlatformEditionOrNull: async () => 'international',
+  ...(await original()), getPlatformAllowedLocales: async () => w.world.platformLocales, getPlatformEditionOrNull: async () => w.edition ?? 'international',
 });
 export const plan = async (w: Held, original: Original) => ({
   ...(await original()),

@@ -1273,7 +1273,7 @@ conversationsRouter.patch('/:id', async (req, res) => {
       return res.status(404).json({ error: 'Conversation not found in workspace' });
     }
     if (await refuseLockedConversation(res, config, before.workspace_id, before)) return;
-    // Its visitor ended it ("End chat", migration 453): it is reopened, or stays
+    // Its visitor ended it ("End chat", migration 465): it is reopened, or stays
     // ended. "Resolve", pressed at the same moment, would put it back among the
     // live ones, to end a second time with a second question for a rating.
     if (before.status === 'closed' && before.closed_reason === 'visitor' && parsed.data.status !== 'open') parsed.data.status = undefined;
@@ -2239,7 +2239,7 @@ async function listConversationRows(
     // from one window for the whole list, so an older row may have none read
     // (the Closed box lists many AI rows). An inactivity close and a visitor's
     // own end recorded the answer themselves (closed_outcome, migrations 284
-    // and 453), so a closed row goes by that.
+    // and 465), so a closed row goes by that.
     result = convos.filter((c) => {
       const meta = c?.metadata || {};
       const closedOutcome = (c.status === 'closed' && (meta.closed_reason === 'inactivity' || meta.closed_reason === 'visitor')

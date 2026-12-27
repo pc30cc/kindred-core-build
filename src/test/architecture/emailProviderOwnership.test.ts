@@ -1044,7 +1044,7 @@ describe('no mail without a template', () => {
     expect(sql).toMatch(/CROSS JOIN \(VALUES \('iran'\), \('international'\)\) AS e\(edition\)/);
     const rows = new Set([...sql.matchAll(/\('([a-z_]+)', '(fa|en|tr)', '[0-9a-f]{32}',/g)].map((m) => `${m[1]}/${m[2]}`));
     // A template added after 291 brings its rows in its own migration, the same way (for both editions).
-    for (const file of ['307b_ai_model_alert_email_template.sql', '310_visitor_reply_email.sql', '440_card_transfer_mails.sql', '453_visitor_chat_controls.sql']) {
+    for (const file of ['307b_ai_model_alert_email_template.sql', '310_visitor_reply_email.sql', '440_card_transfer_mails.sql', '465_visitor_chat_controls.sql']) {
       const later = read(`database/migrations/${file}`);
       expect(later, file).toMatch(/CROSS JOIN \(VALUES \('iran'\), \('international'\)\) AS e\(edition\)/);
       for (const m of later.matchAll(/^\s*\('([a-z_]+)', '(fa|en|tr)',$/gm)) rows.add(`${m[1]}/${m[2]}`);

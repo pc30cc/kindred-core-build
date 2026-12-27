@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * 449e — the reply e-mail in the visitor's language, against a database built
+ * 461e — the reply e-mail in the visitor's language, against a database built
  * by the whole migration chain, from the noted reply through the real email
  * outbox (sealed row, claim, retry) and the email core to the provider's
  * door, and back through the "stop" page (docs/visitor-widget/P2E.md §8):
@@ -49,7 +49,7 @@ vi.mock('../../../server/services/calls/rtcResolver.js', async (orig) => ({
   resolveApiBaseUrl: async () => 'https://api.test',
 }));
 
-suite('449e — the reply e-mail in the visitor\'s language (real PostgreSQL)', () => {
+suite('461e — the reply e-mail in the visitor\'s language (real PostgreSQL)', () => {
   let chain: FullChainDatabase;
   let config: ReturnType<typeof import('../../../server/config.js')['loadConfig']>;
   let svc: typeof import('../../../server/services/visitorReplyEmail.js');
@@ -84,7 +84,7 @@ suite('449e — the reply e-mail in the visitor\'s language (real PostgreSQL)', 
   const stopPath = (html: string) => new URL(html.match(/href="(https:\/\/api\.test\/[^"]+)"/)![1]).pathname;
 
   beforeAll(async () => {
-    chain = await createFullChainDatabase(DSN!, `visitor_mail_449e_${Date.now()}`);
+    chain = await createFullChainDatabase(DSN!, `visitor_mail_461e_${Date.now()}`);
     Object.assign(process.env, {
       DATABASE_URL: chain.url,
       PLATFORM_SIGNING_SECRET: SECRET,
@@ -100,7 +100,7 @@ suite('449e — the reply e-mail in the visitor\'s language (real PostgreSQL)', 
     [JSON.stringify({ provider_name: 'resend', config: { api_key: 're_test', from_email: 'no-reply@example.test', from_name: 'Sender' } })]);
     await q(`INSERT INTO auth.users (id, email) VALUES ($1, 'o@mail.io') ON CONFLICT DO NOTHING`, [owner]);
     await q(`INSERT INTO public.profiles (id, email, full_name) VALUES ($1, 'o@mail.io', 'Owner') ON CONFLICT DO NOTHING`, [owner]);
-    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Acme', 'acme-449e', $2)`, [ws, owner]);
+    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Acme', 'acme-461e', $2)`, [ws, owner]);
     await q(`INSERT INTO public.widget_settings (workspace_id, enabled) VALUES ($1, true) ON CONFLICT DO NOTHING`, [ws]);
     await q(`INSERT INTO public.workspace_domains (workspace_id, domain, verified, is_primary) VALUES ($1, 'acme.io', true, true)`, [ws]);
     const list = JSON.stringify({ enabled: ['en', 'fa', 'tr', 'de', 'ar', 'pt-BR'], fallback: null });

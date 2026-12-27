@@ -1,7 +1,7 @@
 /**
- * What the translation suites share: the two functions of migration 449b on
+ * What the translation suites share: the two functions of migration 461b on
  * the in-memory service client (src/test/conversations/fakeServiceDb.ts; the
- * real ones are pinned by src/test/integration/messageTranslation449b.pg.test.ts)
+ * real ones are pinned by src/test/integration/messageTranslation461b.pg.test.ts)
  * and one workspace with a website conversation.
  */
 import { randomUUID } from 'node:crypto';

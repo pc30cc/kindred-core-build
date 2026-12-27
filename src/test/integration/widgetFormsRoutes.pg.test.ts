@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * The workspace's own forms (migration 450;
+ * The workspace's own forms (migration 462;
  * docs/visitor-widget/P3A.md) through the real panel and widget routes, on a
  * database built by the whole chain: who may write a form and over whose
  * version, a form asked for and answered in a chat, a retry and a double click
@@ -796,7 +796,7 @@ suite('the workspace\'s forms, by the routes (real PostgreSQL)', () => {
   });
 
   // The last one: it takes the tables away.
-  it('before migration 450 the widget is as it was, and the panel says what it waits for', async () => {
+  it('before migration 462 the widget is as it was, and the panel says what it waits for', async () => {
     await q(`DROP TABLE public.widget_form_submissions, public.widget_forms CASCADE`);
     forget();
     expect((await world.get(panel())).body).toEqual({ available: true, forms: [] });

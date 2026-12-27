@@ -44,7 +44,7 @@ const { clearEffectiveEntitlementsCache } = await import('@/hooks/useEntitlement
 const W = en.widgetCalls;
 const KEYS = ['widget_call_actions', 'call_screen_share'];
 type Row = Record<string, unknown>;
-/** The workspace's row of widget_settings; without the two columns it is from before migration 454. Null: it cannot be read. */
+/** The workspace's row of widget_settings; without the two columns it is from before migration 466. Null: it cannot be read. */
 let row: Row | null;
 /** The plan's switches that are on; null: it cannot be read. */
 let plan: Record<string, boolean> | null;

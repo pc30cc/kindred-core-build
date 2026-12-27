@@ -1,6 +1,6 @@
 /**
  * One visitor's way through a guided flow (`widget_flow_runs`, migration
- * 450b): read, begun and moved. Every move is one statement of the database
+ * 462b): read, begun and moved. Every move is one statement of the database
  * (widget_flow_start, widget_flow_advance), so that two taps, a retry and a
  * second tab make one. Where a step leads is shared/widgetFlows.ts' to say.
  */
@@ -63,7 +63,7 @@ export function flowRunOf(row: unknown): FlowRun {
 }
 
 type ReadError = { code?: string; message?: string } | null;
-/** The rows that were read; none before 450b. Throws when they cannot be read. */
+/** The rows that were read; none before 462b. Throws when they cannot be read. */
 function rowOrNone<T>(what: string, { data, error }: { data: T | null; error: ReadError }): T | null {
   if (!error) return data;
   if (isFlowsTableMissing(error)) return null;

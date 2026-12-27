@@ -223,7 +223,7 @@ describe('a language in preview', () => {
   });
 });
 
-describe('before migration 449, or with an unreadable list', () => {
+describe('before migration 461, or with an unreadable list', () => {
   it('the widget is as it was', async () => {
     await setUp('international', { enabled: ['de'] });
     const from = holder.db.client.from;

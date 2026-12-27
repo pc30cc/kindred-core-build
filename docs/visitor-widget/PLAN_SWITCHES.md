@@ -108,7 +108,7 @@ language and still answer in German. Content in several languages works without 
 ## 5. Turning them on
 
 First the migrations: a key turned on before its columns exist changes nothing, and saving its setting answers 409
-(`ROLLOUT.md` §4; for tickets 452, for the chat tools 453). After the deploy nothing is on. The Super Admin opens a plan, turns on what it should have, saves; workspaces of that plan
+(`ROLLOUT.md` §4; for tickets 464, for the chat tools 465). After the deploy nothing is on. The Super Admin opens a plan, turns on what it should have, saves; workspaces of that plan
 have it at their next page load, once the workspace has turned on what has a switch of its own (tickets in Widget → Tickets, the
 chat tools and the look of the rating in Widget → Chat tools). The way back is the same switch. `scripts/plan-home-cards.mts` still turns home cards alone
 on for every paid plan (a dry run unless `--apply`).

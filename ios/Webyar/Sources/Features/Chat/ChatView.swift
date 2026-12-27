@@ -5,6 +5,7 @@ struct ChatView: View {
 
     @Environment(AppState.self) private var appState
     @Environment(\.locale) private var locale
+    @Environment(\.dismiss) private var dismiss
     @State private var model: ChatViewModel
     @State private var actions: ConversationActionsModel
     /// The AI's side of the composer on a thread it answers. Owned here so
@@ -153,7 +154,17 @@ struct ChatView: View {
                         language: language,
                         sheet: $sheet,
                         onStatus: { status in
-                            Task { await actions.setStatus(status, appState: appState) }
+                            Task {
+                                // Resolved or closed is the end of this
+                                // screen's work: back to the list. Not saved,
+                                // it stays, and says so; and an operator who
+                                // has already left is not taken anywhere.
+                                guard await actions.setStatus(status, appState: appState), status.isOver,
+                                      PushController.shared.viewing == conversation.id
+                                else { return }
+                                Haptics.success()
+                                dismiss()
+                            }
                         },
                         onPriority: { priority in
                             Task { await actions.setPriority(priority, appState: appState) }

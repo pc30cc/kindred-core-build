@@ -452,6 +452,14 @@ fun ChatRoute(
         openedIn = ws
         chatModel.open(conversationId, ws, listed)
     }
+    // Resolved or closed from here: back to the list it came from.
+    val ended by chatModel.ended.collectAsStateWithLifecycle()
+    LaunchedEffect(ended) {
+        if (ended) {
+            chatModel.endShown()
+            onBack()
+        }
+    }
     // Opening a conversation answers its notification.
     val context = LocalContext.current
     LaunchedEffect(conversationId) {

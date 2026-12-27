@@ -62,10 +62,12 @@ enum BrandPalette {
 /// The screens before the app proper (sign in, password reset) in each brand's
 /// own colours, as its site's sign-in page wears them: RESPOK's call to action is
 /// Signal running into Signal Deep with Ink text, its links Signal Deep (Signal in
-/// dark mode), as src/themes/authPalette.css on respok.app; WebYar's are the
-/// interface's tint, as before.
+/// dark mode), as src/themes/authPalette.css on respok.app; WebYar's are light
+/// turquoise on a night sky (`Night`), in light and dark mode alike.
 enum AuthPalette {
     #if BRAND_RESPOK
+    /// Whether these screens are the night sky (`NightSky`), always dark.
+    static let isNight = false
     /// hsl(9 78% 44%): the site's Signal Deep, a shade deeper than the kit's to
     /// keep 4.5:1 as text on Paper.
     private static let signalDeep = Color(red: 0.783, green: 0.200, blue: 0.097)
@@ -93,11 +95,15 @@ enum AuthPalette {
     /// The pool of light behind the form: Signal, as the site's aurora.
     static let glow = BrandPalette.bright
     #else
-    static let action = AnyShapeStyle(Theme.Palette.brand)
-    static let actionLabel = Color.white
+    static let isNight = true
+    static let action = AnyShapeStyle(LinearGradient(
+        colors: [Night.light, Night.turquoise], startPoint: .leading, endPoint: .trailing
+    ))
+    static let actionLabel = Night.onTurquoise
+    /// The dimmed fill lets the night through, where the dark ink vanishes.
     static let actionLabelDimmed = Color.white
-    static let link = Theme.Palette.brand
-    static let glow = Theme.Palette.brand
+    static let link = Night.light
+    static let glow = Night.turquoise
     #endif
 }
 

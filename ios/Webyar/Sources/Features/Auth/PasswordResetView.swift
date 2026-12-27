@@ -96,7 +96,7 @@ struct PasswordResetView: View {
 
             AuthCard {
                 AuthFieldGroup {
-                    AuthFieldRow(icon: "envelope") {
+                    AuthFieldRow(icon: "envelope", isActive: AuthPalette.isNight && emailFocused) {
                         AuthEmailField(
                             placeholder: Str.emailLabel(language),
                             text: $email,
@@ -105,7 +105,7 @@ struct PasswordResetView: View {
                         )
                         .focused($emailFocused)
                     }
-                    .padding(.trailing, Theme.Space.md)
+                    .padding(.trailing, AuthField.trailing)
                 }
             }
             .padding(.top, Theme.Space.xxl)

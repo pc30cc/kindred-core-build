@@ -227,16 +227,22 @@ final class ConversationActionsModel {
 
     // MARK: - Edits
 
-    func setStatus(_ new: ConversationStatus, appState: AppState) async {
+    /// True once the server has the new status. Resolved or closed, the
+    /// conversation's old place in the lists is forgotten with it, so the list
+    /// the operator returns to no longer shows it there.
+    @discardableResult
+    func setStatus(_ new: ConversationStatus, appState: AppState) async -> Bool {
         let previous = status
         status = new
-        await save(appState: appState, revert: { self.status = previous }) {
+        let saved = await save(appState: appState, revert: { self.status = previous }) {
             try await self.api.updateConversation(
                 conversationID: self.conversationID,
                 workspaceID: self.workspaceID,
                 status: new, priority: nil, assignedTo: nil, tags: nil
             )
         }
+        if saved, new.isOver { sync.lists(for: workspaceID)?.remove(conversationID) }
+        return saved
     }
 
     func setPriority(_ new: ConversationPriority, appState: AppState) async {
@@ -477,15 +483,18 @@ final class ConversationActionsModel {
 
     // MARK: - Plumbing
 
+    /// Whether the server took it.
+    @discardableResult
     private func save(
         appState: AppState,
         revert: @escaping @MainActor () -> Void,
         _ work: @escaping () async throws -> Void
-    ) async {
+    ) async -> Bool {
         beganSaving()
         defer { endedSaving() }
         do {
             try await work()
+            return true
         } catch APIError.unauthorized {
             revert()
             await appState.handleUnauthorized()
@@ -496,5 +505,6 @@ final class ConversationActionsModel {
             revert()
             saveFailed = true
         }
+        return false
     }
 }

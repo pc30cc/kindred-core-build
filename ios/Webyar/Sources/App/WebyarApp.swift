@@ -49,7 +49,11 @@ struct WebyarApp: App {
                 // when their language changes.
                 .id(appState.language)
                 // nil means "follow the device", which is what `.system` is.
-                .preferredColorScheme(appState.appearance.colorScheme)
+                // Sign in is a night sky in WebYar, whatever the device wears.
+                .preferredColorScheme(
+                    AuthPalette.isNight && appState.session == .signedOut ? .dark : appState.appearance.colorScheme
+                )
+                .brandLoading()
         }
     }
 }
@@ -221,7 +225,7 @@ struct LaunchView: View {
 
             // Centred on the whole screen, not on the safe area: that is
             // where the system centres the launch image it takes over from.
-            LaunchLoader()
+            launchLoader
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .ignoresSafeArea()
         }
@@ -231,8 +235,18 @@ struct LaunchView: View {
         .accessibilityLabel(BrandStr.appName(appState.language))
         .accessibilityAddTraits(.updatesFrequently)
     }
+
+    /// WebYar's bubble with its three dots; RESPOK's comet.
+    private var launchLoader: some View {
+        #if BRAND_RESPOK
+        LaunchLoader()
+        #else
+        BubbleLoader(height: 64)
+        #endif
+    }
 }
 
+#if BRAND_RESPOK
 /// Two arcs turning against each other: an outer comet of the brand's deep
 /// colour running into its bright one, with a bright bead at its head, and a
 /// fainter inner one going the other way. Small — the size of a large
@@ -323,6 +337,7 @@ private struct LaunchLoader: View {
         }
     }
 }
+#endif
 
 /// A square mark for the places that need one: the hero of the sign-in
 /// screen, the card over the app when its plan has the mobile app off

@@ -183,6 +183,9 @@ struct ConversationMenu: View {
 
 extension ConversationStatus {
     /// The four the server accepts, in the order the web lists them.
+    /// Nothing more to do in it: the chat closes and the list comes back.
+    var isOver: Bool { self == .resolved || self == .closed }
+
     static var selectable: [ConversationStatus] { [.open, .pending, .resolved, .closed] }
 
     func title(_ language: Language) -> String {

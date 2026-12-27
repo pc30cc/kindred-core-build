@@ -68,7 +68,7 @@ describe('the website link under the sign-in form', () => {
 describe('the redesigned sign-in screen keeps what it did', () => {
   it('signs in with an email and a password, says what went wrong, and shows that it is working', () => {
     expect(login).toContain('AuthEmailField(');
-    expect(login).toMatch(/SecureField\(Str\.passwordLabel\(language\), text: \$password\)/);
+    expect(login).toMatch(/SecureField\(Str\.passwordLabel\(language\), text: \$password[,)]/);
     expect(login).toContain('Backend.current.logIn(');
     expect(login).toContain('AuthErrorBanner(message: errorMessage)');
     expect(login).toMatch(/PrimaryButton\(\s*title: Str\.logIn\(language\),\s*isLoading: isSubmitting,/);

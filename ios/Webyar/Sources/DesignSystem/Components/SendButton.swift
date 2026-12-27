@@ -47,7 +47,7 @@ struct SendButton: View {
                 if isSending {
                     ProgressView()
                         .controlSize(.small)
-                        .tint(.white)
+                        .loaderTint(.white)
                 } else {
                     // The arrow is a bold 15; the AI's sparkles a semibold
                     // 14, as the Mac draws them — a heavier star is a blot.

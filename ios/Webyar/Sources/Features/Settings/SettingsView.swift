@@ -90,10 +90,29 @@ struct SettingsView: View {
         return links
     }
 
-    var body: some View {
+    /// WebYar's Settings are a page of cards; RESPOK's a grouped list.
+    @ViewBuilder
+    private var page: some View {
+        #if BRAND_RESPOK
+        list
+        #else
+        SettingsHome(
+            profile: profile,
+            support: support.status,
+            isSigningOut: isSigningOut,
+            version: appVersion,
+            build: appBuild,
+            links: footerLinks,
+            onSignOut: { isConfirmingSignOut = true }
+        )
+        #endif
+    }
+
+    #if BRAND_RESPOK
+    private var list: some View {
         @Bindable var appState = appState
 
-        List {
+        return List {
             // The account header doubles as the way into the profile editor —
             // tapping your own name and photo to change them is where anyone
             // looks first.
@@ -237,6 +256,11 @@ struct SettingsView: View {
             }
         }
         .listStyle(.insetGrouped)
+    }
+    #endif
+
+    var body: some View {
+        page
         .navigationDestination(for: SettingsRoute.self) { route in
             switch route {
             case .profile: ProfileView()

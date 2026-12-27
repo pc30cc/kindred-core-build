@@ -52,6 +52,10 @@ struct SettingsFooter: View {
                             row(Array(links.dropFirst()))
                         }
                     }
+                    // Large text: one under another, never wider than the page.
+                    VStack(spacing: 0) {
+                        ForEach(links) { button($0) }
+                    }
                 }
             }
         }

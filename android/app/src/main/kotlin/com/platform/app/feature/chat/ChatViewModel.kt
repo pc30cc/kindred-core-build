@@ -135,6 +135,13 @@ class ChatViewModel(
     private val _notice = MutableStateFlow<String?>(null)
     val notice: StateFlow<String?> = _notice.asStateFlow()
 
+    /**
+     * The operator has just resolved or closed this conversation and the server
+     * took it: there is nothing more to do here, so the screen goes back to the list.
+     */
+    private val _ended = MutableStateFlow(false)
+    val ended: StateFlow<Boolean> = _ended.asStateFlow()
+
     private var conversationId: String? = null
     private var workspaceId: String? = null
     private var scope: CacheScope? = null
@@ -715,7 +722,15 @@ class ChatViewModel(
     fun claim() = act("claim") { api.claim(it, requireWorkspace()) }
 
     fun setStatus(status: ConversationStatus) =
-        act("status") { api.setStatus(status, it, requireWorkspace()) }
+        act("status") {
+            api.setStatus(status, it, requireWorkspace())
+            if (status == ConversationStatus.RESOLVED || status == ConversationStatus.CLOSED) _ended.value = true
+        }
+
+    /** The screen has gone back to the list. */
+    fun endShown() {
+        _ended.value = false
+    }
 
     fun setPriority(priority: ConversationPriority) =
         act("priority") { api.updateConversation(it, requireWorkspace(), priority = priority) }

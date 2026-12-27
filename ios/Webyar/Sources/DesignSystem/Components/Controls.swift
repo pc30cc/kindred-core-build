@@ -16,6 +16,8 @@ struct PrimaryButton: View {
     var isAuth: Bool = false
     let action: () -> Void
 
+    /// The night's button: a taller capsule that glows once it can be pressed.
+    private var isNight: Bool { isAuth && AuthPalette.isNight }
     private var fill: AnyShapeStyle { isAuth ? AuthPalette.action : AnyShapeStyle(Theme.Palette.brand) }
     private var label: Color {
         guard isAuth else { return .white }
@@ -32,21 +34,21 @@ struct PrimaryButton: View {
 
                 if isLoading {
                     ProgressView()
-                        .progressViewStyle(.circular)
-                        .tint(label)
+                        .loaderTint(label)
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: Theme.Size.minTouchTarget + 6)
+            .frame(height: isNight ? 58 : Theme.Size.minTouchTarget + 6)
             .foregroundStyle(label)
             .background(
-                RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                RoundedRectangle(cornerRadius: isNight ? 29 : Theme.Radius.md, style: .continuous)
                     // Fading the whole button takes the white label down with
                     // it and leaves the title barely readable. Dimming only
                     // the fill keeps the text at full contrast, so a disabled
                     // button still says plainly what it will do.
                     .fill(fill)
                     .opacity(isEnabled && !isLoading ? 1 : 0.4)
+                    .shadow(color: isNight && isEnabled ? AuthPalette.glow.opacity(0.35) : .clear, radius: 18, y: 10)
             )
         }
         .disabled(!isEnabled || isLoading)

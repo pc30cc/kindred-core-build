@@ -424,7 +424,7 @@ compares the files asked for at each step with the lists behind the tables above
 
 All of it agreed, in the six templates and the ninety first opens with one option. With the new options off, each template asked for the
 same files as before at every step; with them on, Core's parts came with the first files. The run began on the tree just before
-`bc172601` (`default`, `t1`) and went on over it (the RESPOK templates); that commit changed no list of files.
+`bc172601` and went on over it; `default` and `t1` were then run again on `84a7239d`, with the same result.
 
 ## 3. Capabilities
 
@@ -667,14 +667,13 @@ No new environment variable, and no feature flag. Every setting starts off or em
 
 ## 7. What remains
 
-1. The complete suites on this tree: §8, the rows marked **TO FILL**.
-2. After any later change of a widget file: the two commands of §2.1 again, and the figures written by hand in §1, §2.3 and §2.10. The
+1. After any later change of a widget file: the two commands of §2.1 again, and the figures written by hand in §1, §2.3 and §2.10. The
    script stops at a file it does not know; its moment goes into `MOMENTS` in `payload.mjs`, from the code that asks for it.
-3. What nobody has looked at: §3.7. What waits for the owner: `ROLLOUT.md` §2.
+2. What nobody has looked at: §3.7. What waits for the owner: `ROLLOUT.md` §2.
 
 ## 8. Test runs
 
-Run for this document on 2026-12-27. Rows 1, 2 and 5 are of `bc172601` (row 2 began just before it: §2.11), rows 3 and 4 from before P5 and P6 came in, the others of
+Run for this document on 2026-12-27. Rows 1, 2 and 5 are of `bc172601` (row 2: §2.11), rows 3 and 4 from before P5 and P6 came in, the others of
 `6d7f5602`, before P7 and the parts of Core:
 
 | Run | Result |
@@ -684,7 +683,8 @@ Run for this document on 2026-12-27. Rows 1, 2 and 5 are of `bc172601` (row 2 be
 | `help-search.mts`, Chromium, `default` and `intl`, twenty languages, five widths (320 to 1440 px), four states of the search | fine, 800 screens |
 | `npx vitest run src/test/widget/templateRules.test.ts src/test/widget/configBaseline.test.ts` | 120 passed |
 | `node scripts/widget-budget-report.mjs` | the figures of the tables above; nothing over its limit |
-| `ROLLOUT.md` §5 on an empty PostgreSQL 16 with the 412 files before 460: the dry run, the run, a second run, the checks of 5.5 and the queries of §9 and §12 | 12 files applied, then none; 40 e-mail templates and 2 retention rules more, 12 tables, 424 in the ledger; every query runs |
+| `ROLLOUT.md` §5 on an empty PostgreSQL 16 before 466 and `main` came in: the dry run, the run, a second run, the checks of 5.5 and the queries of §9 and §12 | 12 files applied, then none; 40 e-mail templates and 2 retention rules more, 12 tables; every query runs |
+| The same run on `84a7239d`, after the 414 files before 460 | 13 files applied, then none; 427 in the ledger; the 13 hashes of `ROLLOUT.md` §4 are the files' |
 | `widgetDemoConfig`, `widgetDemoContent`, `visitorWidgetPlanKeys`; `widgetDemoShops.pg` | 186 passed; 8 passed |
 
 On record from the phases, not repeated here (`docs/operations/visitor-widget-progress.md`, the complete run after P4 on a
@@ -727,16 +727,21 @@ P5 and P6 with those repairs (`docs/operations/visitor-widget-progress.md` for P
 | P6: menu, window and printout in Chromium; the chat tools and the plan switches on the real stack | 48 passed; 38 passed |
 | P6: twenty languages at five widths, both widgets | 10 passed |
 
-The complete suites on the final tree, `bc172601`:
+The complete suites on the final tree, 2026-12-27. The product code is that of `bc172601`; the two commits after it change tests, the
+language review and these documents:
 
 | Run | Result |
 | --- | --- |
-| Typechecks, eslint | **TO FILL** |
-| The whole unit suite | **TO FILL** |
-| Every database suite, on a real PostgreSQL | **TO FILL** |
-| Browser specs of both widgets, the API mocked | **TO FILL** |
-| Every end-to-end spec, both brands | **TO FILL** |
-| Twenty languages at five widths, both widgets | **TO FILL** |
+| Typechecks, eslint | clean, 0 errors |
+| The whole unit suite, on `84a7239d` | 33,376 passed, 0 failed; 2,633 not run there (they need a database: next row). The run before it had 3 failures, all expectations older than P6 and P7; they were corrected and the whole suite ran again |
+| Every database suite, on a real PostgreSQL 16 | 216 files, 2,615 passed, 0 failed |
+| Browser specs of both widgets, the API mocked | 669 passed, 58 not run (43 need the full stack, 15 are the matrix run on demand), 1 failed: another run in the same folder had deleted its pictures. That spec ran again alone: 11 passed, 0 failed |
+| Every end-to-end spec on the full local stack, both brands | 214 passed, 10 not run (they want a real media server or seeded data), 2 failed: `e2e/invitations.spec.ts`, "configured site default", in Persian and Turkish. The two fail the same way on `main` (`fa0beb5f`) without this work, and CI does not run that spec |
+| Calls from the chat and screen sharing with a real LiveKit 1.8.4 | 18 passed; Chromium's test pictures, no recorder |
+| WebKitGTK (not Safari), both widgets and the separate window | 19 passed |
+| Twenty languages at five widths, both widgets | 12 passed, no word cut off, nothing left in English |
+| The store plugins' own suites | WooCommerce 248 tests, OpenCart 319 checks, 0 failed |
+| The build of each brand | both made; no Iran brand in a file of RESPOK's |
 
 Two more complete runs on 2026-12-27, by the lead of this work, not repeated here:
 

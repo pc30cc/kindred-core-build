@@ -33,7 +33,7 @@ owner are in Persian.
 | P5 Tickets | built, integrated and reviewed locally (7 faults, all fixed), not deployed | "Visitor widget P5" | "P5: visitor tickets" below; `docs/visitor-widget/P5.md` |
 | P6 Menu, window, PDF, close | built, integrated and reviewed locally (7 findings, all fixed), joined to P5, not deployed | "Visitor widget P6" | `docs/visitor-widget/P6.md`; `docs/visitor-widget/records/P6.md` |
 | P7 Calls, screen share | built and tested locally, with a real LiveKit 1.8.4 too; reviewed (8 findings, all fixed); joined to P5 and P6; not deployed | "Visitor widget P7" | `docs/visitor-widget/P7.md`; `docs/visitor-widget/records/P7.md` |
-| P8 Integration, handoff | documents, demo and help written; the faults found in P1 to P4 repaired locally; P5 to P7 and `origin/main` joined; Core cut into parts; the last review and the complete test run are under way | "Visitor widget P8" | "P8: repairs of P1 to P4" below; `docs/visitor-widget/EVIDENCE.md`, `ROLLOUT.md` |
+| P8 Integration, handoff | documents, demo and help written; the faults found in P1 to P4 repaired locally; P5 to P7 and `origin/main` joined; Core cut into parts; the last review's findings repaired and the complete suites run on the final tree. Not pushed, not deployed | "Visitor widget P8" | "P8: repairs of P1 to P4" below; `docs/visitor-widget/EVIDENCE.md`, `ROLLOUT.md` |
 
 ## Decisions on the audits of the owner's message (P2C, P2D, P2E)
 
@@ -625,3 +625,10 @@ words of its hint.
   81.9 KB (`BUDGETS.chat.core`). How a part is written: `WIDGET_TEMPLATE_RULES.md` §2, "Core's parts".
 - A part that does not come within 8 seconds is given up for that page view: the option falls back as its own module does, and nothing
   written is lost. A review of it found eight faults, all repaired, each with a test (`src/test/widget/runtimeParts.test.ts`).
+
+### P8: the last review and the final run (2026-12-27)
+
+Six read-only reviews of the joined tree (everything off, security, phases together, panel and documents, Core's calls part, the merge of
+`main`), each finding checked by a second reader. What was confirmed is repaired in `bc172601` and named in its message; nothing that is
+known is left open. The complete suites ran on the tree after it: `docs/visitor-widget/EVIDENCE.md` §8 has the figures, with the two
+invitation tests that are red on `main` too. What waits for the owner: `docs/visitor-widget/ROLLOUT.md` §2.

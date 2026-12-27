@@ -473,6 +473,11 @@ in a local database only (insert the row when there is none).
 
 ## 13. Known limits
 
+As they were at the end of P2A. Repaired since: the three Turkish lines (P2C §8); the e-mails, the AI's languages and
+a language picked later (P2E); the owner's own texts and the articles in the widget (P2D); the call widget's camera
+screens and the call center's language settings were looked at in P2C (§8.2, §9). Still so: the packs are unread, the
+help center's own web pages keep the site's languages, and nothing was run in Safari.
+
 - 17 packs are machine-written and unread by a native speaker; the panel says so.
 - European Portuguese reads the Brazilian pack; Traditional Chinese has none and
   falls to the visitor's next language.
@@ -490,6 +495,9 @@ in a local database only (insert the row when there is none).
   language settings were not opened in a browser with a pack language.
 - Emoji search in the 17 languages is English.
 - `ar`, `ur`, `he`, `hi` and CJK use the device's fonts.
+- A workspace's own language (`widget_settings.locale`) is `en` from the start and comes before the Super Admin's
+  fallback. So while English is published that fallback decides nothing, until the owner has picked a language once under
+  Widget → Appearance → Widget language; the panel does not show the own language.
 
 ## 14. Rollout and way back
 

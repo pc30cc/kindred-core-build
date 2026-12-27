@@ -1,0 +1,256 @@
+{
+  "about": "A recommendation for a demonstration workspace of an invented shop, never a customer's default. No code loads this file. README.md says how to enter it by hand in the panel.",
+  "edition": "international",
+  "locale": "en",
+  "super_admin": {
+    "template": "t2-intl",
+    "plan_switches": [
+      "widget_home_cards", "widget_quick_topics", "widget_booking_page", "widget_help_search", "widget_reply_estimate", "widget_queue_place",
+      "advanced_forms", "visitor_flows",
+      "widget_product_cards", "widget_cart", "widget_coupons",
+      "widget_visitor_languages", "content_translation", "ai_message_translation", "ai_multilingual_answers", "visitor_mail_languages",
+      "widget_attachments", "ai_assistant", "commerce", "commerce_catalog"
+    ],
+    "visitor_languages": { "enabled": ["en", "tr", "fa"], "preview": ["de", "es", "fr", "ar"], "fallback": "en" },
+    "visitor_mail_languages": true
+  },
+  "departments": {
+    "sales": { "name": "Sales and advice" },
+    "support": { "name": "Order support" }
+  },
+  "article_category": { "name": "Shopping help", "slug": "shopping-help", "locale": "en" },
+  "articles": [
+    {
+      "slug": "size-guide",
+      "locale": "en",
+      "status": "published",
+      "title": "How do I find my size?",
+      "excerpt": "Measure your foot for shoes and your chest for clothes, then compare with our sizes. Between two sizes, take the larger one.",
+      "content": "<h2>Shoes</h2><p>Stand on a sheet of paper, mark the back of your heel and the tip of your longest toe, and measure between the two marks.</p><ul><li>24 cm: EU 38</li><li>25 cm: EU 40</li><li>26 cm: EU 41</li><li>27 cm: EU 43</li><li>28 cm: EU 44</li></ul><h2>Clothes</h2><p>Put the tape around the widest part of your chest, neither tight nor loose.</p><ul><li>Up to 92 cm: S</li><li>Up to 100 cm: M</li><li>Up to 108 cm: L</li><li>Up to 116 cm: XL</li></ul><h2>Between two sizes?</h2><p>Take the larger one. If it does not fit, you can exchange it within 14 days after delivery.</p>"
+    },
+    {
+      "slug": "delivery",
+      "locale": "en",
+      "status": "published",
+      "title": "How long does delivery take?",
+      "excerpt": "Orders arrive in 2 to 3 working days in our own country and in 4 to 7 elsewhere. The tracking number is on your order page once we have shipped.",
+      "content": "<h2>Delivery times</h2><ul><li>In our own country: 2 to 3 working days</li><li>Everywhere else: 4 to 7 working days</li></ul><p>Orders placed before noon leave on the same day. We do not ship at weekends or on public holidays.</p><h2>Follow your order</h2><p>Once we have shipped, the tracking number is on your order page. If you cannot find it, write your order number in the chat.</p>"
+    },
+    {
+      "slug": "returns-and-exchanges",
+      "locale": "en",
+      "status": "published",
+      "title": "Returns and exchanges",
+      "excerpt": "Send back or exchange anything you have not used within 14 days after delivery. If something arrived damaged, show us a photo in the chat.",
+      "content": "<h2>What can I send back?</h2><p>Anything you have not used that still has its label, within 14 days after delivery.</p><h2>How do I start?</h2><ol><li>Press “Return or exchange” in the chat.</li><li>Write your order number and the reason.</li><li>We send you the return address right there.</li></ol><h2>Did it arrive damaged?</h2><p>Add a photo to the same form. In that case we pay for the return.</p>"
+    }
+  ],
+  "prechat": {
+    "ask_name": true, "require_name": false,
+    "ask_email": true, "require_email": false,
+    "ask_phone": false, "require_phone": false,
+    "prechat_timing": "after_handoff"
+  },
+  "forms": {
+    "prechat": {
+      "placement": "prechat",
+      "name": "Pre-chat form",
+      "enabled": true,
+      "document": {
+        "title": "",
+        "intro": "",
+        "fields": [
+          { "id": "ordernumber", "type": "short_text", "label": "Order number", "state": "optional", "help": "If you are asking about an order.", "placeholder": "For example 1024" }
+        ]
+      }
+    },
+    "offline": {
+      "placement": "offline",
+      "name": "Leave-a-message form",
+      "enabled": true,
+      "document": {
+        "title": "",
+        "intro": "",
+        "fields": [
+          { "id": "ordernumber", "type": "short_text", "label": "Order number", "state": "optional", "placeholder": "For example 1024" },
+          { "id": "replyway1", "type": "contact_preference", "label": "How should we contact you?", "state": "optional" }
+        ]
+      }
+    },
+    "returns": {
+      "placement": "chat",
+      "name": "Returns and exchanges",
+      "enabled": true,
+      "document": {
+        "title": "Return or exchange",
+        "intro": "A few short questions, so that we know what it is about from the start.",
+        "fields": [
+          { "id": "ordernumber", "type": "short_text", "label": "Order number", "state": "required", "placeholder": "For example 1024", "editable": true },
+          {
+            "id": "whattodo1", "type": "radio", "label": "What should we do?", "state": "required", "editable": true,
+            "options": [
+              { "id": "othersize", "label": "Send the same item in another size" },
+              { "id": "otheritem", "label": "Exchange it for another item" },
+              { "id": "moneyback", "label": "Take it back and refund me" }
+            ]
+          },
+          {
+            "id": "thereason", "type": "dropdown", "label": "What is the reason?", "state": "required", "placeholder": "Choose one",
+            "options": [
+              { "id": "wrongsize", "label": "It does not fit" },
+              { "id": "hasdamage", "label": "It is damaged or faulty" },
+              { "id": "wrongitem", "label": "It is the wrong item" },
+              { "id": "changemind", "label": "I changed my mind" }
+            ]
+          },
+          { "id": "receivedon", "type": "date", "label": "When did it arrive?", "state": "optional", "range": "past" },
+          { "id": "itemphoto", "type": "attachment", "label": "Photo of the item", "state": "optional", "help": "If it is damaged, a photo helps a lot." },
+          { "id": "morenotes", "type": "long_text", "label": "Anything else?", "state": "optional", "editable": true }
+        ]
+      }
+    },
+    "appointment": {
+      "placement": "chat",
+      "name": "Styling call",
+      "enabled": true,
+      "document": {
+        "title": "Your styling call",
+        "intro": "Choose a day and a time that suit you. We answer right here.",
+        "fields": [
+          { "id": "whichday1", "type": "date", "label": "Which day?", "state": "required", "range": "future" },
+          {
+            "id": "whichpart", "type": "radio", "label": "What time of day?", "state": "required",
+            "options": [
+              { "id": "inmorning", "label": "Morning" },
+              { "id": "atnoon01", "label": "Around noon" },
+              { "id": "inevening", "label": "Late afternoon" }
+            ]
+          },
+          { "id": "lookingfor", "type": "long_text", "label": "What are you looking for?", "state": "optional" },
+          { "id": "replyway1", "type": "contact_preference", "label": "How should we contact you?", "state": "optional" }
+        ]
+      }
+    }
+  },
+  "flows": {
+    "returns": {
+      "name": "Returns and exchanges",
+      "draft": {
+        "v": 1,
+        "start": "whatneeded",
+        "steps": [
+          {
+            "id": "whatneeded", "type": "choices", "style": "quick", "text": "What can we do about your order?",
+            "choices": [
+              { "id": "wrongsize", "label": "It does not fit", "action": { "type": "goto", "step": "orderform" } },
+              { "id": "hasdamage", "label": "It is damaged or faulty", "action": { "type": "goto", "step": "sorrynote" } },
+              { "id": "readrules", "label": "Read the return rules", "action": { "type": "open_article", "slug": "returns-and-exchanges" } },
+              { "id": "notnow01", "label": "Nothing for now", "action": { "type": "goto", "step": "goodbye1" } }
+            ]
+          },
+          { "id": "sorrynote", "type": "message", "text": "We are sorry about that. Add a photo to the next form, so that we can see what happened.", "next": "orderform" },
+          { "id": "orderform", "type": "form", "text": "Please fill in this form.", "form_id": "{{form.returns}}", "next": "tosupport" },
+          { "id": "tosupport", "type": "handoff", "text": "Thank you. Someone from our team takes it from here.", "department_id": "{{department.support}}" },
+          { "id": "goodbye1", "type": "finish", "text": "We are here whenever you need us." }
+        ]
+      }
+    },
+    "size": {
+      "name": "Help with a size",
+      "draft": {
+        "v": 1,
+        "start": "whatkind1",
+        "steps": [
+          {
+            "id": "whatkind1", "type": "cards", "text": "What are you looking for?",
+            "cards": [
+              {
+                "id": "shoescard", "title": "Shoes", "body": "Measure your foot and compare it with our sizes.",
+                "actions": [
+                  { "id": "shoesread", "label": "See the sizes", "action": { "type": "open_article", "slug": "size-guide" } },
+                  { "id": "shoeshelp", "label": "Help me choose", "action": { "type": "goto", "step": "howitfits" } }
+                ]
+              },
+              {
+                "id": "clothcard", "title": "Clothes", "body": "All you need to measure is your chest.",
+                "actions": [
+                  { "id": "clothread", "label": "See the sizes", "action": { "type": "open_article", "slug": "size-guide" } },
+                  { "id": "clothhelp", "label": "Help me choose", "action": { "type": "goto", "step": "howitfits" } }
+                ]
+              },
+              {
+                "id": "giftcard1", "title": "A gift", "body": "Not sure about the size? It can be exchanged later.",
+                "actions": [
+                  { "id": "giftrules", "label": "Read the exchange rules", "action": { "type": "open_article", "slug": "returns-and-exchanges" } },
+                  { "id": "giftask1", "label": "Ask our team", "action": { "type": "handoff" } }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "howitfits", "type": "choices", "style": "buttons", "text": "How do you like it to fit?",
+            "choices": [
+              { "id": "closefit1", "label": "Close", "action": { "type": "goto", "step": "askwords1" } },
+              { "id": "loosefit1", "label": "Loose", "action": { "type": "goto", "step": "askwords1" } },
+              { "id": "between01", "label": "I am between two sizes", "action": { "type": "goto", "step": "largerone" } }
+            ]
+          },
+          { "id": "largerone", "type": "message", "text": "Then take the larger one. If it does not fit, you can exchange it within 14 days after delivery.", "next": "askwords1" },
+          { "id": "askwords1", "type": "ai", "text": "Now write the name of the item and the size you usually wear." }
+        ]
+      }
+    },
+    "team": {
+      "name": "Choose a department",
+      "draft": {
+        "v": 1,
+        "start": "whichteam",
+        "steps": [
+          { "id": "whichteam", "type": "department", "text": "Who would you like to talk to?", "departments": [], "next": "passiton1" },
+          { "id": "passiton1", "type": "handoff", "text": "Write your question and they will answer you.", "department_id": "" }
+        ]
+      }
+    }
+  },
+  "settings": {
+    "brand_name": "Sample store",
+    "welcome_message": "Hello and welcome to the sample store. Write your question or choose one of the buttons.",
+    "reply_time_text": null,
+    "reply_time_estimate_enabled": true,
+    "chat_enabled": true,
+    "kb_enabled": true,
+    "attachments_enabled": true,
+    "offline_mode": "capture_message",
+    "visitor_reply_email": true,
+    "locale": "en",
+    "widget_language": "auto",
+    "widget_languages": null,
+    "booking_url": null,
+    "widget_template_id": "t2-intl",
+    "widget_template_options": {
+      "topics": [
+        { "label": "Where is my order?", "icon": "truck", "kind": "ai", "fallback": "Ask about an order" },
+        { "label": "Return or exchange", "icon": "return", "kind": "link", "flowId": "{{flow.returns}}", "fallback": "Ask about a return" },
+        { "label": "Help with my size", "icon": "ruler", "kind": "link", "flowId": "{{flow.size}}", "fallback": "Ask about a size" },
+        { "label": "Book a styling call", "icon": "clock", "kind": "link", "booking": true, "departmentId": "{{department.sales}}", "fallback": "Ask for a styling call" }
+      ],
+      "askExamples": ["How long does delivery take?", "Do you have a discount code?"],
+      "csat": true,
+      "queuePlace": true
+    },
+    "home_cards": [
+      { "id": "size-guide", "type": "article", "slug": "size-guide" },
+      { "id": "delivery", "type": "article", "slug": "delivery" },
+      { "id": "ask-us", "type": "contact", "title": { "en": "Still have a question?" }, "text": { "en": "Choose a department and write to us." }, "flow_id": "{{flow.team}}" }
+    ],
+    "shop_cards_enabled": true,
+    "shop_cart_enabled": true,
+    "shop_coupons_enabled": true
+  },
+  "coupons": [
+    { "code": "FREEPOST", "title": "Free delivery by post", "terms": "Once per customer.", "success": "Enter it at checkout, in the discount code field.", "store_origin": null, "starts_at": null, "ends_at": null, "enabled": true },
+    { "code": "WELCOME10", "title": "10% off your first order", "terms": "Once per customer. Not on sale items.", "success": "Enter it at checkout, in the discount code field.", "store_origin": null, "starts_at": null, "ends_at": null, "enabled": true }
+  ],
+  "ai_agent": { "enabled": true, "mode": "auto_reply_until_human_joins" },
+  "ai_answer_languages": { "enabled": true, "languages": null }
+}

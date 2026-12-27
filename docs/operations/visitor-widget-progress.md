@@ -192,11 +192,13 @@ now, which may have been the cause (not proven).
 `aiKbTailMigrationCompatibility.pg.test.ts` passes only on a database it has not
 run on before; it is older than this work.
 
-Open questions for the owner: keep "Typically replies in a few minutes" where
-nothing is measured; whether 20 conversations are enough for an estimate;
-which plans get `widget_home_cards`; the booking page of each brand; the
-topics t1 workspaces had saved now also show on their home; the owner's own long
-reply-time line running under the close button in `default`/`intl`, as before.
+Questions for the owner, with the answers of 2026-12-25 and 2026-12-26 (`OWNER_DECISIONS.md`): keep "Typically
+replies in a few minutes" where nothing is measured (no, decision 1; built in P2C); the topics t1 workspaces had
+saved on their home (only when the workspace asks for it, decision 4). **Still open:** whether 20 conversations in
+28 days are enough for an estimate; which plans get each switch (decisions 2 and 13: per plan, none is on); the
+booking page of each brand (decision 3 says only that no address is written into the code); the owner's own long
+reply-time line running under the close button in `default`/`intl` from 360 px up, as before (P2C repaired the
+narrower screens and the pack languages).
 
 ## P2A: state
 
@@ -220,12 +222,10 @@ Sizes (gzip; WebYar / RESPOK): the largest language file 7,274 of 9,000,
 40,000. Tightest room: the t2 renderer 102 / 252 bytes, `runtime-ext.js` 613, the
 call widget's `runtime.js` 81 / 156. No budget raised.
 
-Open questions for the owner: the 17 packs are written by machine and unread by
-a native speaker (the panel says so): which languages to turn on before someone
-reads them; a workspace's own welcome, topics and cards stay in the language
-they were written in; the AI and e-mails keep the site's languages (a picked
-one of those is followed); whether Turkish may take the wider layout too (a few
-words are 2 to 7 px too long at 320 px today, `P2A.md` section 13).
+Questions for the owner, with the answers of 2026-12-25 (`OWNER_DECISIONS.md`): a workspace's own welcome, topics and
+cards in other languages (yes, decision 6; built in P2D); the AI and the e-mails in them (yes, decision 8; built in
+P2E); the three Turkish lines that were cut (repaired, decision 7; P2C). **Still open:** the 17 packs are written by
+machine and unread by a native speaker (the panel says so), so which languages to publish, and who reads them first.
 
 ## P2B: state
 

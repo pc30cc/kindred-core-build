@@ -390,6 +390,9 @@ Pending: the original with a small progress. Failed: the original, why, "Try
 again". `skipped: same_language`: the original, no badge, "Translate anyway" in
 the message's menu. Copy copies what is shown; quotes and the list keep `body`.
 `dir`/`lang` per text; links through `MessageText`; never `dangerouslySetInnerHTML`.
+**Differs from the owner's decision 10** ("original and translation both visible"):
+one text is shown at a time and the button swaps it, as the brief says. Open:
+`EVIDENCE.md` §3.9, 5.
 
 ### 9.3 `OutgoingPreview` and the composer
 While translation is on, for a reply with text (not a note, not a file alone):

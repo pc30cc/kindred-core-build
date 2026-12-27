@@ -7,7 +7,8 @@ the list, and the rule for every later phase (§4).
   switch and one line of explanation each.
 - **State:** all twenty-four are off, on no plan, and no migration names one. No price, limit, plan or existing key changed.
 - **The list in code:** `shared/visitorWidgetPlanKeys.ts`. Its guard, with an on/off test of the server per key:
-  `src/test/plans/visitorWidgetPlanKeys.test.ts`. The real panel and widget: `e2e/planSwitchesFullStack.spec.ts`.
+  `src/test/plans/visitorWidgetPlanKeys.test.ts` (one place per key; six refusals of actions are in no test yet:
+  `EVIDENCE.md` §3.9, 10). The real panel and widget: `e2e/planSwitchesFullStack.spec.ts`.
 
 ## 1. The switches
 
@@ -57,6 +58,8 @@ language and still answer in German. Content in several languages works without 
 | `consent_required` text of the call widget, the pre-chat privacy line, `__gs('consent')` | existed before; the consent question itself was dropped (decision 12) |
 | The menu of t1 and t2, the past chats and the sound in it; an unknown item of it no longer mails a transcript (P6) | there before; a repair |
 | File, date and phone fields, the agreement field, form answers in the Inbox and in an export (P3A) | parts of `advanced_forms`; a stored answer is always readable |
+| "Wait for visitor consent before tracking" held by the server for smart events, AI reminders and live presence too (P3A) | a setting from before this work, now kept everywhere |
+| A price the store hides stays in the store: it is not sent, so neither a card nor the AI can say it (P4, with WooCommerce plugin 1.3.0) | a repair |
 
 ## 3. How an "off" is held
 
@@ -68,13 +71,15 @@ language and still answer in German. Content in several languages works without 
   sent or answered and a translation answer 503, not "upgrade".
 - **Saving:** 403 `plan_upgrade_required` with the key in `denied`, only when the save turns the thing **on** or adds to it. Sending the
   stored value again, a list with items taken off, turning it off and removing it are always accepted, so no other setting of the page is
-  ever stuck. Topics are compared with what the page shows, the Super Admin's defaults under the workspace's own.
+  ever stuck. One exception today: without the plan a form can be deleted but not turned off (`EVIDENCE.md` §3.9, 11). Topics are
+  compared with what the page shows, the Super Admin's defaults under the workspace's own.
 - **In use:** a reply translated before the plan lost `ai_message_translation` can no longer be corrected or sent (403
   `feature_not_available`); one that went out is still answered for, and the operator's own words are an ordinary message.
 - **Kept:** nothing stored is deleted (texts in a language the plan no longer has wait, as those of a language back in preview do). Turned on again, it is back as it was.
 - **Panel:** the Widget page names what the plan does not have and another plan **on sale** has, in one card with one link to the plans
-  (`LockedWidgetFeatures`); with no such plan it says nothing, nor of what the worn template does by itself
-  (`templateHasWithoutKey`: the help search of t1 and t2, the queue place of t1). A stored setting stays visible, read-only, and can be
+  (`LockedWidgetFeatures`); with no such plan that card says nothing, nor of what the worn template does by itself
+  (`templateHasWithoutKey`: the help search of t1 and t2, the queue place of t1). The forms card, the translations and the assistant's languages do
+  not follow this yet and offer an upgrade no plan sells (`EVIDENCE.md` §3.9, 1). A stored setting stays visible, read-only, and can be
   turned off; of several home cards, one alone too. A plan that could not be read is never called one without the feature: nothing is
   locked, and the server answers the save.
 - **At once:** saving a plan drops the entitlement, widget and AI caches; a visitor's open page follows at its next load.

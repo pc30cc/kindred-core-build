@@ -427,7 +427,8 @@ the button is not drawn). `kinds/index.ts`: each adds its own line.
 
 ## 13. Not in P2D
 
-Triggers, workflow messages and AI Q&A (later); the AI's intro, handoff and fallback (P2E: a kind each and
+Triggers, workflow messages and AI Q&A (decision 6 names them, no later phase took them: open, `EVIDENCE.md` §3.9, 6);
+the AI's intro, handoff and fallback (P2E: a kind each and
 `contentTextsFor` where they are said); a home card's link per language;
 server-rendered `/help/:locale` pages and the sitemap (they need hreflang and canonical rules; the article's
 "open in the help center" link shows the original); a translated live preview; image `alt` in articles;

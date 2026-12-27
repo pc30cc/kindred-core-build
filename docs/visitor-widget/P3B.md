@@ -424,6 +424,7 @@ There is no feature flag besides the plan key.
 
 - Push, owners' mail and storage bytes are stubs in the pg suite; a card's picture was uploaded only against a stand-in.
 - An AI step was proven by routes and rules, not with an answering AI in a browser.
+- A question of the AI's Q&A cannot start a flow, though the brief names it: a topic, the contact card and a smart rule can.
 - The words of 17 languages are machine-made; the owner has them read.
 - The widget learns that the team came back at its ordinary availability refresh (the panel opened, or once a minute), not at once.
 

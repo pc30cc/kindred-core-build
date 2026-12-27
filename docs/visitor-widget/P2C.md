@@ -366,7 +366,9 @@ least 150 ms before a read, also on the way back to the first width.
 The full run writes `test-results/visitor-language-fit.json` (`{ at, print, chat, call, languages: { [id]: {
 words, cut } } }`, `print` = `widgetLayoutPrint()`, `words` = the review's `print`) as an artifact; the
 committed file is updated with `--fit` by whoever runs it last. `OWN_TEXT` grows by demo names, never by a
-language's word. No exemption for a language is left.
+language's word. No exemption for a language is left; one for every language alike is (§14: t1's long search hint while
+the team is away). The matrix draws no home card, topic, booking button, measured reply time or queue place, so "fits"
+in Super Admin does not speak of them: the measured time in Spanish is cut by 21 px at 320 px (`EVIDENCE.md` §3.9, 12).
 
 ## 9. Quality (decision 9)
 
@@ -395,8 +397,10 @@ Patches: `/tmp/claude-0/s/325894114513/scratchpad/qa/patches/`; they applied cle
 - A booking address goes to visitors only in the topic that opens it. Department ids are already given to
   visitors by the department list. Nothing new is logged; the audit row of the brand's link holds the link only.
 - Budgets: t1 renderer 422 bytes left, t2 252, `runtime-ext.js` 613, `runtime-late.js` 1,973, t1 css 2,265, t2
-  css 1,566, call `runtime.js` 156, call `runtime.css` 105, panel css 385. Core has no cap of its own but the
-  first open has (t2-intl: 634). Logic goes to Core; nothing in `runtime-ext.js`.
+  css 1,566, call `runtime.js` 156, call `runtime.css` 105, panel css 385. The first open has a cap (t2-intl: 634
+  left). Logic goes to Core; nothing in `runtime-ext.js`. **Core itself has no cap and is not counted in the first
+  open's:** it grew from 68,002 to 88,349 bytes by P4, although `WIDGET_TEMPLATE_RULES.md`
+  says of it "never put feature code there". An open point: `EVIDENCE.md` §2.3 and §3.9, 2.
 
 ## 11. The foundation (done with this document)
 

@@ -29,8 +29,8 @@ AS $function$
   SELECT CASE WHEN public.platform_edition() = 'iran' THEN 'fa' ELSE 'en' END;
 $function$;
 
-REVOKE ALL ON FUNCTION public.workspace_default_language() FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.workspace_default_language() TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.workspace_default_language() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.workspace_default_language() TO service_role;
 
 ALTER TABLE public.workspaces
   ALTER COLUMN default_locale SET DEFAULT public.workspace_default_language(),

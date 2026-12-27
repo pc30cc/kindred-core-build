@@ -172,6 +172,8 @@ async function handOver(visitor: FlowVisitor, flow: Flow, voice: Voice, run: Flo
 /** Writes what the run's last move left to write, if anything. Safe to call again. */
 export async function settleFlowRun(scene: FlowScene, run: FlowRun, onScreen: string | null = null): Promise<FlowRun> {
   if (run.settledStep >= run.step || (run.outcome !== 'human' && !run.conversationId)) return run;
+  // Its conversation was closed: nothing is written there any more. A hand-over or a message later says all of it in the next one.
+  if (run.outcome !== 'human' && scene.endedChat && scene.endedChat === run.conversationId) return run;
   const { visitor } = scene;
   const voice = await voiceOf(visitor, scene, run);
   let now = run;

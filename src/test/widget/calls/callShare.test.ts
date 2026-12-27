@@ -92,6 +92,8 @@ interface Joined { page: Page; on: On; room: Room; engine: Dict; share: Array<{ 
 async function joined(template: Template, opts: {
   /** `screen_share` of the join's answer; null: this call shares nothing. */
   view?: Dict | null; channel?: 'audio' | 'video'; picks?: string; server?: (what: string, body: Dict | null) => ApiAnswer | Promise<ApiAnswer> | undefined; page?: Parameters<typeof chatPage>[1];
+  /** Between the press on Join and the call. */
+  pressed?: (page: Page) => Promise<void>;
 } = {}): Promise<Joined> {
   const { view = FREE, channel = 'video', server } = opts;
   const room = fakeRoom(opts.picks);
@@ -115,6 +117,7 @@ async function joined(template: Template, opts: {
   leave = () => page.runtime.__test.callSurface({ phase: 'idle' });
   win.__gs_identity = { visitorId: WHO.visitor_id, sessionId: WHO.session_id };
   click(page.q('[data-ci-action="join"][data-ci-id="inv-1"]'));
+  await opts.pressed?.(page);
   await vi.waitFor(() => expect(page.q('[data-call-surface]')).toBeTruthy(), { timeout: 4500 });
   await flush(3);
   on.state('connected');
@@ -128,6 +131,19 @@ const start = (page: Page) => page.q<HTMLButtonElement>('[data-gs-share] [data-s
 const inPlace = (page: Page) => node(page)?.nextElementSibling === page.q('[data-call-host] [data-call-controls]');
 const shown = (page: Page) => surface(page).classList.contains('gs-shows');
 const shareItem = (page: Page) => page.menu().find((i) => i.id === 'share');
+
+it.each(['comes', 'fails', 'never comes'] as const)('Join pressed before Core\'s part for calls is in, and it %s: the join waits for it, 3 s at most', async (then) => {
+  const { join } = await joined('t1', {
+    page: { coreParts: 'hold' },
+    pressed: async (page) => {
+      await flush(20);
+      expect(page.posts.some((p) => p.url.endsWith('/join'))).toBe(false);
+      if (then === 'comes') { page.releaseParts('calls'); await flush(5); sheets(page); }
+      if (then === 'fails') page.failParts();
+    },
+  });
+  expect(join!.screen_share).toEqual(then === 'comes' ? { view: true, start: true } : undefined);
+}, 15_000);
 
 describe.each(TEMPLATES)('%s', (template) => {
   it.each(['video', 'audio'] as const)('the operator\'s screen stands in the %s call, at both sizes and through every repaint', async (channel) => {

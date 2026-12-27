@@ -8982,7 +8982,14 @@
     }
 
     // The call center's calls in the chat and a screen shown in one (`config.calls`): Core's part for them, below.
-    var calls = ctx.calls = silent('ready begin sync watch busy run place', {
+    var calls = ctx.calls = silent('begin sync watch busy run place', {
+      // An invitation pressed before the part is in: what this browser can do is waited for, 3 s in all.
+      ready: function () {
+        return calls.due && config.calls && config.calls.share ? new Promise(function (done) {
+          setTimeout(done, 3000, null);
+          calls.later(function () { Promise.resolve(calls.due ? null : calls.ready()).then(done); });
+        }) : null;
+      },
       offers: function () { return {}; },
       warm: function () { if (calls.due) calls.later(function () { if (!calls.due) calls.warm(); }); },
     });
@@ -12906,7 +12913,7 @@
       __paintedSkeleton = true;
       body.innerHTML = skeletonFor(view);
     }
-    flows = ctx.flows = silent('shows leaves asks failed department turn ask away over hold returns', {
+    flows = ctx.flows = silent('shows leaves asks failed department turn ask away closed over hold returns', {
       run: function () { return null; },
       start: function (id, otherwise) {
         if (!id || !chatEnabled || !flows.due || (config.flows.ids || []).indexOf(id) < 0) return false;

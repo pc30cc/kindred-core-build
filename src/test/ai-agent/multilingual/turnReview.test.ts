@@ -47,8 +47,10 @@ interface Turn extends TurnWorldOptions {
   answers?: string[];
   ui?: string;
   change?: (world: TurnWorld) => void;
+  /** More of the engine's input. */
+  input?: Any;
 }
-async function turn(says: string, { reading = 'down', answers = ['Antwort.'], ui = 'de', change, ...world }: Turn = {}) {
+async function turn(says: string, { reading = 'down', answers = ['Antwort.'], ui = 'de', change, input: more, ...world }: Turn = {}) {
   const left = [...answers];
   __resetKnowledgeLanguagesForTests();
   invalidateRuntimeConfig();
@@ -63,7 +65,7 @@ async function turn(says: string, { reading = 'down', answers = ['Antwort.'], ui
       return left.length > 1 ? left.shift()! : left[0];
     },
   });
-  const input = visitorSays(w.world, says, { ui_language: ui });
+  const input = { ...visitorSays(w.world, says, more ? {} : { ui_language: ui }), ...more };
   change?.(w.world);
   const result = await maybeRunAiAssistantAfterVisitorMessage({} as never, input as never) as Any;
   const tables = w.world.db.tables as Record<string, Any[]>;
@@ -187,5 +189,23 @@ describe('when a model reads the message', () => {
     expect((await turn('How long does shipping to Austria take?', { ui: 'en' })).asked).toHaveLength(0);
     // Nothing to search: nothing to translate for.
     expect((await turn('How long does shipping to Austria take?', { ui: 'en', articles: [] })).asked).toHaveLength(0);
+  });
+});
+
+describe('WebYar, a shop whose own language is English, in a messenger', () => {
+  // Telegram and Bale report the region's language for everybody there.
+  const messenger = async (says: string, menuTap = false) => {
+    w.edition = 'iran';
+    try {
+      return (await turn(says, { platformLocales: ['fa'], ui: undefined, reading: { language: null, english: null }, answers: ['Hello.'], input: { locale: 'fa', menuTap } })).meta.language?.response_language;
+    } finally { delete w.edition; }
+  };
+
+  it('a message that names no language, and the bot\'s /start, are answered in the shop\'s own', async () => {
+    expect(await messenger('12345')).toBe('en');
+    expect(await messenger('/start', true)).toBe('en');
+  });
+  it('Persian words are answered in Persian', async () => {
+    expect(await messenger('سلام، ارسال به اتریش چند روز طول می‌کشد و هزینه‌اش چقدر است؟')).toBe('fa');
   });
 });

@@ -39,7 +39,7 @@ describe('ai_message_translation', () => {
 
   it('is on the card of a plan that has it, and only there', () => {
     const lines = () => screen.queryAllByRole('listitem').map((li) => li.textContent);
-    const { unmount } = render(<PlanFeatures limits={{}} entitlements={{ [AI_MESSAGE_TRANSLATION_KEY]: true }} />);
+    const { unmount } = render(<PlanFeatures limits={{}} entitlements={{ [AI_MESSAGE_TRANSLATION_KEY]: true, ai_assistant: true }} />);
     expect(lines()).toContain('billing.plans.feat.ai_message_translation');
     unmount();
     render(<PlanFeatures limits={{}} entitlements={{ ai_operator_assist: true }} />);

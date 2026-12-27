@@ -30,8 +30,9 @@ import { decideHandoff, resolveHandoffPolicy, resolveMaxAssistAttempts } from '.
 import { resolveHumanRequestSignal } from '../humanRequest.js';
 import { knowledgeLanguages, writtenKnowledgeLanguages } from '../knowledgeLanguages.js';
 import { detectInputLanguageDetailed } from '../language.js';
-import { earlierWrittenLanguage, readVisitorTrail, resolveReplyLanguage } from '../replyLanguage.js';
+import { earlierWrittenLanguage, pinnedAnswerLocale, readVisitorTrail } from '../replyLanguage.js';
 import { REPLY_LANGUAGE_KEY } from '../messageLanguage.js';
+import { workspaceLocaleBeyondRegion } from '../workspaceLanguage.js';
 import { decideRuntime } from '../runtimePolicy.js';
 import { understandVisitorMessage } from '../understand.js';
 import { readWorkingMemory } from '../workingMemory.js';
@@ -77,21 +78,26 @@ export async function understandTurn(config: ServerConfig, input: MaybeRunInput,
   const { workspaceId, conversationId, visitorMessageId } = input;
   const { question, languages, today } = args;
   const { settings, decisionTimeline } = pre;
-  const [state, availability, trail, known, writtenIn] = await Promise.all([
+  const [state, availability, trail, known, writtenIn, fixed, own] = await Promise.all([
     getConversationState(config, workspaceId, conversationId, settings),
     getOperatorAvailability(config, workspaceId, input.shownLocale || 'en'),
     readVisitorTrail(config, conversationId, visitorMessageId),
     knowledgeLanguages(config, workspaceId),
     writtenKnowledgeLanguages(config, workspaceId),
+    pinnedAnswerLocale(config, workspaceId, settings, languages),
+    // Null but in a WebYar workspace that is not Persian.
+    workspaceLocaleBeyondRegion(config, workspaceId, args.workspaceLocale || null),
   ]);
 
-  // The bot's /start stands for a line of our own, in the language the channel shows.
+  // A channel in the region's own language shows it for want of another: it
+  // gives way to a workspace that has its own.
+  const channel = own && today.includes(resolveVisitorLanguage(input.locale)) ? null : input.locale;
   const offered = (tag: string | null | undefined) => {
     const id = resolveVisitorLanguage(tag);
     return id && languages.includes(id) ? id : null;
   };
-  const pinned = (resolveReplyLanguage(settings) === 'workspace_default' ? offered(args.workspaceLocale) : null)
-    ?? (input.menuTap ? offered(input.locale) : null);
+  const pinned = // The bot's /start stands for a line of our own, in the language the channel shows.
+    fixed ?? (input.menuTap ? offered(channel) ?? own : null);
 
   const detected = detectInputLanguageDetailed(question, { allowedLocales: today });
   let understanding: TurnUnderstanding = NOT_UNDERSTOOD;
@@ -129,7 +135,7 @@ export async function understandTurn(config: ServerConfig, input: MaybeRunInput,
   if (now && now !== before) await patchConversationMetadata(config, conversationId, { [REPLY_LANGUAGE_KEY]: now }, workspaceId);
   const answer = answerLanguageOf({
     answerLanguages: languages, pinned, requested: now ?? (typeof before === 'string' ? before : null), text: question, detected, understood: understanding,
-    earlier: earlierWrittenLanguage(trail.earlier, today, uiLanguage), channel: input.locale, uiLanguage,
+    earlier: earlierWrittenLanguage(trail.earlier, today, uiLanguage), channel, uiLanguage,
   });
   const written = certainLanguage(question) || understanding.language || suggestedLanguage(question, detected, uiLanguage);
   return {

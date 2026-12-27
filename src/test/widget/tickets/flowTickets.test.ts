@@ -14,7 +14,8 @@ import { FLOW_WORDS } from '../../../../shared/widgetFlowWords';
 import type { FlowDocument } from '../../../../shared/widgetFlows';
 import { TICKET_WORDS } from '../../../../shared/widgetTicketWords';
 import { chatPackScript, readPack } from '../../../../scripts/build/widgetLocales.mjs';
-import { boot, click, flush, resetWindow, typeInto, type BootOptions, type Dict, type Harness } from '../coreFeaturesHarness';
+import { CONTROL_WORDS } from '../../../../shared/widgetControlsWords';
+import { boot, click, flush, resetWindow, typeInto, win, type BootOptions, type Dict, type Harness } from '../coreFeaturesHarness';
 import { FLOW, FlowServer, RUN } from '../flows/flowServer';
 import { TECH, TicketServer, ticketsConfig } from './ticketServer';
 
@@ -87,6 +88,15 @@ const field = (h: Harness, id: string) => h.q<HTMLInputElement>(`[data-gs-form="
 const fill = (h: Harness) => { typeInto(field(h, 'subject'), 'یخچال'); typeInto(field(h, 'description'), 'خنک نمی‌کند'); typeInto(field(h, 'contactemail'), 'sara@example.com'); };
 const notice = (h: Harness) => h.q('.gs-flow [role="status"]')!.textContent;
 
+/** `ctx`, as the chat menu's module gets it (this one draws nothing). */
+let lent: { ctx: { menuNow(): Array<{ id: string; run(): void }> }; end(done: (what: string) => void): void; unsaved(): boolean } | null = null;
+const withMenu = () => {
+  lent = null;
+  const mod = { v: 1, create(l: typeof lent) { lent = l; return { refresh() {}, close() {}, language() {}, note() {}, transcript() {} }; } };
+  Object.defineProperty(win, '__gs_mod_menu', { configurable: true, get: () => mod, set: () => {} });
+  return { controls: { menu: true, window: false, end: true, export: false, words: CONTROL_WORDS.fa, styleUrl: 'https://cdn.test/widget/runtime-menu.abc.css' } };
+};
+
 for (const renderer of ['default', 't1', 't2'] as const) {
   describe(`in ${renderer}`, () => {
     it('its last step opens the form with what was chosen; the ticket ends it, and its thread says the path', async () => {
@@ -119,6 +129,21 @@ for (const renderer of ['default', 't1', 't2'] as const) {
       expect(thread).toContain('فنی');
       expect(h.q('[data-flow-ticket], [data-flow-do]')).toBeNull();
       expect(h.q('[data-gs-ticket="bar"] [data-ticket-state]')!.getAttribute('data-ticket-state')).toBe('waiting_for_team');
+    });
+
+    it('from the chat\'s menu in the middle of it: the ticket has its department and its path, and ends it', async () => {
+      const servers = new Servers();
+      const h = await started(servers, { renderer, config: withMenu() });
+      await choose(h, 'broken', TECH);
+      h.shadow.querySelectorAll('link[data-gs-part]').forEach((l) => l.dispatchEvent(new Event('load')));
+      await flush(12);
+      lent!.ctx.menuNow().find((i) => i.id === 'ticket')!.run();
+      await settle(h);
+      expect(h.q<HTMLSelectElement>('[data-gs-form="ticket"] select')!.value).toBe(TECH);
+      fill(h);
+      await press(h, '[data-ticket-do="send"]');
+      expect(servers.tickets.posts).toEqual([expect.objectContaining({ source: 'chat', flow_run: RUN, answers: expect.objectContaining({ department: TECH }) })]);
+      expect(sessionStorage.getItem(KEY)).toBeNull();
     });
 
     it('back in the form is that step again, still going on, and what was written waits in the form', async () => {

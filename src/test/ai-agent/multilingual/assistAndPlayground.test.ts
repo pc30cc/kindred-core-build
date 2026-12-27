@@ -109,8 +109,8 @@ describe('Say now', () => {
 });
 
 describe('WebYar, a workspace whose own language is English', () => {
-  const say = async (visitor: string, multilingual_answers = true) => {
-    world(modelThat(READ, 'EUR 7.90'), { says: visitor, settings: { multilingual_answers } });
+  const say = async (visitor: string, multilingual_answers = true, instructions: Record<string, unknown> = {}) => {
+    world(modelThat(READ, 'EUR 7.90'), { says: visitor, settings: { multilingual_answers, instructions } });
     w.edition = 'iran';
     w.world.platformLocales = ['fa'];
     delete (w.world.db.tables.conversation_messages[0].metadata as Record<string, unknown>).ui_language;
@@ -125,6 +125,15 @@ describe('WebYar, a workspace whose own language is English', () => {
 
   it('off: the workspace\'s own, whatever they write in', async () => {
     expect(await say(ASKED, false)).toBe('en');
+  });
+
+  it('set to answer always in its own: Say now, the draft and the Playground write English to a German visitor, as the AI\'s turn does', async () => {
+    const always = { reply_language: 'workspace_default' };
+    expect(await say(ASKED, true, always)).toBe('en');
+    await request(app).post('/api/ai-agent/operator/suggest-reply').send({ workspaceId: WS, conversationId: CONVERSATION, locale: 'fa' }).expect(200);
+    expect(answerPrompt()).not.toContain('German (Deutsch)');
+    await runPlayground(CONFIG, { workspaceId: WS, question: ASKED });
+    expect(answerPrompt()).not.toContain('German (Deutsch)');
   });
 });
 

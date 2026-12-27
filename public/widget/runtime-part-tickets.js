@@ -152,12 +152,13 @@
       }
       function open(o) {
         o = o || {};
-        var flow = o.source === 'flow', of = o.followUp && known[o.followUp];
+        // (Its step's own button, or the menu's entry while one is under way in this thread.)
+        var run = o.source === 'flow' || (o.source === 'chat' && !o.followUp) ? flows.run() : null, of = o.followUp && known[o.followUp];
         // What was typed in the chat and not sent goes along; with the ticket it leaves the composer (`moved`).
         var key = o.source === 'chat' && (o.followUp || currentDraftKey()), typed = key ? getDraftFor(key) : '';
         go({
           source: o.source || 'list', form: true, of: of ? of.ticket : null, said: o.said, typed: typed ? [key, typed] : null,
-          department: flow ? flows.department() : ctx.departments.getSelectedId(), run: flow ? flows.run() : null, lead: o.lead,
+          department: (run && flows.department()) || ctx.departments.getSelectedId(), run: run, lead: o.lead,
         });
       }
       /** The composer's words that went into the form are where that went: they are there no longer. */

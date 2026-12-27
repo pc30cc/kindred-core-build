@@ -348,7 +348,7 @@ describe('Widget page on a phone', () => {
     expect(tab()).not.toBeNull();
   });
 
-  it('tickets have a tab with the plan, where another plan on sale has them, or while the workspace has them on; without the plan it is locked', () => {
+  it('tickets have a tab with the plan, where another plan on sale has them, or while the workspace has them on; it is locked only where another plan has them', () => {
     const tab = () => screen.queryByRole('tab', { name: new RegExp(en.widgetPage.tabs.tickets) });
     const locked = () => !!within(tab()!).queryByLabelText(en.plan.locked.upgradeHint);
     mount();
@@ -366,7 +366,8 @@ describe('Widget page on a phone', () => {
     state.onSale.clear();
     state.row.ticket_mode = 'both';
     mount();
-    expect(locked()).toBe(true);
+    expect(tab()).not.toBeNull();
+    expect(locked()).toBe(false);
   });
 });
 

@@ -336,10 +336,6 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
     : settingsAllowed;
   const allowed = inPlatform.length ? inPlatform : platformAllowed;
   const requested = normalizeLocale(locale);
-  // instructions.reply_language 'workspace_default': the draft is in the
-  // language the AI itself answers in, the workspace's default when it is an
-  // allowed one (services/ai-agent/replyLanguage.ts); else the rule below.
-  const pinnedLocale = await workspaceDefaultReplyLocale(config, workspaceId, settings, allowed);
   // Answers in every visitor language (docs/visitor-widget/P2E.md §7): the
   // draft is in the visitor's own; in a chat with translation on it is in the
   // operator's reading language, since it is sent to the visitor translated.
@@ -348,6 +344,10 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
     workspaceId, settings, conversationId, texts: visitorTexts,
     uiLanguage: (latestVisitor as { metadata?: { ui_language?: string | null } | null } | undefined)?.metadata?.ui_language ?? requested,
   });
+  // instructions.reply_language 'workspace_default': the draft is in the
+  // language the AI itself answers in, the workspace's default when it is an
+  // allowed one (services/ai-agent/replyLanguage.ts); else the rule below.
+  const pinnedLocale = language ? language.pinned : await workspaceDefaultReplyLocale(config, workspaceId, settings, allowed);
   const readBy = language ? await translatedReadingLanguage(config, workspaceId, conversationId, auth.userId) : null;
   const decided = readBy ? null : language?.decide() ?? null;
   // WebYar: a workspace whose own language is not Persian writes in it, unless

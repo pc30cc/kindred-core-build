@@ -386,6 +386,12 @@
           if (active()) flow.ui.set({ state: Object.assign({}, flow.state, { outcome: 'offline', can_back: true }) });
           renderBody();
         },
+        /** The visitor ended conversation `cid`: what stands in it goes with it. */
+        closed: function (cid) {
+          if (!flow || !here() || String(flow.cid) !== String(cid)) return;
+          keep(false);
+          drop();
+        },
         /** Run `id` ended with what the visitor wrote or left. */
         over: function (id, outcome) {
           if (!flow || !flow.state || flow.state.run_id !== id) return;

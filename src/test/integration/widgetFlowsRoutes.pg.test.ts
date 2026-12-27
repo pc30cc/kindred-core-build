@@ -787,6 +787,20 @@ suite('guided flows, by the routes (real PostgreSQL)', () => {
       expect(await runOf(old.run_id)).toMatchObject({ status: 'ended', outcome: 'replaced' });
     });
 
+    it('steps taken after its chat was closed are not written there; a person asked for later reads all of them', async () => {
+      const flow = await formFlow('Later');
+      const visit = newVisitor();
+      const at = await formSent(visit, flow);
+      await close(at.conversation_id);
+      const left = await said(at.conversation_id);
+      const next = await did(visit, at, { do: 'choose', choice: 'againpick' });
+      expect(await said(at.conversation_id)).toEqual(left);
+      await did(visit, next, { do: 'human' });
+      expect(await said(at.conversation_id)).toEqual(left);
+      const chat = (await chatsOf(visit.id)).find((c) => c.id !== at.conversation_id)!;
+      expect((await said(chat.id))[0][1]).toContain('What is it about? An order');
+    });
+
     it('a message after its chat was closed takes the summary along and ends it', async () => {
       const flow = await formFlow('Along');
       const visit = newVisitor();

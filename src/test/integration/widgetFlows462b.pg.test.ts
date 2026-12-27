@@ -78,6 +78,16 @@ suite('462b — guided flows (real PostgreSQL)', () => {
     expect(await q('SELECT 1 FROM public.widget_flow_revisions WHERE flow_id = $1', [id])).toEqual([]);
   });
 
+  it('a workspace goes with its published flow, whichever of the two tables the purge comes to first', async () => {
+    const [gone, id] = [randomUUID(), randomUUID()];
+    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Gone', $2, $3)`, [gone, `gone-${id.slice(0, 8)}`, owner]);
+    await live(gone);
+    // The revisions first: refused as a row something still points at, which the purge (408) comes back to.
+    await expect(q('DELETE FROM public.widget_flow_revisions WHERE workspace_id = $1', [gone])).rejects.toMatchObject({ code: '23503' });
+    await q('SELECT public.admin_purge_workspaces(ARRAY[$1]::uuid[])', [gone]);
+    expect(await q('SELECT 1 FROM public.workspaces WHERE id = $1 UNION ALL SELECT 1 FROM public.widget_flow_revisions WHERE workspace_id = $1', [gone])).toEqual([]);
+  });
+
   it('starts one run per visitor: a retry finds it, the same flow is taken up again, another takes its place', async () => {
     const [first, second] = [await live(), await live()];
     const key = randomUUID();

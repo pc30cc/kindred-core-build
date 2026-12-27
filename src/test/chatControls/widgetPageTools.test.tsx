@@ -125,6 +125,7 @@ describe('the tab', () => {
       server.row = { ...server.row, ...row(kept as object) };
       const view = await open();
       expect(tab(), JSON.stringify(kept)).not.toBeNull();
+      expect(lock(), 'no plan to go to').toBeNull();
       view.unmount();
     }
 

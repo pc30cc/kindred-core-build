@@ -41,7 +41,7 @@ describe('ai_multilingual_answers', () => {
 
   it('is on the card of a plan that has it, and only there', () => {
     const lines = () => screen.queryAllByRole('listitem').map((li) => li.textContent);
-    const { unmount } = render(<PlanFeatures limits={{}} entitlements={{ [KEY]: true }} />);
+    const { unmount } = render(<PlanFeatures limits={{}} entitlements={{ [KEY]: true, ai_assistant: true }} />);
     expect(lines()).toContain(`billing.plans.feat.${KEY}`);
     unmount();
     render(<PlanFeatures limits={{}} entitlements={{ ai_message_translation: true }} />);

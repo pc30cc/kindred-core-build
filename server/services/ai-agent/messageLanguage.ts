@@ -23,7 +23,7 @@ import { getPlatformAllowedLocales } from '../platformRegion.js';
 import { resolveAnswerLanguages, type MultilingualTurn } from './answerLanguages.js';
 import { detectInputLanguageDetailed } from './language.js';
 import { beyondRules } from './ownerText.js';
-import { visitorAllowList, workspaceDefaultReplyLocale } from './replyLanguage.js';
+import { pinnedAnswerLocale, visitorAllowList } from './replyLanguage.js';
 
 /**
  * What the hand-written rules (English, Persian and Turkish word lists) read
@@ -50,6 +50,8 @@ async function askedBefore(config: ServerConfig, workspaceId: string, conversati
 }
 
 export interface MessageLanguage {
+  /** The workspace answers in this one whatever is written (`reply_language`), or null. */
+  pinned: string | null;
   /** The answer's language, or null: today's rule decides. `sure`: the message says it itself, or it is a fixed one. */
   decide(understood?: TurnUnderstanding | null): { language: string; sure: boolean } | null;
   /** A model has to read the message before the rules and the search can. */
@@ -81,7 +83,8 @@ export async function messageLanguage(config: ServerConfig, input: {
   if (!effective) return null;
 
   const fixed = resolveVisitorLanguage(input.fixed);
-  const pinned = fixed && languages.includes(fixed) ? fixed : await workspaceDefaultReplyLocale(config, workspaceId, settings, today);
+  const workspacePin = await pinnedAnswerLocale(config, workspaceId, settings, languages);
+  const pinned = fixed && languages.includes(fixed) ? fixed : workspacePin;
   const written = input.texts.filter((t) => t.trim());
   const text = written[written.length - 1] ?? '';
   const detectedIn = (body: string) => detectInputLanguageDetailed(body, { allowedLocales: [...today] });
@@ -98,6 +101,7 @@ export async function messageLanguage(config: ServerConfig, input: {
     ?? await askedBefore(config, workspaceId, input.conversationId);
 
   return {
+    pinned: workspacePin,
     decide(understood) {
       const decided = answerLanguageOf({ answerLanguages: languages, pinned, requested: understood?.replyIn ?? asked, text, detected, understood, earlier, uiLanguage: input.uiLanguage });
       return decided && { language: decided.language, sure: SURE.includes(decided.source) };

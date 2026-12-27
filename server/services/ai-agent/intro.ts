@@ -40,7 +40,7 @@ import {
   getPlatformAllowedLocales,
   textMatchesLocale,
 } from '../platformRegion.js';
-import { visitorAllowList, workspaceDefaultReplyLocale } from './replyLanguage.js';
+import { pinnedAnswerLocale, visitorAllowList, workspaceDefaultReplyLocale } from './replyLanguage.js';
 
 export interface IntroInput {
   workspaceId: string;
@@ -135,17 +135,19 @@ async function introInLocale(config: ServerConfig, settings: AgentSettings, loca
 /**
  * The greeting in a language the AI answers in beyond today's
  * (docs/visitor-widget/P2E.md §7): the owner's own words for it, their
- * published translation, else the built-in line. Null: today's greeting.
+ * published translation, else the built-in line; a workspace that always
+ * answers in its own language greets in that one. Null: today's greeting.
  */
 async function introBeyondToday(
   config: ServerConfig, workspaceId: string, settings: AgentSettings, locale: string | null | undefined, allowedLocales: string[],
 ): Promise<string | null> {
-  const id = resolveVisitorLanguage(locale);
-  if (!id || settings.multilingual_answers !== true) return null;
+  if (settings.multilingual_answers !== true) return null;
   const today = visitorAllowList(settings.allowed_locales, allowedLocales);
-  if (today.includes(id)) return null;
   const { languages, effective } = await resolveAnswerLanguages(config, workspaceId, settings, today);
-  if (!effective || !languages.includes(id)) return null;
+  if (!effective) return null;
+  const pin = await pinnedAnswerLocale(config, workspaceId, settings, languages);
+  const id = pin ?? resolveVisitorLanguage(locale);
+  if (!id || today.includes(id) || !(pin || languages.includes(id))) return null;
   // English, Persian or Turkish outside the region: its own rule for the owner's words.
   if (!beyondRules(id)) return introInLocale(config, settings, id, [...languages]);
   const own = (settings.agent_name || '').trim();

@@ -47,3 +47,16 @@ describe('the chat\'s controls on a plan\'s card', () => {
     expect(await listed(all)).toEqual([...PARTS, 'widget_transcript_email']);
   });
 });
+
+describe('what needs another part of the plan', () => {
+  const NEW = { ai_message_translation: true, ai_multilingual_answers: true, widget_product_cards: true, widget_cart: true };
+  it('is not promised without it', async () => {
+    expect(await listed(NEW)).toEqual([]);
+    expect(await listed({ ...NEW, ai_assistant: true })).toEqual(['ai_assistant', 'ai_message_translation', 'ai_multilingual_answers']);
+    const all4 = await listed({ ...NEW, ai_assistant: true, commerce: true });
+    expect(all4).toEqual(expect.arrayContaining(Object.keys(NEW)));
+    const without = await listed({ ...NEW, ai_assistant: true, commerce: true, commerce_catalog: false });
+    expect(without).not.toContain('widget_product_cards');
+    expect(without).not.toContain('widget_cart');
+  });
+});

@@ -33,7 +33,7 @@ owner are in Persian.
 | P5 Tickets | built, integrated and reviewed locally (7 faults, all fixed), not deployed | "Visitor widget P5" | "P5: visitor tickets" below; `docs/visitor-widget/P5.md` |
 | P6 Menu, window, PDF, close | built, integrated and reviewed locally (7 findings, all fixed), joined to P5, not deployed | "Visitor widget P6" | `docs/visitor-widget/P6.md`; `docs/visitor-widget/records/P6.md` |
 | P7 Calls, screen share | built and tested locally, with a real LiveKit 1.8.4 too; reviewed (8 findings, all fixed); joined to P5 and P6; not deployed | "Visitor widget P7" | `docs/visitor-widget/P7.md`; `docs/visitor-widget/records/P7.md` |
-| P8 Integration, handoff | documents, demo and help written; the faults found in P1 to P4 repaired locally; the merge with P5 to P7 is to come | | "P8: repairs of P1 to P4" below; `docs/visitor-widget/EVIDENCE.md`, `ROLLOUT.md` |
+| P8 Integration, handoff | documents, demo and help written; the faults found in P1 to P4 repaired locally; P5 to P7 and `origin/main` joined; Core cut into parts; the last review and the complete test run are under way | "Visitor widget P8" | "P8: repairs of P1 to P4" below; `docs/visitor-widget/EVIDENCE.md`, `ROLLOUT.md` |
 
 ## Decisions on the audits of the owner's message (P2C, P2D, P2E)
 
@@ -609,7 +609,19 @@ hint was missing from the owner's list (`ROLLOUT.md` §9). After them: three typ
 passed, 22 not run; 58 database files, 751 passed; the plugins' suites as above; eight end-to-end specs on both brands, 102 passed and
 one that read the database a moment before the message was written, whose check now waits for it.
 
-Open: the core runtime has no size limit (the owner's number, `ROLLOUT.md` decision ۱۴). Found by the integration's own pictures and
+Found by the integration's own pictures and
 repaired: the Save button of the Q&A's edit form ran past its card on a 320 px phone. Left as they are: in t1 the header's second line is
 cut with an ellipsis on a 320 px phone while the conversation menu stands beside it, and the phone inbox's empty box shows the first
 words of its hint.
+
+### P8: Core's parts, and main merged (2026-12-27)
+
+- `origin/main` (`fa0beb5f`) is merged. Its migrations 448 and 449 are applied on both databases, so the ones of this work are now
+  460 to 466 (13 files). Its rule for a WebYar workspace whose own language is English or Turkish holds beside the multilingual answers:
+  what the visitor wrote decides, and that language answers when nothing else does.
+- Each optional feature's side of Core left `runtime.js` for a file of its own, `runtime-part-<id>.js` (forms, flows, tickets, shop, controls,
+  lang, home, calls), named by `/config` only while the option is on and brought by the loader with the first files. Core in Persian went
+  from 68.0 KB before this work to 95.7 KB and is now 78.8 KB; the largest language is 80.9 KB. It has a limit for the first time,
+  81.9 KB (`BUDGETS.chat.core`). How a part is written: `WIDGET_TEMPLATE_RULES.md` §2, "Core's parts".
+- A part that does not come within 8 seconds is given up for that page view: the option falls back as its own module does, and nothing
+  written is lost. A review of it found eight faults, all repaired, each with a test (`src/test/widget/runtimeParts.test.ts`).

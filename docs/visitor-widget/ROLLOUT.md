@@ -92,7 +92,7 @@
 | `461d_content_translations` (`4b59eb1eeccc`) | محتوای چندزبانه: دو جدول | `knowledge_base_articles`، `knowledge_base_categories`، `workspace_departments`، `widget_smart_rules`، `call_center_settings`، `workspaces` | نه |
 | `461e_multilingual_ai_and_visitor_mail` (`20a5551d4e71`) | پاسخ و ایمیل چندزبانه | `ai_agent_settings`، `widget_edition_settings` | **۳۴ سطر** در `email_templates` (۱۷ زبان برای هر برند)، فقط جایی که سطری نیست |
 | `462_widget_forms` (`efdafe30d904`) | فرم‌ها: دو جدول؛ بعد از 461d | `workspaces`، `contacts`، `conversations`، `conversation_messages` | یک سطر در `data_retention_policies`، خاموش |
-| `462b_widget_flows` (`bfbd0c1aac5c`) | گفتگوی مرحله‌ای: سه جدول؛ بعد از 461d | `workspaces`، `conversations`، `conversation_messages` | یک سطر در `data_retention_policies`، خاموش |
+| `462b_widget_flows` (`fe6bd2f6ef11`) | گفتگوی مرحله‌ای: سه جدول؛ بعد از 461d | `workspaces`، `conversations`، `conversation_messages` | یک سطر در `data_retention_policies`، خاموش |
 | `462c_qna_question_starts_a_flow` (`9e4e155c3438`) | یک ستون: گفتگوی مرحله‌ایِ هر پرسش پیشنهادی | `ai_agent_qna` | نه |
 | `463_widget_shop` (`8126a8dccb8f`) | کلیدهای خرید و جدول کد تخفیف؛ بعد از 461d | `widget_settings`، `workspaces` | نه |
 | `464_visitor_tickets` (`030899d0eb4b`) | تیکت: دو ستون، یک جدول، دو تابع تازه و `ensure_active_conversation` که حالا تیکت باز بازدیدکننده را هم پیدا می‌کند؛ بعد از 462b | `widget_settings`، `workspaces`، `conversations`، `workspace_departments` | نه |
@@ -169,7 +169,7 @@ docker exec -e DATABASE_URL=postgresql://postgres@/$D -e PGOPTIONS='-c lock_time
 **۵.۵ بررسی:**
 
 ```sql
-SELECT count(*) FROM public._schema_migrations;   -- 424
+SELECT count(*) FROM public._schema_migrations;   -- 427
 SELECT filename, applied_at FROM public._schema_migrations WHERE filename >= '460' ORDER BY 1;
 SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relrowsecurity   -- 12
    AND relname IN ('conversation_translation_settings','message_translations','workspace_content_translations',
@@ -429,7 +429,7 @@ SELECT count(*) FROM public.widget_form_submissions
 
 ```bash
 docker logs --since 1h $(docker ps --format '{{.Names}}' | grep "^$UUID-") 2>&1 | grep -E \
- '\[(widget-(forms|flows?|shop|coupons|tickets|controls|reply-estimate|manifest)|(content-)?translation|visitor-(mail|reply-email|rating-reminder)|ai-answer-languages|ai-agent\.(understand|knowledgeLanguages)|admin-(visitor-languages|widget-booking)|cache-bus)\]|\[widget(/config)?\].*(failed|unreadable)' \
+ '\[(widget-(forms|flows?|shop|coupons|tickets|controls|reply-estimate|manifest)|(content-)?translation|visitor-(mail|reply-email|rating-reminder)|ai-answer-languages|screen-share|offline-messages|identity-prechat|ai-agent\.(understand|knowledgeLanguages)|admin-(visitor-languages|widget-booking)|cache-bus)\]|\[widget(/config)?\].*(failed|unreadable)|\[livekit\] a screen' \
  | grep -vE '\] (pass )?\{|Loaded from|invalidation active'
 ```
 

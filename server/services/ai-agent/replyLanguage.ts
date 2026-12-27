@@ -111,6 +111,23 @@ export async function workspaceDefaultReplyLocale(
 }
 
 /**
+ * The same pin while the AI answers in more than the region's languages
+ * (`answers`, aiAnswerLanguages): one of those, or the workspace's own where
+ * it is not the region's (workspaceLanguage.ts). Every path that answers a
+ * visitor asks this one.
+ */
+export async function pinnedAnswerLocale(
+  config: ServerConfig,
+  workspaceId: string,
+  settings: { instructions?: unknown } | null | undefined,
+  answers: readonly string[],
+): Promise<string | null> {
+  if (resolveReplyLanguage(settings) !== 'workspace_default') return null;
+  const locale = await loadWorkspaceDefaultLocale(config, workspaceId);
+  return pinnedReplyLocale('workspace_default', locale, answers) ?? workspaceLocaleBeyondRegion(config, workspaceId, locale);
+}
+
+/**
  * The language the visitor answers to, from what they wrote (newest first):
  * their latest message that says it, by the rule a message's own answer
  * follows (German and French count as English where English is offered). Null

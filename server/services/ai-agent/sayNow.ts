@@ -195,9 +195,6 @@ async function writeAndDeliver(
   const platformAllowed = await getPlatformAllowedLocales(config).catch(() => [] as string[]);
   const allowed = visitorAllowList(settings.allowed_locales, platformAllowed);
   const requested = baseLocale(input.locale);
-  // instructions.reply_language 'workspace_default': the workspace's default
-  // language when it is allowed; otherwise the visitor's rule below.
-  const pinnedLocale = await workspaceDefaultReplyLocale(config, input.workspaceId, settings, allowed);
   const visitorWords = ordered.filter(fromVisitor).map((m) => String(m.body || ''));
   // Answers in every visitor language: the visitor's own, by the turn's rule.
   // What only a model can tell is asked inside the run below.
@@ -206,6 +203,9 @@ async function writeAndDeliver(
     texts: visitorWords.some((t) => t.trim()) ? visitorWords : [dictation],
     uiLanguage: lastVisitor?.metadata?.ui_language ?? requested,
   });
+  // instructions.reply_language 'workspace_default': the workspace's default
+  // language when it is allowed; otherwise the visitor's rule below.
+  const pinnedLocale = language ? language.pinned : await workspaceDefaultReplyLocale(config, input.workspaceId, settings, allowed);
   const decided = language?.decide() ?? null;
   // WebYar: a workspace whose own language is not Persian writes in it, unless
   // the answer's language was found in what the visitor wrote (above).

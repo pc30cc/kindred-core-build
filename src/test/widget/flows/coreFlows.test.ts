@@ -9,7 +9,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FLOW_WORDS } from '../../../../shared/widgetFlowWords';
 import { FORM_WORDS } from '../../../../shared/widgetFormWords';
-import { boot, click, flush, key, resetWindow, typeInto, type BootOptions, type Dict, type Harness } from '../coreFeaturesHarness';
+import { CONTROL_WORDS } from '../../../../shared/widgetControlsWords';
+import { boot, click, flush, key, resetWindow, typeInto, win, type BootOptions, type Dict, type Harness } from '../coreFeaturesHarness';
 import { CONVERSATION, FLOW, FlowServer, OTHER, RUN, TECH, type Row } from './flowServer';
 
 beforeEach(() => { resetWindow(); sessionStorage.clear(); localStorage.clear(); });
@@ -495,4 +496,34 @@ it('in a conversation there already is, it stands under what was said, and above
   expect(text()).toEqual(['سلام', 'بفرمایید', 'flow', 'تازه']);
   await pick(h, 'returns');
   expect(server.acts[0]).toMatchObject({ conversation_id: CONVERSATION });
+});
+
+/** `ctx`, as the chat menu's module gets it (this one draws nothing). */
+let lent: { ctx: { menuNow(): Array<{ id: string; run(): void }> }; end(done: (what: string) => void): void; unsaved(): boolean } | null = null;
+const withMenu = () => {
+  lent = null;
+  const mod = { v: 1, create(l: typeof lent) { lent = l; return { refresh() {}, close() {}, language() {}, note() {}, transcript() {} }; } };
+  Object.defineProperty(win, '__gs_mod_menu', { configurable: true, get: () => mod, set: () => {} });
+  return { controls: { menu: true, window: false, end: true, export: false, words: CONTROL_WORDS.fa, styleUrl: 'https://cdn.test/widget/runtime-menu.abc.css' } };
+};
+
+it.each(TEMPLATES)('End chat takes the flow of that chat along, in %s', async (renderer) => {
+  const server = new FlowServer();
+  const h = await up(server, {
+    renderer, chat: undefined, realtime: true, config: withMenu(), conversations: [{ id: CONVERSATION }],
+    history: { [CONVERSATION]: [row('m1', 'سلام', 'visitor'), row('m2', 'بفرمایید', 'operator')] as never },
+    api: (u) => (u.endsWith('/close') ? { body: { ok: true, status: 'closed', closed_id: 'cl1', already: false } } : undefined),
+  });
+  h.runtime.__test.openConversation(CONVERSATION);
+  await flush(20);
+  h.shadow.querySelectorAll('link[data-gs-part]').forEach((l) => l.dispatchEvent(new Event('load')));
+  await flush(10);
+  (h.runtime as Inst).startFlow(FLOW);
+  await settle(h);
+  await pick(h, 'returns');
+  expect(kept()).toEqual({ run: RUN, v: 1 });
+  expect(await new Promise((done) => { lent!.end(done); })).toBe('closed');
+  await settle(h);
+  expect(node(h)).toBeNull();
+  expect(kept()).toBeNull();
 });

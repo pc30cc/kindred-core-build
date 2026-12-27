@@ -770,7 +770,8 @@ function WidgetPageContent() {
     return !cap || capAllowed(cap);
   };
   // A lock says that another plan has it: none on a tab whose keys no plan on sale has.
-  const tabLocked = (v: string): boolean => !tabAllowed(v) && (v !== 'flows' || flowsOnSale) && (v !== 'shop' || shopOnSale);
+  const tabLocked = (v: string): boolean => !tabAllowed(v) && (v !== 'flows' || flowsOnSale) && (v !== 'shop' || shopOnSale)
+    && (v !== 'tickets' || ticketsOnSale) && (v !== 'tools' || toolsOnSale);
   const ownPreview = tab === 'smart' || tab === 'flows' || tab === 'tickets';
   /** A tab's content, read-only with the upgrade notice when the plan does not include it. */
   const planTab = (v: string, children: ReactNode) => (

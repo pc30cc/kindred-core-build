@@ -136,6 +136,9 @@ describe('reading', () => {
     // Not one of the allowed languages: the rule does not hold, as in a turn.
     state.workspaceLocale = 'fa';
     expect((await get()).body.pinned).toBeNull();
+    // With answers in more languages on it is one of them, and holds.
+    state.settings.multilingual_answers = true;
+    expect((await get()).body.pinned).toBe('fa');
   });
 
   it('before migration 461e nothing can be saved, and everything reads as off', async () => {

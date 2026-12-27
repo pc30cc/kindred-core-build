@@ -35,7 +35,7 @@ import { insertAuditLogRows } from '../../services/auditLog.js';
 import { isUnreadableEntitlementReason } from '../../services/billing/entitlementParse.js';
 import { getPlatformAllowedLocales } from '../../services/platformRegion.js';
 import { publishedVisitorLanguagesNow } from '../../services/ai-agent/answerLanguages.js';
-import { visitorAllowList, workspaceDefaultReplyLocale } from '../../services/ai-agent/replyLanguage.js';
+import { pinnedAnswerLocale, visitorAllowList } from '../../services/ai-agent/replyLanguage.js';
 import { getOrCreateSettings, type AgentSettings } from '../../services/ai-agent/settings.js';
 import { visitorLanguageRows } from '../../services/widget/visitorLanguages.js';
 import {
@@ -79,7 +79,9 @@ async function readKnown(config: ServerConfig, workspaceId: string): Promise<Kno
     getPlatformAllowedLocales(config),
   ]);
   const today = visitorAllowList(settings.allowed_locales, platform);
-  return { planAllows: allows, settings, published, today, pinned: await workspaceDefaultReplyLocale(config, workspaceId, settings, today) };
+  // As the answers follow it (messageLanguage.ts): one of what the AI answers in, or the workspace's own.
+  const answers = aiAnswerLanguages({ planValue: allows, switchOn: settings.multilingual_answers === true, chosen: storedLanguages(settings), published, today });
+  return { planAllows: allows, settings, published, today, pinned: await pinnedAnswerLocale(config, workspaceId, settings, answers) };
 }
 
 /** Migration 461e: before it the row has no such column. */

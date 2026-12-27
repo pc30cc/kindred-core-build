@@ -282,6 +282,7 @@
       hideThinkingIndicator();
       setDraftFor(cid, '');
       restoreDraftToInput();
+      ctx.flows.closed(cid);
       chatChanged(cid);
       ctx.tabs.tell({ v: 1, t: 'changed', cid: String(cid) });
     }
@@ -367,7 +368,7 @@
       pending: function () { return attachmentStore.get().status === 'uploading' ? 'upload' : ownAt(/^sending$/) ? 'sending' : ''; },
       /** Something typed, quoted, attached, recorded or not gone yet: an end deletes it. */
       unsaved: function () {
-        return !!(msgInput && msgInput.value.trim()) || !!core.pendingQuote || core.recordingActive || attachmentStore.get().status !== 'idle' || ownAt(/^failed$/);
+        return !!(msgInput && msgInput.value.trim()) || !!core.pendingQuote || core.recordingActive || attachmentStore.get().status !== 'idle' || ownAt(/^failed$/) || !!chatUI.forms.typed(panel);
       },
       hold: chatUI.holdUnsent,
       release: function (gone) { chatUI.releaseUnsent(gone, renderBody); },
@@ -403,6 +404,7 @@
 
     // This file came after the panel had opened: what that brings, now.
     if (shellStore.get().isOpen) { ctx.controls.wake(); ctx.tabs.wake(); }
+    if (ctx.menuChanged) ctx.menuChanged();
     return { threadEnded: threadEnded };
     },
   };

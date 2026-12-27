@@ -22,6 +22,7 @@ import { CONTROL_WORDS } from '../../../../shared/widgetControlsWords';
 import { CALL_WORDS } from '../../../../shared/widgetCallWords';
 import {
   TEMPLATES, aSecond, callServer, callWidget, callWidgetSheets, callsConfig, callsModule, chatPage, fakeEngine, invited, resetPage, speak, speaking, type Page,
+  sheets,
 } from './callPage';
 
 beforeEach(() => { vi.useRealTimers(); resetPage(); });
@@ -265,6 +266,21 @@ it('a booking page wins over the callback, and a server without the switch says 
 });
 
 // ─── Where there is nothing to offer ───
+
+it.each(['t1', 't2'] as const)('the chat\'s menu has the calls whichever of Core\'s parts comes first, in %s', async (template) => {
+  for (const first of ['calls', 'controls']) {
+    resetPage();
+    callWidget();
+    const page = await chatPage(template, { coreParts: 'hold' });
+    for (const ids of [[first], []]) {
+      page.releaseParts(...ids);
+      await flush(10);
+      sheets(page);
+      await flush(20);
+    }
+    expect(page.q('[data-chat-menu-toggle]'), `${first} first`).toBeTruthy();
+  }
+});
 
 describe('no action at all', () => {
   const nothing = async (page: Page) => {

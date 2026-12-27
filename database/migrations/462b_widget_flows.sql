@@ -150,7 +150,9 @@ BEGIN
   IF TG_OP = 'DELETE' THEN
     -- Either may be the one going (which cascade comes first is not said).
     IF EXISTS (SELECT 1 FROM widget_flows f WHERE f.id = OLD.flow_id) AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = OLD.workspace_id) THEN
-      RAISE EXCEPTION 'widget_flow_revision_is_final' USING ERRCODE = 'restrict_violation';
+      -- As a foreign key would say it: the purge of a workspace (408) puts such a
+      -- table back and comes to it again once the flow is gone.
+      RAISE EXCEPTION 'widget_flow_revision_is_final' USING ERRCODE = 'foreign_key_violation';
     END IF;
     RETURN OLD;
   END IF;

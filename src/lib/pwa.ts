@@ -3,47 +3,18 @@
  *
  * The worker itself is generated at build time — see vite.config.ts's
  * `pwaBuild` plugin and scripts/pwa/service-worker-template.js. This module
- * only registers it and surfaces an "update available" toast; it never
- * force-reloads the page, since an unannounced reload mid-session could
- * drop an operator's in-progress reply or a visitor's typed message.
+ * only registers it. A deploy is silent (owner, 2026-12-27, both brands): no
+ * "new version available" toast, and never a reload, which could drop an
+ * operator's in-progress reply. Nothing needs either: a page that opens is
+ * the new version already (navigations are network-first), and an open one
+ * keeps its own build's files (WARM_CACHE; a file that is gone all the same:
+ * src/lib/perf/chunkReload.ts).
  */
-import { createElement } from 'react';
 import { isNativePlatform } from '@/lib/native';
-import { toast } from '@/hooks/use-toast';
-import { AppUpdateAction, AppUpdateDescription, AppUpdateTitle } from '@/components/common/AppUpdateToast';
-
-let updateToastShown = false;
-
-function promptForUpdate(registration: ServiceWorkerRegistration) {
-  if (updateToastShown) return;
-  updateToastShown = true;
-
-  const applyUpdate = () => {
-    const waiting = registration.waiting;
-    if (!waiting) { window.location.reload(); return; }
-    // Reload once the NEW worker actually takes control, not immediately —
-    // otherwise the page can reload while still served by the old worker.
-    navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload(), { once: true });
-    waiting.postMessage('SKIP_WAITING');
-  };
-
-  // The text is rendered inside the app's I18nProvider (the Toaster sits
-  // there), so it is in the page's current language (i18n `appUpdate`) and
-  // follows a language switch while the toast is open.
-  toast({
-    // `title` is typed `string` (Radix's HTML attribute); the Toaster renders any node.
-    title: createElement(AppUpdateTitle) as never,
-    description: createElement(AppUpdateDescription),
-    // No auto-dismiss — this app can stay open in the inbox for a full
-    // shift, so a self-dismissing toast could easily be missed.
-    duration: Infinity,
-    action: createElement(AppUpdateAction, { onClick: applyUpdate }) as never,
-  });
-}
 
 /**
  * Preview/dev/iframe contexts rebuild assets constantly, so a caching worker
- * there only produces an endless "new version available" prompt. In those
+ * there only serves files that are out of date. In those
  * contexts we actively unregister any worker instead of registering one.
  */
 function isDisallowedContext(): boolean {
@@ -85,22 +56,10 @@ export function registerServiceWorker(): void {
 
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').then((registration) => {
-      // A worker may already be sitting in "waiting" from a previous visit
-      // (e.g. this tab was open across a deploy).
-      if (registration.waiting && registration.active) promptForUpdate(registration);
-
-      registration.addEventListener('updatefound', () => {
-        const installing = registration.installing;
-        if (!installing) return;
-        installing.addEventListener('statechange', () => {
-          // `active` on the registration means this is an UPDATE to an
-          // already-controlled page, not the very first install (which has
-          // nothing to prompt about — there is no older version to leave).
-          if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-            promptForUpdate(registration);
-          }
-        });
-      });
+      // The worker of a newer deploy waits while pages of the old one are
+      // open. This page has just opened with the new files, so the worker may
+      // take over, unless another tab still needs the old ones (it looks).
+      if (registration.active) registration.waiting?.postMessage('ACTIVATE_WHEN_ALONE');
     }).catch(() => {
       // Registration is a progressive enhancement — never block the app.
     });

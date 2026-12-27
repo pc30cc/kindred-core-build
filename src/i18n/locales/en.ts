@@ -743,11 +743,6 @@ const en = {
     failedHint: 'Login links work once, for 60 seconds, in the browser of the Super Admin who created them. Go back and click "Login as User" again.',
     backToUsers: 'Back to users',
   },
-  appUpdate: {
-    title: 'A new version is available',
-    description: 'Refresh the page to get the latest update.',
-    refresh: 'Refresh',
-  },
   notFound: {
     code: '404',
     badge: 'Error 404',

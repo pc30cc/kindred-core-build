@@ -745,11 +745,6 @@ const tr: TranslationKeys = {
     failedHint: 'Giriş bağlantıları yalnızca bir kez, 60 saniye içinde ve onları oluşturan Süper Yöneticinin tarayıcısında çalışır. Geri dönüp "Kullanıcı olarak giriş yap" düğmesine tekrar tıklayın.',
     backToUsers: 'Kullanıcılara dön',
   },
-  appUpdate: {
-    title: 'Yeni bir sürüm var',
-    description: 'En son güncellemeyi almak için sayfayı yenileyin.',
-    refresh: 'Yenile',
-  },
   notFound: {
     code: '404',
     badge: 'Hata 404',

@@ -9,9 +9,10 @@
  */
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Check, Code2, Copy, ExternalLink, Puzzle } from 'lucide-react';
+import { ArrowRight, Check, Code2, Copy, Download, ExternalLink, Puzzle } from 'lucide-react';
 import { EmbedCodeReady } from '@/components/app/widget/EmbedCodeReady';
 import { PluginLogo } from '@/components/plugins/PluginLogo';
+import { WORDPRESS_CHAT_ZIP } from '@/components/plugins/pluginDownloads';
 import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
@@ -37,6 +38,8 @@ interface Platform {
   name: string;
   steps: readonly TranslationKey[];
   docsUrl?: string;
+  /** Our plugin that places the chat there, with nothing to connect in the panel. */
+  chatPlugin?: { zip: string; steps: readonly TranslationKey[] };
 }
 
 const PLATFORMS: readonly Platform[] = [
@@ -55,6 +58,14 @@ const PLATFORMS: readonly Platform[] = [
       'integrationsPage.wordpress.step4',
     ],
     docsUrl: 'https://wordpress.org/documentation/article/customizer/',
+    chatPlugin: {
+      zip: WORDPRESS_CHAT_ZIP,
+      steps: [
+        'integrationsPage.wordpress.plugin.step1',
+        'integrationsPage.wordpress.plugin.step2',
+        'integrationsPage.wordpress.plugin.step3',
+      ],
+    },
   },
   {
     id: 'shopify',
@@ -178,6 +189,7 @@ export default function SettingsIntegrationsPage() {
           {installing && (
             <InstallGuide
               platform={installing}
+              workspaceId={workspace.id}
               plugin={plugins.find((plugin) => plugin.id === installing.id)}
               // The code is offered once the platform's address is known.
               snippet={<EmbedCodeReady urls={urls} query={platformQuery}><Snippet code={snippet} /></EmbedCodeReady>}
@@ -238,8 +250,9 @@ function PluginTiles({ plugins, loaded, failed, onRetry }: {
 }
 
 /** The way in for one platform: its plugin when there is one, and the snippet by hand. */
-function InstallGuide({ platform, plugin, snippet, onLeave }: {
+function InstallGuide({ platform, workspaceId, plugin, snippet, onLeave }: {
   platform: Platform;
+  workspaceId: string;
   plugin: PluginCatalogItem | undefined;
   snippet: ReactNode;
   onLeave: () => void;
@@ -279,16 +292,29 @@ function InstallGuide({ platform, plugin, snippet, onLeave }: {
         </>
       )}
 
-      <ol className="space-y-2 text-sm">
-        {platform.steps.map((step, index) => (
-          <li key={step} className="flex gap-3">
-            <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-semibold text-primary">
-              {index + 1}
-            </span>
-            <span className="min-w-0 text-muted-foreground [overflow-wrap:anywhere]">{t(step)}</span>
-          </li>
-        ))}
-      </ol>
+      {platform.chatPlugin && (
+        <>
+          <Notice
+            icon={Puzzle}
+            title={t('integrationsPage.wordpress.plugin.title')}
+            action={(
+              <Button asChild size="sm" className="gap-1.5">
+                <a href={platform.chatPlugin.zip} download>
+                  <Download className="h-3.5 w-3.5" aria-hidden />
+                  {t('integrationsPage.wordpress.plugin.download')}
+                </a>
+              </Button>
+            )}
+          >
+            <p>{t('integrationsPage.wordpress.plugin.text')}</p>
+          </Notice>
+          <Steps steps={platform.chatPlugin.steps} />
+          <CopyField label={t('integrationsPage.websiteId')} value={workspaceId} />
+          <p className="text-xs font-medium text-muted-foreground">{t('integrationsPage.pluginCta.manual')}</p>
+        </>
+      )}
+
+      <Steps steps={platform.steps} />
 
       {snippet}
 
@@ -304,6 +330,22 @@ function InstallGuide({ platform, plugin, snippet, onLeave }: {
         </a>
       )}
     </>
+  );
+}
+
+function Steps({ steps }: { steps: readonly TranslationKey[] }) {
+  const { t } = useTranslation();
+  return (
+    <ol className="space-y-2 text-sm">
+      {steps.map((step, index) => (
+        <li key={step} className="flex gap-3">
+          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-semibold text-primary">
+            {index + 1}
+          </span>
+          <span className="min-w-0 text-muted-foreground [overflow-wrap:anywhere]">{t(step)}</span>
+        </li>
+      ))}
+    </ol>
   );
 }
 

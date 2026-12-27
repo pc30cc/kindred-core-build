@@ -41,7 +41,7 @@ const buyPackSchema = z.object({
 });
 
 /** Errors after which the page redraws the AI card: they carry it as it is now (details.section). */
-const REDRAW = new Set(['QUOTE_CHANGED', 'AI_PACK_NOT_AVAILABLE']);
+const REDRAW = new Set(['QUOTE_CHANGED', 'AI_PACK_NOT_AVAILABLE', 'AI_PACK_PLAN_REQUIRED']);
 
 billingAccountAiRouter.post('/account/:workspaceId/ai-pack', async (req, res) => {
   const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true });

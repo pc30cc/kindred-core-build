@@ -36,7 +36,8 @@ async function cleanUp() {
     DELETE FROM public.accounts WHERE slug = 'acc_appreview';
     DELETE FROM public.profiles
      WHERE email IN ('apple@webyar.ai', 'emma.wilson@demo.webyar.ai', 'daniel.carter@demo.webyar.ai',
-                     'emma.wilson@demo.respok.app', 'daniel.carter@demo.respok.app');
+                     'emma.wilson@demo.respok.app', 'daniel.carter@demo.respok.app',
+                     'nora.whitfield@demo.webyar.ai', 'marcus.reed@demo.webyar.ai');
     DELETE FROM public.billing_plans WHERE slug = 'app-review';
   `);
 }
@@ -76,20 +77,20 @@ suite('248 — app_review_seed / app_review_set_enabled (real PostgreSQL)', () =
        WHERE w.slug = 'ws_appreview' ORDER BY p.email`);
     expect(members.rows).toEqual([
       { email: 'apple@webyar.ai', role: 'admin' },
-      { email: 'daniel.carter@demo.webyar.ai', role: 'agent' },
-      { email: 'emma.wilson@demo.webyar.ai', role: 'owner' },
+      { email: 'marcus.reed@demo.webyar.ai', role: 'agent' },
+      { email: 'nora.whitfield@demo.webyar.ai', role: 'owner' },
     ]);
 
     const creds = await db.query(`
       SELECT p.email, c.status, c.password_hash IS NOT NULL AS has_password, c.email_verified_at IS NOT NULL AS verified
         FROM public.profiles p JOIN public.user_credentials c ON c.user_id = p.id
-       WHERE p.email IN ('apple@webyar.ai', 'emma.wilson@demo.webyar.ai', 'daniel.carter@demo.webyar.ai')
+       WHERE p.email IN ('apple@webyar.ai', 'nora.whitfield@demo.webyar.ai', 'marcus.reed@demo.webyar.ai')
        ORDER BY p.email`);
     expect(creds.rows).toEqual([
       { email: 'apple@webyar.ai', status: 'active', has_password: true, verified: true },
       // The colleagues are names on screen; nobody signs in as them.
-      { email: 'daniel.carter@demo.webyar.ai', status: 'disabled', has_password: false, verified: false },
-      { email: 'emma.wilson@demo.webyar.ai', status: 'disabled', has_password: false, verified: false },
+      { email: 'marcus.reed@demo.webyar.ai', status: 'disabled', has_password: false, verified: false },
+      { email: 'nora.whitfield@demo.webyar.ai', status: 'disabled', has_password: false, verified: false },
     ]);
 
     const ws = await one<{ default_locale: string; panel_locale: string; widget_locale: string }>(
@@ -202,7 +203,50 @@ suite('248 — app_review_seed / app_review_set_enabled (real PostgreSQL)', () =
     expect(role.role).toBe('admin');
   });
 
-  it('is RESPOK\'s demo in the International edition, with the same people and the same sign-in', async () => {
+  /** Everything the reviewer can read in the demo, a line each. */
+  const everything = () => one<{ t: string; ids: string }>(`
+    SELECT concat_ws(E'\n',
+             (SELECT string_agg(concat_ws(E'\n', p.full_name, p.email), E'\n') FROM public.workspace_members m JOIN public.profiles p ON p.id = m.user_id WHERE m.workspace_id = w.id),
+             (SELECT string_agg(concat_ws(E'\n', k.name, k.email, k.phone, k.visitor_code), E'\n') FROM public.contacts k WHERE k.workspace_id = w.id),
+             (SELECT string_agg(c.subject, E'\n') FROM public.conversations c WHERE c.workspace_id = w.id),
+             (SELECT string_agg(concat_ws(E'\n', m.body, m.metadata->>'agent_name', m.metadata->>'operator_name'), E'\n') FROM public.conversation_messages m JOIN public.conversations c ON c.id = m.conversation_id WHERE c.workspace_id = w.id),
+             (SELECT string_agg(n.body, E'\n') FROM public.conversation_notes n WHERE n.workspace_id = w.id),
+             (SELECT string_agg(t.body, E'\n') FROM public.team_messages t WHERE t.workspace_id = w.id),
+             (SELECT string_agg(concat_ws(E'\n', r.shortcut, r.title, r.body), E'\n') FROM public.canned_responses r WHERE r.workspace_id = w.id),
+             (SELECT string_agg(d.name, E'\n') FROM public.workspace_departments d WHERE d.workspace_id = w.id),
+             (SELECT string_agg(DISTINCT concat_ws(E'\n', nullif(v.url, '/'), v.title), E'\n') FROM public.visitor_page_views v WHERE v.workspace_id = w.id)) AS t,
+           (SELECT string_agg(m.user_id::text, ',' ORDER BY m.user_id) FROM public.workspace_members m WHERE m.workspace_id = w.id) AS ids
+      FROM public.workspaces w WHERE w.slug = 'ws_appreview'`);
+  const lines = (text: string) => new Set(text.split('\n').map((l) => l.trim()).filter(Boolean));
+
+  it('is a demo of its own in WebYar: no line of it is in RESPOK\'s', async () => {
+    const webyar = await everything();
+    await setRegion('multi');
+    let respok: { t: string; ids: string };
+    try {
+      await db.query('SELECT public.app_review_seed()');
+      respok = await everything();
+    } finally {
+      await setRegion('iran');
+      await db.query('SELECT public.app_review_seed()');
+    }
+    const theirs = lines(respok.t);
+    // The sign-in both stores were given, and two lines the product writes.
+    const shared = new Set(['apple@webyar.ai', 'Waiting in the queue for an available agent', 'Call ended', 'Checkout', '/checkout']);
+    expect([...lines(webyar.t)].filter((line) => theirs.has(line) && !shared.has(line))).toEqual([]);
+    // RESPOK's people and shop, none of whom WebYar's demo may name.
+    expect(webyar.t).not.toMatch(/\b(alex|morgan|emma|wilson|daniel|carter|olivia|bennett|liam|foster|sophia|martinez|noah|schmidt|ava|thompson|ethan|brooks|mia|johnson|lucas|meyer|charlotte|davies|ben|benjamin|clark|grace|lee|northwind|backpack|respok)\b/i);
+    for (const text of ['Jordan Hayes', 'Nora Whitfield joined the conversation', 'Maple & Hearth', 'Customer care', 'Halden oak table']) {
+      expect(webyar.t).toContain(text);
+    }
+    // The same accounts, there and back.
+    expect(respok.ids).toBe(webyar.ids);
+    const again = await everything();
+    expect(again.ids).toBe(webyar.ids);
+    expect(lines(again.t)).toEqual(lines(webyar.t));
+  });
+
+  it('is RESPOK\'s demo in the International edition, with the same accounts and the same sign-in', async () => {
     const people = () => db.query(`
       SELECT p.id, p.email FROM public.workspace_members m
         JOIN public.profiles p ON p.id = m.user_id JOIN public.workspaces w ON w.id = m.workspace_id
@@ -213,7 +257,7 @@ suite('248 — app_review_seed / app_review_set_enabled (real PostgreSQL)', () =
                (SELECT string_agg(r.body, ' ') FROM public.canned_responses r WHERE r.workspace_id = w.id)) AS t
         FROM public.workspaces w WHERE w.slug = 'ws_appreview'`).then((r) => r.t);
     const before = await people();
-    expect(await said()).toContain('webyar.ai/pricing');
+    expect(await said()).toContain('help.webyar.ai/');
 
     await setRegion('multi');
     try {
@@ -226,6 +270,11 @@ suite('248 — app_review_seed / app_review_set_enabled (real PostgreSQL)', () =
       expect(text).not.toMatch(/webyar/i);
       expect(text).toContain('respok.app/pricing');
       expect(text).toContain('help.respok.app/');
+      // Its own people, not WebYar's.
+      expect(text).toContain('Hi Liam,');
+      expect(text).not.toMatch(/Oscar|Hannah|Jordan/);
+      const names = await db.query(`SELECT full_name FROM public.profiles WHERE id = ANY($1::uuid[]) ORDER BY full_name`, [after.map((p) => p.id)]);
+      expect(names.rows).toEqual([{ full_name: 'Alex Morgan' }, { full_name: 'Daniel Carter' }, { full_name: 'Emma Wilson' }]);
     } finally {
       await setRegion('iran');
     }
@@ -243,7 +292,9 @@ suite('248 — app_review_seed / app_review_set_enabled (real PostgreSQL)', () =
       'app_review_keep_visitors_live', 'app_review_seed', 'app_review_seed_contacts', 'app_review_seed_inbox',
       'app_review_seed_inbox_more', 'app_review_seed_page_views', 'app_review_seed_people', 'app_review_seed_plan',
       'app_review_seed_team', 'app_review_seed_thread', 'app_review_seed_title', 'app_review_seed_traffic',
-      'app_review_seed_visitors', 'app_review_seed_workspace', 'app_review_set_enabled', 'app_review_status',
+      'app_review_seed_visitors', 'app_review_seed_webyar_contacts', 'app_review_seed_webyar_inbox',
+      'app_review_seed_webyar_inbox_more', 'app_review_seed_webyar_pages', 'app_review_seed_webyar_team',
+      'app_review_seed_webyar_title', 'app_review_seed_webyar_visitors', 'app_review_seed_workspace', 'app_review_set_enabled', 'app_review_status',
     ]);
     for (const row of rows) {
       expect(row.anon).toBe(false);

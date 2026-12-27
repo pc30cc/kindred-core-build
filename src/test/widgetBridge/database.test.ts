@@ -608,9 +608,14 @@ describe('provider website lists', () => {
     }
     await request(app).put(api('/site-lists/unknown')).send({urls:[]}).expect(400);
     await request(app).put(api('/site-lists/goftino')).send({urls:['example.com']}).expect(200);
+    // Crisp is valid in both apps, so the provider filter cannot mask a cross-app leak.
+    await request(app).put(api('/site-lists/crisp')).send({urls:['shop.example.com']}).expect(200);
     vi.stubEnv('WIDGET_BRIDGE_APP_ID','respok');
-    expect((await request(app).get(api('/site-lists'))).body.lists).toEqual({});
-    await request(app).put(api('/site-lists/goftino')).send({urls:[]}).expect(409);
+    expect((await request(app).get(api('/site-lists')).expect(200)).body.lists).toEqual({});
+    await request(app).put(api('/site-lists/crisp')).send({urls:[]}).expect(409, { error: 'save_settings_first' });
+    for (const provider of ['goftino', 'raychat', 'gapify', 'muchat']) {
+      await request(app).put(api(`/site-lists/${provider}`)).send({urls:[]}).expect(400, { error: 'invalid_site_list' });
+    }
     vi.stubEnv('WIDGET_BRIDGE_APP_ID','webyar'); gate.owner=randomUUID();
     expect((await request(app).get(api('/site-lists'))).body.lists).toEqual({});
     gate.owner=owner; gate.workspace=randomUUID();
@@ -752,9 +757,24 @@ describe('imported directory lists', () => {
     expect((await request(app).get(api('/directory/goftino/next?limit=1')).expect(200)).body.draft)
       .toEqual({ urls: ['https://a-shop.ir/'], provider: 'goftino', body: 'سلام از وب‌یار' });
     expect((await db.query('SELECT * FROM widget_bridge_messages')).rows).toHaveLength(0);
+    // Keep the legacy Goftino row in Respok, but test message isolation on a shared provider.
+    await db.exec(`INSERT INTO widget_bridge_directory_sites(app_id,list_key,list_label,domain,url,widgets) VALUES
+      ('webyar','crisp','Crisp','first.example.com','https://first.example.com/','{Crisp}'),
+      ('respok','crisp','Crisp','second.example.com','https://second.example.com/','{Crisp}')`);
+    await request(app).put(api('/directory/crisp/message')).send({ body: 'First default' }).expect(200);
     vi.stubEnv('WIDGET_BRIDGE_APP_ID', 'respok');
-    expect((await request(app).get(api('/directory')).expect(200)).body.lists[0].body).toBeNull();
+    expect((await request(app).get(api('/directory')).expect(200)).body.lists).toEqual([
+      { key: 'crisp', label: 'Crisp', total: 1, messaged: 0, failed: 0, provider: 'crisp', body: null },
+    ]);
+    await request(app).get(api('/directory/goftino')).expect(400, { error: 'invalid_directory' });
+    await request(app).put(api('/directory/goftino/message')).send({ body: 'Blocked' }).expect(400, { error: 'invalid_directory' });
+    await request(app).put(api('/directory/crisp/message')).send({ body: 'Second default' }).expect(200);
+    expect((await request(app).get(api('/directory/crisp/next?limit=1')).expect(200)).body.draft)
+      .toEqual({ urls: ['https://second.example.com/'], provider: 'crisp', body: 'Second default' });
     vi.stubEnv('WIDGET_BRIDGE_APP_ID', 'webyar');
+    expect((await request(app).get(api('/directory/crisp/next?limit=1')).expect(200)).body.draft)
+      .toEqual({ urls: ['https://first.example.com/'], provider: 'crisp', body: 'First default' });
+    expect((await db.query('SELECT * FROM widget_bridge_messages')).rows).toHaveLength(0);
     await request(app).put(api('/directory/goftino/message')).send({ body: 'x'.repeat(2001) }).expect(400);
     await request(app).put(api('/directory/goftino/message')).send({ body: '' }).expect(200);
     expect((await request(app).get(api('/directory/goftino/next?limit=1')).expect(200)).body.draft).not.toHaveProperty('body');

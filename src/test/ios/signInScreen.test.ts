@@ -51,7 +51,12 @@ describe('the website link under the sign-in form', () => {
 
   it('shows the word and opens the address, and never prints the address', () => {
     const links = struct(login, 'SignInLinks');
-    expect(login).toContain('website: appState.signInWebsiteLink');
+    // RESPOK's screen carries it; WebYar's does not (owner, 2026-12-27).
+    expect(login).toContain('website: AuthPalette.showsWebsite ? appState.signInWebsiteLink : nil,');
+    const palette = read('DesignSystem/Components/BrandFooter.swift');
+    const [respok, webyar] = palette.slice(palette.indexOf('enum AuthPalette')).split('#else');
+    expect(respok).toContain('static let showsWebsite = true');
+    expect(webyar).toContain('static let showsWebsite = false');
     expect(links).toContain('Text(website.title)');
     expect(links).toContain('openURL(website.url)');
     expect(links).toContain('.accessibilityIdentifier(A11y.loginWebsite)');
@@ -68,7 +73,7 @@ describe('the website link under the sign-in form', () => {
 describe('the redesigned sign-in screen keeps what it did', () => {
   it('signs in with an email and a password, says what went wrong, and shows that it is working', () => {
     expect(login).toContain('AuthEmailField(');
-    expect(login).toMatch(/SecureField\(Str\.passwordLabel\(language\), text: \$password\)/);
+    expect(login).toMatch(/SecureField\(Str\.passwordLabel\(language\), text: \$password[,)]/);
     expect(login).toContain('Backend.current.logIn(');
     expect(login).toContain('AuthErrorBanner(message: errorMessage)');
     expect(login).toMatch(/PrimaryButton\(\s*title: Str\.logIn\(language\),\s*isLoading: isSubmitting,/);

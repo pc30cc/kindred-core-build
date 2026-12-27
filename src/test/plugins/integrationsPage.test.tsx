@@ -81,6 +81,14 @@ describe('Setup & Integrations', () => {
     expect(within(await screen.findByRole('dialog')).queryByRole('link', { name: 'Go to the plugin' })).toBeNull();
   });
 
+  it('offers our WordPress plugin before the snippet, with the ID it asks for', async () => {
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'WordPress' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('link', { name: 'Download the plugin' }).getAttribute('href')).toBe('/downloads/webyar-live-chat.zip');
+    expect(within(dialog).getByDisplayValue(WS)).toBeTruthy();
+  });
+
   it('offers no snippet that names no address: it says so, and can be asked again', async () => {
     platform.widget = undefined;
     show();

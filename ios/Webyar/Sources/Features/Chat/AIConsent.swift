@@ -5,7 +5,9 @@ import Foundation
 /// That button sends what the operator wrote, with the conversation's recent
 /// messages, to the AI service the platform uses, which writes the reply the
 /// visitor receives. App Review asks for the operator's permission before
-/// personal data goes to a third-party AI, so the first send asks, once.
+/// personal data goes to a third-party AI, and to be told which one, so the
+/// first send asks, once, and names it. If the platform moves to another AI
+/// provider, change the name here and in the site's Privacy Policy.
 ///
 /// Forgotten when the session ends, so the next operator to sign in on this
 /// phone is asked for their own.
@@ -37,10 +39,10 @@ enum AIConsentStr {
 
     static func body(_ l: Language) -> String {
         switch l {
-        case .en: "To write this reply, what you typed and the recent messages of this conversation are sent to the third-party AI service the platform uses. The visitor receives the AI's reply. The Privacy Policy, at the foot of Settings, explains how this data is handled."
-        case .fa: "برای نوشتن این پاسخ، آنچه نوشته‌اید و پیام‌های اخیر این گفتگو به سرویس هوش مصنوعی شخص ثالثی که پلتفرم از آن استفاده می‌کند فرستاده می‌شود. بازدیدکننده پاسخ هوش مصنوعی را دریافت می‌کند. سیاست حفظ حریم خصوصی، در پایین صفحهٔ تنظیمات، توضیح می‌دهد این داده‌ها چگونه نگهداری می‌شوند."
-        case .tr: "Bu yanıtı yazmak için yazdıklarınız ve bu konuşmanın son mesajları, platformun kullandığı üçüncü taraf yapay zekâ hizmetine gönderilir. Ziyaretçi yapay zekânın yanıtını alır. Bu verilerin nasıl işlendiği, Ayarlar'ın en altındaki Gizlilik Politikası'nda açıklanır."
-        case .ar: "لكتابة هذا الرد، يُرسَل ما كتبته والرسائل الأخيرة في هذه المحادثة إلى خدمة الذكاء الاصطناعي الخارجية التي تستخدمها المنصة. ويتلقى الزائر رد الذكاء الاصطناعي. توضح سياسة الخصوصية، في أسفل صفحة الإعدادات، كيفية التعامل مع هذه البيانات."
+        case .en: "To write this reply, what you typed and the recent messages of this conversation are sent to OpenAI, the third-party AI service the platform uses. The visitor receives the AI's reply. The Privacy Policy, at the foot of Settings, explains how this data is handled."
+        case .fa: "برای نوشتن این پاسخ، آنچه نوشته‌اید و پیام‌های اخیر این گفتگو به OpenAI، سرویس هوش مصنوعی شخص ثالثی که پلتفرم از آن استفاده می‌کند، فرستاده می‌شود. بازدیدکننده پاسخ هوش مصنوعی را دریافت می‌کند. سیاست حفظ حریم خصوصی، در پایین صفحهٔ تنظیمات، توضیح می‌دهد این داده‌ها چگونه نگهداری می‌شوند."
+        case .tr: "Bu yanıtı yazmak için yazdıklarınız ve bu konuşmanın son mesajları, platformun kullandığı üçüncü taraf yapay zekâ hizmeti OpenAI'a gönderilir. Ziyaretçi yapay zekânın yanıtını alır. Bu verilerin nasıl işlendiği, Ayarlar'ın en altındaki Gizlilik Politikası'nda açıklanır."
+        case .ar: "لكتابة هذا الرد، يُرسَل ما كتبته والرسائل الأخيرة في هذه المحادثة إلى OpenAI، خدمة الذكاء الاصطناعي الخارجية التي تستخدمها المنصة. ويتلقى الزائر رد الذكاء الاصطناعي. توضح سياسة الخصوصية، في أسفل صفحة الإعدادات، كيفية التعامل مع هذه البيانات."
         }
     }
 

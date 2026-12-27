@@ -57,6 +57,8 @@ export interface CallTurnConfig {
   countries?: string[];
   /** Lifetime of minted relay credentials, in seconds (server default 6 h). */
   credential_ttl_seconds?: number;
+  /** Callers in the named countries connect through the relay alone. An older backend sends none: off. */
+  relay_only?: boolean;
   /** Super Admin's view only (GET /control-plane): the same flag, under its own name. */
   shared_secret_present?: boolean;
   /**
@@ -165,6 +167,7 @@ export interface RtcTurnPatch {
   shared_secret?: string;
   countries?: string[];
   credential_ttl_seconds?: number;
+  relay_only?: boolean;
 }
 
 export interface RtcEndpointsPatch {

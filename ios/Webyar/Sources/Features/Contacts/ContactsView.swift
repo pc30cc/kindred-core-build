@@ -1,83 +1,15 @@
 import SwiftUI
-import Observation
-
-@MainActor
-@Observable
-final class ContactsViewModel {
-    private(set) var state: LoadState<[Contact]> = .loading
-    /// Device and location per contact id, for the avatar's OS mark and flag.
-    private(set) var visitors: [String: VisitorProfile] = [:]
-    var searchText = ""
-
-    private let api: any WebyarAPI
-
-    init(api: any WebyarAPI = Backend.current) {
-        self.api = api
-    }
-
-    var visible: [Contact] {
-        guard let all = state.value else { return [] }
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !query.isEmpty else { return all }
-        return all.filter { contact in
-            [contact.name, contact.email, contact.phone, contact.visitorCode]
-                .contains { $0?.lowercased().contains(query) == true }
-        }
-    }
-
-    func load(workspaceID: String?, appState: AppState) async {
-        guard let workspaceID else {
-            state = .loaded([])
-            return
-        }
-        do {
-            let contacts = try await api.contacts(workspaceID: workspaceID)
-            state = .loaded(contacts)
-            await loadVisitors(contacts, workspaceID: workspaceID)
-        } catch APIError.unauthorized {
-            await appState.handleUnauthorized()
-        } catch let error as APIError {
-            state = .failed(error)
-        } catch {
-            state = .failed(.transport)
-        }
-    }
-
-    func refresh(workspaceID: String?, appState: AppState) async {
-        guard let workspaceID else { return }
-        do {
-            let contacts = try await api.contacts(workspaceID: workspaceID)
-            state = .loaded(contacts)
-            await loadVisitors(contacts, workspaceID: workspaceID)
-        } catch APIError.unauthorized {
-            await appState.handleUnauthorized()
-        } catch {
-            // Keep the list we have.
-        }
-    }
-
-    /// The device and country behind each contact.
-    ///
-    /// One request for the whole page, never one per row — the same rule the
-    /// inbox follows, and the same endpoint, so a visitor cannot appear as an
-    /// Android phone from Türkiye on one screen and as a bare silhouette on
-    /// the next. Decorative: a failure leaves the list rendering exactly as it is.
-    /// A locked contact is not asked about: its row shows nothing of it.
-    private func loadVisitors(_ contacts: [Contact], workspaceID: String) async {
-        let ids = contacts.filter { !$0.isLocked }.map(\.id)
-        guard !ids.isEmpty else {
-            visitors = [:]
-            return
-        }
-        visitors = (try? await api.visitorIntel(workspaceID: workspaceID, contactIDs: ids)) ?? [:]
-    }
-}
 
 struct ContactsView: View {
+    @Binding var path: NavigationPath
+
     @Environment(AppState.self) private var appState
     @Environment(\.locale) private var locale
     @State private var model = ContactsViewModel()
     @State private var isSearching = false
+    /// Cards two across, or one under the other as a list.
+    @AppStorage("contacts.asList") private var asList = true
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private var language: Language { appState.language }
     private var workspaceID: String? { appState.selectedWorkspace?.id }
@@ -89,26 +21,57 @@ struct ContactsView: View {
             // Same chrome as the inbox: a small inline title and a magnifier
             // that brings the in-list field down.
             .navigationTitle(Str.tabContacts(language))
+            .rootBar(Str.tabContacts(language), icon: AppTab.contacts.selectedIcon)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    #if !BRAND_RESPOK
+                    Button {
+                        Haptics.selection()
+                        withAnimation(Theme.Motion.standard) { asList.toggle() }
+                    } label: {
+                        Image(systemName: asList ? "square.grid.2x2" : "list.bullet").barBubble()
+                    }
+                    .accessibilityLabel(StyleStr.contactsLook(language, asList: !asList))
+                    .accessibilityIdentifier(A11y.contactsLook)
+                    #endif
                     Button {
                         // Toggles: the magnifier is the only way in and the only way out,
                         // so a second tap has to close what the first opened.
                         isSearching.toggle()
                     } label: {
-                        Image(systemName: "magnifyingglass")
+                        Image(systemName: "magnifyingglass").barBubble(isLit: isSearching)
                     }
                     .accessibilityLabel(Str.search(language))
                 }
+                .withoutGlass()
             }
+            .inboxPage()
             .floatingTabBarInset()
             .refreshable {
                 await model.refresh(workspaceID: workspaceID, appState: appState)
             }
             .task(id: workspaceID) {
+                model.shelf = .all
                 await model.load(workspaceID: workspaceID, appState: appState)
             }
+            .task(id: model.question) {
+                await model.answer(workspaceID: workspaceID, appState: appState)
+            }
+    }
+
+    /// Nothing narrows the list, so an empty one is an empty book.
+    private var isWholeBook: Bool { model.searchText.isEmpty && model.shelf == .all }
+
+    private var cardInsets: EdgeInsets {
+        EdgeInsets(
+            top: Theme.Space.xs + 2, leading: Theme.screenInset,
+            bottom: Theme.Space.xs + 2, trailing: Theme.screenInset
+        )
+    }
+
+    private var rowInsets: EdgeInsets {
+        EdgeInsets(top: 4, leading: Theme.screenInset, bottom: 4, trailing: Theme.screenInset)
     }
 
     @ViewBuilder
@@ -125,6 +88,7 @@ struct ContactsView: View {
             case .loading:
                 ForEach(0..<10, id: \.self) { _ in
                     ContactRowSkeleton()
+                        .inboxRow()
                 }
 
             case .failed:
@@ -138,18 +102,35 @@ struct ContactsView: View {
                 .listRowSeparator(.hidden)
 
             case .loaded:
-                if model.visible.isEmpty {
+                #if !BRAND_RESPOK
+                if !(model.visible.isEmpty && isWholeBook) {
+                    ContactsHead(shelf: $model.shelf, counts: model.counts, language: language)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(cardInsets)
+                }
+                #endif
+                let shown = model.visible
+                if shown.isEmpty, model.isAsking {
+                    ForEach(0..<6, id: \.self) { _ in
+                        ContactRowSkeleton()
+                            .inboxRow()
+                            .listRowInsets(cardInsets)
+                    }
+                } else if shown.isEmpty, !model.moreFailed, !model.hasMore {
                     EmptyStateView(
-                        systemImage: model.searchText.isEmpty ? "person.2" : "magnifyingglass",
-                        title: model.searchText.isEmpty
+                        systemImage: isWholeBook ? "person.2" : "magnifyingglass",
+                        title: isWholeBook
                             ? Str.contactsEmptyTitle(language)
                             : Str.noResults(language),
-                        message: model.searchText.isEmpty ? Str.contactsEmptyBody(language) : ""
+                        message: isWholeBook ? Str.contactsEmptyBody(language) : ""
                     )
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
                 } else {
-                    ForEach(Array(model.visible.enumerated()), id: \.element.id) { index, contact in
+                    #if BRAND_RESPOK
+                    ForEach(shown) { contact in
                         Group {
                             if contact.isLocked {
                                 LockedContactRow(language: language)
@@ -166,6 +147,60 @@ struct ContactsView: View {
                         // The first row is what the list rests on.
                         .id(contact.id)
                     }
+                    #else
+                    let open = shown.filter { !$0.isLocked }
+                    if asList {
+                        ForEach(open) { contact in
+                            Button { path.append(contact) } label: {
+                                ContactRow(contact: contact, language: language, visitor: model.visitors[contact.id])
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .inboxRow()
+                            }
+                            .buttonStyle(.plain)
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(rowInsets)
+                        }
+                    } else {
+                    let columns = textSize.isAccessibilitySize ? 1 : 2
+                    ForEach(Array(stride(from: 0, to: open.count, by: columns)), id: \.self) { start in
+                        ContactsShelfRow(
+                            contacts: Array(open[start..<min(start + columns, open.count)]),
+                            columns: columns,
+                            visitors: model.visitors,
+                            language: language,
+                            onOpen: { path.append($0) }
+                        )
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(cardInsets)
+                    }
+                    }
+                    ForEach(shown.filter(\.isLocked)) { _ in
+                        LockedContactRow(language: language)
+                            .inboxRow()
+                            .listRowInsets(cardInsets)
+                    }
+                    #endif
+                }
+                // Drawn when the end of the list comes on screen, which is
+                // what asks for the next page; a new one after every page,
+                // so a page that does not fill the screen asks again.
+                if model.moreFailed {
+                    Button(Str.retry(language)) {
+                        Task { await model.retry(workspaceID: workspaceID, appState: appState) }
+                    }
+                    .font(.app(.subheadline, .semibold))
+                    .frame(maxWidth: .infinity, minHeight: Theme.Size.minTouchTarget)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                } else if model.hasMore, !model.isAsking {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, minHeight: Theme.Size.minTouchTarget)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .id("more-\(model.end)")
+                        .onAppear { Task { await model.more(workspaceID: workspaceID, appState: appState) } }
                 }
             }
         }
@@ -173,8 +208,6 @@ struct ContactsView: View {
             ContactDetailView(contact: contact)
         }
     }
-
-    /// The row the list rests on, leaving the search field just above the fold.
 }
 
 /// A contact in the list: avatar, name, and the best secondary identifier we

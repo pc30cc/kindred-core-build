@@ -23,6 +23,7 @@ struct ColleaguesView: View {
 
         content
             .navigationTitle(Str.colleagues(language))
+            .pageBar(Str.colleagues(language), icon: "person.2.fill")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -31,10 +32,11 @@ struct ColleaguesView: View {
                         // so a second tap has to close what the first opened.
                         isSearching.toggle()
                     } label: {
-                        Image(systemName: "magnifyingglass")
+                        Image(systemName: "magnifyingglass").barBubble(isLit: isSearching)
                     }
                     .accessibilityLabel(Str.search(language))
                 }
+                .withoutGlass()
             }
             .refreshable { await model.refresh(workspaceID: workspaceID) }
             .task(id: workspaceID) {
@@ -150,10 +152,10 @@ struct ColleagueRow: View {
                     if unread > 0 {
                         Text(Format.number(unread, language: language))
                             .font(Theme.Typo.metaEmphasis)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(InboxRowStyle.badgeText)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1)
-                            .background(Capsule().fill(Theme.Palette.brand))
+                            .background(Capsule().fill(InboxRowStyle.badge))
                     }
                 }
             }

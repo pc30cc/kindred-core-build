@@ -200,6 +200,38 @@ actor SampleAPI: WebyarAPI {
 
     func contacts(workspaceID: String) async throws -> [Contact] { Self.contacts }
 
+    /// `-WebyarManyContacts`: a book of 230, a page at a time, as the server
+    /// answers.
+    func contactsPage(
+        workspaceID: String, shelf: ContactsShelf, words: String, after: ContactsCursor?, limit: Int
+    ) async throws -> ContactsPage {
+        guard ProcessInfo.processInfo.arguments.contains("-WebyarManyContacts") else {
+            return ContactsPage(contacts: Self.contacts, isWhole: true)
+        }
+        var book = Self.contacts
+        for index in (book.count + 1)...230 {
+            let name: String? = index % 3 == 0 ? nil : "مشتری \(index)"
+            let email: String? = index % 3 == 1 ? "customer\(index)@example.com" : nil
+            book.append(Contact(
+                id: "p-\(index)", workspaceId: "ws-1", name: name, email: email, phone: nil, avatarURL: nil,
+                visitorCode: "C\(index)", createdAt: Self.ago(90000 + index * 60)
+            ))
+        }
+        try await Task.sleep(for: .milliseconds(400))
+        let found = book.filter { contact in
+            guard shelf.holds(contact) else { return false }
+            guard !words.isEmpty else { return true }
+            let said = [contact.name, contact.email, contact.visitorCode].compactMap { $0 }
+            return said.contains { $0.localizedCaseInsensitiveContains(words) }
+        }
+        let last = found.firstIndex { $0.id == after?.beforeID }
+        let start = last.map { $0 + 1 } ?? 0
+        let end = min(start + limit, found.count)
+        let page = Array(found[start..<end])
+        let next = end < found.count ? ContactsCursor(before: "", beforeID: page[page.count - 1].id) : nil
+        return ContactsPage(contacts: page, next: next, counts: after == nil && words.isEmpty ? ContactsCounts(of: book) : nil)
+    }
+
     func claim(conversationID: String, workspaceID: String) async throws {}
 
     func updateConversation(
@@ -1202,7 +1234,7 @@ actor SampleAPI: WebyarAPI {
             ipDisplay: "91.64.xxx.xxx"
         ),
         LiveVisitor(
-            id: "vs-5", presence: .online, currentPage: "https://webyar.app/",
+            id: "vs-5", presence: .online, currentPage: "https://webyar.app/pricing?utm_source=google",
             lastActivityAt: ago(0), startedAt: ago(1), browser: "Edge 128", device: "desktop", os: "Windows",
             geo: VisitorGeo(country: "United Arab Emirates", countryCode: "AE", city: "Dubai", latitude: 25.2048, longitude: 55.2708),
             ipDisplay: "94.200.xxx.xxx"

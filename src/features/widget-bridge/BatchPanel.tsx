@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { randomUuid } from '@/lib/uuid';
 import { bridgeRequest } from './api';
-import { bridgeProviders, type BridgeBatchDraft, type BridgeProvider, type BridgeBatch, type BridgeBatchItem } from '../../../shared/widgetBridge';
+import { bridgeProviders } from './providers';
+import { type BridgeBatchDraft, type BridgeProvider, type BridgeBatch, type BridgeBatchItem } from '../../../shared/widgetBridge';
 import { bridgeProviderLabel } from './providerLabel';
 
 export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: string; enabled: boolean; followup?: BridgeBatchDraft | null }) {

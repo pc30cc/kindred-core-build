@@ -57,6 +57,7 @@ struct EmailThreadView: View {
         .background(Theme.Palette.background)
         .overlay(alignment: .bottom) { banners }
         .navigationTitle(Str.emailInbox(language))
+        .pageBar(Str.emailInbox(language), icon: "envelope.fill")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
         .quickLookPreview($preview)
@@ -125,7 +126,7 @@ struct EmailThreadView: View {
                 // white, so nothing flashes behind it.
                 if page == nil || !drawn {
                     Color.white
-                        .overlay { ProgressView().tint(.gray) }
+                        .overlay { ProgressView().loaderTint(.gray) }
                         .accessibilityHidden(true)
                 }
             }
@@ -229,7 +230,7 @@ struct EmailThreadView: View {
             if downloading {
                 HStack(spacing: Theme.Space.sm) {
                     ProgressView()
-                        .tint(.white)
+                        .loaderTint(.white)
                     Text(EmailStr.downloadingFile(language))
                         .font(.app(.subheadline))
                         .foregroundStyle(.white)

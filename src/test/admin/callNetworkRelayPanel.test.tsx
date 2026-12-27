@@ -228,6 +228,21 @@ describe('who gets the relay, and for how long', () => {
     expect(await save()).toEqual({ turn: { countries: ['IR', 'TR', 'DE'], credential_ttl_seconds: 10800 } });
   });
 
+  it('relay only: off as stored, sent alone when switched, and said in the saved state', async () => {
+    await renderPanel();
+    const toggle = screen.getByRole('switch', { name: c.turnRelayOnly });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(toggle);
+    expect(await save(network({ relay_only: true }))).toEqual({ turn: { relay_only: true } });
+    await waitFor(() =>
+      expect(screen.getByTestId('relay-state').textContent).toBe(fill(c.relayStateCountriesOnly, { countries: 'IR' })));
+  });
+
+  it('relay only cannot be switched on without named countries', async () => {
+    await renderPanel(network({ countries: [] }));
+    expect((screen.getByRole('switch', { name: c.turnRelayOnly }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('an empty list is everyone: sent as [] when it held codes', async () => {
     await renderPanel();
     fireEvent.change(field(c.turnCountries), { target: { value: '' } });

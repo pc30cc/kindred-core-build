@@ -383,7 +383,8 @@ private struct VoiceNoteView: View {
             .buttonStyle(.plain)
         } else if isFetching {
             ProgressView()
-                .tint(tint)
+                .controlSize(.small)
+                .loaderTint(tint)
                 .frame(width: 32, height: 32)
                 .background(Circle().fill(tint.opacity(0.08)))
         } else if unsupported {

@@ -321,6 +321,7 @@ struct TeamThreadView: View {
             // material then shows through.
             .safeAreaInset(edge: .bottom, spacing: 0) { composer }
             .navigationTitle(colleague.displayName)
+            .pageBar(colleague.displayName, icon: "person.fill")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { callButtons }
             .alert(Str.teamCallNeedsMicrophone(language), isPresented: $callNeedsMicrophone) {
@@ -549,12 +550,13 @@ struct TeamThreadView: View {
                 Button {
                     Task { await call(channel) }
                 } label: {
-                    Image(systemName: channel.icon)
+                    Image(systemName: channel.icon).barBubble()
                 }
                 .disabled(calls.call.map { !$0.phase.isOver } ?? false)
                 .accessibilityLabel(channel == .video ? Str.teamCallVideoAction(language) : Str.teamCallVoiceAction(language))
             }
         }
+        .withoutGlass()
     }
 
     /// A call's line calls back with its own channel — through the same

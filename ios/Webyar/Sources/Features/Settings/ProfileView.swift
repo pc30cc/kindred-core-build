@@ -157,6 +157,9 @@ struct ProfileView: View {
         @Bindable var model = model
 
         List {
+            #if !BRAND_RESPOK
+            portrait
+            #else
             Section {
                 VStack(spacing: Theme.Space.md) {
                     // Drawn exactly the way the workspace logo is: the URL
@@ -198,6 +201,7 @@ struct ProfileView: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
+            #endif
 
             Section {
                 HStack(spacing: Theme.Space.lg) {
@@ -246,8 +250,10 @@ struct ProfileView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .inboxPage()
         .dismissesKeyboardOnTap()
         .navigationTitle(Str.profile(language))
+        .pageBar(Str.profile(language), icon: "person.fill")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.load(appState: appState) }
         .onChange(of: photoItem) { _, item in
@@ -264,6 +270,79 @@ struct ProfileView: View {
             Button(Str.ok(language), role: .cancel) { model.message = nil }
         }
     }
+
+    #if !BRAND_RESPOK
+    /// The operator as others see them: the photo with its camera, the name
+    /// and the address, on the card with the faint mark.
+    private var portrait: some View {
+        Section {
+            VStack(spacing: Theme.Space.lg) {
+                Avatar(
+                    name: displayName, imageURL: avatarURL, size: 124,
+                    subject: .member, isBusy: isAvatarUnknown
+                )
+                .padding(6)
+                .overlay(Circle().strokeBorder(Night.chosen, lineWidth: 3))
+                .overlay(alignment: .bottomTrailing) {
+                    PhotoCamera(selection: $photoItem, isDisabled: model.isUploadingPhoto)
+                }
+
+                VStack(spacing: Theme.Space.xs) {
+                    Text(displayName)
+                        .font(.app(.title2, .bold))
+                        .foregroundStyle(Theme.Palette.label)
+                        .lineLimit(2)
+                    if let email = model.account?.email ?? appState.session.user?.email {
+                        Text(email)
+                            .font(.app(.subheadline))
+                            .foregroundStyle(Night.quiet)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .environment(\.layoutDirection, .leftToRight)
+                    }
+                }
+                .multilineTextAlignment(.center)
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Theme.Space.sm) { photoButtons }
+                    VStack(spacing: Theme.Space.sm) { photoButtons }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, Theme.Space.xxl)
+            .padding(.horizontal, Theme.Space.lg)
+            .headCard()
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        }
+    }
+
+    @ViewBuilder
+    private var photoButtons: some View {
+        ChangePhotoButton(
+            title: Str.changePhoto(language), selection: $photoItem, isDisabled: model.isUploadingPhoto
+        )
+        .padding(.horizontal, Theme.Space.lg)
+        .background(Capsule().fill(Night.turquoise.opacity(0.16)))
+
+        if model.account?.profile?.avatarURL != nil {
+            Button(role: .destructive) {
+                Task { await model.removePhoto(appState: appState) }
+            } label: {
+                Text(Str.removePhoto(language))
+                    .font(.app(.subheadline, .semibold))
+                    .foregroundStyle(Theme.Palette.danger)
+                    .frame(minHeight: Theme.Size.minTouchTarget - 8)
+                    .padding(.horizontal, Theme.Space.lg)
+                    .background(Capsule().fill(Theme.Palette.danger.opacity(0.10)))
+            }
+            // Its own tap target, not the row's: see the note in `body`.
+            .buttonStyle(.borderless)
+            .disabled(model.isUploadingPhoto)
+        }
+    }
+    #endif
 
     /// Loads the picked photo and shrinks it before upload.
     ///
@@ -328,3 +407,26 @@ private struct ChangePhotoButton: View {
         .disabled(isDisabled)
     }
 }
+
+#if !BRAND_RESPOK
+/// The camera on the photo's edge: the same choice as "Change photo", where
+/// a thumb looks for it. VoiceOver has the one with words.
+private struct PhotoCamera: View {
+    @Binding var selection: PhotosPickerItem?
+    let isDisabled: Bool
+
+    var body: some View {
+        PhotosPicker(selection: $selection, matching: .images, photoLibrary: .shared()) {
+            Image(systemName: "camera.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Night.onTurquoise)
+                .frame(width: 42, height: 42)
+                .background(Circle().fill(Night.chosen))
+                .overlay(Circle().strokeBorder(Theme.Palette.surface, lineWidth: 3))
+        }
+        .buttonStyle(.borderless)
+        .disabled(isDisabled)
+        .accessibilityHidden(true)
+    }
+}
+#endif

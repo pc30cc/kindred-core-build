@@ -21,6 +21,7 @@ export function editionDownloads(edition) {
   const code = EDITION_CODE[edition];
   return [
     `downloads/${code}-woocommerce.zip`,
+    `downloads/${code}-live-chat.zip`,
     `downloads/${code}-whmcs.zip`,
     `downloads/opencart/4.1/${code}.ocmod.zip`,
     `downloads/opencart/3.0/${code}-oc3.ocmod.zip`,

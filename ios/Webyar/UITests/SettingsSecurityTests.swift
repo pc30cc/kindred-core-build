@@ -58,15 +58,13 @@ final class SettingsSecurityTests: UITestCase {
         app.launchArguments += ["-WebyarScreen", "settings"]
         app.launch()
 
-        let website = reveal(element(A11yID.settingsWebsite))
-        XCTAssertTrue(website.waitForExistence(timeout: 20), "no website link at the foot of Settings")
-        // The name Super Admin gave it, not "Support".
-        XCTAssertTrue(website.label.contains("سایت وبیار"), "the link is not called what Super Admin named it: \(website.label)")
+        XCTAssertTrue(reveal(element(A11yID.settingsVersion)).waitForExistence(timeout: 20), "no foot of Settings")
         XCTAssertTrue(element(A11yID.settingsVersion).exists, "no version")
         XCTAssertTrue(element(A11yID.settingsBuild).exists, "no build")
         // App Review asks for the privacy policy inside the app.
         XCTAssertTrue(reveal(element(A11yID.settingsPrivacyPolicy)).waitForExistence(timeout: 5), "no privacy policy at the foot of Settings")
         XCTAssertTrue(element(A11yID.settingsTerms).exists, "no terms at the foot of Settings")
+        XCTAssertFalse(element(A11yID.settingsWebsite).exists, "WebYar links to its site from Settings")
     }
 
     func testASupportConversationOpensWithWhoIsAsking() {

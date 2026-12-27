@@ -145,6 +145,7 @@ struct EveryInboxSheet: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle(EmailStr.everyInbox(language))
+            .pageBar(EmailStr.everyInbox(language), icon: "tray.2.fill")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

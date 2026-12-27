@@ -132,6 +132,7 @@ interface NetworkForm {
   secretCleared: boolean;
   countries: string;
   ttlHours: string;
+  relayOnly: boolean;
 }
 
 function formFrom(network: CallNetworkBundle): NetworkForm {
@@ -147,6 +148,7 @@ function formFrom(network: CallNetworkBundle): NetworkForm {
     secretCleared: false,
     countries: (network.turn?.countries ?? []).join(', '),
     ttlHours: hoursText(network.turn?.credential_ttl_seconds ?? TURN_TTL_DEFAULT_SECONDS),
+    relayOnly: !!network.turn?.relay_only,
   };
 }
 
@@ -205,6 +207,8 @@ function buildPatch(saved: CallNetworkBundle, form: NetworkForm): { patch: RtcEn
   }
   if (codes.length > MAX_RELAY_COUNTRIES) return { problem: { key: 'admin.voiceVideo.control.turnCountriesTooMany' } };
   if (!sameList(codes, savedTurn?.countries ?? [])) turn.countries = codes;
+
+  if (form.relayOnly !== !!savedTurn?.relay_only) turn.relay_only = form.relayOnly;
 
   // Compared as typed, so a stored lifetime the field shows rounded
   // (1000 s as 0.28 h) is not rewritten by a save that never touched it.
@@ -342,11 +346,19 @@ export function CallControlPlanePanel() {
   // (undefined), which says nothing about the secret.
   const secretUnreadable = hasSecret && network.turn?.shared_secret_fingerprint === null;
   const savedCountries = network.turn?.countries ?? [];
+  // Relay-only works only for named countries; the switch waits for them.
+  const formCountries = parseRelayCountries(form.countries).codes;
+  const countriesNamed = formCountries.length > 0 && !formCountries.includes('*');
   const relayState = !network.turn?.urls?.length
     ? t('admin.voiceVideo.control.relayStateOff')
     : savedCountries.length === 0 || savedCountries.includes('*')
       ? t('admin.voiceVideo.control.relayStateEveryone')
-      : t('admin.voiceVideo.control.relayStateCountries', { countries: savedCountries.join(', ') });
+      : t(
+          network.turn?.relay_only
+            ? 'admin.voiceVideo.control.relayStateCountriesOnly'
+            : 'admin.voiceVideo.control.relayStateCountries',
+          { countries: savedCountries.join(', ') },
+        );
 
   return (
     <div className="space-y-6">
@@ -665,6 +677,19 @@ export function CallControlPlanePanel() {
                 />
                 <p className="text-xs text-muted-foreground">{t('admin.voiceVideo.control.turnTtlHint')}</p>
               </div>
+            </div>
+
+            <div className="flex items-start justify-between gap-4 rounded-md border p-3">
+              <div className="space-y-1">
+                <Label htmlFor="net-turn-relay-only">{t('admin.voiceVideo.control.turnRelayOnly')}</Label>
+                <p className="text-xs text-muted-foreground">{t('admin.voiceVideo.control.turnRelayOnlyHint')}</p>
+              </div>
+              <Switch
+                id="net-turn-relay-only"
+                checked={form.relayOnly}
+                disabled={saving || (!countriesNamed && !form.relayOnly)}
+                onCheckedChange={(v) => editForm({ relayOnly: v })}
+              />
             </div>
 
             {/* A static pair, for a TURN server that has fixed credentials

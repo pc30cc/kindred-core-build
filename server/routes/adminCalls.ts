@@ -244,6 +244,7 @@ const rtcSchema = z.object({
       .min(600, 'The credential lifetime is at least 600 seconds (10 minutes).')
       .max(86400, 'The credential lifetime is at most 86400 seconds (24 hours).')
       .optional(),
+    relay_only: z.boolean().optional(),
   }).partial().optional(),
 });
 

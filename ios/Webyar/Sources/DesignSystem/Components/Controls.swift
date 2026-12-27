@@ -16,6 +16,8 @@ struct PrimaryButton: View {
     var isAuth: Bool = false
     let action: () -> Void
 
+    /// The night's button: a taller capsule that glows once it can be pressed.
+    private var isNight: Bool { isAuth && AuthPalette.inCards }
     private var fill: AnyShapeStyle { isAuth ? AuthPalette.action : AnyShapeStyle(Theme.Palette.brand) }
     private var label: Color {
         guard isAuth else { return .white }
@@ -32,21 +34,21 @@ struct PrimaryButton: View {
 
                 if isLoading {
                     ProgressView()
-                        .progressViewStyle(.circular)
-                        .tint(label)
+                        .loaderTint(label)
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: Theme.Size.minTouchTarget + 6)
+            .frame(height: isNight ? 58 : Theme.Size.minTouchTarget + 6)
             .foregroundStyle(label)
             .background(
-                RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                RoundedRectangle(cornerRadius: isNight ? 29 : Theme.Radius.md, style: .continuous)
                     // Fading the whole button takes the white label down with
                     // it and leaves the title barely readable. Dimming only
                     // the fill keeps the text at full contrast, so a disabled
                     // button still says plainly what it will do.
                     .fill(fill)
                     .opacity(isEnabled && !isLoading ? 1 : 0.4)
+                    .shadow(color: isNight && isEnabled ? AuthPalette.glow.opacity(0.35) : .clear, radius: 18, y: 10)
             )
         }
         .disabled(!isEnabled || isLoading)
@@ -275,6 +277,8 @@ struct OfflineNotice: View {
 /// The unread counter on an inbox row.
 struct UnreadBadge: View {
     let count: Int
+    var fill = Theme.Palette.brand
+    var text = Color.white
     @Environment(\.locale) private var locale
 
     var body: some View {
@@ -285,10 +289,10 @@ struct UnreadBadge: View {
         Text(count > 99 ? "\(Format.number(99, locale: locale))+" : Format.number(count, locale: locale))
             .font(Theme.Typo.metaEmphasis)
             .monospacedDigit()
-            .foregroundStyle(.white)
+            .foregroundStyle(text)
             .padding(.horizontal, Theme.Space.sm)
             .frame(minWidth: 22, minHeight: 20)
-            .background(Capsule().fill(Theme.Palette.brand))
+            .background(Capsule().fill(fill))
             // The digits themselves localize with the reader's language; this
             // only stops the capped form rendering as "+99" under RTL.
             .environment(\.layoutDirection, .leftToRight)

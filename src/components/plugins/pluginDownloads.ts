@@ -48,6 +48,9 @@ const RESPOK_DOWNLOADS = downloadsFor('respok');
 /** The commerce plugin downloads this build offers. */
 export const COMMERCE_PLUGIN_DOWNLOADS: CommercePluginDownloads = SHIPS_IRAN_KIT ? downloadsFor('webyar') : RESPOK_DOWNLOADS;
 
+/** The chat widget for a WordPress site that is not a store of ours (plugins/webyar-live-chat). */
+export const WORDPRESS_CHAT_ZIP: string = SHIPS_IRAN_KIT ? '/downloads/webyar-live-chat.zip' : '/downloads/respok-live-chat.zip';
+
 /**
  * The store runs the Iran-named build of our plugin on the International
  * edition (`plugin_edition` of the connections API). In the Iran edition that

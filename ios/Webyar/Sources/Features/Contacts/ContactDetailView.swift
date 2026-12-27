@@ -31,6 +31,7 @@ struct ContactDetailView: View {
     var body: some View {
         List {
             Section {
+                #if BRAND_RESPOK
                 VStack(spacing: Theme.Space.md) {
                     Avatar(
                         name: displayName,
@@ -50,6 +51,15 @@ struct ContactDetailView: View {
                 .padding(.vertical, Theme.Space.lg)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
+                #else
+                ContactIdentityCard(
+                    contact: contact, name: displayName, visitor: visitor,
+                    emailTitle: Str.emailLabel(language), phoneTitle: phoneLabel
+                )
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                #endif
             }
 
             if hasDetails {
@@ -75,6 +85,7 @@ struct ContactDetailView: View {
         }
         .listStyle(.insetGrouped)
         .navigationTitle(displayName)
+        .pageBar(displayName, icon: "person.fill")
         .task {
             guard let workspaceID = appState.selectedWorkspace?.id else { return }
             visitor = try? await Backend.current.visitorIntel(

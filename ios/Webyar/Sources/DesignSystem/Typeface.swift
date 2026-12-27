@@ -152,6 +152,10 @@ extension Font {
         guard Typeface.isPersian else { return .system(size: size, weight: weight) }
         return .custom(Typeface.Face(weight).name, fixedSize: size)
     }
+
+    /// The same, for a size its caller already scales with the reader's
+    /// (`@ScaledMetric`) and caps.
+    static func app(fixed size: CGFloat, _ weight: Font.Weight) -> Font { app(size: size, weight) }
 }
 
 /// The text UIKit draws for SwiftUI: navigation bar titles, the bar's text

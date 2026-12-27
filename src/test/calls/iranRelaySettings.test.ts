@@ -417,6 +417,17 @@ describe('PUT /api/admin/calls/rtc-endpoints', () => {
     expect(h.writes).toBe(0);
   });
 
+  it('saves relay_only, audits it by name, and shows it to Super Admin', async () => {
+    h.rows.set(KEY, production({ countries: ['IR'] }));
+    expect((await put({ turn: { relay_only: 'yes' } })).status).toBe(400);
+    expect((await put({ turn: { relay_only: true } })).status).toBe(200);
+    expect(storedTurn().relay_only).toBe(true);
+    expect(storedTurn().countries).toEqual(['IR']);
+    expect((h.audit[0].new_value as Json).changed_fields).toContain('turn.relay_only');
+    const view = (await request(app(withKey)).get('/api/admin/calls/control-plane')).body as Json;
+    expect(view.network.turn.relay_only).toBe(true);
+  });
+
   it('refuses a secret it cannot encrypt, saying why', async () => {
     h.rows.set(KEY, production());
     const res = await put({ turn: { shared_secret: NEW_SECRET } }, withoutKey);

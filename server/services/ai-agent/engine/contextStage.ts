@@ -25,6 +25,7 @@ import { buildRoutingMetadata } from '../runtime/routingRuntime.js';
 import { buildTriggerMetadata } from '../runtime/triggerRuntime.js';
 import { buildToolMetadata } from '../runtime/toolRuntime.js';
 import { getPlatformAllowedLocales } from '../../platformRegion.js';
+import { workspaceLocaleBeyondRegion } from '../workspaceLanguage.js';
 import { visitorAllowList, resolveReplyLanguage, pinnedReplyLocale, earlierVisitorLocale, conversationShownLocale } from '../replyLanguage.js';
 import { promptGuidanceRules } from '../prompt.js';
 import { loadActiveGuidance, type ActiveGuidanceBundle } from '../guidance.js';
@@ -193,6 +194,12 @@ export async function runContextStage(
         ? wsNorm
         : allowList[0];
   }
+  // WebYar answers in Persian; a workspace whose own language is another one
+  // answers in that (workspaceLanguage.ts). With answers in every visitor
+  // language on, what the visitor wrote comes first, and this is what a message
+  // that says no language falls back to.
+  const ownLocale = answered ? null : await workspaceLocaleBeyondRegion(config, workspaceId, ws?.default_locale ?? null);
+  if (ownLocale) locale = ownLocale;
   if (answered) locale = answered.language;
   const multilingual: MultilingualTurn | null = understood
     ? { ...understood.turn, beyondRules: !RULED_LANGUAGES.includes(locale) }
@@ -207,7 +214,7 @@ export async function runContextStage(
     response_language: locale,
     widget_locale: widgetLocale || null,
     reply_language: replyLanguage,
-    language_decision_source: answered ? answered.source : pinnedLocale ? 'workspace_default' : earlierLocale ? 'earlier_message' : langDecision.source,
+    language_decision_source: answered ? answered.source : pinnedLocale || ownLocale ? 'workspace_default' : earlierLocale ? 'earlier_message' : langDecision.source,
     detection_confidence: langDecision.detectionConfidence,
     mixed_language_detected: langDecision.mixedLanguageDetected,
     // How the message was read; what it was read as is not kept.

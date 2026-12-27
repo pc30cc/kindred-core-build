@@ -75,7 +75,8 @@ struct SettingsView: View {
         // The site's address and name are Super Admin's (Mobile App → iOS →
         // In-app settings).
         // In the language on screen, on WebYar's own site (`SiteLinks`).
-        if let website = appState.siteWebsiteURL {
+        // WebYar shows no way out to its site, here or on the sign-in page.
+        if AuthPalette.showsWebsite, let website = appState.siteWebsiteURL {
             links.append(.init(kind: .website, title: appState.websiteLabel, url: website))
         }
         // Super Admin → Mobile App → App Store record; WebYar's follow the
@@ -90,10 +91,29 @@ struct SettingsView: View {
         return links
     }
 
-    var body: some View {
+    /// WebYar's Settings are a page of cards; RESPOK's a grouped list.
+    @ViewBuilder
+    private var page: some View {
+        #if BRAND_RESPOK
+        list
+        #else
+        SettingsHome(
+            profile: profile,
+            support: support.status,
+            isSigningOut: isSigningOut,
+            version: appVersion,
+            build: appBuild,
+            links: footerLinks,
+            onSignOut: { isConfirmingSignOut = true }
+        )
+        #endif
+    }
+
+    #if BRAND_RESPOK
+    private var list: some View {
         @Bindable var appState = appState
 
-        List {
+        return List {
             // The account header doubles as the way into the profile editor —
             // tapping your own name and photo to change them is where anyone
             // looks first.
@@ -237,6 +257,11 @@ struct SettingsView: View {
             }
         }
         .listStyle(.insetGrouped)
+    }
+    #endif
+
+    var body: some View {
+        page
         .navigationDestination(for: SettingsRoute.self) { route in
             switch route {
             case .profile: ProfileView()
@@ -250,6 +275,7 @@ struct SettingsView: View {
             }
         }
         .navigationTitle(Str.tabSettings(language))
+        .rootBar(Str.tabSettings(language), icon: AppTab.settings.selectedIcon)
         .navigationBarTitleDisplayMode(.inline)
         .floatingTabBarInset()
         .task { await loadProfile() }

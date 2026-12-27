@@ -39,6 +39,7 @@ import { resolveAIConfig as e7_resolveAIConfig, executeAICompletion as e7_execut
 import { routeEntriesOf } from '../../services/ai/routing.js';
 import { checkEntitlementFromDB } from '../../middleware/featureGating.js';
 import { getPlatformAllowedLocales } from '../../services/platformRegion.js';
+import { workspaceLocaleBeyondRegion } from '../../services/ai-agent/workspaceLanguage.js';
 import { visitorReplyLocale, workspaceDefaultReplyLocale } from '../../services/ai-agent/replyLanguage.js';
 import { resolveClarificationPolicy } from '../../services/ai-agent/clarification.js';
 import { detectLimitErrorReason } from '../../services/ai-agent/limitHandoff.js';
@@ -349,11 +350,14 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
   });
   const readBy = language ? await translatedReadingLanguage(config, workspaceId, conversationId, auth.userId) : null;
   const decided = readBy ? null : language?.decide() ?? null;
+  // WebYar: a workspace whose own language is not Persian writes in it, unless
+  // the answer's language was found in what the visitor wrote (above).
+  const ownLocale = decided ? null : await workspaceLocaleBeyondRegion(config, workspaceId);
   let responseLocale: string;
   if (readBy) {
     responseLocale = readBy;
-  } else if (pinnedLocale) {
-    responseLocale = pinnedLocale;
+  } else if (ownLocale || pinnedLocale) {
+    responseLocale = (ownLocale || pinnedLocale)!;
   } else if (decided) {
     responseLocale = decided.language;
   } else if (allowed.length === 1) {

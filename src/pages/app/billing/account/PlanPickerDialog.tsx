@@ -91,6 +91,7 @@ export default function PlanPickerDialog({
   workspaceId,
   view,
   preselect = null,
+  openOn = null,
   onDone,
   onPayOnline,
   onTopup,
@@ -101,6 +102,8 @@ export default function PlanPickerDialog({
   view: AccountView;
   /** Opens on this plan and interval (cancel a change, renew a plan that ran out). */
   preselect?: PlanPreselect | null;
+  /** Opens on this tab when it has a plan (the AI card's "See the AI plans"). */
+  openOn?: PlanGroup | null;
   onDone: () => void;
   onPayOnline: (request: PayOnlineRequest) => void;
   /** Top up what the balance is missing (a change at the period end cannot be paid online). */
@@ -131,11 +134,12 @@ export default function PlanPickerDialog({
   // identity: a new `t` must never restart them.
   const tRef = useRef(t);
   tRef.current = t;
-  const atOpen = useRef<{ interval: BillingInterval; planId: string | null; currentPlanId: string | null; onFree: boolean }>({
+  const atOpen = useRef<{ interval: BillingInterval; planId: string | null; currentPlanId: string | null; onFree: boolean; openOn: PlanGroup | null }>({
     interval: 'monthly',
     planId: null,
     currentPlanId: null,
     onFree: false,
+    openOn: null,
   });
   atOpen.current = {
     interval: preselect?.interval ?? paid?.billing_interval ?? 'monthly',
@@ -143,6 +147,7 @@ export default function PlanPickerDialog({
     // The paid plan, else the plan the workspace is on now (a trial's plan, an assigned one).
     currentPlanId: paid?.plan_id ?? view.plan.plan_id ?? null,
     onFree: !paid && view.plan.status !== 'trialing',
+    openOn,
   };
 
   useEffect(() => {
@@ -165,9 +170,10 @@ export default function PlanPickerDialog({
         setPlans(r.plans);
         // Opens on the tab of the plan it was opened on, else of the
         // workspace's plan, else Human support.
-        const { planId, currentPlanId, onFree } = atOpen.current;
+        const { planId, currentPlanId, onFree, openOn: wanted } = atOpen.current;
         const freeId = onFree ? r.plans.find((p) => p.is_free)?.id ?? null : null;
-        setGroup(defaultPlanGroup(r.plans, [planId, currentPlanId, freeId]));
+        const onWanted = wanted !== null && r.plans.some((p) => planGroupOf(p) === wanted);
+        setGroup(onWanted ? wanted : defaultPlanGroup(r.plans, [planId, currentPlanId, freeId]));
       })
       .catch((e) => alive && setLoadError(accountErrorText(e, tRef.current)));
     return () => {

@@ -154,6 +154,14 @@ describe('the operator-assist draft is in a visitor language', () => {
     expect(await draftLanguage('en')).toBe('fa');
   });
 
+  it('WebYar: an English visitor of a Persian workspace gets Persian, a workspace set to English drafts English', async () => {
+    h.visitorText = 'Hello, where is my order?';
+    h.workspaceRow = { default_locale: 'fa' };
+    expect(await draftLanguage('en')).toBe('fa');
+    h.workspaceRow = { default_locale: 'en' };
+    expect(await draftLanguage('fa')).toBe('en');
+  });
+
   it('RESPOK (multi, en and tr): the operator\'s own language, as before', async () => {
     platform(RESPOK);
     h.visitorText = 'Merhaba, fiyat nedir?';
@@ -183,9 +191,9 @@ describe("the draft follows the workspace's reply language", () => {
     expect(await draftLanguage('tr')).toBe('en');
   });
 
-  it("'workspace_default' never leaves the visitors' languages: WebYar's English default still drafts Persian", async () => {
+  it("'workspace_default' on WebYar: a Persian workspace drafts Persian whatever the panel reads", async () => {
     h.instructions = { reply_language: 'workspace_default' };
-    h.workspaceRow = { default_locale: 'en' };
+    h.workspaceRow = { default_locale: 'fa' };
     expect(await draftLanguage('en')).toBe('fa');
   });
 

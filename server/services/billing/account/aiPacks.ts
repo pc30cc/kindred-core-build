@@ -13,6 +13,11 @@
 // The AI wallet counts in IRR; the page shows it in the account currency with
 // the rate the meter charges with (billing_ai_wallet_rate). Without a rate no
 // amount is shown and no pack is offered.
+//
+// A workspace whose plan has no AI (module `ai_assistant`, which every
+// customer AI route requires) is offered no pack and cannot buy one: it could
+// not spend it. Credit it already holds stays and is shown. A payment that
+// settles after the plan changed still delivers its pack.
 // ============================================================================
 
 import type { ServerConfig } from '../../../config.js';
@@ -23,10 +28,12 @@ import { AccountBillingError, getBillingSettings, readAccount } from './index.js
 import { billingMailKey, sendBillingEmail } from './notify.js';
 import { rpc } from './plans.js';
 import { activePacks, creditToWallet, currencyExponent, packLabel, walletToMinor, type AiPack } from '../../../../shared/aiPacks.js';
+import { checkModuleAccess } from '../../../middleware/featureGating.js';
+import { isUnreadableEntitlementReason } from '../entitlementParse.js';
 import { workspaceConversationBasis } from '../../ai/conversationPricing.js';
 import { enqueueKnowledgeBaseCatchup } from '../../ai-agent/knowledgeIndex/kbEvents.js';
 
-export type AiSectionReason = null | 'mode' | 'no_packs' | 'no_rate';
+export type AiSectionReason = null | 'mode' | 'plan' | 'no_packs' | 'no_rate';
 
 export interface AiSection {
   mode: BillingMode;
@@ -43,6 +50,8 @@ export interface AiSection {
   packs: AiPack[];
   sellable: boolean;
   reason: AiSectionReason;
+  /** False when the workspace's plan has no AI: the page offers the AI plans in place of the packs. */
+  plan_has_ai: boolean;
   /**
    * "≈ N conversations" at the workspace's effective model (its saved choice
    * while the plan allows it, else the platform default) and the profile in
@@ -146,6 +155,13 @@ export async function walletOf(config: ServerConfig, workspaceId: string, now = 
   };
 }
 
+/** Whether the workspace can use AI at all (its plan and overrides); null when that cannot be read. */
+async function planHasAi(config: ServerConfig, workspaceId: string): Promise<boolean | null> {
+  const access = await checkModuleAccess(config.supabaseUrl, config.supabaseServiceRoleKey, workspaceId, 'ai_assistant');
+  if (access.allowed) return true;
+  return isUnreadableEntitlementReason(access.reason) ? null : false;
+}
+
 /** The AI part of the billing page: the wallet in the account currency, and the packs on offer. Read-only. */
 export async function aiSection(config: ServerConfig, workspaceId: string): Promise<AiSection> {
   const [mode, account, settings] = await Promise.all([
@@ -154,13 +170,14 @@ export async function aiSection(config: ServerConfig, workspaceId: string): Prom
     getBillingSettings(config),
   ]);
   const currency = account?.currency ?? (await getBillingRegion(config)).currency;
-  const [rate, { wallet, plan_expires_at }, basis] = await Promise.all([
+  const [rate, { wallet, plan_expires_at }, basis, hasAi] = await Promise.all([
     aiWalletRate(config, currency),
     walletOf(config, workspaceId),
     workspaceConversationBasis(config, workspaceId),
+    planHasAi(config, workspaceId),
   ]);
   const offered = activePacks(settings.ai_packs, currency);
-  const reason: AiSectionReason = mode !== 'ENFORCED' ? 'mode' : offered.length === 0 ? 'no_packs' : rate === null ? 'no_rate' : null;
+  const reason: AiSectionReason = mode !== 'ENFORCED' ? 'mode' : hasAi === false ? 'plan' : offered.length === 0 ? 'no_packs' : rate === null ? 'no_rate' : null;
   const display = rate === null
     ? null
     : {
@@ -186,6 +203,8 @@ export async function aiSection(config: ServerConfig, workspaceId: string): Prom
     packs,
     sellable: reason === null,
     reason,
+    // An unreadable plan is not a plan without AI: the card stays, and buying asks again.
+    plan_has_ai: hasAi !== false,
     conversations: {
       cost_wallet: basis.costIrr,
       cost_minor: rate === null ? null : costInMinor(basis.costIrr, rate, currency),
@@ -196,9 +215,12 @@ export async function aiSection(config: ServerConfig, workspaceId: string): Prom
   };
 }
 
-/** Packs are sold only while AI billing is ENFORCED (decision D5). */
-async function assertPacksSold(config: ServerConfig): Promise<void> {
+/** Packs are sold only while AI billing is ENFORCED (decision D5), to a workspace that can use AI. */
+async function assertPacksSold(config: ServerConfig, workspaceId: string): Promise<void> {
   if ((await getBillingMode(config)) !== 'ENFORCED') throw new AccountBillingError('AI_PACKS_UNAVAILABLE', 409);
+  const hasAi = await planHasAi(config, workspaceId);
+  if (hasAi === false) throw new AccountBillingError('AI_PACK_PLAN_REQUIRED', 409);
+  if (hasAi === null) throw new AccountBillingError('AI_PACKS_UNAVAILABLE', 409);
 }
 
 /** What billing_account_buy_ai_pack answers (also a settled ai_pack payment's purpose_result). */
@@ -226,7 +248,7 @@ export async function buyAiPack(
   workspaceId: string,
   input: { packId: string; expectedPriceMinor: number | null; key: string; actorId: string | null },
 ): Promise<AiPackResult> {
-  await assertPacksSold(config);
+  await assertPacksSold(config, workspaceId);
   const result = (await rpc(config, 'billing_account_buy_ai_pack', {
     p_workspace_id: workspaceId,
     p_pack_id: input.packId,
@@ -305,7 +327,7 @@ export async function aiPackNeed(
   workspaceId: string,
   input: { packId: string; expectedPriceMinor?: number | null },
 ): Promise<{ needed: number; currency: string; balance: number; detail: Record<string, unknown> }> {
-  await assertPacksSold(config);
+  await assertPacksSold(config, workspaceId);
   const [account, settings] = await Promise.all([readAccount(config, workspaceId), getBillingSettings(config)]);
   const currency = account?.currency ?? (await getBillingRegion(config)).currency;
   const balance = account?.balance_minor ?? 0;

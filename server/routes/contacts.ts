@@ -69,6 +69,7 @@ import {
   type ContactLockRow,
 } from '../services/contactChatLocks.js';
 import { contactForPanel, withoutStoredIp } from '../services/billing/locks/redact.js';
+import { countContacts, parseContactsPage, readContactsPage } from '../services/contactPages.js';
 
 export const contactsRouter = Router();
 
@@ -381,6 +382,24 @@ contactsRouter.get('/', async (req, res) => {
     if (!(await contactsPlanAllows(req, res, config, workspaceId))) return;
 
     const sb = getServiceClient(config);
+    // `?limit=`: one page of it, for a list that reads on as it is scrolled.
+    const asked = parseContactsPage(req.query);
+    if (asked === 'invalid') return res.status(400).json({ error: 'invalid_page' });
+    if (asked) {
+      const [page, locks, counts] = await Promise.all([
+        readContactsPage(sb, workspaceId, asked),
+        resolveContactChatLocks(config, workspaceId),
+        // With the first page only: the ones after it change no total.
+        asked.before || asked.q ? null : countContacts(sb, workspaceId),
+      ]);
+      if (page.error) return res.status(500).json({ error: page.error.message });
+      const contacts = page.rows
+        .map((row) => contactRowForPanel(locks, row))
+        // A locked contact says nothing of itself, not even that it matched.
+        .filter((c) => !c.locked || (asked.shelf === 'all' && !asked.q));
+      await hydrateContactAvatars(config, workspaceId, contacts.filter((c) => !c.locked));
+      return res.json({ contacts, next: page.next, ...(counts ? { counts } : {}) });
+    }
     // Every contact, paged: one read stops at DATABASE_MAX_ROWS (1000)
     // without a word, and the page's total ("N contacts") is this list's length.
     const [{ data, error }, locks] = await Promise.all([

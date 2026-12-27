@@ -505,6 +505,53 @@ struct ContactsResponse: Decodable, Sendable {
     let contacts: [Contact]
 }
 
+/// Where a page of contacts ends, exactly as the server gave it.
+struct ContactsCursor: Codable, Hashable, Sendable {
+    let before: String
+    let beforeID: String
+
+    enum CodingKeys: String, CodingKey {
+        case before
+        case beforeID = "before_id"
+    }
+}
+
+/// How many contacts there are, and how many said who they are.
+struct ContactsCounts: Codable, Hashable, Sendable {
+    let all: Int
+    let known: Int
+    let anonymous: Int
+}
+
+/// A page of contacts — or, from a server that knows no pages, everybody.
+struct ContactsPage: Decodable, Sendable {
+    let contacts: [Contact]
+    /// Nil on the last page.
+    let next: ContactsCursor?
+    /// With the first page only.
+    let counts: ContactsCounts?
+    /// Everybody at once: neither the shelf nor the words were looked at.
+    let isWhole: Bool
+
+    init(contacts: [Contact], next: ContactsCursor? = nil, counts: ContactsCounts? = nil, isWhole: Bool = false) {
+        self.contacts = contacts
+        self.next = next
+        self.counts = counts
+        self.isWhole = isWhole
+    }
+
+    private enum CodingKeys: String, CodingKey { case contacts, next, counts }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        contacts = try values.decode([Contact].self, forKey: .contacts)
+        next = try values.decodeIfPresent(ContactsCursor.self, forKey: .next)
+        counts = try values.decodeIfPresent(ContactsCounts.self, forKey: .counts)
+        // A page always says what comes next, if only that nothing does.
+        isWhole = !values.contains(.next)
+    }
+}
+
 /// The shape the API uses for every failure.
 struct ErrorResponse: Decodable, Sendable {
     let error: String?

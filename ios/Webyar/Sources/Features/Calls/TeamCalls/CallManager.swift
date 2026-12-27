@@ -1206,7 +1206,13 @@ final class CallManager {
         //   app does not show its end screen again when it is opened.
         // Anything else lingers a moment so the outcome can be read. The
         // first two are `TeamCallEnd.closesRingAtOnce`, Android's rule too.
+        #if BRAND_RESPOK
         let closesAtOnce = wasRingingHere && end.closesRingAtOnce
+        #else
+        // WebYar's also goes at once when End was pressed on this phone:
+        // whoever hung up does not need to be told that they did.
+        let closesAtOnce = (wasRingingHere && end.closesRingAtOnce) || end == .hungUp || (tellServer && end == .cancelled)
+        #endif
         let notInFront = UIApplication.shared.applicationState != .active
         if closesAtOnce || notInFront {
             self.call = nil
@@ -1478,3 +1484,17 @@ enum SignOutRace {
         }
     }
 }
+
+#if DEBUG
+extension CallManager {
+    /// A colleague's call drawn for a screenshot (`SampleRoute`): nobody is
+    /// rung, and neither CallKit nor the server hears of it.
+    func showSample(incoming: Bool) {
+        call = ActiveTeamCall(
+            uuid: UUID(), direction: incoming ? .incoming : .outgoing, channel: incoming ? .video : .audio,
+            peerProfileName: "سارا محمدی", peerAvatarURL: nil, phase: .ringing,
+            knownToCallKit: false, isSpeakerOn: false, isCameraOn: incoming
+        )
+    }
+}
+#endif

@@ -252,6 +252,53 @@ describe('the relay goes only to the countries it is for', () => {
   });
 });
 
+describe('relay_only: the named countries connect through the relay alone', () => {
+  const policy = async (turn: Row, req?: Request) => {
+    h.rows.set('call_rtc_endpoints', relayRow(turn));
+    invalidateRtcCache();
+    return (await buildTokenNetworkBundle(config, CALL_ID, 600, req)).network.ice_policy;
+  };
+
+  it('forces a caller in the list and nobody else', async () => {
+    expect(await policy({ relay_only: true }, viaCloudflare('IR'))).toBe('relay');
+    for (const req of [viaCloudflare('TR'), viaCloudflare(null), spoofed('IR'), undefined]) {
+      expect(await policy({ relay_only: true }, req)).toBe('all');
+    }
+  });
+
+  it('is off until it is saved as true', async () => {
+    for (const relay_only of [undefined, false, 'true', 1]) {
+      expect(await policy({ relay_only }, viaCloudflare('IR'))).toBe('all');
+    }
+  });
+
+  it('forces nobody without named countries', async () => {
+    for (const countries of [undefined, [], ['*'], ['IR', '*']]) {
+      expect(await policy({ relay_only: true, countries }, viaCloudflare('IR'))).toBe('all');
+    }
+  });
+
+  /** Relay-only with nothing to relay through is a call that never connects. */
+  it('forces nobody who holds no usable relay', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(await policy({ relay_only: true, shared_secret_enc: sealed(SECRET, 'c'.repeat(64)) }, viaCloudflare('IR'))).toBe('all');
+    expect(await policy({ relay_only: true, urls: ['stun:203.0.113.7:3478'] }, viaCloudflare('IR'))).toBe('all');
+    expect(await policy({ relay_only: true, urls: [] }, viaCloudflare('IR'))).toBe('all');
+  });
+
+  it('reaches the token answer both ways an app reads it, and the setting itself does not', async () => {
+    h.rows.set('call_rtc_endpoints', relayRow({ relay_only: true }));
+    const { body } = await issueParticipantToken(
+      config,
+      { id: CALL_ID, workspace_id: 'ws-1', provider: 'livekit', provider_room_id: `room-${CALL_ID}` },
+      { participantType: 'internal', participantId: 'user-1', displayName: 'Sara', req: viaCloudflare('IR') },
+    );
+    expect(body.ice_policy).toBe('relay');
+    expect((body.network as Row).ice_policy).toBe('relay');
+    expect(JSON.stringify(body)).not.toContain('relay_only');
+  });
+});
+
 // ═══ What a client is handed ═══════════════════════════════════════
 
 describe('the token answer', () => {

@@ -20,6 +20,20 @@ import SwiftUI
 /// is the difference between a transition and a cut.
 struct AuthBackdrop: View {
     var body: some View {
+        if AuthPalette.inCards {
+            // The app's own page, by day or by night as the phone is.
+            LinearGradient(
+                colors: [AuthPalette.glow.opacity(0.10), .clear], startPoint: .top, endPoint: .center
+            )
+            .background(Theme.Palette.background)
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
+        } else {
+            day
+        }
+    }
+
+    private var day: some View {
         ZStack {
             Color("LaunchBackground")
 
@@ -32,6 +46,56 @@ struct AuthBackdrop: View {
         }
         .ignoresSafeArea()
         .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Head
+
+/// The head of sign in: the brand's symbol and what the product does while
+/// nobody is watching, on the card every page of the app begins with.
+struct AuthNightHead: View {
+    let title: String
+    let subtitle: String
+
+    @ScaledMetric(relativeTo: .largeTitle) private var symbol: CGFloat = 46
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            NightSymbol(height: min(symbol, 72))
+                .padding(.bottom, Theme.Space.lg)
+
+            Text(title)
+                .font(.app(.title2, .bold))
+                .foregroundStyle(Theme.Palette.label)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+
+            Text(subtitle)
+                .font(.app(.subheadline))
+                .foregroundStyle(Night.quiet)
+                .padding(.top, Theme.Space.sm)
+        }
+        .multilineTextAlignment(.leading)
+        .padding(Theme.Space.xl)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .headCard()
+    }
+}
+
+/// What holds the form: a card of the app's own, where the form is not one
+/// itself.
+struct AuthPanel<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        let stack = VStack(spacing: 0) { content }
+        if AuthPalette.inCards {
+            stack
+                .padding(Theme.Space.lg)
+                .headCard(showsMark: false)
+        } else {
+            stack
+        }
     }
 }
 
@@ -51,6 +115,15 @@ struct AuthCard<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
+        if AuthPalette.inCards {
+            // Each field is a capsule of its own there (`AuthFieldRow`).
+            content
+        } else {
+            card
+        }
+    }
+
+    private var card: some View {
         content
             .background(
                 RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
@@ -75,6 +148,15 @@ struct AuthCard<Content: View>: View {
 /// reaching a static through it means naming both placeholders at the call
 /// site, which says nothing and breaks the moment a row gains an accessory.
 enum AuthField {
+    /// The room a row without an accessory leaves at its end.
+    static let trailing: CGFloat = AuthPalette.inCards ? 0 : Theme.Space.md
+
+    /// What an empty field says. The system's grey is too faint on the tinted
+    /// capsules; nil leaves it to the system.
+    static func prompt(_ text: String) -> Text? {
+        AuthPalette.inCards ? Text(text).foregroundStyle(Theme.Palette.labelSecondary) : nil
+    }
+
     /// The icon column. Fixed rather than sized to the glyph, which is the
     /// whole point: it is what keeps every field's text starting on exactly
     /// the same vertical line, on both screens, whichever icon a row carries.
@@ -118,9 +200,43 @@ struct AuthFieldRow<Content: View, Trailing: View>: View {
 
             trailing
         }
-        .frame(minHeight: Theme.Size.minTouchTarget + 6)
-        .padding(.trailing, Theme.Space.xs)
+        .frame(minHeight: AuthPalette.inCards ? 58 : Theme.Size.minTouchTarget + 6)
+        .padding(.leading, AuthPalette.inCards ? Theme.Space.xs : 0)
+        .padding(.trailing, AuthPalette.inCards ? Theme.Space.md : Theme.Space.xs)
+        .modifier(AuthNightField(isActive: isActive))
         .environment(\.layoutDirection, .leftToRight)
+    }
+}
+
+/// A field as a capsule of its own, whose edge lights up in turquoise while
+/// the caret is in it.
+private struct AuthNightField: ViewModifier {
+    let isActive: Bool
+
+    func body(content: Content) -> some View {
+        if AuthPalette.inCards {
+            content
+                .background(Capsule().fill(Night.fill))
+                .overlay(Capsule().strokeBorder(
+                    isActive ? AuthPalette.link : Night.edge, lineWidth: isActive ? 1.5 : 1
+                ))
+                .background(Capsule().stroke(AuthPalette.glow.opacity(isActive ? 0.26 : 0), lineWidth: 9))
+                .contentShape(Capsule())
+                .animation(Theme.Motion.standard, value: isActive)
+        } else {
+            content
+        }
+    }
+}
+
+/// Between two fields: a hairline inside the card they share; nothing between
+/// capsules that stand apart.
+struct AuthFieldDivider: View {
+    var body: some View {
+        if !AuthPalette.inCards {
+            Divider()
+                .padding(.leading, AuthField.gutter)
+        }
     }
 }
 
@@ -131,7 +247,7 @@ struct AuthFieldGroup<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: AuthPalette.inCards ? Theme.Space.md : 0) {
             content
         }
         .environment(\.layoutDirection, .leftToRight)
@@ -193,7 +309,7 @@ struct AuthEmailField: View {
     var onSubmit: () -> Void = {}
 
     var body: some View {
-        TextField(placeholder, text: $text)
+        TextField(placeholder, text: $text, prompt: AuthField.prompt(placeholder))
             .textContentType(.username)
             .keyboardType(.emailAddress)
             .textInputAutocapitalization(.never)
@@ -202,5 +318,24 @@ struct AuthEmailField: View {
             .onSubmit(onSubmit)
             .environment(\.layoutDirection, .leftToRight)
             .multilineTextAlignment(.leading)
+    }
+}
+
+/// Where the name is signed at the foot of the screen, what scrolls under it
+/// fades away: with large text or on a short phone the form is taller than
+/// the screen, and the two would be read on top of each other. Off while
+/// typing, when the keyboard covers that place.
+struct AuthFootFade: View {
+    let isOn: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Rectangle()
+            if AuthPalette.inCards, isOn {
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: Theme.Space.sm)
+                Color.clear.frame(height: BrandFooter.clearance)
+            }
+        }
     }
 }

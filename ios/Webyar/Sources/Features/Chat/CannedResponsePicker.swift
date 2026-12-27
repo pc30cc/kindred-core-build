@@ -70,6 +70,7 @@ struct CannedResponsePicker: View {
         NavigationStack {
             content
                 .navigationTitle(Str.shortcuts(language))
+                .pageBar(Str.shortcuts(language), icon: "bolt.fill")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {

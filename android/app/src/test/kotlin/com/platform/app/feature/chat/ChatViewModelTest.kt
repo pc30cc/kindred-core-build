@@ -1,5 +1,6 @@
 package com.platform.app.feature.chat
 
+import com.platform.app.core.model.ConversationStatus
 import com.platform.app.core.model.CannedResponse
 import com.platform.app.core.model.CannedText
 import com.platform.app.core.model.InboxFilter
@@ -80,6 +81,28 @@ class ChatViewModelTest {
         testScheduler.advanceUntilIdle()
 
         assertEquals("روی راهم", api.messages(conversation.id).last().body)
+    }
+
+    /** Resolved or closed from inside, the chat hands the operator back to the list. */
+    @Test
+    fun `resolving or closing ends the screen and pending does not`() = runTest(dispatcher) {
+        val api = SampleApi()
+        val conversation = api.conversations("ws-1", InboxFilter.OPEN).first()
+        val chat = model(api)
+        chat.open(conversation, "ws-1")
+        testScheduler.advanceUntilIdle()
+
+        chat.setStatus(ConversationStatus.PENDING)
+        testScheduler.advanceUntilIdle()
+        assertEquals(false, chat.ended.value)
+
+        for (status in listOf(ConversationStatus.RESOLVED, ConversationStatus.CLOSED)) {
+            chat.setStatus(status)
+            testScheduler.advanceUntilIdle()
+            assertEquals(true, chat.ended.value)
+            chat.endShown()
+            assertEquals(false, chat.ended.value)
+        }
     }
 
     @Test

@@ -8,7 +8,7 @@ loader is on screen from the first instant, and `LaunchView` takes over in
 the same place and starts it turning.
 
 So this has to be `LaunchLoader` (ios/Webyar/Sources/App/WebyarApp.swift)
-at rest, to the pixel it can be: the same sizes, line widths, colours and
+or `BubbleLoader` (Sources/DesignSystem/Components/BrandLoader.swift) at rest, to the pixel it can be: the same sizes, line widths, colours and
 starting angles. It reads nothing from the Swift file — keep the numbers
 below in step with it (the colours with `BrandPalette`, BrandFooter.swift)
 and run this again after changing either:
@@ -16,8 +16,9 @@ and run this again after changing either:
     python3 scripts/ios/render-launch-loader.py                 # both brands
     python3 scripts/ios/render-launch-loader.py --brand respok  # one
 
-One loader per brand, each into its own asset catalog: WebYar's into
-Resources/Assets.xcassets (the kit's turquoise), RESPOK's into
+One loader per brand, each into its own asset catalog: WebYar's — the kit's
+speech bubble with its three dots, `BubbleLoader` at rest — into
+Resources/Assets.xcassets, RESPOK's comet (`LaunchLoader`) into
 Brands/Respok/Assets.xcassets (Signal, with Ink — white on a dark screen).
 Each at 2x and 3x, light and dark (RESPOK's second colour, and so its track,
 differs by appearance). Needs Pillow.
@@ -52,13 +53,10 @@ BEAD_GLOW = 3        # the bead's `shadow` radius
 INK = (0.086, 0.078, 0.169)     # RESPOK Ink #16142B
 WHITE = (1.0, 1.0, 1.0)
 BRANDS = {
-    # WebYar brand kit: deep turquoise #0B7D6C → the icon's #2EDFC0; the ring #16C7A8.
+    # WebYar brand kit: the symbol, in the icon's gradient #2EDFC0 → #0B8A78.
     'webyar': {
         'out': os.path.join(APP, 'Resources', 'Assets.xcassets', 'LaunchLoader.imageset'),
-        'deep': (0.043, 0.490, 0.424),
-        'bright': (0.180, 0.875, 0.753),
-        'second': {'light': (0.180, 0.875, 0.753), 'dark': (0.180, 0.875, 0.753)},
-        'track': {'light': (0.086, 0.780, 0.659), 'dark': (0.086, 0.780, 0.659)},
+        'bubble': ((0.180, 0.875, 0.753), (0.043, 0.541, 0.471)),
     },
     # RESPOK brand kit, Thread / Signal: Signal Deep #D3361A → Signal #FF5A3C; Ink, or white on dark.
     'respok': {
@@ -71,6 +69,23 @@ BRANDS = {
 }
 
 SUPERSAMPLE = 4
+
+# BubbleLoader, in points, and the symbol's own numbers (`BrandBubble`).
+BUBBLE_CANVAS = 72
+BUBBLE_HEIGHT = 64
+BUBBLE_BOX = (19.51, 9.9, 60.99, 80.18)
+BUBBLE_START = (79.71, 44.57)
+BUBBLE_CURVES = [
+    ((81.46, 32.08), (75.22, 19.83), (64.09, 13.91)),
+    ((52.95, 7.99), (39.30, 9.66), (29.93, 18.10)),
+    ((20.56, 26.54), (17.47, 39.94), (22.20, 51.63)),
+    ((26.92, 63.32), (38.45, 70.81), (51.05, 70.37)),
+    ((41.17, 70.72), (33.25, 78.68), (32.97, 88.57)),
+    ((32.95, 89.10), (32.53, 89.54), (32.00, 89.58)),
+    ((56.47, 87.58), (76.29, 68.88), (79.71, 44.57)),
+]
+BUBBLE_DOTS = [(37.4, 40.39), (50.0, 40.39), (62.6, 40.39)]
+BUBBLE_DOT = 5.1     # half a dot's diagonal
 
 
 def lerp(a, b, t):
@@ -94,7 +109,46 @@ def over(dst, rgb, alpha):
             rgb[2] * alpha + b * (1 - alpha), alpha + a * (1 - alpha))
 
 
+def render_bubble(brand, scale):
+    """The symbol with its dots cut out, under its gradient (corner to corner)."""
+    px = BUBBLE_CANVAS * scale * SUPERSAMPLE
+    x0, y0, w, h = BUBBLE_BOX
+    k = BUBBLE_HEIGHT * scale * SUPERSAMPLE / h
+
+    def place(p):
+        return (px / 2 + (p[0] - x0 - w / 2) * k, px / 2 + (p[1] - y0 - h / 2) * k)
+
+    outline, p0 = [], BUBBLE_START
+    for c1, c2, end in BUBBLE_CURVES:
+        for n in range(64):
+            t = n / 64
+            a, b, c, d = (1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3
+            outline.append(place(tuple(a * p0[i] + b * c1[i] + c * c2[i] + d * end[i] for i in (0, 1))))
+        p0 = end
+    mask = Image.new('L', (px, px), 0)
+    draw = ImageDraw.Draw(mask)
+    draw.polygon(outline, fill=255)
+    for (x, y) in BUBBLE_DOTS:
+        r = BUBBLE_DOT
+        draw.polygon([place(q) for q in ((x, y - r), (x + r, y), (x, y + r), (x - r, y))], fill=0)
+
+    start, stop = brand['bubble']
+    (left, top), (right, bottom) = place((x0, y0)), place((x0 + w, y0 + h))
+    dx, dy = right - left, bottom - top
+    size = BUBBLE_CANVAS * scale
+    image = Image.new('RGB', (size, size))
+    image.putdata([
+        tuple(round(v * 255) for v in lerp(start, stop, min(1, max(0, (
+            ((i + 0.5) * SUPERSAMPLE - left) * dx + ((j + 0.5) * SUPERSAMPLE - top) * dy) / (dx * dx + dy * dy)))))
+        for j in range(size) for i in range(size)
+    ])
+    image.putalpha(mask.resize((size, size), Image.LANCZOS))
+    return image
+
+
 def render(brand, scale, appearance):
+    if 'bubble' in brand:
+        return render_bubble(brand, scale)
     px = CANVAS * scale * SUPERSAMPLE
     unit = scale * SUPERSAMPLE          # pixels per point
     centre = px / 2

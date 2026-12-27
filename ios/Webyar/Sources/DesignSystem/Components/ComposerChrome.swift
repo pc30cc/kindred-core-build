@@ -18,21 +18,33 @@ import SwiftUI
 
 /// The container: one radius, one fill, one border, one inset.
 struct ComposerPill: ViewModifier {
+    #if BRAND_RESPOK
+    private static let radius = Theme.Radius.xl
+    private static let inset = Theme.Space.xs
+    private static let edge = Theme.Palette.separator.opacity(0.6)
+    private static let line: CGFloat = 0.5
+    #else
+    private static let radius: CGFloat = 26
+    private static let inset = Theme.Space.sm
+    private static let edge = Night.edge
+    private static let line: CGFloat = 1
+    #endif
+
     func body(content: Content) -> some View {
         content
-            .padding(Theme.Space.xs)
+            .padding(Self.inset)
             .background(
-                RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous)
+                RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
                     .fill(Theme.Palette.surface)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous)
-                    .strokeBorder(Theme.Palette.separator.opacity(0.6), lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+                    .strokeBorder(Self.edge, lineWidth: Self.line)
             )
             // The whole pill is the tap target. Tapping the padding beside the
             // text used to do nothing at all, which reads as a field that will
             // not open.
-            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
     }
 }
 
@@ -85,6 +97,10 @@ struct ComposerGlyph: View {
                     Circle()
                         .fill(Theme.Palette.brand.opacity(0.12))
                         .padding(1)
+                } else {
+                    #if !BRAND_RESPOK
+                    Circle().fill(Night.fill)
+                    #endif
                 }
             }
             .contentShape(Rectangle())

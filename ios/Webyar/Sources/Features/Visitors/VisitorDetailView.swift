@@ -34,6 +34,7 @@ struct VisitorDetailView: View {
             }
         }
         .navigationTitle(Str.visitorDetails(language))
+        .pageBar(Str.visitorDetails(language), icon: "person.text.rectangle.fill")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: sessionID) {
             await model.loadHistory(sessionID: sessionID, workspaceID: workspaceID, appState: appState)

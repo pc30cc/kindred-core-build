@@ -805,8 +805,8 @@ final class AppState {
     /// else the app's own word.
     var websiteLabel: String { appConfig.websiteName(language) ?? SettingsStr.website(language) }
 
-    /// The website row's link in the language on screen (WebYar: `/en`, `/tr`,
-    /// `/ar`, Persian at the root; RESPOK as configured), `SiteLinks`.
+    /// The website row's link in the language on screen (WebYar: `/fa`, `/en`,
+    /// `/tr`, `/ar`; RESPOK as configured), `SiteLinks`.
     var siteWebsiteURL: URL? { SiteLinks.website(siteRoot ?? websiteURL, language: language) }
 
     /// The site the language-following links are built on: the website link Super Admin

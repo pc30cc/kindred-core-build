@@ -1964,6 +1964,22 @@ actor APIClient {
         )
         return try await perform(request, as: ContactsResponse.self).contacts
     }
+
+    func contactsPage(
+        workspaceID: String, shelf: ContactsShelf, words: String, after: ContactsCursor?, limit: Int
+    ) async throws -> ContactsPage {
+        var query = [
+            URLQueryItem(name: "workspace_id", value: workspaceID),
+            URLQueryItem(name: "limit", value: String(limit)),
+        ]
+        if shelf != .all { query.append(URLQueryItem(name: "shelf", value: shelf.rawValue)) }
+        if !words.isEmpty { query.append(URLQueryItem(name: "q", value: String(words.prefix(200)))) }
+        if let after {
+            query.append(URLQueryItem(name: "before", value: after.before))
+            query.append(URLQueryItem(name: "before_id", value: after.beforeID))
+        }
+        return try await perform(try makeRequest("GET", "/api/contacts", query: query), as: ContactsPage.self)
+    }
 }
 
 /// The inbox queues, expressed the way the API wants them.

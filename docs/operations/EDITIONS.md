@@ -105,7 +105,11 @@ What visitors and customers read keeps the region's rule
 (`getPlatformAllowedLocales`, `clampLocaleToPlatformRegion`,
 `allowedLocalesFor`): in Iran the chat widget, AI replies, Telegram, e-mail
 templates, knowledge base and canned responses stay Persian, whatever the
-panel's languages are. So do these, though operators or the public reach
+panel's languages are. One exception (owner, 2026-12-27): in a workspace whose
+own language (`workspaces.default_locale`) is English or Turkish the AI's
+answer, the operator's AI draft and "Send with AI" are in that language
+(`server/services/ai-agent/workspaceLanguage.ts`). WebYar's workspaces are
+Persian (migration 449). So do these, though operators or the public reach
 them from the panel:
 
 - E-mails to operators (transcripts, digests, offline messages) are written
@@ -677,7 +681,7 @@ the language a first visit should open in (`en`).
 | `Web Yar` / `WebYar` / `Webyar` → `RESPOK` | brand tokens in every translation, push copy, legal pages, the call widget credit, the mobile sign-in fallback, the notification template preview and the admin test push | the set-up steps of every plugin (Plugins → its page), Settings → Notifications hints, a privacy-mode push, /privacy, the call widget footer all say RESPOK |
 | `info@webyar.ai` → `support@respok.app` | `{{supportEmail}}` = support@<site host> from `platform_domains` | /contact and /privacy show support@respok.app; the form opens a mail to it |
 | `(e.g. https://webyar.ai)` → `(e.g. https://respok.app)` | `{{siteUrl}}` | Super Admin → Mobile app → website URL hint |
-| Persian toasts → English (new version / refresh / intro message on, off, saved / saving failed) | i18n keys `appUpdate.*` and `aiAgent.settings.texts.*` (the whole AI agent settings card, not only its toasts) in the reader's language | AI agent → Settings in English: toggle and save the intro message; the PWA update prompt is English |
+| Persian toasts → English (new version / refresh / intro message on, off, saved / saving failed) | the new-version toast is gone in both brands (owner, 2026-12-27); i18n keys `aiAgent.settings.texts.*` (the whole AI agent settings card, not only its toasts) in the reader's language | AI agent → Settings in English: toggle and save the intro message; the PWA update prompt is English |
 | `runtime-config.js` `defaultLocale` fa → en | the International edition opens in the platform's `default_locale` (from `boot.js` on a first visit, the public config after); the deployment file's value is used by the Iranian edition only | private window → app.respok.app opens in English (boot.js answered before the bundle mounted) |
 | favicon / apple-touch → `/storage/brand/respok-icon.svg` | the kit's icons (`public/brand/intl`) from the cached edition, and on a first visit from `boot.js` (`index.html`, `PlatformBrandingGate`); a symbol uploaded in Super Admin → Branding replaces them (no `/storage/brand/...` file is used) | private window: the tab icon is RESPOK's from the first paint |
 | bundled `webyar-logo` png → `/storage/brand/respok-mark.svg` | `BrandLogo` shows the kit's app icon in the International edition, or the uploaded symbol | sidebar fallback, auth screens and legal pages show the RESPOK mark |

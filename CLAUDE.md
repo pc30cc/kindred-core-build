@@ -100,6 +100,11 @@ dashboard, its sign-in pages, Super Admin and operators' push and API texts;
 what visitors and customers read (widget, AI, Telegram, every e-mail,
 operators' included, help center, knowledge base) keeps the region's
 languages (Persian only in Iran; in Multi the active languages serve both).
+WebYar's AI answers in Persian whatever the visitor writes in; RESPOK's in the
+visitor's language (owner, 2026-12-27). A WebYar workspace is Persian
+(migration 449); one whose `workspaces.default_locale` is `en` or `tr` answers
+in that language (`server/services/ai-agent/workspaceLanguage.ts`), as App
+Review's sample shop does; the review notes say so.
 The default shows for everyone who has not picked a language in a switcher
 (`app-locale-choice`; in Iran the old `app-locale` is never a pick).
 One rule, `shared/panelLanguages.ts`; details in
@@ -371,7 +376,10 @@ change its address, its shared secret (saved encrypted under
 countries; never write `call_rtc_endpoints` by hand. The countries are `IR`
 (empty or `*` is everyone, but the call-centre widget and its console then
 carry none), so callers elsewhere keep LiveKit's own TURN: a client handed
-TURN URLs uses them instead of LiveKit's ICE servers. Never list
+TURN URLs uses them instead of LiveKit's ICE servers. A switch beside the
+countries (`turn.relay_only`, since 2026-12-26, off by default) makes those
+countries' callers use the relay alone; never use the page's "ICE policy" for
+that, it forces everyone. Never list
 LiveKit's own TURN (`turn.webyar.ai`) in those URLs, and `ws_url` stays
 `wss://rt.webyar.ai`. Each token gets its own credential (valid 6 h, the
 page's lifetime) under its caller's name for the day, an opaque hash: the
@@ -434,7 +442,7 @@ Turn the sync off with `launchctl bootout gui/$(id -u)/ai.webyar.xcode-sync`.
 
 WebYar and RESPOK run on `host.respok.app` (public IP `5.39.70.213`, an OVH
 dedicated server: 128 GB RAM, 878 GB RAID1 `/dev/md3`; Desktop Commander
-device `3dcd7c30-0d1a-4bbf-ab08-565c4e0a905c`, listed as `host`), under its
+device `6d3bb7f3-2b4d-4fae-a55c-d11ef442192c`, listed as `host`), under its
 own Coolify (4.5.0 on 2026-10-28; it updates itself nightly). Its dashboard
 has no domain: `http://5.39.70.213:8000`. The owner moved everything there
 from `vps-50cc1602` on 2026-10-28 06:04-06:43 UTC (a cold copy with the same
@@ -965,6 +973,18 @@ over unchanged. A full disk stops Postgres too.
     their backend's: keep them equal. The merge (`2c127b59b`, 06:53 UTC)
     deployed 19 apps by itself; 23, 26, 35, 38, 39, 42 and 43 were queued by
     hand and all were live at 07:06, with the relay's bounce watcher.
+    Then 448 (WebYar's own App Review demo), applied by hand to WebYar on
+    2026-12-27 11:27:33 UTC (owner; ledger 413), with one
+    `SELECT public.app_review_seed()` in the same transaction, after a dry
+    run. Sign-in address and password unchanged. The old functions, the old
+    demo rows and the logs: `/root/webyar-migrate-448/`. RESPOK by its
+    migrator on push; its demo stays as it was.
+    Then 449 (a workspace's language follows the edition), applied by hand to
+    WebYar on 2026-12-27 12:35:53 UTC (owner; ledger 414) after a dry run: all
+    15 workspaces became Persian, then App Review's was set back to English
+    (`default_locale`), which its AI answers in. The values before and the log:
+    `/root/webyar-migrate-449/`. RESPOK by its migrator on push; it changes
+    nothing there.
   - A migration that adds a table to `public` also names it in one of the four
     purge lists of 331 (`admin_reset_operational_tables`, `…_settings_…`,
     `…_identity_…`, `…_permanent_…`: what Super Admin → Database deletes and

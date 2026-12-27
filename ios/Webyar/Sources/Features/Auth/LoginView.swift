@@ -55,42 +55,48 @@ struct LoginView: View {
                         // language picker on a short screen.
                         Spacer(minLength: Theme.Space.lg)
 
-                        hero
-
-                        AuthCard(isFocused: focus != nil) { fields }
-                            .padding(.top, Theme.Space.xxl + Theme.Space.xs)
-
-                        if let errorMessage {
-                            AuthErrorBanner(message: errorMessage)
-                                .padding(.top, Theme.Space.md)
+                        if AuthPalette.inCards {
+                            AuthNightHead(title: StyleStr.loginHeadline(language), subtitle: Str.loginSubtitle(language))
+                        } else {
+                            hero
                         }
 
-                        PrimaryButton(
-                            title: Str.logIn(language),
-                            isLoading: isSubmitting,
-                            isEnabled: canSubmit,
-                            isAuth: true,
-                            action: submit
-                        )
-                        .padding(.top, Theme.Space.xl + Theme.Space.xs)
+                        AuthPanel {
+                            AuthCard(isFocused: focus != nil) { fields }
 
-                        NavigationLink {
-                            PasswordResetView(prefilledEmail: email)
-                        } label: {
-                            Text(Str.forgotPassword(language))
-                                .font(.app(.subheadline, .medium))
-                                .foregroundStyle(AuthPalette.link)
-                                .frame(minHeight: Theme.Size.minTouchTarget)
-                                .padding(.horizontal, Theme.Space.sm)
-                                .contentShape(Rectangle())
+                            if let errorMessage {
+                                AuthErrorBanner(message: errorMessage)
+                                    .padding(.top, Theme.Space.md)
+                            }
+
+                            PrimaryButton(
+                                title: Str.logIn(language),
+                                isLoading: isSubmitting,
+                                isEnabled: canSubmit,
+                                isAuth: true,
+                                action: submit
+                            )
+                            .padding(.top, AuthPalette.inCards ? Theme.Space.lg : Theme.Space.xl + Theme.Space.xs)
+
+                            NavigationLink {
+                                PasswordResetView(prefilledEmail: email)
+                            } label: {
+                                Text(Str.forgotPassword(language))
+                                    .font(.app(.subheadline, .medium))
+                                    .foregroundStyle(AuthPalette.link)
+                                    .frame(minHeight: Theme.Size.minTouchTarget)
+                                    .padding(.horizontal, Theme.Space.sm)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.top, Theme.Space.xs)
                         }
-                        .buttonStyle(.plain)
-                        .padding(.top, Theme.Space.xs)
+                        .padding(.top, AuthPalette.inCards ? Theme.Space.md : Theme.Space.xxl + Theme.Space.xs)
 
                         Spacer(minLength: Theme.Space.xxl)
 
                         SignInLinks(
-                            website: appState.signInWebsiteLink,
+                            website: AuthPalette.showsWebsite ? appState.signInWebsiteLink : nil,
                             legal: appState.siteLegalLinks,
                             language: language
                         )
@@ -113,6 +119,7 @@ struct LoginView: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .scrollBounceBehavior(.basedOnSize)
+                .mask { AuthFootFade(isOn: focus == nil) }
             }
             // Above the scroll view rather than in it, so the form is centred
             // in the room under it and never slides beneath it.
@@ -175,17 +182,16 @@ struct LoginView: View {
                 )
                 .focused($focus, equals: .email)
             }
-            .padding(.trailing, Theme.Space.md)
+            .padding(.trailing, AuthField.trailing)
 
-            Divider()
-                .padding(.leading, AuthField.gutter)
+            AuthFieldDivider()
 
             AuthFieldRow(icon: "lock", isActive: focus == .password) {
                 Group {
                     if showPassword {
-                        TextField(Str.passwordLabel(language), text: $password)
+                        TextField(Str.passwordLabel(language), text: $password, prompt: AuthField.prompt(Str.passwordLabel(language)))
                     } else {
-                        SecureField(Str.passwordLabel(language), text: $password)
+                        SecureField(Str.passwordLabel(language), text: $password, prompt: AuthField.prompt(Str.passwordLabel(language)))
                     }
                 }
                 .textContentType(.password)

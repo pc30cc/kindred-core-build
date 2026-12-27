@@ -325,6 +325,7 @@ enum A11yID {
     static let inboxFilter = "inbox.filter"
     static let searchField = "search.field"
     static let tabBar = "tab.bar"
+    static let contactsLook = "contacts.look"
     static let composerField = "composer.field"
     static func workspaceRow(_ id: String) -> String { "settings.workspace.\(id)" }
     static let shortcutsButton = "composer.shortcuts"

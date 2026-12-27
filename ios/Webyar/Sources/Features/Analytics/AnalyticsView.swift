@@ -32,11 +32,12 @@ struct AnalyticsView: View {
                     .padding(.top, Theme.Space.huge)
                 }
             } else {
-                dashboard
+                page
             }
         }
         .background(Theme.Palette.background)
         .navigationTitle(Str.analyticsTitle(language))
+        .rootBar(Str.analyticsTitle(language), icon: AppTab.analytics.selectedIcon)
         .navigationBarTitleDisplayMode(.inline)
         .floatingTabBarInset()
         .refreshable {
@@ -57,6 +58,17 @@ struct AnalyticsView: View {
         }
     }
 
+    /// WebYar reads its analytics as one report; RESPOK as a dashboard of tabs.
+    @ViewBuilder
+    private var page: some View {
+        #if BRAND_RESPOK
+        dashboard
+        #else
+        AnalyticsReport(model: model, workspaceID: workspaceID, language: language)
+        #endif
+    }
+
+    #if BRAND_RESPOK
     private var dashboard: some View {
         @Bindable var model = model
         return ScrollView {
@@ -66,7 +78,7 @@ struct AnalyticsView: View {
                 AnalyticsSectionStrip(selection: $model.section, language: language)
 
                 if model.failed {
-                    failureBanner
+                    AnalyticsFailureBanner(model: model, language: language)
                 }
                 if model.truncated {
                     Label(Str.analyticsTruncated(language), systemImage: "info.circle")
@@ -106,7 +118,26 @@ struct AnalyticsView: View {
         .animation(Theme.Motion.standard, value: model.live != nil)
     }
 
-    private var failureBanner: some View {
+    @ViewBuilder
+    private var section: some View {
+        switch model.section {
+        case .overview: AnalyticsOverviewSection(model: model, language: language)
+        case .sources: AnalyticsSourcesSection(model: model, language: language)
+        case .pages: AnalyticsPagesSection(model: model, language: language)
+        case .geography: AnalyticsGeographySection(model: model, language: language)
+        case .technology: AnalyticsTechnologySection(model: model, language: language)
+        case .events: AnalyticsEventsSection(model: model, language: language)
+        }
+    }
+    #endif
+}
+
+/// A report did not load: said, with a way to ask again.
+struct AnalyticsFailureBanner: View {
+    let model: AnalyticsViewModel
+    let language: Language
+
+    var body: some View {
         HStack(spacing: Theme.Space.sm) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(Theme.Palette.warning)
@@ -124,20 +155,9 @@ struct AnalyticsView: View {
                 .fill(Theme.Palette.warning.opacity(0.12))
         )
     }
-
-    @ViewBuilder
-    private var section: some View {
-        switch model.section {
-        case .overview: AnalyticsOverviewSection(model: model, language: language)
-        case .sources: AnalyticsSourcesSection(model: model, language: language)
-        case .pages: AnalyticsPagesSection(model: model, language: language)
-        case .geography: AnalyticsGeographySection(model: model, language: language)
-        case .technology: AnalyticsTechnologySection(model: model, language: language)
-        case .events: AnalyticsEventsSection(model: model, language: language)
-        }
-    }
 }
 
+#if BRAND_RESPOK
 /// "12 on the site now", with a slow green pulse while anybody is.
 private struct LiveVisitorsPill: View {
     let count: Int
@@ -229,6 +249,7 @@ private struct AnalyticsSectionStrip: View {
         .accessibilityHint(AnalyticsFormat.sectionHint(section, language))
     }
 }
+#endif
 
 extension AnalyticsSection {
     /// Each report's own colour, for its chip and its accents — the desktop

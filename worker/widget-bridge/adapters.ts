@@ -11,8 +11,10 @@ import {
 } from '../../server/services/widgetBridge/providerIds.js';
 
 export interface RemoteMessage { key: string; body: string; aiLabel?: string }
-export interface BridgeAdapter {
-  readonly provider?: BridgeAllowedProvider;
+// Supervised sessions may have a different provider set. The default remains
+// restricted to stored ids, including every existing automatic adapter.
+export interface BridgeAdapter<P extends string = BridgeAllowedProvider> {
+  readonly provider?: P;
   prepare(identity: BridgeIdentity): Promise<void>;
   send(body: string): Promise<boolean>;
   receive(): Promise<RemoteMessage[]>;

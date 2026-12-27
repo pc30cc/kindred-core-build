@@ -5,6 +5,7 @@ struct ChatView: View {
 
     @Environment(AppState.self) private var appState
     @Environment(\.locale) private var locale
+    @Environment(\.dismiss) private var dismiss
     @State private var model: ChatViewModel
     @State private var actions: ConversationActionsModel
     /// The AI's side of the composer on a thread it answers. Owned here so
@@ -76,10 +77,15 @@ struct ChatView: View {
             // Offline with a saved copy: the copy stays on screen, and this
             // says so above it. Nothing at all otherwise — an empty inset.
             .safeAreaInset(edge: .top, spacing: 0) {
-                if model.state.isLoaded, model.syncStatus.isOffline {
-                    OfflineNotice(text: Str.offlineSavedCopy(language))
-                        .padding(.horizontal, Theme.screenInset)
-                        .padding(.vertical, Theme.Space.xs)
+                VStack(spacing: 0) {
+                    if model.state.isLoaded, model.syncStatus.isOffline {
+                        OfflineNotice(text: Str.offlineSavedCopy(language))
+                            .padding(.horizontal, Theme.screenInset)
+                            .padding(.vertical, Theme.Space.xs)
+                    }
+                    #if !BRAND_RESPOK
+                    ChatNowReading(conversation: conversation)
+                    #endif
                 }
             }
             // Tapping the transcript puts the keyboard away. `simultaneous`
@@ -128,7 +134,8 @@ struct ChatView: View {
                 for: .conversation(workspaceID: conversation.workspaceId, conversationID: conversation.id),
                 language: language, failure: $model.unsentReplyFailure, take: model.takeBack
             )
-            .navigationBarTitleDisplayMode(.inline)
+            .firmTopEdge()
+        .navigationBarTitleDisplayMode(.inline)
             // A custom principal item rather than `navigationTitle`: the
             // header carries the visitor's avatar, which is what tells an
             // operator at a glance which device and country they are talking
@@ -153,7 +160,17 @@ struct ChatView: View {
                         language: language,
                         sheet: $sheet,
                         onStatus: { status in
-                            Task { await actions.setStatus(status, appState: appState) }
+                            Task {
+                                // Resolved or closed is the end of this
+                                // screen's work: back to the list. Not saved,
+                                // it stays, and says so; and an operator who
+                                // has already left is not taken anywhere.
+                                guard await actions.setStatus(status, appState: appState), status.isOver,
+                                      PushController.shared.viewing == conversation.id
+                                else { return }
+                                Haptics.success()
+                                dismiss()
+                            }
                         },
                         onPriority: { priority in
                             Task { await actions.setPriority(priority, appState: appState) }
@@ -177,6 +194,7 @@ struct ChatView: View {
                         }
                     )
                 }
+                .withoutGlass()
             }
             .sheet(item: $sheet) { which in
                 switch which {
@@ -597,6 +615,15 @@ struct MessageRow: View {
         message.senderType == .ai || message.senderType == .bot
     }
 
+    /// Whether faces stand in a column beside the bubbles, as in RESPOK. In
+    /// WebYar the bubbles have the whole width, and a small face signs the
+    /// run in the line under it.
+    #if BRAND_RESPOK
+    private static let hasGutter = true
+    #else
+    private static let hasGutter = false
+    #endif
+
     var body: some View {
         if message.senderType == .system {
             systemNote
@@ -611,16 +638,16 @@ struct MessageRow: View {
                 // outside now, so "bottom" means the bubble's bottom.
                 HStack(alignment: .bottom, spacing: Theme.Space.xs) {
                     if isOutgoing {
-                        Spacer(minLength: Theme.Space.xl)
+                        Spacer(minLength: Self.hasGutter ? Theme.Space.xl : 52)
                         bubbleColumn
                             // Still on its way: shown at once, and quieter
                             // until the server has it.
                             .opacity(isPending ? 0.6 : 1)
-                        avatarSlot
+                        if Self.hasGutter { avatarSlot }
                     } else {
-                        avatarSlot
+                        if Self.hasGutter { avatarSlot }
                         bubbleColumn
-                        Spacer(minLength: Theme.Space.xl)
+                        Spacer(minLength: Self.hasGutter ? Theme.Space.xl : 52)
                     }
                 }
 
@@ -648,32 +675,28 @@ struct MessageRow: View {
     @ViewBuilder
     private var avatarSlot: some View {
         Group {
-            if showsAvatar {
-                if isAI {
-                    AIAvatar(size: Theme.Size.avatarSmall - 4)
-                } else if isOutgoing {
-                    // The operator's own uploaded photo when there is one.
-                    Avatar(
-                        name: message.senderName ?? "—",
-                        imageURL: message.senderAvatar,
-                        size: Theme.Size.avatarSmall - 4,
-                        subject: .member
-                    )
-                } else {
-                    Avatar(
-                        name: contactName,
-                        imageURL: contactAvatarURL,
-                        size: Theme.Size.avatarSmall - 4,
-                        os: visitor?.device?.os,
-                        device: visitor?.device?.device,
-                        countryCode: visitor?.geo?.countryCode
-                    )
-                }
-            } else {
-                Color.clear
-            }
+            if showsAvatar { face(size: Theme.Size.avatarSmall - 4) } else { Color.clear }
         }
         .frame(width: Theme.Size.avatarSmall - 4, height: Theme.Size.avatarSmall - 4)
+    }
+
+    @ViewBuilder
+    private func face(size: CGFloat) -> some View {
+        if isAI {
+            AIAvatar(size: size)
+        } else if isOutgoing {
+            // The operator's own uploaded photo when there is one.
+            Avatar(name: message.senderName ?? "—", imageURL: message.senderAvatar, size: size, subject: .member)
+        } else {
+            Avatar(
+                name: contactName,
+                imageURL: contactAvatarURL,
+                size: size,
+                os: visitor?.device?.os,
+                device: visitor?.device?.device,
+                countryCode: visitor?.geo?.countryCode
+            )
+        }
     }
 
     /// The bubble and everything stacked under it.
@@ -722,10 +745,19 @@ struct MessageRow: View {
         return attachments.count - 1
     }
 
+    /// WebYar draws what the AI wrote in the AI's own soft violet, so it is
+    /// told from a colleague's words without reading who signed them.
+    private var isAIBubble: Bool { isAI && !Self.hasGutter }
+
+    private var bubbleFill: Color {
+        guard !isAIBubble else { return Theme.Palette.aiBubble }
+        return isOutgoing ? Theme.Palette.bubbleOutgoing : Theme.Palette.bubbleIncoming
+    }
+
     private var textBubble: some View {
         Text(message.body)
             .font(Theme.Typo.message)
-            .foregroundStyle(isOutgoing ? Theme.Palette.bubbleOutgoingText : Theme.Palette.bubbleIncomingText)
+            .foregroundStyle(isOutgoing && !isAIBubble ? Theme.Palette.bubbleOutgoingText : Theme.Palette.bubbleIncomingText)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, Theme.Space.md)
@@ -734,7 +766,7 @@ struct MessageRow: View {
             // bubble's shape and its place in the column do not.
             .environment(\.layoutDirection, language.layoutDirection)
             .chatBubble(
-                isOutgoing ? Theme.Palette.bubbleOutgoing : Theme.Palette.bubbleIncoming,
+                bubbleFill,
                 hasBeak: showsAvatar,
                 pointsRight: isOutgoing
             )
@@ -748,9 +780,16 @@ struct MessageRow: View {
     /// reply is the one thing worth marking, and it reads better as a
     /// footnote than as a heading.
     private var metaLine: some View {
-        HStack(spacing: Theme.Space.xxs) {
+        HStack(spacing: Self.hasGutter ? Theme.Space.xxs : Theme.Space.xs) {
+            if !Self.hasGutter {
+                face(size: 18)
+            }
             if isAI {
                 Text(Str.aiReply(language))
+                Text(verbatim: "·")
+            } else if !Self.hasGutter, isOutgoing, let name = message.senderName, !name.isEmpty {
+                // With no face beside the bubble, a colleague is named.
+                Text(name).lineLimit(1)
                 Text(verbatim: "·")
             }
             if isPending {
@@ -785,7 +824,7 @@ struct MessageRow: View {
 
     /// The width the avatar column takes, including the gap after it.
     private var avatarGutter: CGFloat {
-        (Theme.Size.avatarSmall - 4) + Theme.Space.xs
+        Self.hasGutter ? (Theme.Size.avatarSmall - 4) + Theme.Space.xs : 0
     }
 
     @ViewBuilder

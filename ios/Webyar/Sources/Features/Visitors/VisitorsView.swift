@@ -70,12 +70,36 @@ struct VisitorsView: View {
     var body: some View {
         Group {
             switch mode {
-            case .list: list
-            case .map: VisitorsMapView(model: model) { id in path.append(VisitorsRoute.visitor(id)) }
+            case .list:
+                #if BRAND_RESPOK
+                list
+                #else
+                list
+                    .inboxPage()
+                    // The page behind the list has its own of this.
+                    .alert(
+                        Str.visitorStartChat(language),
+                        isPresented: Binding(
+                            get: { model.chatFailed && path.isEmpty },
+                            set: { if !$0 { model.chatFailed = false } }
+                        )
+                    ) {
+                        Button(Str.ok(language), role: .cancel) { model.chatFailed = false }
+                    } message: {
+                        Text(Str.visitorChatFailed(language))
+                    }
+                #endif
+            case .map:
+                #if BRAND_RESPOK
+                VisitorsMapView(model: model) { id in path.append(VisitorsRoute.visitor(id)) }
+                #else
+                VisitorsFlagMap(model: model) { id in path.append(VisitorsRoute.visitor(id)) }
+                #endif
             }
         }
         .navigationTitle(Str.visitorsTitle(language))
         .navigationBarTitleDisplayMode(.inline)
+        .rootBar(Str.tabVisitors(language), icon: AppTab.visitors.selectedIcon)
         .toolbar { toolbar }
         .pollingVisitors(model, isSelectedTab: isSelectedTab, includesMap: mode == .map)
         .navigationDestination(for: VisitorsRoute.self) { route in
@@ -98,6 +122,7 @@ struct VisitorsView: View {
         // The switch sits where the title would, as Find My and Maps put
         // theirs; the title still names the screen to VoiceOver and to the
         // back button of a visitor's page.
+        #if BRAND_RESPOK
         ToolbarItem(placement: .principal) {
             Picker(Str.visitorsTitle(language), selection: $mode.animation(Theme.Motion.standard)) {
                 Text(Str.visitorsList(language)).tag(Mode.list)
@@ -106,17 +131,30 @@ struct VisitorsView: View {
             .pickerStyle(.segmented)
             .fixedSize()
         }
+        #endif
         ToolbarItemGroup(placement: .topBarTrailing) {
+            #if !BRAND_RESPOK
+            // The list and the map, each a tap from the other.
+            let other: Mode = mode == .list ? .map : .list
+            Button {
+                Haptics.selection()
+                withAnimation(Theme.Motion.standard) { mode = other }
+            } label: {
+                Image(systemName: other == .map ? "map" : "list.bullet").barBubble()
+            }
+            .accessibilityLabel(other == .map ? Str.visitorsMap(language) : Str.visitorsList(language))
+            #endif
             filterMenu
             if mode == .list {
                 Button {
                     isSearching.toggle()
                 } label: {
-                    Image(systemName: "magnifyingglass")
+                    Image(systemName: "magnifyingglass").barBubble(isLit: isSearching)
                 }
                 .accessibilityLabel(Str.search(language))
             }
         }
+        .withoutGlass()
     }
 
     private var filterMenu: some View {
@@ -156,6 +194,7 @@ struct VisitorsView: View {
             Image(systemName: model.isFiltered
                   ? "line.3.horizontal.decrease.circle.fill"
                   : "line.3.horizontal.decrease.circle")
+                .barBubble(isLit: model.isFiltered)
         }
         .accessibilityLabel(Str.visitorsFilters(language))
     }
@@ -192,6 +231,7 @@ struct VisitorsView: View {
             case .loading:
                 ForEach(0..<8, id: \.self) { _ in
                     ContactRowSkeleton()
+                        .inboxRow()
                 }
 
             case .failed:
@@ -205,7 +245,8 @@ struct VisitorsView: View {
                 .listRowSeparator(.hidden)
 
             case .loaded:
-                VisitorStatsStrip(model: model, language: language)
+                numbers
+                    .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(
                         top: Theme.Space.sm, leading: Theme.screenInset,
                         bottom: Theme.Space.md, trailing: Theme.screenInset
@@ -214,6 +255,7 @@ struct VisitorsView: View {
 
                 if model.isFiltered {
                     ActiveVisitorFilters(model: model, language: language, countryLabel: countryLabel)
+                        .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(
                             top: 0, leading: Theme.screenInset, bottom: Theme.Space.sm, trailing: Theme.screenInset
                         ))
@@ -222,14 +264,31 @@ struct VisitorsView: View {
 
                 if rows.isEmpty {
                     emptyState
+                        .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets())
                         .listRowSeparator(.hidden)
                 } else {
+                    #if BRAND_RESPOK
                     ForEach(rows) { visitor in
                         NavigationLink(value: VisitorsRoute.visitor(visitor.id)) {
                             VisitorRow(visitor: visitor, now: model.now, language: language)
                         }
                     }
+                    #else
+                    ForEach(VisitorPageGroup.of(rows)) { group in
+                        VisitorPageCard(
+                            group: group, now: model.now, language: language, isBusy: model.chatBusy,
+                            onOpen: { path.append(VisitorsRoute.visitor($0.id)) },
+                            onChat: { visitor in Task { await openChat(visitor) } }
+                        )
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(
+                            top: Theme.Space.xs + 2, leading: Theme.screenInset,
+                            bottom: Theme.Space.xs + 2, trailing: Theme.screenInset
+                        ))
+                    }
+                    #endif
                 }
             }
         }
@@ -237,6 +296,26 @@ struct VisitorsView: View {
         .floatingTabBarInset()
         .refreshable { await reload() }
     }
+
+    @ViewBuilder
+    private var numbers: some View {
+        #if BRAND_RESPOK
+        VisitorStatsStrip(model: model, language: language)
+        #else
+        VisitorsNumbers(model: model, language: language)
+        #endif
+    }
+
+    #if !BRAND_RESPOK
+    /// Straight to the conversation, the route a tapped notification takes.
+    private func openChat(_ visitor: LiveVisitor) async {
+        guard let workspaceID,
+              let id = await model.conversationID(for: visitor, workspaceID: workspaceID, appState: appState)
+        else { return }
+        Haptics.selection()
+        PushController.shared.pendingOpen = .conversation(workspaceID: workspaceID, conversationID: id)
+    }
+    #endif
 
     @ViewBuilder
     private var emptyState: some View {

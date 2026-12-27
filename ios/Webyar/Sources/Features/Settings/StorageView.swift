@@ -18,6 +18,8 @@ struct StorageView: View {
 
     var body: some View {
         List {
+            SettingsPageHead(icon: "internaldrive.fill", text: StyleStr.storageHint(language))
+
             Section {
                 DetailRow(label: Str.storageConversations(language), value: size(usage?.messages))
                 DetailRow(label: Str.storageFiles(language), value: size(usage?.files))
@@ -43,7 +45,9 @@ struct StorageView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .inboxPage()
         .navigationTitle(Str.storage(language))
+        .pageBar(Str.storage(language), icon: "internaldrive.fill")
         .navigationBarTitleDisplayMode(.inline)
         .task { await measure() }
         .confirmationDialog(

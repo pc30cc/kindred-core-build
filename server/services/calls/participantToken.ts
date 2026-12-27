@@ -57,9 +57,9 @@ function withoutRelay(turn: CallTurnConfig): CallTurnConfig {
 
 /**
  * The `turn` a client is handed: the fields a token carried before the relay
- * settings existed, in the same order. The country list and the lifetime are
- * the server's own settings: no client reads them, the list would tell a
- * caller who the relay is for, and leaving them out keeps every token answer
+ * settings existed, in the same order. The country list, the lifetime and
+ * relay_only are the server's own settings: no client reads them, the list
+ * would tell a caller who the relay is for, and leaving them out keeps every token answer
  * of a deployment without a relay (RESPOK) exactly what it was.
  */
 export type ClientTurnConfig = Pick<
@@ -165,8 +165,14 @@ export async function buildTokenNetworkBundle(
     turn = withoutRelay(turn);
   }
   const handed = clientTurn(turn);
+  // Relay-only is for the callers the country list names, and only once they
+  // really hold a relay: with none to go through, the call would never connect.
+  const forced =
+    network.turn.relay_only &&
+    limitedToCountries(network.turn.countries) &&
+    handed.urls.some((u) => /^turns?:/i.test(u));
   return {
-    network: { ...network, turn: handed },
+    network: { ...network, turn: handed, ice_policy: forced ? 'relay' : network.ice_policy },
     turn: handed,
     withheld: network.turn.urls.length > 0 && handed.urls.length === 0,
     countryLimited: limitedToCountries(network.turn.countries),

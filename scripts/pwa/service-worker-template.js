@@ -23,9 +23,9 @@ const LAZY_URLS = __LAZY_URLS__;
 const OFFLINE_FALLBACK_URL = '/index.html';
 
 // Once its files are cached the worker is "installed, waiting to activate";
-// the client decides when to actually hand control over (see the SKIP_WAITING
-// message handler below), so an already-open tab is never yanked out from
-// under a mid-conversation operator without their say-so.
+// it takes over when a page opens and no other tab is there (see the
+// ACTIVATE_WHEN_ALONE message below), so an already-open tab is never yanked
+// out from under a mid-conversation operator.
 //
 // A file that fails fails the install: the browser then keeps the worker it
 // has, with that one's complete cache, and tries this one again at its next
@@ -129,8 +129,8 @@ self.addEventListener('fetch', (event) => {
  * once it is idle (warmServiceWorkerCache in src/lib/perf/prefetch.ts).
  *
  * Besides making every later page open from the cache, this is what keeps a
- * tab that stays open across a deploy working: until the operator applies
- * the update, this worker stays in control of that tab and keeps answering
+ * tab that stays open across a deploy working: until the next worker takes
+ * over, this worker stays in control of that tab and keeps answering
  * its requests for its own build's page files from here, after the server
  * has replaced them. A file that fails is skipped (and fetched on use); a
  * worker stopped half-way resumes at the next request.
@@ -160,11 +160,19 @@ function warmCache() {
   return warming;
 }
 
-// SKIP_WAITING: the client sends this once the operator has actually chosen
-// to reload (see src/lib/pwa.ts) -- an update is applied on demand, never
-// silently mid-session, since an unannounced reload could drop an
-// in-progress operator reply or visitor conversation state.
+// ACTIVATE_WHEN_ALONE: a page that has just opened, with the new build's
+// files, sends this to the waiting worker (src/lib/pwa.ts). Taking over
+// deletes the old build's cache, so it waits while another tab is open.
+// SKIP_WAITING: the same without looking; a page from before 2026-12-27 sends
+// it when its "new version" toast is clicked.
 self.addEventListener('message', (event) => {
   if (event.data === 'SKIP_WAITING') self.skipWaiting();
+  else if (event.data === 'ACTIVATE_WHEN_ALONE') {
+    event.waitUntil(
+      self.clients
+        .matchAll({ type: 'window', includeUncontrolled: true })
+        .then((windows) => (windows.length <= 1 ? self.skipWaiting() : undefined)),
+    );
+  }
   else if (event.data === 'WARM_CACHE') event.waitUntil(warmCache());
 });

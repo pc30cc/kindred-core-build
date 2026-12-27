@@ -75,6 +75,7 @@ const BOUGHT = {
 };
 
 function card(props: { balance?: number; canManage?: boolean; currency?: string } = {}) {
+  const onSeeAiPlans = vi.fn();
   const onChanged = vi.fn();
   const onPayOnline = vi.fn();
   const utils = render(
@@ -83,9 +84,10 @@ function card(props: { balance?: number; canManage?: boolean; currency?: string 
       view={{ balance_minor: props.balance ?? 2500, can_manage: props.canManage ?? true, currency: props.currency ?? 'USD' }}
       onChanged={onChanged}
       onPayOnline={onPayOnline}
+      onSeeAiPlans={onSeeAiPlans}
     />,
   );
-  return { ...utils, onChanged, onPayOnline };
+  return { ...utils, onSeeAiPlans, onChanged, onPayOnline };
 }
 
 beforeEach(() => {
@@ -170,6 +172,45 @@ describe('AiCreditCard', () => {
     await screen.findByTestId('ai-available');
     expect(screen.queryByTestId('ai-pack-s')).toBeNull();
     expect(screen.queryByText('billing.account.ai.packsTitle')).toBeNull();
+  });
+
+  describe('a plan without AI', () => {
+    const NO_AI: AiSection = { ...SECTION, plan_has_ai: false, packs: [], sellable: false, reason: 'plan' };
+    const EMPTY: AiSection = {
+      ...NO_AI,
+      wallet: { available: 0, reserved: 0, plan_remaining: 0, purchased_remaining: 0 },
+      display: { available_minor: 0, plan_remaining_minor: 0, purchased_remaining_minor: 0 },
+      plan_expires_at: null,
+    };
+
+    it('with no credit shows only the way to the AI plans, no zero and no pack', async () => {
+      api.ai.mockResolvedValue(EMPTY);
+      const { onSeeAiPlans } = card();
+      fireEvent.click(await screen.findByTestId('ai-see-plans'));
+      expect(onSeeAiPlans).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('ai-plan-card')).toHaveTextContent('billing.account.ai.noAiTitle');
+      expect(screen.queryByTestId('ai-credit-card')).toBeNull();
+      expect(screen.queryByTestId('ai-available')).toBeNull();
+      expect(screen.queryByText('billing.account.ai.packsTitle')).toBeNull();
+    });
+
+    it('with no credit shows nothing to a member who cannot manage billing', async () => {
+      api.ai.mockResolvedValue(EMPTY);
+      const { container } = card({ canManage: false });
+      await waitFor(() => expect(api.ai).toHaveBeenCalled());
+      await Promise.resolve();
+      expect(container).toBeEmptyDOMElement();
+    });
+
+    it('with credit bought before shows it as kept, with the way to the AI plans', async () => {
+      api.ai.mockResolvedValue({ ...NO_AI, conversations: { cost_wallet: 7000, cost_minor: 1, model: null, available: 275, packs: {} } });
+      card();
+      expect(await screen.findByTestId('ai-available')).toHaveTextContent('$3.21');
+      expect(screen.getByTestId('ai-credit-kept')).toHaveTextContent('billing.account.ai.keptWithoutAi');
+      expect(screen.getByTestId('ai-see-plans')).toBeInTheDocument();
+      expect(screen.queryByTestId('ai-conversations')).toBeNull();
+      expect(screen.queryByTestId('ai-pack-s')).toBeNull();
+    });
   });
 
   it('a pack is confirmed with the balance after, then bought once with one key and the price shown', async () => {

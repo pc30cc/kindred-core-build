@@ -149,8 +149,20 @@ describe('the two asset catalogs', () => {
     }
   });
 
-  it('keep the interface\'s accent the same blue in both (the UI theme, not the brand art)', () => {
-    expect(read(`${CATALOGS.Respok}/AccentColor.colorset/Contents.json`)).toBe(read(`${CATALOGS.Webyar}/AccentColor.colorset/Contents.json`));
+  it('give each app its own accent: RESPOK\'s blue, WebYar\'s turquoise, light and dark', () => {
+    const accent = (catalog: string) =>
+      JSON.parse(read(`${catalog}/AccentColor.colorset/Contents.json`)).colors.map(
+        (c: { color: { components: Record<string, string> } }) =>
+          ['red', 'green', 'blue'].map((k) => c.color.components[k]).join(' '),
+      );
+    expect(accent(CATALOGS.Respok)).toEqual(['0.231 0.478 0.949', '0.353 0.580 1.000']);
+    expect(accent(CATALOGS.Webyar)).toEqual(['0.043 0.490 0.424', '0.106 0.620 0.541']);
+    // The same values in code, which is what the app's own controls draw with.
+    const theme = read(`${APP}/Sources/DesignSystem/Theme.swift`);
+    for (const value of [...accent(CATALOGS.Respok), ...accent(CATALOGS.Webyar)]) {
+      const [r, g, b] = value.split(' ');
+      expect(theme).toContain(`UIColor(red: ${r}, green: ${g}, blue: ${b}, alpha: 1)`);
+    }
     expect(read(`${CATALOGS.Respok}/LaunchBackground.colorset/Contents.json`)).toBe(read(`${CATALOGS.Webyar}/LaunchBackground.colorset/Contents.json`));
   });
 

@@ -1,5 +1,7 @@
-import { bridgeProviders } from '../../../shared/widgetBridge';
+import { bridgeProviders } from './providers';
+import { SHIPS_IRAN_KIT } from '../../../shared/buildBrand';
 import { bridgeProviderLabel } from './providerLabel';
+import { InternationalWidgetStatus } from './InternationalWidgetStatus';
 import { AiReplyPanel } from './AiReplyPanel';
 import { SiteListsPanel } from './SiteListsPanel';
 import { DirectoryPanel } from './DirectoryPanel';
@@ -50,7 +52,7 @@ export function WidgetBridgeSettingsPanel({ workspaceId, slug }: { workspaceId: 
   useEffect(() => {
     if (settings.data && !dirty) setForm({
       enabled: settings.data.settings.enabled,
-      allowedProviders: settings.data.settings.allowedProviders || [...bridgeProviders],
+      allowedProviders: (settings.data.settings.allowedProviders ?? [...bridgeProviders]).filter(id => bridgeProviders.includes(id)),
       roundSize: settings.data.settings.roundSize ?? 1,
       intervalSeconds: settings.data.settings.intervalSeconds ?? 30,
       identity: { name: '', email: '', phone: '', ...settings.data.settings.identity },
@@ -133,8 +135,8 @@ export function WidgetBridgeSettingsPanel({ workspaceId, slug }: { workspaceId: 
             </select>
             <p className="text-xs text-muted-foreground">{t('widgetBridge.supported')}</p>
           </div>
-          <Button type="button" variant="ghost" onClick={() => setAdvanced(!advanced)}><Settings2 className="me-2 h-4 w-4" />{t('widgetBridge.advanced')}</Button>
-          {advanced && <div className="grid gap-3 rounded-lg bg-muted/30 p-4 sm:grid-cols-2">
+          {SHIPS_IRAN_KIT && <Button type="button" variant="ghost" onClick={() => setAdvanced(!advanced)}><Settings2 className="me-2 h-4 w-4" />{t('widgetBridge.advanced')}</Button>}
+          {SHIPS_IRAN_KIT && advanced && <div className="grid gap-3 rounded-lg bg-muted/30 p-4 sm:grid-cols-2">
             <p className="text-xs text-muted-foreground sm:col-span-2">{t('widgetBridge.selectorsHelp')}</p>
             {selectorFields.map(field => <div key={field} className="space-y-1">
               <Label htmlFor={`bridge-selector-${field}`}>{t(`widgetBridge.selectors.${field}`)}</Label>
@@ -187,6 +189,7 @@ export function WidgetBridgeSettingsPanel({ workspaceId, slug }: { workspaceId: 
               }} />{bridgeProviderLabel(value, t)}
             </label>)}</div>
           </fieldset>
+          {!SHIPS_IRAN_KIT && <InternationalWidgetStatus />}
           <div className="mt-5 grid gap-4 sm:grid-cols-2">
             <div className="space-y-2"><Label htmlFor="bridge-round-size">{t('widgetBridge.pacing.roundSize')}</Label>
               <Input id="bridge-round-size" type="number" min={1} max={50} value={form.roundSize}

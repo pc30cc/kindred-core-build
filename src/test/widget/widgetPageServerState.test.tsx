@@ -219,7 +219,8 @@ describe('settings that could not be read', () => {
 });
 
 describe('Install: the code names the platform\'s API address', () => {
-  const copies = () => buttons(en.common.copy);
+  // The code's own buttons; the workspace ID's carries its label.
+  const copies = () => buttons(en.common.copy).filter((b) => !b.getAttribute('aria-label'));
   const snippets = (view: ReturnType<typeof mount>) => [...view.container.querySelectorAll('pre')].map((p) => p.textContent).join('\n');
 
   it('both versions, once the addresses are known', async () => {
@@ -236,6 +237,16 @@ describe('Install: the code names the platform\'s API address', () => {
     const csp = screen.getByTestId('widget-csp').textContent!;
     expect(csp).toContain("style-src https://cdn.test 'unsafe-inline';");
     expect(csp).toContain('connect-src https://cdn.test https://api.test ');
+  });
+
+  it('the workspace ID beside the code, to copy into the WordPress plugin, even before the code can be offered', async () => {
+    server.platform = 'unset';
+    mount();
+    await open(en.widgetPage.tabs.install);
+    await until(() => expect(screen.queryAllByLabelText(en.integrationsPage.websiteId)).toHaveLength(1));
+    expect(screen.getByLabelText<HTMLInputElement>(en.integrationsPage.websiteId).value).toBe(active.workspace.id);
+    expect(screen.getByRole('button', { name: `${en.plugins.field.copy}: ${en.integrationsPage.websiteId}` })).toBeTruthy();
+    expect(screen.getByRole('link', { name: en.integrationsPage.wordpress.plugin.download }).getAttribute('href')).toMatch(/^\/downloads\/[a-z]+-live-chat\.zip$/);
   });
 
   it.each(['webyar.ai', 'respok.app'])('the Content-Security-Policy lines name the hosts the panel runs with (%s)', (domain) => {

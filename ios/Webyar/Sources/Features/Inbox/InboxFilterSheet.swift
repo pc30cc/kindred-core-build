@@ -51,6 +51,7 @@ struct InboxFilterSheet: View {
                 }
             }
             .navigationTitle(Str.filters(language))
+            .pageBar(Str.filters(language), icon: "line.3.horizontal.decrease")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

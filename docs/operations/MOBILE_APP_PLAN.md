@@ -96,8 +96,9 @@ website row's label: `appState.websiteLabel`, i.e. Super Admin's website name
 for that language, else `SettingsStr.website`; Android the same rule), **not
 the address itself** (owner: "don't show the address, make it a link").
 Tapping it opens the brand's site in the app's language in the browser:
-WebYar follows the language like the Settings links (Persian at the root,
-`https://webyar.ai`; `/en`, `/tr`, `/ar`), RESPOK opens its site as
+WebYar asks for the language like the Settings links (`/fa`, `/en`, `/tr`,
+`/ar`; the site then shows its plain address in that language, and the Android
+app still opens Persian at the root), RESPOK opens its site as
 configured. iOS takes the URL from `SiteLinks` (`AppState.siteWebsiteURL`);
 Android gets the same rule (`SiteLinks.kt`, brand flag
 `AppBrand.localizedSitePaths`: WebYar true, RESPOK false), from the site root

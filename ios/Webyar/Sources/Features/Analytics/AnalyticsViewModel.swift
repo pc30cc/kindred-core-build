@@ -142,7 +142,11 @@ final class AnalyticsViewModel {
     /// screen calls it from a `.task` keyed on the section, the dimensions,
     /// the range and the generation, so it runs again whenever any of them
     /// changes and is cancelled when the operator moves on.
-    func load(workspaceID: String?, appState: AppState) async {
+    ///
+    /// `section` names a report by itself, for a page that shows one
+    /// whatever the tab's own selection is.
+    func load(section named: AnalyticsSection? = nil, workspaceID: String?, appState: AppState) async {
+        let section = named ?? self.section
         use(workspaceID: workspaceID)
         guard let workspaceID, !locked else { return }
         // Everything below belongs to this generation; once it is replaced,
@@ -292,7 +296,9 @@ final class AnalyticsViewModel {
     }
 
     /// Whether what is on screen came from a sample of a very busy range.
-    var truncated: Bool {
+    var truncated: Bool { isTruncated(section) }
+
+    func isTruncated(_ section: AnalyticsSection) -> Bool {
         switch section {
         case .overview: overview?.truncated == true
         case .sources: breakdowns[Self.key("sources", sourceDimension)]?.truncated == true

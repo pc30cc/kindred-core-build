@@ -660,9 +660,9 @@ by hand.
 
 The owner: as soon as the message is sent in the chat box it is confirmed, and
 the next site starts. Until then a Crisp site took about 47 s: 10 s for a
-confirmation RESPOK's worker looked for in a form Crisp never uses (every one
-of 40 messages ended `uncertain`), 30 s of the wait between sites, and about
-7 s of work.
+confirmation RESPOK's worker looked for in a form Crisp never uses (all 40
+messages to Crisp sites ended `uncertain`), 30 s of the wait between sites, and
+about 7 s of work.
 
 - `worker/widget-bridge/sendReceipt.ts` listens to the widget's own socket, in
   the format of each vendor's public client file (read that day): Crisp,
@@ -684,7 +684,8 @@ of 40 messages ended `uncertain`), 30 s of the wait between sites, and about
   day (`widget_bridge_settings.interval_seconds`, 30 before). New campaigns
   copy it when they start. All sites of the Mac route leave from one home
   address, and Goftino blocked it on 2026-12-21 after about 90 sites in half an
-  hour: if a provider starts refusing, raise the wait in the panel.
+  hour: if a provider starts refusing, raise the wait in the panel before the
+  next campaign (saving the settings stops a running one).
 
 WebYar's worker keeps its own rules. Rollout: no schema change; deploy worker 43
 by hand.

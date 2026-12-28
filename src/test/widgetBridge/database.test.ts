@@ -8,6 +8,7 @@ import request from 'supertest';
 import { BridgeStore, type LeasedContact } from '../../../worker/widget-bridge/store.js';
 import { sendNext, syncReplies } from '../../../worker/widget-bridge/index.js';
 import { LiveView } from '../../../worker/widget-bridge/live.js';
+import { PreviewStore } from '../../../worker/widget-bridge/preview.js';
 import type { BridgeAdapter } from '../../../worker/widget-bridge/adapters.js';
 import type { Queryable } from '../../../server/db/postgrest/types.js';
 
@@ -72,7 +73,7 @@ beforeEach(async () => {
 describe('standalone bridge database and API', () => {
   it('creates only isolated bridge tables, no main-app records', async () => {
     const { rows } = await db.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename");
-    expect(rows.map(row => row.tablename)).toEqual(['widget_bridge_batches','widget_bridge_contacts','widget_bridge_directory_messages','widget_bridge_directory_sites','widget_bridge_links','widget_bridge_live','widget_bridge_messages','widget_bridge_routes','widget_bridge_settings']);
+    expect(rows.map(row => row.tablename)).toEqual(['widget_bridge_batches','widget_bridge_contacts','widget_bridge_directory_messages','widget_bridge_directory_sites','widget_bridge_links','widget_bridge_live','widget_bridge_messages','widget_bridge_previews','widget_bridge_routes','widget_bridge_settings']);
   });
   it('keeps the sending route apart from the settings: changing it stops no campaign', async () => {
     await request(app).put(api('/route')).send({ route: 'mac' }).expect(409);
@@ -899,6 +900,128 @@ describe('the inbox list', () => {
   });
 });
 
+describe('Respok read-only preview', () => {
+  const url = 'https://sample.example.com/';
+  const job = () => ({ provider:'tidio', url, clientPreviewId:randomUUID() });
+  const send = () => request(app).post(api('/batches')).send({ body:'Mock', urls:[url], provider:'tidio', clientBatchId:randomUUID() });
+  const live = async () => (await request(app).get(api('/live')).expect(200)).body;
+  beforeEach(async () => {
+    vi.stubEnv('WIDGET_BRIDGE_APP_ID','respok');
+    await request(app).put(api('/settings')).send({ enabled:true, identity, allowedProviders:['tidio'] }).expect(200);
+    await db.exec(`INSERT INTO widget_bridge_directory_sites(app_id,list_key,list_label,domain,url) VALUES
+      ('respok','tidio','Tidio','sample.example.com','https://sample.example.com/'),
+      ('respok','crisp','Crisp','sample.example.com','https://sample.example.com/')`);
+  });
+  it('queues just a watched preview, reuses a retry and never enqueues a send', async () => {
+    const input = job();
+    const start = () => request(app).post(api('/previews')).send(input);
+    const first = (await start().expect(202)).body;
+    expect(first.preview).toEqual({ id:input.clientPreviewId,provider:'tidio',url,status:'queued',step:'opening',error:null });
+    expect((await start().expect(202)).body).toEqual(first);
+    expect((await db.query(`SELECT 1 FROM widget_bridge_live WHERE watch_until>now()`)).rows).toHaveLength(1);
+    expect((await live()).frame).toMatchObject({ live:true,contactId:null,url,step:'opening',image:null });
+    await request(app).post(api('/previews')).send({ ...input, provider:'crisp' }).expect(409);
+    await request(app).post(api('/previews')).send(job()).expect(409);
+    await send().expect(409);
+    for (const table of ['contacts','batches','messages','links']) {
+      expect((await db.query('SELECT 1 FROM widget_bridge_' + table)).rows).toHaveLength(0);
+    }
+  });
+  it('streams only the current worker, fences late frames after Stop and preserves the last ready frame', async () => {
+    const previews = new PreviewStore(gate.pool);
+    const begin = async () => {
+      const input = job();
+      await request(app).post(api('/previews')).send(input).expect(202);
+      const task = (await previews.claim())!;
+      expect(task.id).toBe(input.clientPreviewId);
+      expect(await previews.claim()).toBeUndefined();
+      expect(await previews.alive(task)).toBe(true);
+      return task;
+    };
+    const first = await begin();
+    expect(await previews.publish({...first,worker_id:randomUUID()},'ready',null)).toBe(false);
+    const bytes = Buffer.from('jpeg');
+    const image = 'data:image/jpeg;base64,' + bytes.toString('base64');
+    expect(await previews.publish(first,'checking',bytes)).toBe(true);
+    expect((await live()).frame).toMatchObject({ image, live:true,step:'checking' });
+    await request(app).delete(api('/previews/' + first.id)).expect(200);
+    expect(await previews.alive(first)).toBe(false);
+    expect(await previews.publish(first,'ready',bytes)).toBe(false);
+    const second = await begin();
+    await previews.abandon(first);
+    expect(await previews.publish(second,'connecting',bytes)).toBe(true);
+    expect(await previews.publish(second,'ready',null)).toBe(true);
+    expect((await live()).frame).toMatchObject({ image, live:false,step:'ready' });
+    expect((await db.query('SELECT 1 FROM widget_bridge_messages')).rows).toHaveLength(0);
+    await db.exec("UPDATE widget_bridge_previews SET expires_at=now()-interval '1 second'");
+    await previews.reap();
+    expect((await live()).preview).toBeNull();
+  });
+  it('stops capturing when the viewer disappears and times out a stalled visit', async () => {
+    const previews = new PreviewStore(gate.pool);
+    await request(app).post(api('/previews')).send(job()).expect(202);
+    const task = (await previews.claim())!;
+    await db.exec("UPDATE widget_bridge_live SET watch_until=now()-interval '1 second'");
+    expect(await previews.alive(task)).toBe(false);
+    expect(await previews.publish(task,'checking',Buffer.from('jpeg'))).toBe(false);
+    await db.exec("UPDATE widget_bridge_previews SET updated_at=now()-interval '30 seconds'");
+    await previews.reap();
+    expect((await live()).preview).toMatchObject({ status:'failed', error:'widget_load_timeout' });
+  });
+  it('shows the preview over an old frame, retains a final screenshot, then releases the view on a real batch', async () => {
+    const input = job();
+    await request(app).post(api('/previews')).send(input).expect(202);
+    await db.query(`UPDATE widget_bridge_live SET contact_id=$1,frame=$2,captured_at=now(),step='failed'`, [randomUUID(),Buffer.from('old')]);
+    await db.query(`UPDATE widget_bridge_previews SET status='running',step='checking',frame=$1,captured_at=now(),worker_id='worker'`, [Buffer.from('preview')]);
+    const running = await live();
+    expect(running.frame).toMatchObject({ live:true,contactId:null,step:'checking',image:'data:image/jpeg;base64,cHJldmlldw==' });
+    expect(running.preview).not.toHaveProperty('worker_id');
+    expect(running.preview).not.toHaveProperty('frame');
+    await db.query(`UPDATE widget_bridge_previews SET status='ready', step='ready', expires_at=now()+interval '60 seconds'`);
+    expect((await live()).frame).toMatchObject({ live:false,step:'ready',image:running.frame.image });
+    expect((await request(app).post(api('/previews')).send(input).expect(202)).body.preview.status).toBe('ready');
+    await send().expect(202);
+    expect((await live()).preview).toBeNull();
+    expect((await db.query('SELECT 1 FROM widget_bridge_previews')).rows).toHaveLength(0);
+    await request(app).post(api('/previews')).send(job()).expect(409);
+  });
+  it('scopes stop to this preview and owner and drops the image immediately', async () => {
+    const input = job();
+    await request(app).post(api('/previews')).send(input).expect(202);
+    await db.query(`UPDATE widget_bridge_previews SET status='running',frame=$1,captured_at=now()`, [Buffer.from('live')]);
+    const stop = () => request(app).delete(api('/previews/' + input.clientPreviewId));
+    gate.workspace=randomUUID();
+    expect((await live()).preview).toBeNull();
+    await stop().expect(200,{ stopped:false });
+    gate.workspace=workspace;
+    await stop().expect(200,{ stopped:true });
+    expect(await live()).toMatchObject({ preview:{ status:'stopped' }, frame:{ image:null,live:false,step:'stopped' } });
+    const next = job();
+    await request(app).post(api('/previews')).send(next).expect(202);
+    await stop().expect(200,{ stopped:false });
+    expect((await live()).preview.id).toBe(next.clientPreviewId);
+    await db.exec(`UPDATE widget_bridge_previews SET expires_at=now()-interval '1 second'`);
+    expect((await live()).preview).toBeNull();
+    await request(app).post(api('/previews')).send(job()).expect(202);
+  });
+  it('requires an authorized exact directory match, safe origin, server route and strict body', async () => {
+    const start = (extra: object = {}) => request(app).post(api('/previews')).send({ ...job(), ...extra });
+    for (const extra of [{ body:'hidden' }, { identity }, { provider:'goftino' }, { url:'http://sample.example.com/' },
+      { url:'https://127.0.0.1/' }, { url:'https://app.tidio.com/' }, { url:'https://unlisted.example.com/' }, { url:url+'?secret' }]) {
+      await start(extra).expect(400);
+    }
+    await start({ provider:'crisp' }).expect(409);
+    await request(app).put(api('/route')).send({ route:'mac' }).expect(200);
+    await start().expect(409);
+    gate.admin=false;
+    await start().expect(403);
+    gate.admin=true;
+    vi.stubEnv('WIDGET_BRIDGE_APP_ID','webyar');
+    await start().expect(403);
+    expect((await db.query('SELECT * FROM widget_bridge_previews')).rows).toHaveLength(0);
+  });
+});
+
 describe('live view of the worker browser', () => {
   const page = (shots: string[] = []) => ({
     isClosed: () => false,
@@ -920,6 +1043,17 @@ describe('live view of the worker browser', () => {
     expect((await db.query('SELECT count(*)::int AS n FROM widget_bridge_live')).rows[0]).toEqual({ n: 1 });
     await live.stop();
     expect((await request(app).get(api('/live')).expect(200)).body.frame).toMatchObject({ live: false, image: null });
+  });
+  it('flushes the terminal step when the browser closes during a screenshot', async () => {
+    const contact = await connected();
+    await request(app).get(api('/live')).expect(200);
+    const live = new LiveView(store(), contact, page() as never, 60000);
+    live.mark('sending');
+    live.mark('sent');
+    await live.stop(false);
+    expect((await request(app).get(api('/live')).expect(200)).body.frame).toMatchObject({
+      step:'sent', image:'data:image/jpeg;base64,' + Buffer.from('jpeg-bytes').toString('base64')
+    });
   });
   it('keeps a failed session’s last frame for the watcher and never another inbox’s', async () => {
     const contact = await connected();

@@ -53,7 +53,7 @@ const formSelector = ':is(' + panel + ') form:visible, form.tawk-form:visible';
 const marker = ':is(' + panel + ', .tawk-form, .tawk-chatinput-editor):visible';
 const chatAction = /^(?:start (?:a )?(?:new )?chat|new conversation|chat now|chat ngay bây giờ|cùng trò chuyện|bắt đầu trò chuyện|sohbeti başlat|yeni sohbet|iniciar chat|démarrer la discussion|شروع گفتگو)$/iu;
 
-async function tawkFrames(page: Page) {
+export async function tawkFrames(page: Page) {
   const matches: Frame[] = [];
   for (const frame of page.frames()) {
     if (frame === page.mainFrame() || !/^(?:about:(?:srcdoc|blank)(?:#.*)?$|https:\/\/(?:[a-z0-9-]+\.)*tawk\.to\/)/i.test(frame.url())) continue;

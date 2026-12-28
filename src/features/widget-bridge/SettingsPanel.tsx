@@ -144,7 +144,7 @@ export function WidgetBridgeSettingsPanel({ workspaceId, slug }: { workspaceId: 
           </div>
         </div>
         <div ref={viewer} className={SHIPS_IRAN_KIT ? 'contents' : 'min-w-0 scroll-mt-20 self-start xl:sticky xl:top-20'}>
-          <LivePanel workspaceId={workspaceId} active={current === 'send'} />
+          <LivePanel workspaceId={workspaceId} active={current === 'send'} selection={single} />
         </div>
       </TabsContent>
       <TabsContent value="sites" forceMount className="mt-4 space-y-6 data-[state=inactive]:hidden">

@@ -14,7 +14,8 @@ export type { BridgeLiveStep };
 export class LiveView {
   private step: BridgeLiveStep = 'opening';
   private timer: ReturnType<typeof setInterval> | undefined;
-  private busy = false;
+  private pending: Promise<void> | undefined;
+  private closed = false;
   private watched = false;
   private lastCheck = 0;
   constructor(private readonly store: BridgeStore, private readonly contact: LeasedContact, private readonly page: Page,
@@ -26,14 +27,29 @@ export class LiveView {
   }
 
   mark(step: BridgeLiveStep) {
-    if (step === this.step) return;
+    if (this.closed || step === this.step) return;
     this.step = step;
     void this.capture(true);
   }
 
+  get terminal() { return this.step === 'failed' || this.step === 'sent'; }
+
   async capture(force = false) {
-    if (this.busy) return;
-    this.busy = true;
+    if (this.closed) return;
+    if (this.pending) {
+      const queued = this.step;
+      await this.pending;
+      if (!force || this.closed || queued !== this.step) return;
+      if (this.capturing()) return this.pending;
+    }
+    this.pending = this.take(force).finally(() => { this.pending = undefined; });
+    await this.pending;
+  }
+
+  private capturing() { return this.pending !== undefined; }
+
+  private async take(force: boolean) {
+    const step = this.step;
     try {
       if (force || Date.now() - this.lastCheck > 3000) {
         this.watched = await this.store.liveWatched(this.contact);
@@ -42,14 +58,17 @@ export class LiveView {
       if (!this.watched || this.page.isClosed()) return;
       const frame = await this.page.screenshot({ type: 'jpeg', quality: 55, scale: 'css', timeout: 4000, animations: 'allow' })
         .catch(() => null);
-      await this.store.saveFrame(this.contact, this.step, frame && frame.length <= 1500000 ? frame : null);
+      await this.store.saveFrame(this.contact, step, frame && frame.length <= 1500000 ? frame : null);
     } catch { /* the live view is best effort */ }
-    finally { this.busy = false; }
   }
 
-  /** Stops capturing. A failed session keeps its last frame (step `failed`) so the watcher can see why; the reaper drops it a minute after nobody watches. */
+  /** Flush the last transition before the browser closes, even if a slow
+   * screenshot was still in flight when the session ended. */
   async stop(clear = true) {
     if (this.timer) clearInterval(this.timer);
+    if (!clear && this.terminal) await this.capture(true);
+    this.closed = true;
+    await this.pending;
     if (clear) await this.store.clearFrame(this.contact).catch(() => {});
   }
 }

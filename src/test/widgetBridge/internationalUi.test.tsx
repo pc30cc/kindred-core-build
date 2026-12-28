@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { BatchPanel } from '../../features/widget-bridge/BatchPanel';
+import { LivePanel } from '../../features/widget-bridge/LivePanel';
 import { TidioCheck } from '../../features/widget-bridge/TidioCheck';
 import { deliveryReason } from '../../features/widget-bridge/deliveryReason';
 import { WidgetBridgeSettingsPanel } from '../../features/widget-bridge/SettingsPanel';
@@ -45,6 +46,7 @@ function mount(directory: string[], fixture?: {
   selected?: string[]; adapter?: string | null;
 }) {
   const sites = fixture ? exampleSites : [];
+  let preview: {id: string; url: string; provider: string; status: string; step: string; error: null} | null = null;
   let delivery = '';
   let allowedProviders = [...hidden, ...(fixture?.selected ?? ['crisp', 'chatwoot'])];
   request.mockReset().mockImplementation(async (_workspace: string, path: string, method = 'GET', body?: unknown) => {
@@ -64,6 +66,15 @@ function mount(directory: string[], fixture?: {
     })) };
     if (path.startsWith('/directory/')) return { sites, total: sites.length, hasMore: false };
     if (path.startsWith('/contacts')) return { contacts: [], hasMore: false };
+    if (path === '/previews' && method === 'POST') {
+      const { url, provider } = body as { url: string; provider: string };
+      preview = { id: 'test-job', url, provider, status: 'queued', step: 'opening', error: null };
+      return { preview };
+    }
+    if (path === '/previews/test-job' && method === 'DELETE' && preview) {
+      preview = { ...preview, status: 'stopped', step: 'stopped' };
+      return { stopped: true };
+    }
     if (path === '/batches' && method === 'POST') {
       delivery = fixture?.singleFailure ? 'failed' : 'queued';
       return { batch: { id: 'one' } };
@@ -82,7 +93,7 @@ function mount(directory: string[], fixture?: {
     if (path === '/route') return { route: 'auto', available: { iran: false, mac: false } };
     if (path === '/live') {
       if (fixture?.liveUnavailable) throw new Error('bridge_unavailable');
-      return { frame: null };
+      return { frame: null, preview };
     }
     throw new Error(`Unexpected request ${method} ${path}`);
   });
@@ -203,9 +214,92 @@ it.each([
   fireEvent.click((await screen.findAllByText('widgetBridge.single.review'))[1]);
   const send = await screen.findByRole<HTMLButtonElement>('button', { name: 'widgetBridge.single.send' });
   expect(send.disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'widgetBridge.preview.test' }).disabled).toBe(true);
   if (!fixture.busy) expect(screen.getByText('widgetBridge.single.settings')).toBeTruthy();
   fireEvent.click(send);
   expect(request.mock.calls.every(([, , method = 'GET']) => method === 'GET')).toBe(true);
+});
+
+it('starts a live test once without a message or identity and only stops that test', async () => {
+  mount(['tidio'], { enabled: true, selected: ['tidio'] });
+  fireEvent.click((await screen.findAllByText('widgetBridge.single.review'))[1]);
+  const test = await screen.findByRole<HTMLButtonElement>('button', { name: 'widgetBridge.preview.test' });
+  const send = screen.getByRole<HTMLButtonElement>('button', { name: 'widgetBridge.single.send' });
+  const message = screen.getByLabelText<HTMLTextAreaElement>('widgetBridge.single.message');
+  fireEvent.change(message, {target:{value:''}});
+  await waitFor(() => expect(test.disabled).toBe(false));
+  expect(send.disabled).toBe(true);
+  const before = request.mock.calls.length;
+  fireEvent.click(test);
+  fireEvent.click(test);
+  const stop = await screen.findByRole('button', {name:'widgetBridge.preview.stop'});
+  fireEvent.change(message, {target:{value:'Leave this here'}});
+  expect(send.disabled).toBe(true);
+  expect(test.disabled).toBe(true);
+  fireEvent.click(send);
+  fireEvent.click(stop);
+  await screen.findByText('widgetBridge.preview.stopped');
+  await waitFor(() => expect(send.disabled).toBe(false));
+  expect(message.value).toBe('Leave this here');
+  const calls = request.mock.calls.slice(before);
+  const writes = calls.filter(([, , method = 'GET']) => method !== 'GET');
+  expect(calls.slice(0, calls.indexOf(writes[0])).some(([,path]) => path === '/live')).toBe(true);
+  expect(writes).toEqual([
+    ['workspace','/previews','POST',{ provider:'tidio',url:exampleSites[1].url,clientPreviewId:expect.any(String) }],
+    ['workspace','/previews/test-job','DELETE'],
+  ]);
+});
+
+it('does not attempt a test if live registration fails', async () => {
+  mount(['crisp'], {enabled:true,liveUnavailable:true});
+  fireEvent.click((await screen.findAllByText('widgetBridge.single.review'))[0]);
+  const test = await screen.findByRole<HTMLButtonElement>('button', {name:'widgetBridge.preview.test'});
+  await waitFor(() => expect(test.disabled).toBe(false));
+  fireEvent.click(test);
+  await screen.findByText('widgetBridge.preview.error');
+  expect(request.mock.calls.every(([, , method = 'GET']) => method === 'GET')).toBe(true);
+});
+
+it.each(['ready','failed','sent'])('shows the final %s frame without a live badge', async step => {
+  const url = exampleSites[1].url;
+  const image = 'data:image/jpeg;base64,YQ==';
+  request.mockReset().mockResolvedValue({
+    frame: {url,live:step==='sent',step,image,contactId:step==='sent'?'contact':null,capturedAt:new Date().toISOString()},
+    preview: step === 'sent' ? null : {id:'job',status:step,step,provider:'tidio',url,error:step==='failed'?'tidio_no_panel':null},
+  });
+  renderBridge(<LivePanel workspaceId="workspace" active selection={{url,provider:'tidio'}} />);
+  expect((await screen.findByAltText('widgetBridge.live.alt')).getAttribute('src')).toBe(image);
+  expect(screen.getByText('widgetBridge.live.steps.' + step)).toBeTruthy();
+  expect(screen.queryByText('widgetBridge.live.on')).toBeNull();
+  expect(screen.queryByText('widgetBridge.preview.stop')).toBeNull();
+  if(step==='failed') expect(screen.getByText('widgetBridge.remoteErrors.tidio_no_panel')).toBeTruthy();
+});
+
+it('keeps a different site’s frame out of the single-site preview', async () => {
+  const url = exampleSites[0].url;
+  request.mockReset().mockResolvedValue({
+    frame:{url,live:true,step:'connecting',image:'data:image/jpeg;base64,YQ==',contactId:null},
+    preview:{id:'job',status:'running',step:'connecting',provider:'tidio',url,error:null},
+  });
+  renderBridge(<LivePanel workspaceId="workspace" active selection={{url:exampleSites[1].url,provider:'tidio'}} />);
+  await screen.findByText('widgetBridge.preview.other');
+  expect(screen.queryByAltText('widgetBridge.live.alt')).toBeNull();
+});
+
+it('asks before a real automatic continuation and sends a stop to the active batch only', async () => {
+  const confirm = vi.spyOn(window,'confirm').mockReturnValue(false);
+  try {
+    request.mockReset().mockResolvedValue({frame:null,campaign:{
+      id:'current',status:'paused',state:'uncertain',review_version:3,total:5,sent:1,done:2,failed:0,
+      next_send_at:new Date().toISOString(),
+    }});
+    renderBridge(<LivePanel workspaceId="workspace" active />);
+    fireEvent.click(await screen.findByText('widgetBridge.live.campaign.continueAuto'));
+    expect(confirm).toHaveBeenCalledWith('widgetBridge.preview.confirmAuto');
+    expect(request.mock.calls.every(([, , method = 'GET']) => method === 'GET')).toBe(true);
+    fireEvent.click(screen.getByRole('button',{name:'widgetBridge.batch.stop'}));
+    await waitFor(() => expect(request).toHaveBeenCalledWith('workspace','/batches/current','DELETE'));
+  } finally { confirm.mockRestore(); }
 });
 
 it('does not submit when the live viewer cannot register before sending', async () => {

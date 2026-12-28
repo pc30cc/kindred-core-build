@@ -4,6 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
+import { BatchPanel } from '../../features/widget-bridge/BatchPanel';
+import { deliveryReason } from '../../features/widget-bridge/deliveryReason';
 import { WidgetBridgeSettingsPanel } from '../../features/widget-bridge/SettingsPanel';
 
 const request = vi.hoisted(() => vi.fn());
@@ -25,7 +27,12 @@ const exampleSites = ['first.example', 'second.example'].map(domain => ({
   domain, url: `https://${domain}/`, last_delivery: null, replied: false, clicks: 0,
 }));
 
-function mount(directory: string[], fixture?: { enabled: boolean; busy?: boolean; liveUnavailable?: boolean }) {
+function renderBridge(panel: React.ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><MemoryRouter>{panel}</MemoryRouter></QueryClientProvider>);
+}
+
+function mount(directory: string[], fixture?: { enabled: boolean; busy?: boolean; liveUnavailable?: boolean; singleFailure?: string }) {
   const sites = fixture ? exampleSites : [];
   let delivery = '';
   request.mockReset().mockImplementation(async (_workspace: string, path: string, method = 'GET', body?: unknown) => {
@@ -44,7 +51,7 @@ function mount(directory: string[], fixture?: { enabled: boolean; busy?: boolean
     if (path.startsWith('/directory/')) return { sites, total: sites.length, hasMore: false };
     if (path.startsWith('/contacts')) return { contacts: [], hasMore: false };
     if (path === '/batches' && method === 'POST') {
-      delivery = 'queued';
+      delivery = fixture?.singleFailure ? 'failed' : 'queued';
       return { batch: { id: 'one' } };
     }
     if (path === '/batches/one' && method === 'DELETE') {
@@ -52,11 +59,11 @@ function mount(directory: string[], fixture?: { enabled: boolean; busy?: boolean
       return {};
     }
     if (path === '/batches/one?offset=0') return {
-      items: [{ url: exampleSites[1].url, position: 1, delivery, error: null }], hasMore: false,
+      items: [{ url: exampleSites[1].url, position: 1, delivery, error: fixture?.singleFailure ?? null }], hasMore: false,
     };
     if (path === '/batches') return { batches: fixture?.busy || delivery ? [{
       id: fixture?.busy ? 'other' : 'one', body: 'Test', total: 1, round_size: 1,
-      status: delivery === 'cancelled' ? 'cancelled' : 'running',
+      status: delivery === 'cancelled' ? 'cancelled' : delivery === 'failed' ? 'completed' : 'running',
     }] : [] };
     if (path === '/route') return { route: 'auto', available: { iran: false, mac: false } };
     if (path === '/live') {
@@ -65,10 +72,7 @@ function mount(directory: string[], fixture?: { enabled: boolean; busy?: boolean
     }
     throw new Error(`Unexpected request ${method} ${path}`);
   });
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><MemoryRouter>
-    <WidgetBridgeSettingsPanel workspaceId="workspace" slug="admin" />
-  </MemoryRouter></QueryClientProvider>);
+  renderBridge(<WidgetBridgeSettingsPanel workspaceId="workspace" slug="admin" />);
 }
 
 function options(select: HTMLSelectElement) {
@@ -202,4 +206,61 @@ it('reviews one selected site, starts live capture before sending once, and stop
   await waitFor(() => expect(request).toHaveBeenCalledWith('workspace', '/batches/one', 'DELETE'));
   await review.findByText('widgetBridge.delivery.cancelled');
   expect(review.queryByText('widgetBridge.batch.stop')).toBeNull();
+});
+
+it('explains a mismatched provider in single send without suggesting a retry', async () => {
+  mount(['crisp'], { enabled: true, singleFailure: 'widget_provider_mismatch' });
+  fireEvent.click((await screen.findAllByText('widgetBridge.single.review'))[0]);
+  const send = await screen.findByRole<HTMLButtonElement>('button', { name: 'widgetBridge.single.send' });
+  const review = within(send.closest('section')!);
+  await waitFor(() => expect(send.disabled).toBe(false));
+  fireEvent.click(send);
+  await review.findByText('widgetBridge.outcomes.mismatch');
+  expect(review.queryByText('widgetBridge.single.send')).toBeNull();
+  expect(review.queryByText('widgetBridge.batch.review')).toBeNull();
+  expect(request.mock.calls.filter(([, , method]) => method === 'POST')).toHaveLength(1);
+});
+
+it('filters loaded failures and keeps reasons distinct from cancelled or unconfirmed sends', async () => {
+  const rows = [
+    ['sent', null], ['failed', 'widget_offline'], ['cancelled', 'batch_cancelled'],
+    ['failed', 'private worker exception'], ['uncertain', 'worker_interrupted'], ['failed', 'prechat_incomplete'],
+  ].map(([delivery, error], i) => ({ position: i + 1, url: `https://${i + 1}.example/`, delivery, error }));
+  request.mockReset().mockImplementation(async (_workspace: string, path: string) => {
+    if (path === '/batches') return { batches: [{
+      id: 'history', body: 'Saved message', status: 'cancelled', failed: 3, total: rows.length,
+      pending: 0, sent: 1, uncertain: 1, skipped: 1, round_size: 6, interval_seconds: 30,
+    }] };
+    if (path === '/batches/history?offset=0') return { items: rows.slice(0, 5), hasMore: true };
+    if (path === '/batches/history?offset=5') return { items: rows.slice(5), hasMore: false };
+    throw new Error('Unexpected request');
+  });
+  renderBridge(<BatchPanel workspaceId="workspace" enabled={false} />);
+  fireEvent.click(await screen.findByText('widgetBridge.outcomes.showFailures'));
+  await screen.findByText('widgetBridge.outcomes.offline');
+  expect(screen.getByText('widgetBridge.outcomes.loaded')).toBeTruthy();
+  expect(screen.getByText('widgetBridge.outcomes.unknown')).toBeTruthy();
+  expect(screen.queryByText(/1\.example|3\.example|5\.example/)).toBeNull();
+  fireEvent.click(screen.getByText('widgetBridge.batch.more'));
+  await screen.findByText('widgetBridge.outcomes.incomplete');
+  fireEvent.click(screen.getByText('widgetBridge.outcomes.showAll'));
+  expect(screen.getByText('widgetBridge.outcomes.uncertain')).toBeTruthy();
+  expect(screen.getByText('widgetBridge.delivery.cancelled')).toBeTruthy();
+  expect(screen.queryByText(/private worker exception|batch_cancelled|worker_interrupted/)).toBeNull();
+  expect(request.mock.calls.every(([, , method = 'GET']) => method === 'GET')).toBe(true);
+});
+
+it('maps only public failure codes and gives precedence to delivery status', () => {
+  const reason = (error: string, delivery = 'failed') => deliveryReason({ error, delivery });
+  expect(reason('widget_not_found')).toBe('widgetBridge.outcomes.missing');
+  expect(reason('tawk_offline')).toBe('widgetBridge.outcomes.tawkOffline');
+  expect(reason('widget_load_timeout')).toBe('widgetBridge.outcomes.timeout');
+  expect(reason('composer_unavailable')).toBe('widgetBridge.outcomes.composer');
+  expect(reason('identity_required')).toBe('widgetBridge.outcomes.identity');
+  expect(reason('manual_action_required')).toBe('widgetBridge.outcomes.manual');
+  expect(reason('provider_site_blocked', 'skipped')).toBe('widgetBridge.errors.provider_site_blocked');
+  expect(reason('constructor')).toBe('widgetBridge.outcomes.unknown');
+  expect(reason('widget_offline', 'uncertain')).toBe('widgetBridge.outcomes.uncertain');
+  expect(reason('widget_offline', 'cancelled')).toBeNull();
+  expect(reason('widget_offline', 'sent')).toBeNull();
 });

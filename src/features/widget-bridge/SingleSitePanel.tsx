@@ -8,6 +8,7 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { randomUuid } from '@/lib/uuid';
 import { bridgeRequest, type BridgeSettings } from './api';
 import { bridgeProviderLabel } from './providerLabel';
+import { deliveryReason } from './deliveryReason';
 import { isInternationalBridgeProvider, type BridgeBatch, type BridgeBatchItem, type BridgeLiveCampaign, type BridgeLiveFrame, type BridgeAllowedProvider } from '../../../shared/widgetBridge';
 
 export interface SingleSiteDraft {
@@ -73,6 +74,7 @@ export function SingleSitePanel({ workspaceId, draft, settings, dirty, onSetting
     refetchInterval: query => pending(query.state.data?.items[0]) ? 1500 : false,
   });
   const item = detail.data?.items[0];
+  const reason = item && deliveryReason(item);
   const done = !pending(item);
   useEffect(() => {
     if (done) void qc.invalidateQueries({ queryKey: ['widget-bridge-directory', user?.id, workspaceId] });
@@ -108,9 +110,7 @@ export function SingleSitePanel({ workspaceId, draft, settings, dirty, onSetting
     {!id && (active || send.error?.message === 'active_batch') && <p role="status" className="text-sm">{t('widgetBridge.batch.activeNotice')}</p>}
     {id && <div className="rounded-lg border bg-primary/5 p-3 text-sm font-medium" role="status">
       {!item ? t('widgetBridge.loading') : t((item.delivery === 'skipped' ? 'widgetBridge.batch.skipped' : `widgetBridge.delivery.${item.delivery}`) as TranslationKey)}
-      {item?.error && item.delivery !== 'cancelled' && <p className="mt-1 text-xs text-muted-foreground">
-        {t(item.error === 'provider_site_blocked' ? 'widgetBridge.errors.provider_site_blocked' : 'widgetBridge.batch.review')}
-      </p>}
+      {reason && <p className="mt-1 text-xs text-muted-foreground">{t(reason)}</p>}
     </div>}
     <div className="flex flex-wrap gap-2">
       {!id && <Button type="button" disabled={!ready} onClick={() => {
@@ -127,6 +127,6 @@ export function SingleSitePanel({ workspaceId, draft, settings, dirty, onSetting
     {send.error && send.error.message !== 'active_batch' && <p role="alert" className="text-sm text-destructive">
       {t(requestId.current ? 'widgetBridge.single.error' : 'widgetBridge.live.error')}
     </p>}
-    {(batches.error || detail.error || stop.error) && <p role="alert" className="text-sm text-destructive">{t('widgetBridge.batch.error')}</p>}
+    {(batches.error || detail.error || stop.error) && <p role="alert" className="text-sm text-destructive">{t('widgetBridge.outcomes.readError')}</p>}
   </section>;
 }

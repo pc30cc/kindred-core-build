@@ -1,4 +1,5 @@
 import { explicitAiResponder } from './aiReply.js';
+import { hasOtherChat, tawkState, type WidgetVisitOptions } from './respokTawk.js';
 import { FrameWidgetAdapter, detectFrameWidget } from './frameWidgets.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Page, Locator } from '@playwright/test';
@@ -681,10 +682,14 @@ export const pageHasWidgetTrace = () => {
   return /goftino|raychat|crisp\.chat|gapify|chatwoot|mu\.chat|muchat|tawk\.to|smartsupp|googletagmanager\.com\/gtm\.js|data-home-action|widget\/loader/i.test(g.document.documentElement.outerHTML);
 };
 
-export async function makeAdapter(page: Page, provider: BridgeProvider, selectors: BridgeSelectors, allowed: readonly BridgeAllowedProvider[] = bridgeProviders): Promise<BridgeAdapter> {
+export async function makeAdapter(page: Page, provider: BridgeProvider, selectors: BridgeSelectors, allowed: readonly BridgeAllowedProvider[] = bridgeProviders,
+  options: WidgetVisitOptions = {}): Promise<BridgeAdapter> {
   const identified = (adapter: BridgeAdapter, kind: BridgeAllowedProvider) => Object.assign(adapter, { provider: kind });
   if (!allowed.length || (provider !== 'auto' && !allowed.includes(provider))) throw new Error('provider_not_allowed');
   let blocked = false;
+  const tawkOnly = options.respok && provider === 'tawk-to';
+  const deadline = Date.now() + (options.timeoutMs ?? 35_000);
+  let tawkTrace = false;
   if (provider === 'custom') return identified(new DomAdapter(page, selectors), 'custom');
   // Many sites load their chat widget only on a visitor's first interaction
   // (mouse move or scroll), like a person who moves and scrolls the page.
@@ -701,8 +706,17 @@ export async function makeAdapter(page: Page, provider: BridgeProvider, selector
   await page.mouse.move(1, 1);
   // Wait for lazy-loaded widgets instead of reporting unsupported while the
   // site's initial HTML is still being rendered.
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 40 && (!tawkOnly || Date.now() < deadline); i++) {
     if (i === 2 || i === 10 || i === 22) await nudge(i);
+    if (tawkOnly) {
+      // An earlier SDK in detectFrameWidget's list must not mask the requested provider.
+      const state = await tawkState(page).catch(() => null);
+      if (state?.ready) return identified(new FrameWidgetAdapter(page, 'tawk-to', options), 'tawk-to');
+      tawkTrace ||= !!state?.trace;
+      if (i === WIDGET_TRACE_CHECK && !tawkTrace && !await page.evaluate(pageHasWidgetTrace).catch(() => true)) break;
+      await new Promise(resolve => setTimeout(resolve, Math.min(500, Math.max(0, deadline - Date.now()))));
+      continue;
+    }
     // Goftino's loader adds its widget only on the page's load event, which
     // never fires on a page with a hanging resource (seen on 3030pc.ir). Do
     // what the loader would do then: add its widget script, once.
@@ -738,7 +752,7 @@ export async function makeAdapter(page: Page, provider: BridgeProvider, selector
     }
     const framed = await page.evaluate(detectFrameWidget).catch(() => null);
     if (framed && (provider === 'auto' || provider === framed)) {
-      if (allowed.includes(framed)) return identified(new FrameWidgetAdapter(page, framed), framed);
+      if (allowed.includes(framed)) return identified(new FrameWidgetAdapter(page, framed, options), framed);
       blocked = true;
     }
     if (provider === 'auto' || provider === 'webyar') {
@@ -750,6 +764,10 @@ export async function makeAdapter(page: Page, provider: BridgeProvider, selector
       }
     }
     await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  if (tawkOnly) {
+    if (await hasOtherChat(page)) throw new Error('widget_provider_mismatch');
+    throw new Error(tawkTrace ? 'widget_load_timeout' : 'widget_not_found');
   }
   throw new Error(blocked ? 'provider_not_allowed' : 'unsupported_widget');
 }

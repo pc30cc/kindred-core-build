@@ -11,8 +11,13 @@ import { openIranTunnel, type RelayRoute } from './egress.js';
  * inachand.com), so the launcher showed but the chat never opened in time.
  */
 export const MAC_BROWSER_HOST = 'browser.webyar.internal';
-/** The provider the Mac route exists for: when the Mac cannot reach it, no site is at fault. */
-export const MAC_REACH_HOST = 'www.goftino.com';
+/**
+ * What the Mac must reach before it takes a site: when it cannot, no site is
+ * at fault and the campaign waits. WebYar's route exists for Goftino. RESPOK
+ * has nothing to do with Goftino and no single provider (owner, 2026-12-28), so
+ * its own site says whether the Mac is online.
+ */
+export const macReachHost = (appId: string) => appId === 'respok' ? 'respok.app' : 'www.goftino.com';
 
 /** A tunnel to the Mac's browser and the path its control server answers on. */
 export async function openMacBrowserTunnel(mac: RelayRoute, timeoutMs = 15_000): Promise<{ socket: net.Socket; path: string }> {
@@ -43,17 +48,17 @@ export async function openMacBrowserTunnel(mac: RelayRoute, timeoutMs = 15_000):
   });
 }
 
-/** Whether the Mac opens the provider's address now. */
-export async function macReachesProvider(mac: RelayRoute, tunnel: typeof openIranTunnel = openIranTunnel): Promise<boolean> {
-  try { const socket = await tunnel(mac, MAC_REACH_HOST, 12_000); socket.on('error', () => {}); socket.destroy(); return true; }
+/** Whether the Mac opens `host` (macReachHost) now. */
+export async function macReaches(mac: RelayRoute, host: string, tunnel: typeof openIranTunnel = openIranTunnel): Promise<boolean> {
+  try { const socket = await tunnel(mac, host, 12_000); socket.on('error', () => {}); socket.destroy(); return true; }
   catch { return false; }
 }
 
-/** The Mac can take a site: its browser answers and it reaches the provider. */
-export async function macReady(mac: RelayRoute): Promise<boolean> {
+/** The Mac can take a site: its browser answers and it reaches `host`. */
+export async function macReady(mac: RelayRoute, host: string): Promise<boolean> {
   try { const { socket } = await openMacBrowserTunnel(mac, 12_000); socket.on('error', () => {}); socket.destroy(); }
   catch { return false; }
-  return macReachesProvider(mac);
+  return macReaches(mac, host);
 }
 
 export interface MacBrowser { browser: Browser; close: () => void }

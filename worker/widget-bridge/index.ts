@@ -6,7 +6,7 @@ import { chromium, type Browser, type BrowserContext } from '@playwright/test';
 import { bridgeConfig, bridgePool } from '../../server/services/widgetBridge/config.js';
 import { encryptPluginSecret, decryptPluginSecret } from '../../server/lib/pluginCrypto.js';
 import { iranRouteConfig, macRouteConfig, startBridgeEgress } from './egress.js';
-import { connectMacBrowser, macReachesProvider, macReady, watchMac, type MacBrowser } from './macBrowser.js';
+import { connectMacBrowser, macReaches, macReachHost, macReady, watchMac, type MacBrowser } from './macBrowser.js';
 import { BridgeStore, replyCheckPending, type LeasedContact, type RouteAvailability } from './store.js';
 import { makeAdapter, type BridgeAdapter } from './adapters.js';
 import { watchPageSockets } from './frameWidgets.js';
@@ -113,6 +113,7 @@ export async function startWidgetBridgeWorker() {
   // The routes a workspace may choose instead (owner, 2026-12-21): every
   // connection through Iran only, or the browser on the owner's Mac.
   const mac = macRouteConfig();
+  const macHost = macReachHost(config.appId);
   const iranOnly = iran ? await startBridgeEgress({ only: iran }) : null;
   if (mac) console.log(`[widget-bridge] Mac route on (hub ${mac.host}:${mac.port})`);
   const routes: RouteAvailability = { iran: !!iran, mac: false };
@@ -145,10 +146,10 @@ export async function startWidgetBridgeWorker() {
       let remote: MacBrowser | undefined;
       let unwatch: (() => void) | undefined;
       const onMac = contact.egress_route === 'mac';
-      // The Mac's browser is gone, or the Mac cannot reach the provider: no
-      // site is at fault. Asked once per visit, when something failed.
+      // The Mac's browser is gone, or the Mac cannot reach what its route needs
+      // (macReachHost): no site is at fault. Asked once per visit, when something failed.
       let lost: Promise<boolean> | undefined;
-      const routeLost = () => lost ??= (async () => onMac && (!mac || !remote?.browser.isConnected() || !await macReachesProvider(mac)))();
+      const routeLost = () => lost ??= (async () => onMac && (!mac || !remote?.browser.isConnected() || !await macReaches(mac, macHost)))();
       let repliesRead = false;
       try {
         await withSiteDeadline((async () => {
@@ -176,7 +177,7 @@ export async function startWidgetBridgeWorker() {
             remote = await connectMacBrowser(mac);
             // Its own proxy there opens public hosts only (browser.mjs).
             context = await remote.browser.newContext({ ...options, userAgent: bridgeUserAgent(remote.browser.version(), 'mac') });
-            unwatch = watchMac(() => context!.cookies('https://goftino.com'), () => remote?.close());
+            unwatch = watchMac(() => context!.cookies(contact.url), () => remote?.close());
           } else {
             const route = egressFor(contact);
             if (!route) throw new Error('connection_stopped');
@@ -276,7 +277,7 @@ export async function startWidgetBridgeWorker() {
         // Not during a visit, which has its own watch.
         if (mac && !askingMac && !active.size) {
           askingMac = true;
-          void macReady(mac).then(ready => {
+          void macReady(mac, macHost).then(ready => {
             if (ready !== routes.mac) console.log(`[widget-bridge] Mac route ${ready ? 'connected' : 'not connected'}`);
             routes.mac = ready;
           }).finally(() => { askingMac = false; });

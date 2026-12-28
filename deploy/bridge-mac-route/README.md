@@ -19,6 +19,12 @@ worker ─TLS─▶ hub 10.0.1.1:8792 ─(Mac's idle connection)─▶ agent.mjs
               hub 0.0.0.0:8791 ◀─TLS── the agent dials out
 ```
 
+Since 2026-12-28 (owner) RESPOK's worker (43) uses the same hub, agent and
+browser: nothing of its own runs on the Mac. Each worker opens its own browser
+context for a visit, so neither sees the other's pages; while both send, the
+Mac has two sites open at once and both brands' messages leave from its one
+address.
+
 ## Choosing the route
 
 Panel → Widget bridge → "Send and live view" → "Send from": this server (the
@@ -28,7 +34,11 @@ Iran) or the Mac (the browser there; no fallback). It is
 campaign goes on through the new route from its next site. Next to each forced
 route the panel shows "Connected" when the worker saw it work in the last
 minute (`widget_bridge_routes`, written by the worker every 10 s). For the Mac
-that means its browser answers and it reaches `www.goftino.com`.
+that means its browser answers and it reaches one host (`macReachHost` in
+`worker/widget-bridge/macBrowser.ts`): `www.goftino.com` for WebYar, whose
+route exists for Goftino, and `respok.app` for RESPOK, which has nothing to do
+with Goftino. So WebYar's can read "Not connected" while RESPOK's is
+"Connected": the Mac is up and Goftino refuses it.
 
 While the Mac is down (asleep, off, or its internet is), the worker hands out
 none of that workspace's sites: they wait, nothing fails and no contact is
@@ -55,7 +65,8 @@ its message goes back to the queue, unless it was already being sent
   random path is in `browser.json` (0600). Chromium's own connections pass the
   same public-hosts-only check. `playwright-core` must be the worker's version
   (`worker/widget-bridge/package.json`): bump them together.
-- Worker 42's settings (Coolify, never committed):
+- Worker 42's and 43's settings (Coolify, never committed; the same three
+  values in both):
   `WIDGET_BRIDGE_MAC_RELAY_URL` = `https://10.0.1.1:8792`,
   `WIDGET_BRIDGE_MAC_RELAY_TOKEN` (the hub's `worker-token`),
   `WIDGET_BRIDGE_MAC_RELAY_SHA256` (the hub certificate's SHA-256). Without all
@@ -104,4 +115,4 @@ Pick "This server" in the panel. To remove it: on the Mac
 `launchctl bootout gui/$(id -u)/ai.webyar.bridge-mac-agent` and the same for
 `ai.webyar.bridge-mac-browser`; on the host
 `systemctl disable --now webyar-bridge-mac-hub`; remove the three settings
-from worker 42.
+from workers 42 and 43.

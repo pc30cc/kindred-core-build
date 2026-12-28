@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { macRouteConfig, openIranTunnel, relayAgents, startBridgeEgress, type RelayRoute } from '../../../worker/widget-bridge/egress.js';
-import { openMacBrowserTunnel, watchMac } from '../../../worker/widget-bridge/macBrowser.js';
+import { macReaches, macReachHost, openMacBrowserTunnel, watchMac } from '../../../worker/widget-bridge/macBrowser.js';
 import { sendNext } from '../../../worker/widget-bridge/index.js';
 import { pageHasWidgetTrace } from '../../../worker/widget-bridge/adapters.js';
 
@@ -45,6 +45,27 @@ describe('widget bridge Mac route: worker side', () => {
       socket.on('data', () => {}); socket.on('close', () => resolve());
     });
     expect(tunnel).not.toHaveBeenCalled();
+  });
+});
+
+describe('widget bridge Mac route: what the Mac must reach', () => {
+  const route: RelayRoute = { host: '10.0.1.1', port: 8792, token: 't'.repeat(48), sha256: 'cd'.repeat(32) };
+  it('is Goftino for WebYar and RESPOK’s own site for RESPOK, never Goftino', async () => {
+    const asked: string[] = [];
+    // The Mac as it is since Goftino's firewall refused it: everything else opens.
+    const tunnel = async (_route: RelayRoute, host: string) => {
+      asked.push(host);
+      if (host.endsWith('goftino.com')) throw new Error('iran_route_refused');
+      return new net.Socket();
+    };
+    expect(await macReaches(route, macReachHost('respok'), tunnel)).toBe(true);
+    expect(asked).toEqual(['respok.app']);
+    expect(await macReaches(route, macReachHost('webyar'), tunnel)).toBe(false);
+    expect(asked).toEqual(['respok.app', 'www.goftino.com']);
+  });
+  it('is not reached while the Mac is offline', async () => {
+    const tunnel = async () => { throw new Error('iran_route_refused'); };
+    expect(await macReaches(route, macReachHost('respok'), tunnel)).toBe(false);
   });
 });
 

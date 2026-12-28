@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { BatchPanel } from '../../features/widget-bridge/BatchPanel';
 import { deliveryReason } from '../../features/widget-bridge/deliveryReason';
 import { WidgetBridgeSettingsPanel } from '../../features/widget-bridge/SettingsPanel';
+import { widgetBridgeEn, widgetBridgeFa, widgetBridgeTr } from '../../i18n/widgetBridge';
 
 const request = vi.hoisted(() => vi.fn());
 vi.mock('../../../shared/buildBrand', () => ({
@@ -306,6 +307,18 @@ it('maps only public failure codes and gives precedence to delivery status', () 
   expect(reason('widget_offline', 'cancelled')).toBeNull();
   expect(reason('widget_offline', 'sent')).toBeNull();
 });
+
+it.each(['tidio_script_missing', 'tidio_script_failed', 'tidio_not_ready'] as const)(
+  'explains %s in each locale without exposing arbitrary worker messages', error => {
+    expect(deliveryReason({ delivery: 'failed', error })).toBe(`widgetBridge.remoteErrors.${error}`);
+    expect(deliveryReason({ delivery: 'failed', error: error + ': private' })).toBe('widgetBridge.outcomes.unknown');
+    expect(deliveryReason({ delivery: 'uncertain', error })).toBe('widgetBridge.outcomes.uncertain');
+    for (const { remoteErrors } of [widgetBridgeEn, widgetBridgeFa, widgetBridgeTr]) {
+      expect(remoteErrors[error]).toContain('Tidio');
+      expect(/404.*410/.test(remoteErrors[error])).toBe(error === 'tidio_script_missing');
+    }
+  },
+);
 
 it('keeps the WebYar provider list separate', async () => {
   vi.resetModules();

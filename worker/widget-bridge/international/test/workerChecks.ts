@@ -115,6 +115,52 @@ async function run(){
   });
   let passed = 0;
   try {
+    // All loader responses are synthetic. Exercise the same page events as
+    // production, including Chromium's requestfailed after a script HTTP error.
+    const loader = 'https://code.tidio.co/' + 'a'.repeat(32) + '.js';
+    const probeOpts = {respok:true, timeoutMs:200};
+    for (const [status, message] of [
+      [404,'tidio_script_missing'], [410,'tidio_script_missing'],
+      [503,'tidio_script_failed'], ['abort','tidio_script_failed'], [200,'tidio_not_ready'],
+    ] as const) {
+      const page = await context.newPage();
+      try {
+        watchInternationalSockets(page);
+        await page.route(loader, route => status === 'abort' ? route.abort() : route.fulfill({
+          status, contentType:'application/javascript',
+          body:status !== 200 ? '' : `
+            document.body.insertAdjacentHTML('beforeend','<iframe id="tidio-chat-code" style="width:0;height:0;border:0"></iframe>');
+            window.mode=null;window.opened=0;window.sent=[];window.post=body=>sent.push(body);
+            ${brandsJs.tidio};`,
+        }));
+        await page.goto(testOrigin);
+        await page.setContent('<body><script src="'+loader+'"></script></body>');
+        for (const key of ['tidio','auto'] as const) {
+          await assert.rejects(makeAdapter(page,key,{},['tidio'],probeOpts),{message});
+          passed++;
+        }
+        if (status === 404) {
+          // A new document without an embed must not inherit the loader error.
+          await page.goto(testOrigin);
+          for (const key of ['tidio','auto'] as const) {
+            await assert.rejects(makeAdapter(page,key,{},['tidio'],probeOpts),{message:'widget_not_found'});
+            passed++;
+          }
+        }
+        if (status === 200) {
+          assert.deepEqual(await page.evaluate('[opened,sent]'),[0,[]]);
+          await page.evaluate('mode="online"');
+          for (const key of ['tidio','auto'] as const) {
+            await assert.rejects(makeAdapter(page,key,{},['crisp'],probeOpts),{message:'provider_not_allowed'});
+            passed++;
+          }
+          assert.equal((await makeAdapter(page,'tidio',{},['tidio'],opts)).provider,'tidio');
+          assert.deepEqual(await page.evaluate('[opened,sent]'),[0,[]]);
+          passed++;
+        }
+        assert.deepEqual(unexpected,[]);
+      } catch (e) {console.error('FAILED Tidio loader',status);throw e} finally {await page.close()}
+    }
     for(const v of ['ok','consent','custom','otp','action','blank','cancel','changed','no_editor','jivo']) {
       const page = await context.newPage();
       page.on('pageerror',e=>unexpected.push(e.message));

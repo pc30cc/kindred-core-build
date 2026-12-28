@@ -160,8 +160,8 @@ export async function stageWidget(input: Input): Promise<Staged> {
         if (!api || typeof api.getStatus !== 'function' || typeof api.open !== 'function') return unavailable;
         const status = api.getStatus();
         if (status !== 'online' && status !== 'offline') return unavailable;
-        if (action === 'open') { api.open(); return opened; }
         if (status === 'offline') return {status:'offline'};
+        if (action === 'open') { api.open(); return opened; }
         if (action === 'probe') return ready;
         if (drafting) return manual;
         if (typeof api.on !== 'function' || typeof api.messageFromVisitor !== 'function') return unavailable;

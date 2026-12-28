@@ -2,6 +2,7 @@ import { explicitAiResponder } from './aiReply.js';
 import { hasOtherChat, tawkState, type WidgetVisitOptions } from './respokTawk.js';
 import { hasRespokCrisp, makeRespokCrispAdapter } from './respokCrisp.js';
 import { detectInternationalProviders, isInternationalWorkerProvider, makeInternationalAdapter } from './international/workerAdapter.js';
+import { tidioLoadIssue } from './international/tidio.js';
 import { internationalBridgeProviders, isInternationalBridgeProvider } from '../../shared/widgetBridge.js';
 import { FrameWidgetAdapter, detectFrameWidget } from './frameWidgets.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -715,7 +716,12 @@ async function resolveRespokProvider(page: Page, allowed: readonly BridgeAllowed
     blocked ||= detected.length > matches.length;
     await new Promise(resolve => setTimeout(resolve, Math.min(400, Math.max(0, deadline - Date.now()))));
   } while (Date.now() < deadline);
-  throw new Error(blocked ? 'provider_not_allowed' : 'widget_not_found');
+  if (blocked) throw new Error('provider_not_allowed');
+  if (allowed.includes('tidio')) {
+    const issue = await tidioLoadIssue(page);
+    if (issue) throw new Error(issue);
+  }
+  throw new Error('widget_not_found');
 }
 
 export async function makeAdapter(page: Page, provider: BridgeProvider, selectors: BridgeSelectors, allowed: readonly BridgeAllowedProvider[] | undefined = undefined,

@@ -4,6 +4,7 @@ import type { WidgetVisitOptions } from '../respokTawk.js';
 import type { BridgeIdentity } from '../../../shared/widgetBridge.js';
 import { assertBridgeTarget } from '../../../shared/widgetBridgeTargets.js';
 import { VisitorSession } from './session.js';
+import { checkTidioPanel, tidioLoadIssue, tidioNavigation, tidioPanels, watchTidioLoader } from './tidio.js';
 
 type Brand = 'tidio' | 'livechat' | 'jivochat';
 export function isInternationalWorkerProvider(value: string): value is Brand {
@@ -75,6 +76,7 @@ function observe(receipt: Receipt | undefined, socket: WebSocket, raw: string | 
 export function watchInternationalSockets(page: Page) {
   if (watching.has(page)) return;
   watching.add(page);
+  watchTidioLoader(page);
   page.on('websocket', socket => {
     let u: URL;
     try { u = new URL(socket.url()); } catch { return; }
@@ -88,7 +90,7 @@ export function watchInternationalSockets(page: Page) {
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const hostSelectors: Record<Brand, string> = {
   livechat: '#chat-widget-container iframe#chat-widget, iframe#chat-widget, #livechat-full iframe',
-  tidio: 'iframe#tidio-chat-iframe, #tidio-chat iframe',
+  tidio: 'iframe#tidio-chat-iframe, #tidio-chat iframe:not(#tidio-chat-code)',
   jivochat: '#jivo-iframe-container iframe, iframe#jivo-iframe, iframe#jivo_container',
 };
 const trustedFrames: Record<Brand, RegExp> = {
@@ -109,6 +111,8 @@ async function panels(page: Page, provider: Brand): Promise<Locator[]> {
   const roots: Locator[] = [];
   for (const host of await page.locator(hostSelectors[provider]).all()) {
     if (!await host.isVisible()) continue;
+    // Embedded content inside v4 (e.g. a verification form) isn't a second widget.
+    if (provider === 'tidio' && await host.evaluate(el => el.getRootNode() !== el.ownerDocument)) continue;
     const element = await host.elementHandle({ timeout: 500 }).catch(() => null);
     if (!element) continue;
     const frame = await element.contentFrame().catch(() => null);
@@ -117,6 +121,10 @@ async function panels(page: Page, provider: Brand): Promise<Locator[]> {
     const nativeJivo = provider === 'jivochat' && frame.url().startsWith('https://') && await host.getAttribute('id') === 'jivo_container'
       && new URL(frame.url()).origin === new URL(page.url()).origin && await frame.locator('jdiv').count();
     if (nativeJivo || eligibleFrame(frame, provider)) roots.push(frame.locator('body'));
+  }
+  if (provider === 'tidio') {
+    roots.push(...await tidioPanels(page));
+    if (roots.length > 1) throw new Error('ambiguous_widget');
   }
   if (provider === 'jivochat') {
     // Jivo also renders as custom jdiv elements directly in the host document.
@@ -202,11 +210,16 @@ async function findComposer(page: Page, provider: Brand): Promise<Composer | und
   for (const root of await panels(page, provider)) {
     if (await root.locator(unsafe).count()) throw new Error('verification_required');
     if (await root.locator(human).count()) throw new Error('manual_action_required');
+    if (provider === 'tidio') await checkTidioPanel(root);
     for (const field of await root.locator(edit).all()) {
       const suitable = await field.evaluate((node, brand) => {
         const el = node as unknown as {getAttribute(k:string): string | null; closest(q:string): unknown};
         const hint = ['aria-label','placeholder','id','name','data-testid','class'].map(k => el.getAttribute(k)).join(' ');
         if (/search|email|e-mail|comment|feedback|password|offline|survey|ticket|subject|phone/i.test(hint)) return false;
+        if (brand === 'tidio' && el.closest('#tidio-chat-root')) {
+          return !el.closest('form,[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"]') &&
+            !!el.closest('textarea#new-message-textarea[data-testid="newMessageTextarea"]');
+        }
         if (el.closest('form') && !el.closest('#new-message, [data-testid*="message-input"], [class*="composer" i]')) return false;
         return /message|composer|chat-input|chatinput/i.test(hint)
           || !!el.closest('#new-message, [data-testid*="message-input"], [class*="composer" i]')
@@ -218,6 +231,25 @@ async function findComposer(page: Page, provider: Brand): Promise<Composer | und
   }
   if (found.length > 1) throw new Error('ambiguous_widget');
   return found[0];
+}
+
+async function navigateTidio(page: Page, before: () => Promise<void>) {
+  const [root] = await tidioPanels(page);
+  if (!root) return false;
+  const target = await tidioNavigation(root);
+  if (!target) return false;
+  const button = await target.elementHandle({timeout: 700});
+  if (!button) return false;
+  try {
+    await before();
+    // Site state can change during the database/permission check.
+    if (await findComposer(page, 'tidio')) return false;
+    const [now] = await tidioPanels(page);
+    const current = now && await tidioNavigation(now);
+    if (!current || !await current.evaluate((node, prev) => node === prev, button)) throw new Error('connection_stopped');
+    await button.click({timeout: 1800});
+    return true;
+  } finally { await button.dispose(); }
 }
 
 // A site may display messages optimistically. Only a new, identified visitor
@@ -251,7 +283,8 @@ export async function makeInternationalAdapter(page: Page, provider: Brand, opti
     if (page.isClosed() || new URL(page.url()).origin !== origin) throw new Error('connection_stopped');
     assertBridgeTarget(page.url());
   };
-  const session = new VisitorSession(page, {appId: 'respok', origin, provider, timeoutMs: options.timeoutMs ?? 15000}, guard);
+  const session = new VisitorSession(page, {appId: 'respok', origin, provider,
+    timeoutMs: options.timeoutMs ?? (provider === 'tidio' ? 25000 : 15000)}, guard);
   const timeout = options.timeoutMs ?? 15000;
   const check = async () => {
     guard();
@@ -260,19 +293,26 @@ export async function makeInternationalAdapter(page: Page, provider: Brand, opti
     if (result.status === 'wrong_origin') throw new Error('connection_stopped');
     if (result.status !== 'ready') {
       if ((await page.evaluate(detectInternationalProviders)).some(p => p !== provider)) throw new Error('widget_provider_mismatch');
+      if (provider === 'tidio') {
+        const issue = await tidioLoadIssue(page);
+        if (issue) throw new Error(issue);
+      }
       throw new Error(result.reason === 'sdk_missing' ? 'widget_not_found' : 'widget_load_timeout');
     }
   };
   try { await check(); } catch (e) { session.dispose(); throw e; }
   let prepared = false;
   let started = false;
+  let navigated = false;
   let attempted = false;
   return {
     provider,
     async prepare(identity) {
       if (prepared) return;
       guard();
-      if ((await session.open()).status !== 'open_requested') throw new Error('composer_unavailable');
+      const opened = await session.open();
+      if (opened.status === 'offline') throw new Error('widget_offline');
+      if (opened.status !== 'open_requested') throw new Error('composer_unavailable');
       const until = Date.now() + timeout;
       do {
         guard();
@@ -292,8 +332,24 @@ export async function makeInternationalAdapter(page: Page, provider: Brand, opti
         const candidate = await findComposer(page, provider);
         if (candidate) {
           await candidate.field.click({trial: true, timeout: Math.min(timeout, 1800)});
+          if (provider === 'tidio') {
+            await check();
+            if (await candidate.field.evaluate(node => {
+              const input = node as unknown as {value?: string;innerText:string};
+              return !!(input.value ?? input.innerText);
+            })) {
+              throw new Error('manual_action_required');
+            }
+          }
           prepared = true;
           return;
+        }
+        if (provider === 'tidio' && !navigated) {
+          navigated = await navigateTidio(page, async () => {
+            await options.beforeAction?.();
+            await check();
+            guard();
+          });
         }
         await delay(Math.min(250, Math.max(0, until - Date.now())));
       } while (Date.now() < until);
@@ -333,6 +389,16 @@ export async function makeInternationalAdapter(page: Page, provider: Brand, opti
         guard();
         if (provider === 'livechat') active.set(page, receipt);
         if (provider === 'tidio') {
+          await check();
+          const current = await findComposer(page, provider);
+          if (!current || !(await current.field.evaluate((node, original) => node === original, element))) {
+            throw new Error('connection_stopped');
+          }
+          await element.click({trial:true,timeout:Math.min(timeout,1800)});
+          if (await content()) throw new Error('manual_action_required');
+          const limit = Number(await element.getAttribute('maxlength'));
+          if (limit > 0 && body.length > limit) throw new Error('message_too_long');
+          guard();
           const result = await session.submit(body);
           if (result.status !== 'submitted') return false;
         } else {

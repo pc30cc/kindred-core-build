@@ -682,14 +682,16 @@ describe('provider website lists', () => {
     await expect(store().visitProvider(contact)).rejects.toThrow('connection_stopped');
     expect(await store().next(contact)).toBeNull();
   });
-  it.each(['tawk_offline','widget_provider_mismatch','widget_load_timeout','prechat_incomplete','manual_action_required'])(
+  it.each(['tawk_offline','widget_provider_mismatch','widget_load_timeout','prechat_incomplete','manual_action_required',
+    'tidio_script_missing','tidio_script_failed','tidio_not_ready'])(
     'keeps the precise Respok failure %s without dispatching a message', async error => {
       vi.stubEnv('WIDGET_BRIDGE_APP_ID','respok');
-      await request(app).put(api('/settings')).send({ enabled:true, identity, allowedProviders:['tawk-to'] }).expect(200);
+      const provider = error.startsWith('tidio_') ? 'tidio' : 'tawk-to';
+      await request(app).put(api('/settings')).send({ enabled:true, identity, allowedProviders:[provider] }).expect(200);
       const id = randomUUID();
-      await request(app).post(api('/batches')).send({ clientBatchId:id, body:'Test', urls:['https://shop.example.com/'], provider:'tawk-to' }).expect(202);
+      await request(app).post(api('/batches')).send({ clientBatchId:id, body:'Test', urls:['https://shop.example.com/'], provider }).expect(202);
       const contact = (await store().claim())!;
-      const remote = Object.assign(adapter(), { provider:'tawk-to' as const });
+      const remote = Object.assign(adapter(), { provider } as const);
       remote.prepare = async () => { throw new Error(error); };
       await sendNext(store(), contact, remote, async () => {});
       expect(remote.send).not.toHaveBeenCalled();

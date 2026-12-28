@@ -80,7 +80,8 @@ export class VisitorSession {
       if (action === 'probe' || action === 'open') {
         // One deadline includes SDK loading and readiness. Never poll or
         // replay an action that contains text.
-        const budget = Number.isFinite(timeoutMs) ? Math.max(50, Math.min(15000, timeoutMs!)) : 8000;
+        const limit = provider === 'tidio' ? 25000 : 15000;
+        const budget = Number.isFinite(timeoutMs) ? Math.max(50, Math.min(limit, timeoutMs!)) : 8000;
         deadline = Date.now() + budget;
         try {
           const loaded = await this.page.waitForFunction(hasVisitorSdk, {provider,origin}, {

@@ -10,6 +10,8 @@ import { connectMacBrowser, macReachesProvider, macReady, watchMac, type MacBrow
 import { BridgeStore, replyCheckPending, type LeasedContact, type RouteAvailability } from './store.js';
 import { makeAdapter, type BridgeAdapter } from './adapters.js';
 import { watchPageSockets } from './frameWidgets.js';
+import { watchCrispSockets } from './respokCrisp.js';
+import { watchInternationalSockets } from './international/workerAdapter.js';
 
 import { assertBridgeTarget } from '../../shared/widgetBridgeTargets.js';
 import { guardBridgePage } from './targetGuard.js';
@@ -27,6 +29,7 @@ const LEASE_WAIT_MS = 30_000;
 
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const SAFE_ERRORS = new Set(['tawk_offline','widget_provider_mismatch','widget_load_timeout','manual_action_required','prechat_incomplete',
+  'tidio_not_ready','tidio_no_panel','tidio_script_missing','tidio_script_failed',
   'unsupported_widget','widget_not_found','ambiguous_widget','identity_required',
   'composer_unavailable','send_unavailable','connection_stopped','provider_not_allowed','provider_site_blocked','message_too_long','widget_offline','widget_disabled','verification_required']);
 const safeError = (err: unknown, contactId?: string) => {
@@ -185,6 +188,10 @@ export async function startWidgetBridgeWorker() {
           context.on('page', extra => { if (extra !== page) void extra.close(); });
           page.setDefaultTimeout(10000);
           watchPageSockets(page);
+          if (config.appId === 'respok') {
+            watchCrispSockets(page);
+            watchInternationalSockets(page);
+          }
           const guard = await guardBridgePage(page, { sitePictures: contact.provider === 'custom' });
           live = new LiveView(store, contact, page);
           live.start();

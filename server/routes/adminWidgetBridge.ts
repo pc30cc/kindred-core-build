@@ -1,4 +1,4 @@
-import { isInternationalBridgeDirectory, isInternationalBridgeProvider, bridgeEgressRoutes, type BridgeRouteState, bridgeDirectoryFilters, bridgeInboxFilters, type BridgeBatchItem, type BridgeInboxCounts, type BridgeInboxSite, type BridgeDirectorySite, type BridgeLiveCampaign, type BridgeLiveFrame, type BridgeLiveStep } from '../../shared/widgetBridge.js';
+import { internationalBridgeProviders, respokOnlyBridgeProviders, isInternationalBridgeDirectory, isInternationalBridgeProvider, bridgeEgressRoutes, type BridgeRouteState, bridgeDirectoryFilters, bridgeInboxFilters, type BridgeBatchItem, type BridgeInboxCounts, type BridgeInboxSite, type BridgeDirectorySite, type BridgeLiveCampaign, type BridgeLiveFrame, type BridgeLiveStep } from '../../shared/widgetBridge.js';
 import { isBridgeProviderSite } from '../../shared/widgetBridgeTargets.js';
 import { createBridgeBatch, MAX_BATCH_SITES } from '../services/widgetBridge/batches.js';
 import { Router, type Request, type Response } from 'express';
@@ -22,7 +22,9 @@ const params = (res: Response) => {
 const scoped = 'app_id=$1 AND owner_id=$2 AND workspace_id=$3';
 // Use the authenticated server scope, never a client-supplied brand or locale.
 const isRespok = (res: Response) => (res.locals.bridgeScope as Scope).appId === 'respok';
-const permitsProvider = (res: Response, id: string) => !isRespok(res) || isInternationalBridgeProvider(id);
+const defaultsFor = (res: Response) => isRespok(res) ? internationalBridgeProviders : storedBridgeProviders;
+const permitsProvider = (res: Response, id: string) => isRespok(res) ? isInternationalBridgeProvider(id)
+  : !respokOnlyBridgeProviders.some(key => key === id);
 const permitsDirectory = (res: Response, key: string) => !isRespok(res) || isInternationalBridgeDirectory(key);
 /** The panel's https origin for campaign tracking links, or null. */
 function linkBase(req: Request): string | null {
@@ -66,7 +68,7 @@ adminWidgetBridgeRouter.use(async (req, res, next) => {
 adminWidgetBridgeRouter.get('/settings', handle(async (_req, res) => {
   const { rows } = await bridgePool().query(`SELECT enabled,identity,allowed_providers AS "allowedProviders",round_size AS "roundSize",interval_seconds AS "intervalSeconds" FROM widget_bridge_settings WHERE ${scoped}`, params(res));
   // Provider ids are stored as before and returned as the API's (providerIds.ts).
-  const settings = rows[0] || { enabled: false, identity: { name: '', email: '', phone: '' }, allowedProviders: [...storedBridgeProviders], roundSize: 1, intervalSeconds: 30 };
+  const settings = rows[0] || { enabled: false, identity: { name: '', email: '', phone: '' }, allowedProviders: [...defaultsFor(res)], roundSize: 1, intervalSeconds: 30 };
   const allowedProviders = (settings.allowedProviders as string[]).filter(id => permitsProvider(res, id));
   res.json({ settings: apiBridgeSettings({ ...settings, allowedProviders }) });
 }));
@@ -75,7 +77,8 @@ adminWidgetBridgeRouter.put('/settings', handle(async (req, res) => {
   const parsed = bridgeSettingsSchema.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: 'invalid_settings' }); return; }
   const { enabled, identity, roundSize, intervalSeconds } = parsed.data;
-  const allowedProviders = parsed.data.allowedProviders.filter(id => permitsProvider(res, id));
+  const allowedProviders = req.body.allowedProviders === undefined ? [...defaultsFor(res)]
+    : parsed.data.allowedProviders.filter(id => permitsProvider(res, id));
   if (req.body.allowedProviders !== undefined && allowedProviders.length !== parsed.data.allowedProviders.length) {
     res.status(400).json({ error: 'invalid_settings' }); return;
   }
@@ -159,7 +162,8 @@ adminWidgetBridgeRouter.put('/site-lists/:provider', handle(async (req, res) => 
 // contact and messages, joined by URL; reading a list never sends anything.
 const directoryKey = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
 /** The adapter a directory list sends through, as the API names it; null when there is none. */
-function directoryProvider(key: string) {
+function directoryProvider(res: Response, key: string) {
+  if (isRespok(res)) return isInternationalBridgeProvider(key) ? key : null;
   return (storedBridgeProviders as readonly string[]).includes(key) && key !== 'custom'
     ? toApiProvider(key as StoredBridgeAllowedProvider) : null;
 }
@@ -174,7 +178,7 @@ adminWidgetBridgeRouter.get('/directory', handle(async (_req, res) => {
     (SELECT body FROM widget_bridge_directory_messages b WHERE b.app_id=$1 AND b.list_key=d.list_key) AS body
     FROM widget_bridge_directory_sites d ${directoryJoin}
     WHERE d.app_id=$1 GROUP BY d.list_key ORDER BY count(*) DESC,d.list_key`, params(res));
-  res.json({ lists: rows.filter(row => permitsDirectory(res, row.key)).map(row => ({ ...row, provider: directoryProvider(row.key) })) });
+  res.json({ lists: rows.filter(row => permitsDirectory(res, row.key)).map(row => ({ ...row, provider: directoryProvider(res, row.key) })) });
 }));
 
 adminWidgetBridgeRouter.get('/directory/:key', handle(async (req, res) => {
@@ -205,7 +209,7 @@ adminWidgetBridgeRouter.get('/directory/:key/next', handle(async (req, res) => {
   const key = directoryKey.refine(id => permitsDirectory(res, id)).safeParse(req.params.key);
   const limit = z.coerce.number().int().min(1).max(500).safeParse(req.query.limit);
   if (!key.success || !limit.success) { res.status(400).json({ error: 'invalid_directory' }); return; }
-  const provider = directoryProvider(key.data);
+  const provider = directoryProvider(res, key.data);
   if (!provider) { res.status(409).json({ error: 'directory_provider_unsupported' }); return; }
   // Never-messaged sites only, in the list's order, skipping disabled or
   // deleting contacts (a batch would skip them) and widget providers' own sites.
@@ -225,7 +229,7 @@ adminWidgetBridgeRouter.post('/directory/:key/send', handle(async (req, res) => 
   const key = directoryKey.refine(id => permitsDirectory(res, id)).safeParse(req.params.key);
   const body = z.object({ mode: z.enum(['new', 'failed']), clientBatchId: uuid }).strict().safeParse(req.body);
   if (!key.success || !body.success) { res.status(400).json({ error: 'invalid_directory' }); return; }
-  const provider = directoryProvider(key.data);
+  const provider = directoryProvider(res, key.data);
   if (!provider) { res.status(409).json({ error: 'directory_provider_unsupported' }); return; }
   const [appId, ownerId, workspaceId] = params(res);
   // The same click retried (a lost answer) answers the campaign it started.

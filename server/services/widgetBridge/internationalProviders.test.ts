@@ -19,7 +19,7 @@ const app = express().use(express.json()).use('/bridge', adminWidgetBridgeRouter
 const id = '11111111-1111-4111-8111-111111111111';
 const api = (path: string) => `/bridge/${path}?workspaceId=${id}`;
 const settings = { enabled: false, identity: { name: 'Admin', email: '', phone: '' } };
-const visible = ['crisp', 'chatwoot', 'tawk-to', 'smartsupp'];
+const visible = ['crisp', 'chatwoot', 'tawk-to', 'smartsupp', 'livechat', 'tidio', 'jivochat'];
 const blocked = ['goftino', 'raychat', 'gapify', 'muchat', 'custom', 'platform', LEGACY_PLATFORM_PROVIDER, 'respok'];
 
 beforeEach(() => {
@@ -60,11 +60,25 @@ describe('international bridge provider boundaries', () => {
   });
 
   it('keeps international directories without adapters and filters legacy site lists', async () => {
-    mock.query.mockResolvedValueOnce({ rows: [...blocked, 'crisp', 'tidio'].map(key => ({ key })) });
+    mock.query.mockResolvedValueOnce({ rows: [...blocked, 'crisp', 'tidio', 'livechat', 'jivochat', 'zendesk'].map(key => ({ key })) });
     const directory = await request(app).get(api('directory')).expect(200);
-    expect(directory.body.lists).toEqual([{ key: 'crisp', provider: 'crisp' }, { key: 'tidio', provider: null }]);
+    expect(directory.body.lists).toEqual([{ key: 'crisp', provider: 'crisp' }, { key: 'tidio', provider: 'tidio' },
+      { key: 'livechat', provider: 'livechat' }, { key: 'jivochat', provider: 'jivochat' }, { key: 'zendesk', provider: null }]);
     mock.query.mockResolvedValueOnce({ rows: [{ site_lists: { goftino: {}, crisp: {}, shared: {} } }] });
     expect((await request(app).get(api('site-lists'))).body.lists).toEqual({ crisp: {}, shared: {} });
+  });
+
+  it.each(['livechat','tidio','jivochat'])('keeps %s discovery-only for WebYar', async provider => {
+    mock.appId = 'webyar';
+    const urls = ['https://example.org/'];
+    await request(app).put(api('settings')).send({ ...settings, allowedProviders: [provider] }).expect(400);
+    await request(app).post(api('contacts')).send({ provider, url: urls[0] }).expect(400);
+    await request(app).post(api('batches')).send({ provider, urls, body: 'test', clientBatchId: id }).expect(400);
+    await request(app).put(api('site-lists/' + provider)).send({ urls }).expect(400);
+    await request(app).get(api('directory/' + provider + '/next') + '&limit=1').expect(409);
+    await request(app).post(api('directory/' + provider + '/send')).send({ mode: 'new', clientBatchId: id }).expect(409);
+    expect(mock.batch).not.toHaveBeenCalled();
+    expect(mock.query).not.toHaveBeenCalled();
   });
 
   it('keeps the original settings and manual lists of the other app', async () => {

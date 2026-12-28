@@ -150,8 +150,8 @@ export class BridgeStore {
   async visitProvider(contact: LeasedContact): Promise<StoredBridgeProvider> {
     const { rows } = await this.db.query<{ required_provider: StoredBridgeAllowedProvider | null }>(`SELECT
       (SELECT m.required_provider FROM widget_bridge_messages m
-        WHERE m.contact_id=c.id AND m.delivery='queued' AND ${batchEligible}
-        ORDER BY m.created_at,m.id LIMIT 1) AS required_provider
+        WHERE m.contact_id=c.id AND m.delivery IN ('queued','preparing','dispatching') AND ${batchEligible}
+        ORDER BY CASE WHEN m.delivery='queued' THEN 1 ELSE 0 END,m.created_at,m.id LIMIT 1) AS required_provider
       FROM widget_bridge_contacts c JOIN widget_bridge_settings s USING(app_id,owner_id,workspace_id)
       WHERE c.id=$1 AND c.app_id=$2 AND c.lease_owner=$3 AND c.generation=$4 AND c.lease_until>now()
         AND c.enabled AND s.enabled AND NOT c.deleting AND ${hasWork}`,
@@ -235,7 +235,7 @@ export class BridgeStore {
    */
   async release(contact: LeasedContact, error: string | null, checkDone = true) {
     const needsAttention = error !== null && ['widget_provider_mismatch','manual_action_required','prechat_incomplete',
-      'unsupported_widget','widget_not_found','ambiguous_widget',
+      'unsupported_widget','widget_not_found','ambiguous_widget','tidio_script_missing',
       'identity_required','composer_unavailable','provider_not_allowed','provider_site_blocked'].includes(error);
     // Even if configuration changed, release OUR lease. Never erase a newer
     // worker's lease or revive a deleted/disabled session.
@@ -244,7 +244,8 @@ export class BridgeStore {
     // leaves it queued. An inbox message waits for the next visit.
     await this.db.query(`WITH released AS (UPDATE widget_bridge_contacts SET lease_owner=NULL,lease_until=NULL,
       enabled=CASE WHEN generation=$4 AND $7 THEN false ELSE enabled END,
-      next_poll_at=now()+CASE WHEN $6 IN ('tawk_offline','widget_load_timeout','unsupported_widget','identity_required','ambiguous_widget','widget_offline','widget_disabled','verification_required') THEN interval '5 minutes' ELSE interval '30 seconds' END,
+      next_poll_at=now()+CASE WHEN $6 IN ('tawk_offline','widget_load_timeout','tidio_not_ready','tidio_no_panel','tidio_script_failed',
+        'unsupported_widget','identity_required','ambiguous_widget','widget_offline','widget_disabled','verification_required') THEN interval '5 minutes' ELSE interval '30 seconds' END,
       status=CASE WHEN generation=$4 THEN $5 ELSE status END,
       checked_at=CASE WHEN generation=$4 AND $8 THEN now() ELSE checked_at END,
       last_error=CASE WHEN generation=$4 THEN $6 ELSE last_error END

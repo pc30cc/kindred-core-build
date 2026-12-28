@@ -358,3 +358,31 @@ CREATE OR REPLACE TRIGGER widget_bridge_new_batch_privacy
   FOR EACH ROW WHEN (NEW.app_id='respok')
   EXECUTE FUNCTION public.widget_bridge_new_batch_privacy();
 COMMIT;
+
+-- Respect a campaign's analytics opt-out even on already issued links.
+-- Older redirect handlers rely on UPDATE ... RETURNING target. Suppressing
+-- the row entirely would turn those URLs into 404s. Keep their prior totals.
+BEGIN;
+ALTER TABLE public.widget_bridge_batches
+  ADD COLUMN IF NOT EXISTS record_link_clicks boolean NOT NULL DEFAULT true;
+
+CREATE OR REPLACE FUNCTION public.widget_bridge_respect_link_privacy()
+RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $privacy$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.widget_bridge_batches b
+    WHERE b.id=OLD.batch_id AND b.app_id=OLD.app_id AND b.owner_id=OLD.owner_id
+      AND b.workspace_id=OLD.workspace_id AND NOT b.record_link_clicks) THEN
+    NEW.clicks := OLD.clicks;
+    NEW.bot_hits := OLD.bot_hits;
+    NEW.first_click_at := OLD.first_click_at;
+    NEW.last_click_at := OLD.last_click_at;
+  END IF;
+  RETURN NEW;
+END;
+$privacy$;
+REVOKE ALL ON FUNCTION public.widget_bridge_respect_link_privacy() FROM PUBLIC;
+CREATE OR REPLACE TRIGGER widget_bridge_respect_link_privacy
+  BEFORE UPDATE OF clicks,bot_hits,first_click_at,last_click_at ON public.widget_bridge_links
+  FOR EACH ROW WHEN (OLD.app_id='respok')
+  EXECUTE FUNCTION public.widget_bridge_respect_link_privacy();
+COMMIT;

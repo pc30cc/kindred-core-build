@@ -1147,6 +1147,32 @@ describe('live view of the worker browser', () => {
 describe('tracked campaign links', () => {
   const browser = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36';
   const body = 'سلام، وب‌یار را ببینید: https://webyar.ai.';
+  it('keeps issued Respok links working without recording new hits after a single batch opts out', async () => {
+    vi.stubEnv('WIDGET_BRIDGE_APP_ID', 'respok');
+    await db.query("INSERT INTO widget_bridge_settings(app_id,owner_id,workspace_id) VALUES ('respok',$1,$2)", [owner,workspace]);
+    const issue = async (token: string) => {
+      const id = randomUUID();
+      await db.query(`INSERT INTO widget_bridge_batches(id,app_id,owner_id,workspace_id,body,sites,request_hash,status)
+        VALUES ($1,'respok',$2,$3,'Fixture','["https://example.test/"]',$4,'completed')`, [id,owner,workspace,token]);
+      await db.query(`INSERT INTO widget_bridge_links(token,app_id,owner_id,workspace_id,batch_id,batch_position,target,
+        clicks,bot_hits,first_click_at,last_click_at)
+        VALUES ($1,'respok',$2,$3,$4,1,'https://example.test/original',3,2,'2020-01-01T00:00:00Z','2020-01-02T00:00:00Z')`,
+        [token,owner,workspace,id]);
+      return id;
+    };
+    const privateId = await issue('AAAAAAAAAAAA');
+    await issue('BBBBBBBBBBBB');
+    const stats = async (token: string) => (await db.query(
+      'SELECT clicks,bot_hits,first_click_at,last_click_at FROM widget_bridge_links WHERE token=$1', [token])).rows[0];
+    const historical = await stats('AAAAAAAAAAAA');
+    await db.query('UPDATE widget_bridge_batches SET record_link_clicks=false WHERE id=$1', [privateId]);
+    for (const token of ['AAAAAAAAAAAA','BBBBBBBBBBBB']) {
+      await request(app).get('/r/' + token).set('User-Agent',browser).expect(302).expect('Location','https://example.test/original');
+      await request(app).head('/r/' + token).set('User-Agent',browser).expect(302).expect('Location','https://example.test/original');
+    }
+    expect(await stats('AAAAAAAAAAAA')).toEqual(historical);
+    expect(await stats('BBBBBBBBBBBB')).toMatchObject({ clicks:4, bot_hits:3 });
+  });
   it('gives each site its own link, counts a person’s click and shows it in the campaign, inbox and lists', async () => {
     await request(app).put(api('/settings')).send({ enabled: true, identity }).expect(200);
     const id = randomUUID();

@@ -40,13 +40,14 @@ export interface BridgeSelectors {
 }
 export interface BridgeIdentity { name: string; email: string; phone: string }
 export const bridgeProviders = ['platform', 'crisp', 'raychat', 'goftino', 'gapify', 'chatwoot', 'muchat', 'tawk-to', 'smartsupp', 'custom'] as const;
-export type BridgeAllowedProvider = typeof bridgeProviders[number];
+export const respokOnlyBridgeProviders = ['livechat', 'tidio', 'jivochat'] as const;
+export type BridgeAllowedProvider = typeof bridgeProviders[number] | typeof respokOnlyBridgeProviders[number];
 
 /** Only named third-party adapters may connect in the international app.
  * Discovery also records providers without a supported adapter. */
-export const internationalBridgeProviders = ['crisp', 'chatwoot', 'tawk-to', 'smartsupp'] as const satisfies readonly BridgeAllowedProvider[];
+export const internationalBridgeProviders = ['crisp', 'chatwoot', 'tawk-to', 'smartsupp', ...respokOnlyBridgeProviders] as const satisfies readonly BridgeAllowedProvider[];
 const internationalDirectoryKeys = new Set<string>([
-  ...internationalBridgeProviders, 'tidio', 'livechat', 'jivochat', 'zendesk',
+  ...internationalBridgeProviders, 'zendesk',
   'zoho-salesiq', 'intercom', 'liveagent', 'drift', 'freshchat', 'olark',
 ]);
 export function isInternationalBridgeProvider(id: string): id is typeof internationalBridgeProviders[number] {

@@ -60,6 +60,19 @@ export async function createBridgeBatch(pool: Queryable, input: BridgeBatchInput
     SELECT $1,$2,$3,substring(url from '^https://([^/:]+)'),url,COALESCE($9::text,'auto'),true FROM sites
     WHERE NOT (url = ANY($8::text[]))
     ON CONFLICT(app_id,owner_id,workspace_id,url) DO UPDATE SET url=EXCLUDED.url,next_poll_at=now(),
+      -- A manual, one-site correction after a failed discovery match. Never
+      -- redirect an established session, a live visit or an uncertain delivery.
+      provider=CASE WHEN $1='respok' AND NOT $12::boolean AND jsonb_array_length($6::jsonb)=1
+          AND $9::text IN ('crisp','livechat','tidio','jivochat')
+          AND widget_bridge_contacts.provider NOT IN ('auto',$9::text)
+          AND widget_bridge_contacts.session_envelope IS NULL AND widget_bridge_contacts.lease_owner IS NULL
+          AND widget_bridge_contacts.last_error IS NOT NULL
+          AND EXISTS (SELECT 1 FROM widget_bridge_messages old
+            WHERE old.contact_id=widget_bridge_contacts.id AND old.delivery='failed'
+            AND old.batch_id IS NOT NULL AND old.required_provider=widget_bridge_contacts.provider)
+          AND NOT EXISTS (SELECT 1 FROM widget_bridge_messages old
+            WHERE old.contact_id=widget_bridge_contacts.id AND old.delivery NOT IN ('failed','cancelled'))
+        THEN $9::text ELSE widget_bridge_contacts.provider END,
       enabled=widget_bridge_contacts.enabled OR $13,
       status=CASE WHEN $13 AND NOT widget_bridge_contacts.enabled THEN 'idle' ELSE widget_bridge_contacts.status END,
       last_error=CASE WHEN $13 THEN NULL ELSE widget_bridge_contacts.last_error END

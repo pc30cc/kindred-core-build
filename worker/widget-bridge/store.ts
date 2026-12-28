@@ -150,8 +150,8 @@ export class BridgeStore {
   async visitProvider(contact: LeasedContact): Promise<StoredBridgeProvider> {
     const { rows } = await this.db.query<{ required_provider: StoredBridgeAllowedProvider | null }>(`SELECT
       (SELECT m.required_provider FROM widget_bridge_messages m
-        WHERE m.contact_id=c.id AND m.delivery='queued' AND ${batchEligible}
-        ORDER BY m.created_at,m.id LIMIT 1) AS required_provider
+        WHERE m.contact_id=c.id AND m.delivery IN ('queued','preparing','dispatching') AND ${batchEligible}
+        ORDER BY CASE WHEN m.delivery='queued' THEN 1 ELSE 0 END,m.created_at,m.id LIMIT 1) AS required_provider
       FROM widget_bridge_contacts c JOIN widget_bridge_settings s USING(app_id,owner_id,workspace_id)
       WHERE c.id=$1 AND c.app_id=$2 AND c.lease_owner=$3 AND c.generation=$4 AND c.lease_until>now()
         AND c.enabled AND s.enabled AND NOT c.deleting AND ${hasWork}`,

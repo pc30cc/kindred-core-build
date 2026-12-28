@@ -1,5 +1,8 @@
 import { explicitAiResponder } from './aiReply.js';
 import { hasOtherChat, tawkState, type WidgetVisitOptions } from './respokTawk.js';
+import { hasRespokCrisp, makeRespokCrispAdapter } from './respokCrisp.js';
+import { detectInternationalProviders, isInternationalWorkerProvider, makeInternationalAdapter } from './international/workerAdapter.js';
+import { internationalBridgeProviders, isInternationalBridgeProvider } from '../../shared/widgetBridge.js';
 import { FrameWidgetAdapter, detectFrameWidget } from './frameWidgets.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Page, Locator } from '@playwright/test';
@@ -682,10 +685,57 @@ export const pageHasWidgetTrace = () => {
   return /goftino|raychat|crisp\.chat|gapify|chatwoot|mu\.chat|muchat|tawk\.to|smartsupp|googletagmanager\.com\/gtm\.js|data-home-action|widget\/loader/i.test(g.document.documentElement.outerHTML);
 };
 
-export async function makeAdapter(page: Page, provider: BridgeProvider, selectors: BridgeSelectors, allowed: readonly BridgeAllowedProvider[] = bridgeProviders,
+// Automatic visits must not silently pick the first SDK on multi-widget sites.
+// The resolved adapter goes through the same checks as an explicit selection.
+async function resolveRespokProvider(page: Page, allowed: readonly BridgeAllowedProvider[], timeoutMs: number) {
+  const deadline = Date.now() + timeoutMs;
+  let blocked = false;
+  let previous: BridgeAllowedProvider | undefined;
+  let step = 0;
+  do {
+    step++;
+    if (step === 3 || step === 18) {
+      await page.mouse.move(60, 80).catch(() => {});
+      await page.mouse.wheel(0, 350).catch(() => {});
+    }
+    const [sdk, crisp, existing] = await Promise.all([
+      page.evaluate(detectInternationalProviders),
+      hasRespokCrisp(page),
+      page.evaluate(() => {
+        const w = globalThis as unknown as { Tawk_API?: {maximize?():void}; $chatwoot?: {toggle?():void}; smartsupp?: unknown };
+        return [typeof w.Tawk_API?.maximize === 'function' && 'tawk-to', typeof w.$chatwoot?.toggle === 'function' && 'chatwoot',
+          typeof w.smartsupp === 'function' && 'smartsupp'].filter(Boolean) as string[];
+      }),
+    ]);
+    const detected = [...sdk, ...existing, ...(crisp ? ['crisp'] : [])].filter(isInternationalBridgeProvider);
+    const matches = detected.filter(id => allowed.includes(id));
+    if (matches.length > 1) throw new Error('ambiguous_widget');
+    if (matches.length === 1 && previous === matches[0]) return matches[0];
+    previous = matches[0];
+    blocked ||= detected.length > matches.length;
+    await new Promise(resolve => setTimeout(resolve, Math.min(400, Math.max(0, deadline - Date.now()))));
+  } while (Date.now() < deadline);
+  throw new Error(blocked ? 'provider_not_allowed' : 'widget_not_found');
+}
+
+export async function makeAdapter(page: Page, provider: BridgeProvider, selectors: BridgeSelectors, allowed: readonly BridgeAllowedProvider[] | undefined = undefined,
   options: WidgetVisitOptions = {}): Promise<BridgeAdapter> {
   const identified = (adapter: BridgeAdapter, kind: BridgeAllowedProvider) => Object.assign(adapter, { provider: kind });
+  if (options.respok) {
+    allowed = (allowed ?? internationalBridgeProviders).filter(isInternationalBridgeProvider);
+    if (!allowed.length) throw new Error('provider_not_allowed');
+    if (provider === 'auto') provider = await resolveRespokProvider(page, allowed, options.timeoutMs ?? 20000);
+  } else if (isInternationalWorkerProvider(provider)) throw new Error('provider_not_allowed');
+  allowed ??= bridgeProviders;
   if (!allowed.length || (provider !== 'auto' && !allowed.includes(provider))) throw new Error('provider_not_allowed');
+  if (options.respok && (isInternationalWorkerProvider(provider) || provider === 'crisp')) {
+    // Some embeds wait for the first visitor interaction to start loading.
+    // Do this before binding to the SDK's document, without clicking any page controls.
+    await page.mouse.move(60, 80, { steps: 4 }).catch(() => {});
+    await page.mouse.wheel(0, 320).catch(() => {});
+  }
+  if (options.respok && isInternationalWorkerProvider(provider)) return makeInternationalAdapter(page, provider, options);
+  if (options.respok && provider === 'crisp') return makeRespokCrispAdapter(page, options);
   let blocked = false;
   const tawkOnly = options.respok && provider === 'tawk-to';
   const deadline = Date.now() + (options.timeoutMs ?? 35_000);

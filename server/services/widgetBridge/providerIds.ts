@@ -11,17 +11,18 @@
  * Server and worker only: never imported by the client.
  */
 import type { BridgeAllowedProvider, BridgeProvider, BridgeSiteLists } from '../../../shared/widgetBridge.js';
+import { respokOnlyBridgeProviders } from '../../../shared/widgetBridge.js';
 
 /** The id stored in widget_bridge_* rows (and sent by clients from before `platform`). */
 export const LEGACY_PLATFORM_PROVIDER = 'webyar' as const;
 
 /** Stored provider ids, in the API's order. */
 export const storedBridgeProviders = [LEGACY_PLATFORM_PROVIDER, 'crisp', 'raychat', 'goftino', 'gapify', 'chatwoot', 'muchat', 'tawk-to', 'smartsupp', 'custom'] as const;
-export type StoredBridgeAllowedProvider = typeof storedBridgeProviders[number];
+export type StoredBridgeAllowedProvider = typeof storedBridgeProviders[number] | typeof respokOnlyBridgeProviders[number];
 export type StoredBridgeProvider = 'auto' | StoredBridgeAllowedProvider;
 
 /** Every id a request may carry for an allowed provider: the API's and the legacy one. */
-export const acceptedBridgeProviders = ['platform', ...storedBridgeProviders] as const;
+export const acceptedBridgeProviders = ['platform', ...storedBridgeProviders, ...respokOnlyBridgeProviders] as const;
 export type AcceptedBridgeAllowedProvider = typeof acceptedBridgeProviders[number];
 
 /** An id from a request (API or legacy) as stored. */

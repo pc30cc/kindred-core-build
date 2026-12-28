@@ -269,7 +269,7 @@ COMMIT;
 BEGIN;
 ALTER TABLE widget_bridge_messages DROP CONSTRAINT IF EXISTS widget_bridge_messages_required_provider_check;
 ALTER TABLE widget_bridge_messages ADD CONSTRAINT widget_bridge_messages_required_provider_check
-  CHECK (required_provider IN ('webyar','crisp','raychat','goftino','gapify','chatwoot','muchat','tawk-to','smartsupp','custom'));
+  CHECK (required_provider IN ('webyar','crisp','raychat','goftino','gapify','chatwoot','muchat','tawk-to','smartsupp','custom','livechat','tidio','jivochat'));
 ALTER TABLE widget_bridge_settings ALTER COLUMN allowed_providers
   SET DEFAULT '["webyar","crisp","raychat","goftino","gapify","chatwoot","muchat","tawk-to","smartsupp","custom"]';
 COMMIT;

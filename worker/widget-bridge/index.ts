@@ -10,6 +10,8 @@ import { connectMacBrowser, macReachesProvider, macReady, watchMac, type MacBrow
 import { BridgeStore, replyCheckPending, type LeasedContact, type RouteAvailability } from './store.js';
 import { makeAdapter, type BridgeAdapter } from './adapters.js';
 import { watchPageSockets } from './frameWidgets.js';
+import { watchCrispSockets } from './respokCrisp.js';
+import { watchInternationalSockets } from './international/workerAdapter.js';
 
 import { assertBridgeTarget } from '../../shared/widgetBridgeTargets.js';
 import { guardBridgePage } from './targetGuard.js';
@@ -185,6 +187,10 @@ export async function startWidgetBridgeWorker() {
           context.on('page', extra => { if (extra !== page) void extra.close(); });
           page.setDefaultTimeout(10000);
           watchPageSockets(page);
+          if (config.appId === 'respok') {
+            watchCrispSockets(page);
+            watchInternationalSockets(page);
+          }
           const guard = await guardBridgePage(page, { sitePictures: contact.provider === 'custom' });
           live = new LiveView(store, contact, page);
           live.start();

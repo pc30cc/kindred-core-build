@@ -3,9 +3,6 @@ import { useTranslation } from '@/i18n';
 
 // These describe local SDK tests only. Keep them out of the selectable providers.
 const capabilities = [
-  ['Tidio', 'online'],
-  ['LiveChat', 'draft'],
-  ['JivoChat', 'offline'],
   ['Zendesk', 'messaging'],
   ['Zoho SalesIQ', 'question'],
   ['Intercom', 'newChat'],

@@ -12,7 +12,10 @@ import { type BridgeBatchDraft, type BridgeProvider, type BridgeBatch, type Brid
 import { bridgeProviderLabel } from './providerLabel';
 import { deliveryReason } from './deliveryReason';
 
-export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: string; enabled: boolean; followup?: BridgeBatchDraft | null }) {
+export function BatchPanel({ workspaceId, enabled, followup, sendBlock }: {
+  workspaceId: string; enabled: boolean; followup?: BridgeBatchDraft | null;
+  sendBlock?: (provider: BridgeProvider) => TranslationKey | null;
+}) {
   const { t } = useTranslation();
   const { user } = useAuth();
   const qc = useQueryClient();
@@ -46,6 +49,7 @@ export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: st
   const resume = useMutation({ mutationFn: ({ batch, auto: all }: { batch: BridgeBatch; auto?: boolean }) => bridgeRequest(workspaceId, `/batches/${batch.id}/continue`, 'POST',
     { reviewVersion: batch.review_version, ...(all ? { auto: true } : {}) }), onSuccess: invalidate });
   const active = batches.data?.batches.some(batch => batch.status === 'running' || batch.status === 'paused');
+  const blocked = sendBlock?.(provider);
   const error = start.error || stop.error || resume.error || batches.error || items.error;
   return <section className="space-y-4 rounded-xl border p-5">
     <h2 className="font-semibold">{t('widgetBridge.batch.title')}</h2>
@@ -71,7 +75,8 @@ export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: st
       <input type="checkbox" className="mt-1" checked={auto} disabled={start.isPending} onChange={event => { setAuto(event.target.checked); requestId.current = null; }} />
       <span><span className="font-medium">{t('widgetBridge.batch.auto')}</span><span className="block text-xs text-muted-foreground">{t('widgetBridge.batch.autoHelp')}</span></span>
     </label>
-    <Button disabled={!enabled || active || start.isPending || !urls.length || urls.length>500 || !body.trim()}
+    {blocked && <p className="text-sm text-muted-foreground">{t(blocked)}</p>}
+    <Button disabled={!enabled || !!blocked || active || start.isPending || !urls.length || urls.length>500 || !body.trim()}
       onClick={() => start.mutate()}>{t('widgetBridge.batch.start')}</Button>
     {active && <p className="text-sm text-muted-foreground">{t('widgetBridge.batch.activeNotice')}</p>}
     {error && <p role="alert" className="text-sm text-destructive">{t(!SHIPS_IRAN_KIT && (items.error || batches.error || stop.error) ? 'widgetBridge.outcomes.readError' : 'widgetBridge.batch.error')}</p>}

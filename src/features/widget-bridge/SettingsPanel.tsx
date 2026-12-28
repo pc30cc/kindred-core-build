@@ -106,6 +106,13 @@ export function WidgetBridgeSettingsPanel({ workspaceId, slug }: { workspaceId: 
   if (settings.isPending) return <p className="p-4"><Loader2 className="h-5 w-5 animate-spin" /></p>;
   if (settings.error) return <BridgeErrorNotice error={settings.error} />;
   const current = tab ?? (settings.data?.settings.identity?.name ? 'lists' : 'settings');
+  // A directory may have an adapter even when the workspace hasn't enabled it.
+  const sendBlock = SHIPS_IRAN_KIT ? undefined : (selected: BridgeProvider): TranslationKey | null => {
+    if (dirty) return 'widgetBridge.single.unsaved';
+    if (!settings.data?.settings.enabled) return 'widgetBridge.single.off';
+    if (selected !== 'auto' && !settings.data.settings.allowedProviders?.includes(selected)) return 'widgetBridge.single.disallowed';
+    return null;
+  };
   return <div className="space-y-6" dir={dir}>
     <Tabs value={current} onValueChange={setTab} dir={dir}>
       <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
@@ -116,7 +123,7 @@ export function WidgetBridgeSettingsPanel({ workspaceId, slug }: { workspaceId: 
       </TabsList>
       {/* Every tab stays mounted (forceMount), so drafts survive switching tabs. */}
       <TabsContent value="lists" forceMount className="mt-4 space-y-6 data-[state=inactive]:hidden">
-        <DirectoryPanel workspaceId={workspaceId} onPrepare={prepareDraft} onStarted={showBatches}
+        <DirectoryPanel workspaceId={workspaceId} onPrepare={prepareDraft} onStarted={showBatches} sendBlock={sendBlock}
           onReview={SHIPS_IRAN_KIT ? undefined : draft => { setSingle(draft); setTab('send'); }} />
         <SiteListsPanel workspaceId={workspaceId} onPrepare={prepareDraft} />
         <AiReplyPanel workspaceId={workspaceId} onPrepare={urls => prepareDraft({ urls })} />
@@ -133,7 +140,7 @@ export function WidgetBridgeSettingsPanel({ workspaceId, slug }: { workspaceId: 
           <div hidden={!!single} className="space-y-6">
             {!SHIPS_IRAN_KIT && <Button type="button" variant="outline" onClick={() => setTab('lists')}>{t('widgetBridge.single.choose')}</Button>}
             <RoutePanel workspaceId={workspaceId} />
-            <BatchPanel followup={followup} workspaceId={workspaceId} enabled={!dirty && !!settings.data?.settings.enabled && form.allowedProviders.length>0} />
+            <BatchPanel followup={followup} workspaceId={workspaceId} sendBlock={sendBlock} enabled={!dirty && !!settings.data?.settings.enabled && form.allowedProviders.length>0} />
           </div>
         </div>
         <div ref={viewer} className={SHIPS_IRAN_KIT ? 'contents' : 'min-w-0 scroll-mt-20 self-start xl:sticky xl:top-20'}>

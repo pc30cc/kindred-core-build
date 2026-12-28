@@ -13,6 +13,7 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { boundedArray, boundedRecord } from '../lib/boundedZod.js';
 import { FAB_ICON_IDS, FAB_SHAPES } from '../../shared/launcherStyles.js';
+import { HOME_CARD_LIMITS, cleanHomeCardsInput, homeCardImageKeys, isHomeImageKey, readHomeCards } from '../../shared/widgetHomeCards.js';
 import { WIDGET_COLOR_PATTERN, widgetOwnColor } from '../../shared/widgetColor.js';
 import { resolveWelcomeMessage } from '../../shared/widgetTextDefaults.js';
 import type { ServerConfig } from '../config.js';
@@ -23,10 +24,21 @@ import { assertPhoneVerificationSatisfied } from '../services/phoneVerification/
 import { PhoneVerificationError } from '../services/phoneVerification/types.js';
 import { invalidateWorkspaceOriginCache } from '../services/widget/public.js';
 import {
+  resolveWidgetCapability,
   resolveWidgetEntitlements,
   guardWidgetSettingsPatch,
+  planGives,
+  templateOptionsPlan,
   widgetBusinessHoursAllowed,
 } from '../services/widget/entitlements.js';
+import {
+  templateOptionsDenied,
+  templateOptionsForPlan,
+  VISITOR_FLOWS_KEY,
+  VISITOR_MAIL_LANGUAGES_KEY,
+  WIDGET_REPLY_ESTIMATE_KEY,
+  WIDGET_VISITOR_LANGUAGES_KEY,
+} from '../../shared/visitorWidgetPlanKeys.js';
 import { resolveAvailability } from '../services/widget/availability.js';
 import { listCustomerAvailableOperators, loadWorkspaceAvailabilityPrefs } from '../services/widget/customerAvailability.js';
 import { DAY_KEYS, MAX_INTERVALS_PER_DAY, isValidTimeZone, parseHHMM } from '../../shared/callbackSlots.js';
@@ -34,9 +46,13 @@ import { validateAvatarBytes } from '../services/ai-agent/customerSafe.js';
 import { uploadForOwner, deleteForOwner } from '../services/storage/index.js';
 import { widgetAssetKey } from '../services/storage/keys.js';
 import { createStorageUrlResolver } from '../services/storage/urlResolver.js';
+import { deletedHomeImageAt, deleteUnusedHomeImages, withHomeCardImages, withHomeCardTurn } from '../services/widget/homeCardImages.js';
 import { storageUploadAllowed } from '../services/billing/planStops.js';
 import { invalidatePlatformPublicConfig } from '../services/platformPublicConfig.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
+import { followEditedLabels } from '../services/contentTranslation/edit.js';
+import { isPlatformWorkspace } from '../services/platformHosts.js';
+import { readReplyEstimate, replyEstimateSummary } from '../services/widget/replyEstimate.js';
 import { changedFieldProblems } from '../../shared/platformFields.js';
 import { PLATFORM_TUNING_RANGES } from '../../shared/platformTuning.js';
 import {
@@ -59,6 +75,27 @@ import {
   requireOnlyAsked,
   type PrechatSettingsRow,
 } from '../../shared/prechatPolicy.js';
+import {
+  isVisitorLanguageShipped,
+  isWidgetLanguagesColumnMissing,
+  platformVisitorLanguages,
+  readVisitorMailSwitch,
+  unofferedVisitorLanguage,
+  visitorLanguageRows,
+  visitorPackWords,
+  VISITOR_LANGUAGES_MIGRATION_REQUIRED,
+} from '../services/widget/visitorLanguages.js';
+import { BOOKING_MIGRATION_REQUIRED, isBookingColumnMissing, withKnownTopicDepartments } from '../services/widget/booking.js';
+import { resolveWidgetVisibleDepartments } from '../services/calls/departments.js';
+import { respondEditionUnavailable } from '../services/editionSettings.js';
+import { getPlatformEditionOrNull } from '../services/platformRegion.js';
+import { isPackLanguage, resolveVisitorLanguage, visitorLanguage } from '../../shared/visitorLanguages.js';
+import { parseBookingUrl } from '../../shared/widgetBooking.js';
+import { cleanTicketForm, TICKET_MODES, TICKETS_MIGRATION_REQUIRED } from '../../shared/visitorTickets.js';
+import { SHOP_MIGRATION_REQUIRED, SHOP_SWITCHES } from '../../shared/widgetShop.js';
+import { CONTROL_COLUMNS, CONTROL_MAIL_COLUMNS, CONTROLS_MIGRATION_REQUIRED, RATING_STYLES } from '../../shared/widgetControls.js';
+import { VISITOR_EMAIL_FEATURES_ENABLED } from '../../shared/visitorEmail.js';
+import { CALLS_MIGRATION_REQUIRED, CALL_SWITCHES } from '../../shared/callScreenShare.js';
 import { isChosenTemplateUnavailable, isTemplateColumnMissing, TEMPLATE_CATALOG_MIGRATION_REQUIRED } from '../services/widget/templateCatalog.js';
 import {
   CHAT_TEMPLATE_LOCALES,
@@ -121,7 +158,8 @@ widgetSettingsRouter.get('/:workspaceId', async (req, res) => {
   const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true });
   if (!auth) return;
   const sb = getServiceClient(config);
-  const [{ data, error }, retention] = await Promise.all([
+  let planRead = true;
+  const [{ data, error }, retention, platformLanguages, languagesPlanned, mailPlanned] = await Promise.all([
     sb
       .from('widget_settings')
       .select('*')
@@ -135,12 +173,25 @@ widgetSettingsRouter.get('/:workspaceId', async (req, res) => {
       .select('hot_retention_days, enabled')
       .eq('policy_key', 'visitor_page_views')
       .maybeSingle(),
+    // The languages the Super Admin lets widgets speak (migration 461); null
+    // when they cannot be read, and the page then changes no language.
+    platformVisitorLanguages(config).catch(() => null),
+    resolveWidgetCapability(config, req.params.workspaceId, WIDGET_VISITOR_LANGUAGES_KEY, () => { planRead = false; }),
+    resolveWidgetCapability(config, req.params.workspaceId, VISITOR_MAIL_LANGUAGES_KEY, () => { planRead = false; }),
   ]);
+  // A plan without them: the widget speaks as before there were any, and the
+  // page says which plan switch is missing (`locked`; never of a plan that could not be read).
+  const languages = platformLanguages && !languagesPlanned ? { on: false, offered: [], fallback: null } : platformLanguages;
+  const locked = planRead && platformLanguages?.on === true && !languagesPlanned;
+  // The reply e-mail in them has a switch of the Super Admin's too: without it no plan gives anything.
+  const mailLocked = planRead && platformLanguages?.on === true && !mailPlanned
+    && await getPlatformEditionOrNull(config).then(async (edition) => !!edition && (await readVisitorMailSwitch(config, edition)).enabled).catch(() => false);
   if (error) return res.status(500).json({ error: error.message });
   const policy = retention.error ? null : (retention.data as { hot_retention_days?: number | null; enabled?: boolean } | null);
   return res.json({
     settings: await withDerivedFabImageUrl(config, req.params.workspaceId, data),
     visitor_retention: policy ? { default_days: policy.hot_retention_days ?? null, enabled: policy.enabled === true } : null,
+    visitor_languages: languages ? { on: languages.on, offered: visitorLanguageRows(languages.offered), fallback: languages.fallback, ...(locked ? { locked } : {}), ...(mailLocked ? { mail_locked: true } : {}) } : null,
   });
 });
 
@@ -155,16 +206,27 @@ widgetSettingsRouter.get('/:workspaceId', async (req, res) => {
 // and the widget never disagree. `canChoose` needs two or more templates
 // enabled, migration 275, and a plan with widget_appearance. A frontend shows
 // the picker only once this answers, so it works with an older backend too.
+// `booking` is what the "book a time" topic needs: whether a link can be
+// stored (migration 461c), the brand's link (the platform's own workspace
+// only) and the departments its conversation may go to.
 widgetSettingsRouter.get('/:workspaceId/templates', async (req, res) => {
   const config = serverConfigOf(req);
   const workspaceId = req.params.workspaceId;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   const sb = getServiceClient(config);
-  const [{ catalog, edition, ready }, rowResult, entitlements] = await Promise.all([
+  const [{ catalog, edition, ready }, platform, rowResult, entitlements, ownWorkspace, departments] = await Promise.all([
     getChatTemplateCatalog(config),
+    // The same snapshot: the brand's booking link.
+    getWidgetPlatformSnapshot(config),
     sb.from('widget_settings').select('*').eq('workspace_id', workspaceId).maybeSingle(),
     resolveWidgetEntitlements(config, workspaceId),
+    // The ready-made topics and cards are written for the platform's own
+    // site: only its workspace is offered them, and only its widget opens the
+    // brand's booking link.
+    isPlatformWorkspace(config, workspaceId).catch(() => false),
+    // What a visitor's picker offers for a chat: those a topic may name.
+    resolveWidgetVisibleDepartments(config, workspaceId, 'chat').catch(() => []),
   ]);
   if (rowResult.error) return res.status(500).json({ error: rowResult.error.message });
   const row = (rowResult.data ?? {}) as Record<string, unknown>;
@@ -174,6 +236,7 @@ widgetSettingsRouter.get('/:workspaceId/templates', async (req, res) => {
     ? (asked as ChatTemplateLocale)
     : (edition ?? 'iran') === 'iran' ? 'fa' : 'en';
   const planAllowsChoice = entitlements.features.widget_appearance !== false;
+  const optionsPlan = templateOptionsPlan(entitlements);
   const enabled = enabledChatTemplateIds(catalog);
   const selectedId = typeof row.widget_template_id === 'string' ? row.widget_template_id : null;
   const selectedOptions = readTemplateOptions(row.widget_template_options);
@@ -192,9 +255,19 @@ widgetSettingsRouter.get('/:workspaceId/templates', async (req, res) => {
     selectedOptions,
     selectedUnavailable: isChosenTemplateUnavailable(catalog, selectedId),
     effectiveId,
-    effectiveOptions: resolveChatTemplateOptions(catalog, effectiveId, planAllowsChoice ? selectedOptions : {}),
+    effectiveOptions: templateOptionsForPlan(
+      effectiveId, resolveChatTemplateOptions(catalog, effectiveId, planAllowsChoice ? selectedOptions : {}), optionsPlan,
+    ),
+    // Which of the options with a plan switch of their own the plan gives.
+    plan: optionsPlan,
     planAllowsChoice,
     canChoose: ready && columnReady && enabled.length >= 2 && planAllowsChoice,
+    starterExamples: ownWorkspace && optionsPlan.quickTopics,
+    booking: {
+      ready: platform.bookingReady !== false && ('booking_url' in row || !rowResult.data),
+      brandUrl: (ownWorkspace && edition && platform.bookingUrls?.[edition]) || null,
+      departments: departments.map(({ id, name }) => ({ id, name })),
+    },
   });
 });
 
@@ -242,6 +315,31 @@ widgetSettingsRouter.get('/:workspaceId/availability', async (req, res) => {
 });
 
 /**
+ * Widget → Behavior, beside "show the estimated reply time": the figures the
+ * widget would say it from at this hour, for the whole workspace
+ * (services/widget/replyEstimate.ts), whether or not the switch is on.
+ * `unavailable` is an answer of its own: the rest of the page works.
+ */
+widgetSettingsRouter.get('/:workspaceId/reply-estimate', async (req, res) => {
+  const config = serverConfigOf(req);
+  const workspaceId = req.params.workspaceId;
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
+  if (!auth) return;
+  if (!await resolveWidgetCapability(config, workspaceId, WIDGET_REPLY_ESTIMATE_KEY)) {
+    return res.status(403).json({ error: 'plan_upgrade_required', denied: [WIDGET_REPLY_ESTIMATE_KEY] });
+  }
+  // The hours as the widget reads them (the plan applied). Without them the
+  // figures would be of other hours than the visitors', so none are given.
+  const read = await getWorkspaceWidgetSnapshot(config, workspaceId)
+    .then((snap) => readReplyEstimate(config, workspaceId, snap.settings))
+    .catch((err: unknown) => {
+      console.error('[widget-settings] reply estimate failed:', err instanceof Error ? err.message : err);
+      return null;
+    });
+  return res.json(replyEstimateSummary(read));
+});
+
+/**
  * Widget → Appearance's welcome field: what visitors read while the field is
  * empty (`default_text`: the Super Admin's platform default, else the
  * built-in one in `?locale=`, shared/widgetTextDefaults.ts, the rule GET
@@ -255,8 +353,8 @@ widgetSettingsRouter.get('/:workspaceId/welcome', async (req, res) => {
   const workspaceId = req.params.workspaceId;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
-  const asked = String(req.query.locale || '').toLowerCase();
-  const locale = ['en', 'fa', 'tr'].includes(asked) ? asked : 'en';
+  const asked = visitorLanguage(req.query.locale)?.id;
+  const locale = asked && isVisitorLanguageShipped(asked) ? asked : 'en';
   try {
     const [platform, snapshot] = await Promise.all([
       getWidgetPlatformSnapshot(config),
@@ -266,8 +364,12 @@ widgetSettingsRouter.get('/:workspaceId/welcome', async (req, res) => {
       await bootstrapAvailability(config, workspaceId, snapshot, locale, new Date(), null)
     ).state);
     return res.json({
-      default_text: resolveWelcomeMessage(null, platform.widget?.default_welcome_message, locale),
+      // A visitor language pack says its own welcome, as /config does.
+      default_text: visitorPackWords(locale, 'server')?.welcome
+        ?? resolveWelcomeMessage(null, platform.widget?.default_welcome_message, locale),
       ai_greeting: (whileTeamIs ?? snapshot.aiAgent)?.suppressGreeting === true,
+      // A quick topic that names the AI keeps its label only then (visitorTopics).
+      ai_answers: (whileTeamIs ?? snapshot.aiAgent)?.visitorFacing === true,
     });
   } catch (err) {
     console.error('[widget-settings] welcome failed:', err instanceof Error ? err.message : err);
@@ -295,7 +397,7 @@ async function withDerivedFabImageUrl(
   const key = typeof row.fab_image_storage_key === 'string' ? row.fab_image_storage_key : null;
   const derived = await createStorageUrlResolver(config).workspace(workspaceId, key);
   const { fab_image_storage_key: _key, ...safe } = row;
-  return { ...safe, fab_image_url: derived ?? row.fab_image_url ?? null };
+  return withHomeCardImages(config, workspaceId, { ...safe, fab_image_url: derived ?? row.fab_image_url ?? null });
 }
 
 /**
@@ -383,11 +485,22 @@ const widgetSettingsPatchSchema = z.object({
   welcome_message: z.string().max(2000).nullable().optional(),
   placeholder_text: z.string().max(500).nullable().optional(),
   position: z.enum(['bottom-right', 'bottom-left']).optional(),
-  locale: z.string().max(16).optional(),
+  // Read by the AI, the e-mails and the help center, which have the region's
+  // languages only: never a visitor language pack.
+  locale: z.string().max(16).refine((v) => !isPackLanguage(resolveVisitorLanguage(v)), 'visitor_language_locale').optional(),
   // The widget's language: 'auto' (the visitor's browser, among the
   // platform's languages, else `locale`) or one language, which /config
   // clamps to the platform's.
-  widget_language: z.string().trim().toLowerCase().regex(/^(auto|[a-z]{2})$/).optional(),
+  // A visitor language is stored by its exact id (`pt-BR`, shared/visitorLanguages.ts).
+  widget_language: z.string().trim().max(16)
+    .transform((v) => visitorLanguage(v)?.id ?? v.toLowerCase())
+    .pipe(z.string().regex(/^(auto|[a-z]{2}|[a-z]{2}-[A-Z][A-Za-z]{1,3})$/)).optional(),
+  // Which of the platform's visitor languages this widget offers while it is
+  // on automatic (migration 461); null = all of them. Unknown ids are refused.
+  widget_languages: boundedArray(z.string().trim().max(16)
+    .refine((v) => !!visitorLanguage(v), 'visitor_language_unknown')
+    .transform((v) => visitorLanguage(v).id), 60, 1)
+    .transform((ids) => [...new Set(ids)]).nullable().optional(),
   // The legacy logo link (no field writes it any more) can only be cleared:
   // the widget then shows the logo uploaded in Settings → General.
   logo_url: z.null().optional(),
@@ -400,6 +513,48 @@ const widgetSettingsPatchSchema = z.object({
   // keys are dropped.
   widget_template_id: z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9-]{0,31}$/).nullable().optional(),
   widget_template_options: z.record(z.string(), z.unknown()).optional(),
+  // The home screen's cards (migration 460), each checked by
+  // shared/widgetHomeCards.ts below: [] clears them on any plan.
+  home_cards: boundedArray(z.record(z.string(), z.unknown()), HOME_CARD_LIMITS.cards).optional(),
+  // The estimated reply time (migration 460), while reply_time_text is null.
+  reply_time_estimate_enabled: z.boolean().optional(),
+  // Shopping in the chat (migration 463, shared/widgetShop.ts): the product
+  // cards, "Add to cart" on them, and the workspace's coupons.
+  shop_cards_enabled: z.boolean().optional(),
+  shop_cart_enabled: z.boolean().optional(),
+  shop_coupons_enabled: z.boolean().optional(),
+  // Tickets (migration 464, shared/visitorTickets.ts): how visitors are offered
+  // them, and what the form asks. {} is the default form, and stays {}: the
+  // plan guard takes it back on any plan.
+  ticket_mode: z.enum(TICKET_MODES).optional(),
+  ticket_form: z.unknown().transform((value, ctx) => {
+    const form = cleanTicketForm(value);
+    if (form.ok === true) return Object.keys(value as object).length ? form.value : {};
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: form.problem, path: form.at ? form.at.split('.') : [] });
+    return z.NEVER;
+  }).optional(),
+  // What a visitor can do with their chat (migration 465, shared/widgetControls.ts):
+  // the menu, the separate window, "End chat", the printout, the two mails
+  // (only while the platform sends visitors any) and the look of a rating.
+  chat_menu_enabled: z.boolean().optional(),
+  chat_window_enabled: z.boolean().optional(),
+  end_chat_enabled: z.boolean().optional(),
+  chat_export_enabled: z.boolean().optional(),
+  transcript_email_enabled: z.boolean().optional(),
+  rating_reminder_enabled: z.boolean().optional(),
+  rating_style: z.enum(RATING_STYLES).optional(),
+  // Calls from the chat, and a screen shown in a live call (migration 466,
+  // shared/callScreenShare.ts).
+  call_actions_enabled: z.boolean().optional(),
+  call_screen_share_enabled: z.boolean().optional(),
+  // The page "book a time" opens (migration 461c, shared/widgetBooking.ts);
+  // '' and null clear it.
+  booking_url: z.string().max(2000).nullable().transform((value, ctx) => {
+    const booking = parseBookingUrl(value);
+    if (booking.ok === true) return booking.url;
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: booking.code });
+    return z.NEVER;
+  }).optional(),
   // Launcher (FAB)
   fab_label: z.string().max(100).nullable().optional(),
   fab_scale: z.number().min(50).max(300).optional(),
@@ -477,22 +632,30 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
   // embed-domain cap.
   const entitlements = await resolveWidgetEntitlements(config, workspaceId);
   const sb = getServiceClient(config);
-  // Only a list above the cap is compared with the stored one (it may shrink).
-  let storedDomains: unknown = null;
-  if (entitlements.maxDomains >= 0 && (parsed.data.allowed_domains?.length ?? 0) > entitlements.maxDomains) {
-    const stored = await sb.from('widget_settings').select('allowed_domains').eq('workspace_id', workspaceId).maybeSingle();
-    if (stored.error) return res.status(500).json({ error: stored.error.message });
-    storedDomains = stored.data?.allowed_domains;
-  }
-  const guard = guardWidgetSettingsPatch(parsed.data as Record<string, unknown>, entitlements, storedDomains);
-  if (!guard.ok) {
+  const refuseForPlan = (denied: string[]) => (entitlements.degraded
     // A plan that could not be read refuses nothing for good: try again.
-    if (entitlements.degraded) return res.status(503).json({ error: 'entitlements_unavailable' });
-    return res.status(403).json({
-      error: 'plan_upgrade_required',
-      denied: guard.denied,
-      maxWidgetDomains: entitlements.maxDomains,
-    });
+    ? res.status(503).json({ error: 'entitlements_unavailable' })
+    : res.status(403).json({ error: 'plan_upgrade_required', denied, maxWidgetDomains: entitlements.maxDomains }));
+  /** The row as it is, for a switch that only refuses what this save turns on; null when unreadable. */
+  const storedRow = async (): Promise<Record<string, unknown> | null> => {
+    const { data, error } = await sb.from('widget_settings').select('*').eq('workspace_id', workspaceId).maybeSingle();
+    return error ? null : (data ?? {}) as Record<string, unknown>;
+  };
+  // The two mails to a visitor are nobody's to turn on while the platform
+  // sends visitors none (shared/visitorEmail.ts), whatever the plan says.
+  if (!VISITOR_EMAIL_FEATURES_ENABLED) {
+    const asked = CONTROL_MAIL_COLUMNS.filter((column) => (parsed.data as Record<string, unknown>)[column] === true);
+    const stored = asked.length ? await storedRow() : {};
+    if (!stored) return res.status(500).json({ error: 'settings_unreadable' });
+    if (asked.some((column) => stored[column] !== true)) return res.status(403).json({ error: 'visitor_email_disabled' });
+  }
+  let guard = guardWidgetSettingsPatch(parsed.data as Record<string, unknown>, entitlements);
+  if (!guard.ok) {
+    // What is stored already may be sent back, or made less of.
+    const stored = await storedRow();
+    if (!stored) return res.status(500).json({ error: 'settings_unreadable' });
+    guard = guardWidgetSettingsPatch(parsed.data as Record<string, unknown>, entitlements, stored);
+    if (!guard.ok) return refuseForPlan(guard.denied);
   }
 
   // The powered-by footer may only be switched OFF by the workspace when the
@@ -528,34 +691,129 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
         issues: [{ path: options.key ? `widget_template_options.${options.key}` : 'widget_template_options', message: options.problem }],
       });
     }
-    patch.widget_template_options = options.value;
+    // A topic's department that is gone, or another workspace's, is dropped.
+    patch.widget_template_options = await withKnownTopicDepartments(sb, workspaceId, options.value);
+    // An option with a plan switch of its own is refused only when this save turns it on.
+    const plan = templateOptionsPlan(entitlements);
+    if (Object.values(plan).includes(false)) {
+      const [stored, { catalog }] = await Promise.all([storedRow(), getChatTemplateCatalog(config)]);
+      if (!stored) return res.status(500).json({ error: 'settings_unreadable' });
+      const templateId = resolveWorkspaceChatTemplate(catalog, patch.widget_template_id ?? stored.widget_template_id, entitlements.features.widget_appearance !== false);
+      // Compared with what the page shows: the Super Admin's defaults under the
+      // workspace's own. The page sends a list back whole, inherited topics included.
+      const denied = templateOptionsDenied(templateId, options.value, resolveChatTemplateOptions(catalog, templateId, stored.widget_template_options), plan);
+      if (denied.length) return refuseForPlan(denied);
+    }
   }
 
-  const { data, error } = await sb
-    .from('widget_settings')
-    .update({ ...patch, updated_at: new Date().toISOString() })
-    .eq('workspace_id', workspaceId)
-    .select()
-    .single();
-  if (error) {
-    // A database from before migration 275 has no template columns yet.
-    if (isTemplateColumnMissing(error)) return res.status(409).json(TEMPLATE_CATALOG_MIGRATION_REQUIRED);
-    // Before migration 284 there is no inactivity_close_hours column.
-    if ('inactivity_close_hours' in patch && isInactivityColumnMissing(error)) {
-      return res.status(409).json(INACTIVITY_CLOSE_MIGRATION_REQUIRED);
-    }
-    // Before migration 310 there is no visitor_reply_email column.
-    if ('visitor_reply_email' in patch && ['42703', 'PGRST204'].includes(String(error.code)) && /visitor_reply_email/.test(error.message)) {
-      return res.status(409).json({ error: 'visitor_reply_email_migration_required' });
-    }
-    return res.status(500).json({ error: error.message });
+  // A visitor language only while the platform offers it; what the row holds
+  // already never blocks another save.
+  const askedLanguages = [
+    ...(typeof patch.widget_language === 'string' && patch.widget_language !== 'auto' ? [patch.widget_language] : []),
+    ...((patch.widget_languages as string[] | null | undefined) ?? []),
+  ];
+  if (askedLanguages.some(isPackLanguage) && !planGives(entitlements, WIDGET_VISITOR_LANGUAGES_KEY)) {
+    const stored = await storedRow();
+    if (!stored) return res.status(500).json({ error: 'settings_unreadable' });
+    const kept = [stored.widget_language, ...((stored.widget_languages as unknown[] | null | undefined) ?? [])];
+    if (askedLanguages.some((id) => isPackLanguage(id) && !kept.includes(id))) return refuseForPlan([WIDGET_VISITOR_LANGUAGES_KEY]);
   }
-  // Embed allow-list / subdomain policy is read on every widget request from
-  // a short-lived cache — drop it now so the change is live immediately
-  // instead of after the TTL. The widget config snapshot too, on every node.
-  invalidateWorkspaceOriginCache(workspaceId);
-  publishCacheInvalidation([`widget:${workspaceId}`, `origin:${workspaceId}`]);
-  return res.json({ settings: await withDerivedFabImageUrl(config, workspaceId, data) });
+  if (askedLanguages.length) {
+    try {
+      const languages = await platformVisitorLanguages(config);
+      if (!languages.ready && askedLanguages.some(isPackLanguage)) return res.status(409).json(VISITOR_LANGUAGES_MIGRATION_REQUIRED);
+      if (unofferedVisitorLanguage(languages, askedLanguages)) {
+        const stored = await sb.from('widget_settings').select('*').eq('workspace_id', workspaceId).maybeSingle();
+        if (stored.error) return res.status(500).json({ error: stored.error.message });
+        const row = stored.data as { widget_language?: string | null; widget_languages?: string[] | null } | null;
+        const id = (typeof patch.widget_language === 'string' && patch.widget_language !== 'auto'
+          ? unofferedVisitorLanguage(languages, [patch.widget_language], [row?.widget_language]) : null)
+          ?? unofferedVisitorLanguage(languages, (patch.widget_languages as string[] | null | undefined) ?? [], row?.widget_languages ?? []);
+        if (id) return res.status(400).json({ error: 'visitor_language_not_offered', id });
+      }
+    } catch (err) {
+      // en, fa and tr need no list: they are saved as before while it cannot be read.
+      if (askedLanguages.some(isPackLanguage)) {
+        if (respondEditionUnavailable(res, err)) return;
+        return res.status(500).json({ error: (err as Error).message });
+      }
+    }
+  }
+
+  const store = async () => {
+    let storedHomeCards: unknown = null;
+    if ('home_cards' in patch) {
+      const cards = cleanHomeCardsInput(patch.home_cards, workspaceId);
+      if (cards.ok === false) {
+        const path = ['home_cards', cards.index, cards.field].filter((part) => part !== null).join('.');
+        return res.status(400).json({ error: 'invalid_home_cards', issues: [{ path, message: cards.problem }] });
+      }
+      patch.home_cards = cards.value;
+      // What the save drops is deleted after it. Unreadable (before 460 there is
+      // no column): nothing is deleted, and the save below answers.
+      storedHomeCards = (await sb.from('widget_settings').select('home_cards').eq('workspace_id', workspaceId).maybeSingle()).data?.home_cards;
+      // A card that starts a guided flow is that plan switch's: only one that is new, or names another flow, is refused.
+      if (!planGives(entitlements, VISITOR_FLOWS_KEY)) {
+        const known = new Set(readHomeCards(storedHomeCards, workspaceId).flatMap((c) => (c.type === 'contact' && c.flow_id ? [`${c.id} ${c.flow_id}`] : [])));
+        if (cards.value.some((c) => c.type === 'contact' && c.flow_id && !known.has(`${c.id} ${c.flow_id}`))) return refuseForPlan([VISITOR_FLOWS_KEY]);
+      }
+      // A list from a window opened earlier may still name a picture that a later save deleted.
+      const gone = await deletedHomeImageAt(config, workspaceId, storedHomeCards, cards.value);
+      if (gone >= 0) {
+        return res.status(400).json({ error: 'invalid_home_cards', issues: [{ path: `home_cards.${gone}.image_key`, message: 'image_deleted' }] });
+      }
+    }
+
+    const labelsSaved = 'widget_template_options' in patch ? await followEditedLabels(config, workspaceId) : null;
+    const { data, error } = await sb
+      .from('widget_settings')
+      .update({ ...patch, updated_at: new Date().toISOString() })
+      .eq('workspace_id', workspaceId)
+      .select()
+      .single();
+    if (error) {
+      // A database from before migration 275 has no template columns yet.
+      if (isTemplateColumnMissing(error)) return res.status(409).json(TEMPLATE_CATALOG_MIGRATION_REQUIRED);
+      // Before migration 284 there is no inactivity_close_hours column.
+      if ('inactivity_close_hours' in patch && isInactivityColumnMissing(error)) {
+        return res.status(409).json(INACTIVITY_CLOSE_MIGRATION_REQUIRED);
+      }
+      // Before migration 310 there is no visitor_reply_email column.
+      if ('visitor_reply_email' in patch && ['42703', 'PGRST204'].includes(String(error.code)) && /visitor_reply_email/.test(error.message)) {
+        return res.status(409).json({ error: 'visitor_reply_email_migration_required' });
+      }
+      // Before migration 460 there are neither home cards nor an estimated reply time.
+      if (['42703', 'PGRST204'].includes(String(error.code))) {
+        if ('home_cards' in patch && /home_cards/.test(error.message)) return res.status(409).json({ error: 'home_cards_migration_required' });
+        if ('reply_time_estimate_enabled' in patch && /reply_time_estimate_enabled/.test(error.message)) {
+          return res.status(409).json({ error: 'reply_estimate_migration_required' });
+        }
+        // Before migration 463 there is no shopping in the chat.
+        if (Object.values(SHOP_SWITCHES).some(({ column }) => column in patch && error.message.includes(column))) return res.status(409).json(SHOP_MIGRATION_REQUIRED);
+        // Before migration 464 there are no tickets.
+        if (['ticket_mode', 'ticket_form'].some((column) => column in patch && error.message.includes(column))) return res.status(409).json(TICKETS_MIGRATION_REQUIRED);
+        // Before migration 465 there is nothing a visitor can do with their chat.
+        if (CONTROL_COLUMNS.some((column) => column in patch && error.message.includes(column))) return res.status(409).json(CONTROLS_MIGRATION_REQUIRED);
+        // Before migration 466 there are neither calls from the chat nor a shown screen.
+        if (Object.values(CALL_SWITCHES).some(({ column }) => column in patch && error.message.includes(column))) return res.status(409).json(CALLS_MIGRATION_REQUIRED);
+        // Before migration 461c there is no booking link.
+        if ('booking_url' in patch && isBookingColumnMissing(error)) return res.status(409).json(BOOKING_MIGRATION_REQUIRED);
+        // Before migration 461 there is no list of offered languages.
+        if ('widget_languages' in patch && isWidgetLanguagesColumnMissing(error)) return res.status(409).json(VISITOR_LANGUAGES_MIGRATION_REQUIRED);
+      }
+      return res.status(500).json({ error: error.message });
+    }
+    // An edited topic keeps its translations (docs/visitor-widget/P2D.md §8).
+    await labelsSaved?.();
+    // Embed allow-list / subdomain policy is read on every widget request from
+    // a short-lived cache — drop it now so the change is live immediately
+    // instead of after the TTL. The widget config snapshot too, on every node.
+    invalidateWorkspaceOriginCache(workspaceId);
+    publishCacheInvalidation([`widget:${workspaceId}`, `origin:${workspaceId}`]);
+    if ('home_cards' in patch) await deleteUnusedHomeImages(config, workspaceId, storedHomeCards);
+    return res.json({ settings: await withDerivedFabImageUrl(config, workspaceId, data) });
+  };
+  return 'home_cards' in patch ? withHomeCardTurn(workspaceId, store) : store();
 });
 
 // ── widget launcher (FAB) image ───────────────────────────────────
@@ -579,13 +837,32 @@ const FAB_IMAGE_MIMES: Record<string, string> = {
 };
 const FAB_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
 
-const fabImageSchema = z.object({
+export const fabImageSchema = z.object({
   contentType: z.string().max(80),
   /** base64 — the same transport the account-avatar and branding uploads use. */
   data: z.string().min(1),
   /** Sent by the panel; the stored object is named by its own type. */
   fileName: z.string().max(160).optional(),
 }).strict();
+
+/**
+ * An uploaded picture's bytes and its own type, or null once it was refused
+ * (the answer is sent). The bytes decide the type (a JPEG saved as .png is
+ * still a JPEG): the type and the name sent with them go no further.
+ */
+export function decodedImage(
+  res: Response, input: { contentType?: string; data?: string }, name: string, maxBytes: number,
+): { buffer: Buffer; contentType: string; ext: string } | null {
+  const refuse = (status: number, error: string) => { res.status(status).json({ error }); return null; };
+  if (!FAB_IMAGE_MIMES[String(input.contentType).toLowerCase()]) return refuse(415, 'unsupported_image_type');
+  const buffer = Buffer.from(String(input.data), 'base64');
+  if (buffer.length === 0) return refuse(400, 'empty_file');
+  if (buffer.length > maxBytes) return refuse(413, 'file_too_large');
+  const image = Object.entries(FAB_IMAGE_MIMES).find(([mime, ext]) => validateAvatarBytes({
+    filename: `${name}.${ext}`, declaredMime: mime, buf: buffer, maxBytes,
+  }).ok);
+  return image ? { buffer, contentType: image[0], ext: image[1] } : refuse(415, 'unsupported_image_type');
+}
 
 widgetSettingsRouter.post('/:workspaceId/fab-image', async (req, res) => {
   const config = serverConfigOf(req);
@@ -608,25 +885,9 @@ widgetSettingsRouter.post('/:workspaceId/fab-image', async (req, res) => {
     return res.status(403).json({ error: 'plan_upgrade_required', denied: ['widget_launcher_icon'] });
   }
 
-  if (!FAB_IMAGE_MIMES[parsed.data.contentType.toLowerCase()]) {
-    return res.status(415).json({ error: 'unsupported_image_type' });
-  }
-
-  let buffer: Buffer;
-  try {
-    buffer = Buffer.from(parsed.data.data, 'base64');
-  } catch {
-    return res.status(400).json({ error: 'invalid_data' });
-  }
-  if (buffer.length === 0) return res.status(400).json({ error: 'empty_file' });
-  if (buffer.length > FAB_IMAGE_MAX_BYTES) return res.status(413).json({ error: 'file_too_large' });
-  // The bytes decide the type (a JPEG saved as .png is still a JPEG): the
-  // type and the name sent with them go no further than this line.
-  const image = Object.entries(FAB_IMAGE_MIMES).find(([mime, ext]) => validateAvatarBytes({
-    filename: `launcher.${ext}`, declaredMime: mime, buf: buffer, maxBytes: FAB_IMAGE_MAX_BYTES,
-  }).ok);
-  if (!image) return res.status(415).json({ error: 'unsupported_image_type' });
-  const [contentType, ext] = image;
+  const image = decodedImage(res, parsed.data, 'launcher', FAB_IMAGE_MAX_BYTES);
+  if (!image) return;
+  const { buffer, contentType, ext } = image;
   // The image counts toward storage_mb: over the plan's limit no new file is
   // stored (simple billing phase 4; only while billing locks are on).
   if (!(await storageUploadAllowed(config, workspaceId, res))) return;
@@ -719,6 +980,66 @@ widgetSettingsRouter.delete('/:workspaceId/fab-image', async (req, res) => {
   }
 
   return res.json({ settings: await withDerivedFabImageUrl(config, workspaceId, saved) });
+});
+
+// ── a home card's uploaded picture ────────────────────────────────
+//
+// The launcher image's way (the server checks the bytes and builds the key),
+// except that no row is written: the card names the key once the cards are
+// saved (PATCH), which also deletes a picture they stop naming.
+widgetSettingsRouter.post('/:workspaceId/home-image', async (req, res) => {
+  const config = serverConfigOf(req);
+  const workspaceId = req.params.workspaceId;
+  const parsed = fabImageSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: 'Invalid input',
+      issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+    });
+  }
+  const auth = await requireManageWithPhoneVerified(req, res, workspaceId);
+  if (!auth) return;
+  const entitlements = await resolveWidgetEntitlements(config, workspaceId);
+  if (entitlements.features.widget_home_cards === false) {
+    // A plan that could not be read refuses nothing for good: try again.
+    if (entitlements.degraded) return res.status(503).json({ error: 'entitlements_unavailable' });
+    return res.status(403).json({ error: 'plan_upgrade_required', denied: ['widget_home_cards'] });
+  }
+  const image = decodedImage(res, parsed.data, 'card', HOME_CARD_LIMITS.imageBytes);
+  if (!image) return;
+  if (!(await storageUploadAllowed(config, workspaceId, res))) return;
+
+  const key = widgetAssetKey({ workspaceId: workspaceId.toLowerCase(), category: 'home', fileName: `card.${image.ext}` });
+  const uploaded = await uploadForOwner(config, {
+    owner: { kind: 'workspace', workspaceId },
+    fileKey: key,
+    data: image.buffer,
+    contentType: image.contentType,
+  });
+  if (!uploaded.success) return res.status(502).json({ error: 'upload_failed', details: uploaded.error });
+  const url = await createStorageUrlResolver(config).workspace(workspaceId, key);
+  return res.json({ key, url });
+});
+
+/** Gives up a picture that no saved card names (one uploaded and then replaced or removed before the save). */
+widgetSettingsRouter.delete('/:workspaceId/home-image', async (req, res) => {
+  const config = serverConfigOf(req);
+  const workspaceId = req.params.workspaceId;
+  const auth = await requireManageWithPhoneVerified(req, res, workspaceId);
+  if (!auth) return;
+  const key: unknown = (req.body as { key?: unknown } | undefined)?.key;
+  if (!isHomeImageKey(key, workspaceId)) return res.status(400).json({ error: 'invalid_key' });
+  return withHomeCardTurn(workspaceId, async () => {
+    const { data, error } = await getServiceClient(config)
+      .from('widget_settings').select('*').eq('workspace_id', workspaceId).maybeSingle();
+    // Not known to be unused: kept.
+    if (error) return res.status(500).json({ error: error.message });
+    if (homeCardImageKeys(readHomeCards((data as { home_cards?: unknown } | null)?.home_cards, workspaceId)).includes(key)) {
+      return res.status(409).json({ error: 'in_use' });
+    }
+    await deleteForOwner(config, { kind: 'workspace', workspaceId }, key).catch(() => undefined);
+    return res.json({ ok: true });
+  });
 });
 
 // ── widget_settings.debug_mode (per workspace, platform-admin only) ──

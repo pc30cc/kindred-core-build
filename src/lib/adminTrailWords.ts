@@ -33,6 +33,7 @@ const OWN_ACTIONS: Readonly<Record<string, string>> = {
   'push.dispatch_log.purge': 'admin.notification_log.purged',
   'widget_settings.debug_mode_changed': 'admin.widget_debug.changed',
   'ai.model_choice.update': 'admin.workspace_ai_model.changed',
+  ai_answer_languages_updated: 'admin.ai_agent.changed',
   'admin.ai_legacy_key.removed': 'admin.ai_key.removed',
   'call_recording.legal_hold.enable': 'admin.recording_hold.turned_on',
   'call_recording.legal_hold.disable': 'admin.recording_hold.turned_off',
@@ -43,6 +44,7 @@ const OWN_ACTIONS: Readonly<Record<string, string>> = {
 
 /** The tables such a row names as what was changed. */
 const OWN_ENTITIES: Readonly<Record<string, string>> = {
+  ai_agent_settings: 'ai_agent',
   app_runtime_config: 'runtime_config',
   ai_platform_providers: 'ai_provider',
   billing_account: 'balance',

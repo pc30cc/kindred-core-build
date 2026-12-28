@@ -15,6 +15,8 @@ import { clearContinuityCookie } from '../services/widget/continuity.js';
  *  - GET  /conversations/:id/csat       — The closed line's rating state, transcript availability
  *  - POST /conversations/:id/csat       — Rate the closed line
  *  - POST /conversations/:id/transcript — Mail the transcript to the contact's email (403 while visitor email is off)
+ *  - POST /conversations/:id/close      — The visitor ends their own chat (widgetControls.ts)
+ *  - GET  /conversations/:id/export     — The visitor's own thread for a printout (widgetControls.ts)
  *  - GET  /conversations/:id/reactions  — Message reactions of the thread (counts, the visitor's own)
  *  - POST /conversations/:id/reactions  — Set or take back the visitor's ❤️ on a team message
  *  - GET  /queue            — The conversation's place in the manual queue and the wait
@@ -45,16 +47,13 @@ import {
   isLiveConversationStatus,
   isUnansweredGreeting,
   isWidgetConversation,
-  liveConversationForNextMessage,
   reopenAfterIdleCloseRace,
   resolveVisitorConversationScope,
   scopeOrFilter,
   VISITOR_LIST_PAGE,
   VISITOR_LIST_PAGES,
   WIDGET_CHANNEL_FILTER,
-  type VisitorConversationScope,
 } from '../services/widget/visitorConversations.js';
-import { isQualifiedCustomerFacingAnswer } from '../services/needsReply.js';
 import {
   getRequestOrigin as getRequestOriginPublic,
   getWorkspaceOriginRules,
@@ -71,6 +70,7 @@ import {
   DEFAULT_WIDGET_SETTINGS,
   aiAgentWhileTeamIs,
   bootstrapAvailability,
+  bootstrapLocaleHint,
   getQuotaFull,
   getWidgetPlatformSnapshot,
   getWorkspaceWidgetSnapshot,
@@ -125,24 +125,37 @@ type WidgetScopedRequest = Request & {
   _widgetWorkspaceId?: string;
   visitorId?: string;
 };
-import { maybeRunAiAssistantAfterVisitorMessage } from '../services/ai-agent/engine.js';
 import { chatIsWithTeam } from '../services/ai-agent/conversationHold.js';
-import { logRun as logAiRun } from '../services/ai-agent/logs.js';
-import { clearAiManagementForPlatformOff, markNeedsHuman, type PlatformOffReason } from '../services/ai-agent/handoffState.js';
+import { markNeedsHuman } from '../services/ai-agent/handoffState.js';
 import { resolveVisitorIdentity, readVisitorCookie } from '../services/widget/visitorIdentity.js';
-import { ensureVisitorContact } from '../services/widget/anonymousContact.js';
 import { storeMessageIdentity } from '../services/widget/messageIdentity.js';
-import { contactSaysWho, findVisitorContact } from '../services/widget/visitorContact.js';
-import { claimChanges, claimsOnly, isContactIdentityConflict, placeUnverifiedIdentifiers, type UnverifiedIdentifierPlacement } from '../services/widget/claimedIdentity.js';
-import { toAsciiDigits } from '../services/phoneVerification/phone.js';
+import { contactForConversation, createOpenConversation, findOpenConversation, linkVisitorContact } from '../services/widget/openConversation.js';
 import {
-  pinContactOnVisitorSessions,
-  issueContinuityCookieForContact,
+  deliverVisitorMessage,
+  platformAiVerdict,
+  restoreMainInboxWhenAiOff,
+  runAiAfterVisitorMessage,
+  type StoredVisitorMessage,
+} from '../services/widget/visitorMessage.js';
+import { contactOfTypedDetails, newestVisitorSession, normalizeVisitorPhone } from '../services/widget/visitorContactDetails.js';
+import { isReplyToVisitor } from '../services/widget/visitorReplies.js';
+import { ticketsAreOn } from '../services/widget/tickets/gate.js';
+import { sentTicket } from '../services/widget/tickets/left.js';
+import { readVisitorTicket, ticketOfThread } from '../services/widget/tickets/view.js';
+import {
   ensureVisitorSessionRow,
   resolveSessionNetworkContext,
   upsertVisitorPresence,
 } from '../services/widget/crossWidgetIdentity.js';
 import { widgetIdentityRouter } from './widgetIdentity.js';
+import { widgetControlsRouter } from './widgetControls.js';
+import { widgetVisitorFormsRouter } from './widgetVisitorForms.js';
+import { widgetVisitorFlowsRouter } from './widgetVisitorFlows.js';
+import { widgetShopRouter } from './widgetShop.js';
+import { widgetTicketsRouter } from './widgetTickets.js';
+import { SHOP_PRODUCT_ID } from '../../shared/widgetShop.js';
+import { flowOfMessage, flowThreadKey } from '../services/widget/flows/settle.js';
+import { FLOW_SUMMARY_KIND } from '../../shared/widgetFlows.js';
 import { widgetAttachmentsRouter, attachUploadedFileToMessage, visitorFileSendable, enrichMessagesWithAttachments, enrichMessagesWithReplyTo, isVisitorVisibleMessageMeta, filterVisitorVisibleMessages, visitorReplyPreview, type ReplyToPreview } from './widgetAttachments.js';
 import { widgetCallbacksRouter } from './widgetCallbacks.js';
 import { widgetDepartmentsRouter } from './widgetDepartments.js';
@@ -151,7 +164,6 @@ import { widgetCallInvitationsRouter } from './widgetCallInvitations.js';
 import { recordConversationEvent } from '../services/conversationEvents.js';
 import {
   applyInboundConversationLifecycle,
-  INBOUND_REUSABLE_STATUSES,
 } from '../services/conversationLifecycle.js';
 import { extractHostname, isOriginAllowed } from '../utils/domain.js';
 import { resolveAvailability, snapshotToWirePayload } from '../services/widget/availability.js';
@@ -172,11 +184,17 @@ import { locksEnabled } from '../services/billing/locks/state.js';
 import { enforceMaxVisitorsLimitIfNewThisMonth } from '../services/billing/visitorLimit.js';
 import { recordVisitorPageView } from '../services/webAnalytics/pageViews.js';
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
-import { visitorWidgetLocale, workspaceChatTemplate } from '../services/widget/configSnapshot.js';
-import { widgetPlanDenied, WIDGET_PLAN_CHAT } from '../services/widget/planGate.js';
+import { visitorTextLocale, workspaceChatTemplate } from '../services/widget/configSnapshot.js';
+import { isPackLanguage, visitorLanguage } from '../../shared/visitorLanguages.js';
+import { CHAT_NOT_ENABLED, widgetChatOpen } from '../services/widget/chatGate.js';
 import { smartRuleOpening } from '../services/widget/smartOpening.js';
-import { trackedLabel, trackedPage, trackedReferrer, trackedVisitorId, trackingAllowed, trackingPrivacyOf } from '../services/widget/trackingPrivacy.js';
+import { visitorContentTexts } from '../services/widget/visitorContentTexts.js';
+import { trackedLabel, trackedPage, trackedReferrer, trackedVisitorId, trackingAllowed, trackingAllowedOrOlderPage, trackingPrivacyOf } from '../services/widget/trackingPrivacy.js';
 import { readPrechatRow, recordPrivacyConsent } from '../services/widget/prechatEffective.js';
+import {
+  contentHash, embeddedFormSchema, keepSubmission, linkPrechatAnswers, linkSubmission, prepareEmbeddedForm, readSubmission, savesOf, type FormVisitor, type SubmissionRow,
+} from '../services/widget/forms/submissions.js';
+import { FORM_ANSWERS_KIND, formAnswersBody } from '../../shared/widgetForms.js';
 import { cutText } from '../../shared/cutText.js';
 import { prechatPrivacyOf } from '../../shared/prechatPolicy.js';
 import { stripSensitiveUrlParts } from '../../shared/pageUrlPrivacy.js';
@@ -187,7 +205,8 @@ import {
   rateClosedConversation,
   RatingError,
 } from '../services/conversationRatings.js';
-import { emailVisitorTranscript, transcriptAvailability } from '../services/visitorTranscript.js';
+import { emailVisitorTranscript, transcriptAvailability, type TranscriptAvailability } from '../services/visitorTranscript.js';
+import { VISITOR_EMAIL_FEATURES_ENABLED } from '../../shared/visitorEmail.js';
 import {
   REACTIONS_MIGRATION_REQUIRED,
   publishMessageReactions,
@@ -247,6 +266,19 @@ widgetRouter.use('/departments', widgetDepartmentsRouter);
 // its own widget token + origin; visitor identity is verified via the
 // existing conversation-ownership helper.
 widgetRouter.use('/call-invitations', widgetCallInvitationsRouter);
+
+// The workspace's own forms in a conversation (docs/visitor-widget/P3A.md).
+// Token + origin inside.
+widgetRouter.use('/forms', widgetVisitorFormsRouter);
+
+// The workspace's guided flows (docs/visitor-widget/P3B.md). Token + origin inside.
+widgetRouter.use('/flows', widgetVisitorFlowsRouter);
+
+// Products and the coupon a message names (docs/visitor-widget/P4.md). Token + origin inside.
+widgetRouter.use('/shop', widgetShopRouter);
+
+// Tickets a visitor opens (docs/visitor-widget/P5.md). Token + origin inside.
+widgetRouter.use('/tickets', widgetTicketsRouter);
 
 // ═══════════════════════════════════════════════
 // POST /bootstrap — Public. Issues session token
@@ -421,7 +453,11 @@ async function handleBootstrap(req: Request, res: Response) {
       const localeHint = (req.body && (req.body.locale as string)) ||
         (req.headers['accept-language'] as string | undefined)?.split(',')[0] ||
         'en';
-      availabilityPayload = await bootstrapAvailability(config, resolvedWorkspaceId, snap, localeHint, now, quotaFull);
+      const language = bootstrapLocaleHint(req, String(localeHint), snap, platform, edition);
+      availabilityPayload = await bootstrapAvailability(
+        config, resolvedWorkspaceId, snap, language, now, quotaFull,
+        await visitorContentTexts(config, resolvedWorkspaceId, language, snap.entitlements),
+      );
     } catch (err) {
       console.warn('[widget-bootstrap] availability resolve failed:', err?.message);
     }
@@ -615,6 +651,11 @@ widgetRouter.use((req: Request, res: Response, next: NextFunction) => {
   }
   return next();
 });
+
+// The visitor ends or prints their own chat (docs/visitor-widget/P6.md §5).
+// Mounted below the token, the origin and the cookie, which it relies on.
+widgetRouter.use('/conversations', widgetControlsRouter);
+
 // ═══════════════════════════════════════════════
 // GET /config — Full widget configuration
 // ═══════════════════════════════════════════════
@@ -669,7 +710,10 @@ widgetRouter.get('/availability', widgetRateLimit('poll'), async (req: Request, 
       getQuotaFull(config, workspaceId),
     ]);
     const locale = typeof req.query.locale === 'string' && req.query.locale ? req.query.locale.slice(0, 10) : 'en';
-    const availability = await bootstrapAvailability(config, workspaceId, snap, locale, new Date(), quotaFull);
+    const availability = await bootstrapAvailability(
+      config, workspaceId, snap, locale, new Date(), quotaFull,
+      await visitorContentTexts(config, workspaceId, locale, snap.entitlements),
+    );
     // Additive: whether the AI answers with the team as it is now, only for a
     // workspace where that depends on it ("when operators are offline").
     const aiAgent = await aiAgentWhileTeamIs(config, snap, () => availability.state);
@@ -716,6 +760,9 @@ widgetRouter.post('/smart/event', widgetRateLimit('default'), async (req: Reques
   if (isListedCrawler(req.get('user-agent'))) return res.json({ ok: true });
 
   try {
+    if (!trackingAllowedOrOlderPage(req, await trackingPrivacyOf(config, workspaceId), req.body?.consent)) {
+      return res.json({ ok: true, tracked: false });
+    }
     const supabase = getServiceClient(config);
     const result = await recordSmartEvent(supabase, {
       workspaceId,
@@ -810,6 +857,12 @@ widgetRouter.post('/nudge/evaluate', widgetRateLimit('nudge'), async (req: Reque
 
   try {
     const d = parsed.data;
+    // Before any AI call: who is not tracked is not studied either.
+    if (!trackingAllowedOrOlderPage(req, await trackingPrivacyOf(config, workspaceId), req.body?.consent)) {
+      return res.json({ decision: 'suppress' });
+    }
+    // Written by the AI: in one of the region's languages, whatever the widget speaks.
+    const aiLocale = await visitorTextLocale(config, workspaceId, d.locale, req.headers['accept-language']) ?? d.locale;
     // Visitor identity: the signed HttpOnly cookie is authoritative, same
     // precedence as every other widget route; a client-supplied visitor_id
     // is never used.
@@ -854,7 +907,7 @@ widgetRouter.post('/nudge/evaluate', widgetRateLimit('nudge'), async (req: Reque
       trustedSessionKey,
       visitorId,
       sessionId: d.session_id ?? null,
-      locale: d.locale,
+      locale: aiLocale,
       device: d.device,
       ctx,
       journey,
@@ -1029,6 +1082,11 @@ widgetRouter.get('/history', widgetRateLimit('poll'), async (req: Request, res: 
   const assignedOperatorP = withOperator
     ? assignedOperatorOf(config, supabase, workspaceId, ownership.conversation?.assigned_to || null)
     : null;
+  // The ticket the thread is (docs/visitor-widget/P5.md §5.3), on request too
+  // (`ticket=1`, sent while the widget's config has tickets).
+  const ticketP = req.query.ticket === '1'
+    ? ticketOfThread(config, supabase, workspaceId, (req as WidgetScopedRequest).visitorId, conversationId)
+    : null;
   const { data: msgs, error: msgsError } = await supabase
     .from('conversation_messages')
     .select('id, body, sender_type, sender_id, created_at, metadata, seen_at, reply_to_message_id')
@@ -1058,7 +1116,7 @@ widgetRouter.get('/history', widgetRateLimit('poll'), async (req: Request, res: 
 
   // The team has the chat (see /poll).
   const with_team = !!ownership.conversation && chatIsWithTeam(ownership.conversation);
-  return res.json(withOperator ? { messages, with_team, assigned_operator: await assignedOperatorP } : { messages, with_team });
+  return res.json({ messages, with_team, ...(withOperator ? { assigned_operator: await assignedOperatorP } : {}), ...await ticketP });
 });
 
 /** `{ name, avatar, online }` of an assigned operator, or null (cosmetic: never fails). */
@@ -1269,8 +1327,7 @@ widgetRouter.get('/conversations', widgetRateLimit('poll'), async (req: Request,
         const readAt = readAtByConv[m.conversation_id] ?? 0;
         if (new Date(m.created_at).getTime() > readAt) {
           unreadByConv[m.conversation_id] = (unreadByConv[m.conversation_id] || 0) + 1;
-          const source = String(((m.metadata || {}) as Record<string, unknown>).source ?? '');
-          if (isQualifiedCustomerFacingAnswer(m) && !source.startsWith('ai_agent_intro')) {
+          if (isReplyToVisitor(m)) {
             repliesByConv[m.conversation_id] = (repliesByConv[m.conversation_id] || 0) + 1;
           }
         }
@@ -1491,8 +1548,10 @@ async function ownedConversation(config: ServerConfig, req: Request, workspaceId
 // GET /conversations/:id/csat — the closed line the thread ends with:
 // { closed_id, rateable, rating: {score, comment, rated_at} | null,
 //   operator: {name, avatar} | null, subject: 'operator' | 'ai' | null,
-//   transcript: {available, to} }. An AI-only conversation is rated too
-// (subject 'ai', no operator); its transcript stays unavailable.
+//   transcript: {available, to, confirm?} }. An AI-only conversation is rated
+// too (subject 'ai', no operator); its transcript stays unavailable.
+// `confirm` is the visitor's "yes" to the masked address, sent back with
+// POST …/transcript.
 widgetRouter.get('/conversations/:id/csat', widgetRateLimit('poll'), async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const workspaceId = resolveWorkspaceId(req, res, req.query.workspace_id as string);
@@ -1512,12 +1571,16 @@ widgetRouter.get('/conversations/:id/csat', widgetRateLimit('poll'), async (req:
     const [state, transcript] = await Promise.all([
       csatState(config, { workspaceId, conversationId: conversation.id, csatEnabled: csatEnabledFor(template), answered }),
       // The link is the card's extra: a failed read hides it, never the card.
-      transcriptAvailability(config, { workspaceId, conversation, humanAnswered }).catch((err: unknown) => {
+      transcriptAvailability(config, { workspaceId, conversation, humanAnswered }).catch((err: unknown): TranscriptAvailability => {
         console.warn('[widget-csat] transcript availability failed:', (err as { message?: string } | null)?.message || err);
         return { available: false, to: null };
       }),
     ]);
-    return res.json({ ...state, transcript: { available: transcript.available, to: transcript.to } });
+    if (transcript.confirm) res.set('Cache-Control', 'no-store');
+    return res.json({
+      ...state,
+      transcript: { available: transcript.available, to: transcript.to, ...(transcript.confirm ? { confirm: transcript.confirm } : {}) },
+    });
   } catch (err) {
     console.error('[widget-csat] Error:', err?.message || err);
     return res.status(500).json({ error: 'Internal error' });
@@ -1571,13 +1634,18 @@ widgetRouter.post('/conversations/:id/csat', widgetRateLimit('message'), async (
 });
 
 const transcriptBodySchema = z.object({
+  confirm: z.unknown().optional(),
   locale: z.unknown().optional(),
   tz: z.unknown().optional(),
 }).passthrough();
 
-// POST /conversations/:id/transcript {locale?, tz?} — mails the transcript
-// to the email on the conversation's contact (never one from the request):
-// 200 {ok, to: masked} | 403 transcript_disabled (code TRANSCRIPT_DISABLED) | 409 no_email |
+// POST /conversations/:id/transcript {confirm, locale?, tz?} — mails the
+// transcript to the email on the conversation's contact (never one from the
+// request, nor one a visitor only typed), when `confirm` (GET …/csat) is a yes
+// to it:
+// 200 {ok, to: masked} | 403 transcript_disabled (code TRANSCRIPT_DISABLED;
+// before any read while the platform mails no visitors) | 409
+// recipient_changed (+ code, to, confirm: ask again) | 409 no_email |
 // 409 nothing_to_send | 429 rate_limited (+ retry_after) | limit_reached |
 // workspace_limit | 502 send_failed | 503 email_unavailable.
 widgetRouter.post('/conversations/:id/transcript', widgetRateLimit('transcript'), async (req: Request, res: Response) => {
@@ -1585,6 +1653,7 @@ widgetRouter.post('/conversations/:id/transcript', widgetRateLimit('transcript')
   const workspaceId = resolveWorkspaceId(req, res, (req.body && req.body.workspace_id) || (req.query.workspace_id as string));
   if (res.headersSent) return;
   if (!workspaceId) return res.status(400).json({ error: 'workspace_id required' });
+  if (!VISITOR_EMAIL_FEATURES_ENABLED) return res.status(403).json({ error: 'transcript_disabled', code: 'TRANSCRIPT_DISABLED' });
   const body = transcriptBodySchema.safeParse(req.body ?? {});
   const raw = body.success ? body.data : {};
   const locale = typeof raw.locale === 'string' && /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(raw.locale) && raw.locale.length <= 10
@@ -1595,8 +1664,15 @@ widgetRouter.post('/conversations/:id/transcript', widgetRateLimit('transcript')
     if (!conversation) {
       return res.status(403).json({ error: 'Access denied to this conversation', code: 'CONVERSATION_ACCESS_DENIED' });
     }
-    const result = await emailVisitorTranscript(config, { workspaceId, conversation, locale, tz });
+    // The mail has the region's languages only: a widget in another one is mailed in the workspace's.
+    const result = await emailVisitorTranscript(config, {
+      workspaceId, conversation, tz, confirm: raw.confirm,
+      locale: locale ? await visitorTextLocale(config, workspaceId, locale, req.headers['accept-language']) ?? locale : undefined,
+    });
     if (!('error' in result)) return res.json({ ok: true, to: result.to });
+    if (result.error === 'recipient_changed') {
+      return res.status(409).json({ error: result.error, code: 'RECIPIENT_CHANGED', to: result.to, confirm: result.confirm });
+    }
     if (result.retryAfter) {
       res.setHeader('Retry-After', String(result.retryAfter));
       return res.status(result.status).json({ error: result.error, code: 'RATE_LIMITED', retry_after: result.retryAfter });
@@ -1811,6 +1887,17 @@ const smartRuleRef = z.object({
   id: z.string().uuid(),
   locale: z.string().max(16).optional().nullable(),
 });
+/**
+ * The language the widget speaks as the visitor writes (`config.language.id`,
+ * sent only while the Super Admin has set visitor languages up). Kept on the
+ * message (`metadata.ui_language`): what is written to the visitor later (an
+ * answer the operator asks the AI for, the reply e-mail) follows it as far as
+ * the region has it. Context only: an unknown one is dropped.
+ */
+const uiLanguageRef = z.preprocess((v) => visitorLanguage(v)?.id, z.string().optional());
+/** The guided flow the visitor writes in (services/widget/flows/settle.ts flowOfMessage). Context only: one that is no id is dropped. */
+const flowRunRef = z.preprocess((v) => (z.string().uuid().safeParse(v).success ? String(v).toLowerCase() : undefined), z.string().optional());
+
 /** The AI greeting drawn before a first message (the intro preview): its language only. */
 const aiIntroRef = z.object({ locale: z.string().max(10).optional() });
 
@@ -1847,6 +1934,8 @@ const messageSchema = z.object({
    * retry can never create two rows for one intended send.
    */
   client_message_id: z.string().min(8).max(64).optional(),
+  /** The widget has tickets on: a closed one it names is answered 409 `ticket_closed`, never with another conversation. */
+  tickets: z.boolean().optional().catch(undefined),
   /** Visitor-side reply-to-message: must reference a message already in
    *  this same conversation — validated below, never trusted blindly. A
    *  value that is not a message id (the widget's own id for a bubble it
@@ -1865,6 +1954,8 @@ const messageSchema = z.object({
     currentPagePath: z.string().max(1000).optional().nullable(),
     currentPageTitle: z.string().max(300).optional().nullable(),
     referrer: z.string().max(1000).optional().nullable(),
+    /** The product this page is of (P4.md §6.3). A hint for the AI only: a value that is no id is dropped, and none is stored. */
+    product_id: z.preprocess((v) => (SHOP_PRODUCT_ID.test(String(v ?? '')) ? String(v) : undefined), z.string().optional()),
   }).optional().nullable(),
   /**
    * AI Proactive Nudge continuity — sent only when this message resulted
@@ -1900,61 +1991,12 @@ const messageSchema = z.object({
     (v) => (aiIntroRef.safeParse(v).success ? v : undefined),
     aiIntroRef.optional(),
   ),
+  ui_language: uiLanguageRef,
+  flow_run: flowRunRef,
 }).refine(
   d => !!((d.message && d.message.trim()) || (d.body && d.body.trim()) || d.attachment_id),
   { message: 'message, body, or attachment_id required' }
 );
-
-/**
- * The visitor's current session in this workspace, from the signed HttpOnly
- * `dvsid` cookie (never from a client-supplied id). The widget sends no
- * session_id on POST /message, so without this every widget conversation
- * was stored with visitor_session_id = NULL and the operator's presence
- * panel answered "unknown" for all of them.
- */
-async function resolveCookieVisitorSessionId(
-  supabase: ReturnType<typeof getServiceClient>,
-  req: Request,
-  workspaceId: string,
-): Promise<string | null> {
-  const visitorId = readVisitorCookie(req, workspaceId)?.v;
-  if (!visitorId) return null;
-  const { data, error } = await supabase
-    .from('visitor_sessions')
-    .select('id')
-    .eq('workspace_id', workspaceId)
-    .eq('visitor_id', visitorId)
-    .order('last_seen_at', { ascending: false, nullsFirst: false })
-    .limit(1)
-    .maybeSingle();
-  if (error) {
-    console.warn('[widget] visitor session lookup failed:', error.message);
-    return null;
-  }
-  return (data?.id as string | undefined) ?? null;
-}
-
-/** The signed visitor's own contact, on their conversation that has none. Best effort. */
-async function linkVisitorContact(
-  supabase: ReturnType<typeof getServiceClient>,
-  workspaceId: string,
-  visitorId: string,
-  conversationId: string,
-): Promise<void> {
-  try {
-    const own = await findVisitorContact(supabase, workspaceId, visitorId);
-    if (!own) return;
-    const { error } = await supabase
-      .from('conversations')
-      .update({ contact_id: own.id })
-      .eq('workspace_id', workspaceId)
-      .eq('id', conversationId)
-      .is('contact_id', null);
-    if (error) throw new Error(error.message);
-  } catch (err) {
-    console.warn('[widget-message] contact link failed:', err instanceof Error ? err.message : err);
-  }
-}
 
 /**
  * `sessionId` when it is one of the signed visitor's own sessions in this
@@ -2000,123 +2042,6 @@ async function widgetChatDepartmentId(config: ServerConfig, workspaceId: string,
   } catch {
     return id;
   }
-}
-
-/**
- * Pass E12-Hardening — the AI-off verdict for a visitor message, computed
- * once. When OFF, no AI side-effect may run and the conversation must leave
- * the Automated inbox for the Main Inbox. P0-G — this delegates to the ONE
- * canonical visitor-facing gate instead of re-reading platform flags
- * locally: the previous local copy ignored the plan module and the
- * per-workspace platform_disabled latch, so the widget could believe AI was
- * live while the engine skipped it, stranding conversations in the Automated
- * inbox with no responder. Fail-closed, matching the canonical gate: an
- * unreadable gate is AI off, so the conversation lands in the Main Inbox
- * where a human will actually see it.
- */
-async function platformAiVerdict(
-  config: ServerConfig,
-  workspaceId: string,
-): Promise<{ off: boolean; reason: PlatformOffReason }> {
-  try {
-    const { isAutoAnswerAllowedForWorkspace } = await import('../services/ai-agent/platformGuards.js');
-    const gate = await isAutoAnswerAllowedForWorkspace(config, workspaceId);
-    if (gate.allowed !== true) return { off: true, reason: (gate.reason || 'platform_ai_disabled') as PlatformOffReason };
-    return { off: false, reason: 'platform_ai_disabled' };
-  } catch {
-    return { off: true, reason: 'auto_answer_guard_error' };
-  }
-}
-
-/**
- * With platform AI OFF, the conversation is NOT left stuck in Automated:
- * AI-managed metadata is cleared defensively, for new and reused
- * conversations alike (idempotent; no-op if nothing set). Never throws.
- */
-async function restoreMainInboxWhenAiOff(
-  config: ServerConfig,
-  input: { workspaceId: string; conversationId: string; reason: PlatformOffReason; logTag: string },
-): Promise<void> {
-  try {
-    const restored = await clearAiManagementForPlatformOff(config, {
-      workspaceId: input.workspaceId,
-      conversationId: input.conversationId,
-      reason: input.reason,
-    });
-    // Logged only when the conversation actually moved back to the main
-    // inbox: with platform AI off this runs on every visitor message.
-    if (restored.changed) {
-      console.log(`[${input.logTag}] platform_ai_disabled_restore`, {
-        workspace_id: input.workspaceId,
-        conversation_id: input.conversationId,
-        reason: input.reason,
-        previous_ai_state: restored.previousAiState,
-      });
-    }
-  } catch (e) {
-    console.warn(`[${input.logTag}] platform_ai_disabled_restore_failed:`, e?.message || e);
-  }
-}
-
-/**
- * Phase 3 — AI Agent runtime, after a visitor message was stored.
- *
- * The engine respects ai_agent_settings.mode and runtime policy:
- *   - off / disabled                → no-op
- *   - suggest_only                  → operator-only suggestion
- *   - auto_reply_when_offline       → reply when operators offline
- *   - auto_reply_until_human_joins  → reply until human posts
- *   - auto_reply_always             → reply (capped + safety)
- *
- * Fire-and-forget: must never block the widget's response. Callers skip it
- * on a duplicate replay (the original send already triggered, or correctly
- * skipped, exactly one AI run for the message) and with platform AI off.
- */
-function runAiAfterVisitorMessage(
-  config: ServerConfig,
-  input: {
-    workspaceId: string;
-    conversationId: string;
-    visitorMessageId: string;
-    question: string;
-    shownLocale?: string | null;
-    pageContext?: Parameters<typeof maybeRunAiAssistantAfterVisitorMessage>[1]['pageContext'];
-    nudgeContext?: Parameters<typeof maybeRunAiAssistantAfterVisitorMessage>[1]['nudgeContext'];
-    logTag: string;
-  },
-): void {
-  void maybeRunAiAssistantAfterVisitorMessage(config, {
-    workspaceId: input.workspaceId,
-    conversationId: input.conversationId,
-    visitorMessageId: input.visitorMessageId,
-    question: input.question,
-    shownLocale: input.shownLocale,
-    pageContext: input.pageContext,
-    nudgeContext: input.nudgeContext,
-  })
-    .then(async (result) => {
-      // Observability: several engine outcomes (empty question, agent
-      // disabled, duplicate suggestion, internal failure) return without
-      // writing an ai_agent_runs row, which makes a silent AI impossible
-      // to diagnose from the database. Persist those outcomes here.
-      if (!result || result.runId) return;
-      try {
-        await logAiRun(config, {
-          workspaceId: input.workspaceId,
-          conversationId: input.conversationId,
-          visitorMessageId: input.visitorMessageId,
-          runType: 'skip',
-          mode: 'unknown',
-          status: result.action === 'failed' ? 'failed' : 'skipped',
-          inputText: input.question,
-          skipReason: result.reason || result.action || 'unlogged_outcome',
-          metadata: { engine_outcome: result.action || null, engine_reason: result.reason || null },
-        });
-      } catch { /* diagnostics must never break the visitor flow */ }
-    })
-    .catch((e) =>
-      console.warn(`[${input.logTag}] AI Agent engine error:`, e?.message || e),
-    );
 }
 
 /** 409: the file a message names cannot be sent (any more), and the message is nothing without it. */
@@ -2170,6 +2095,7 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
     currentPageTitle: string | null;
     referrer: string | null;
     source: 'widget';
+    productId?: string;
   } | null = null;
   try {
     // Accept both canonical and camelCase aliases for forward compat.
@@ -2220,6 +2146,7 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
           currentPageTitle: sanitizeStr(raw.currentPageTitle, 300),
           referrer: cleanRef,
           source: 'widget',
+          ...(data.page_context?.product_id ? { productId: data.page_context.product_id } : {}),
         };
         if (debugPC) console.log('[widget-page-ctx] accepted', {
           workspaceId, currentPageUrl: cleanUrl, ctxHost, reqOriginHost,
@@ -2269,20 +2196,14 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
     // Verify widget is enabled
     // The workspace's switches, then its plan: the raw chat_enabled column
     // survives a downgrade that /config already applies (services/widget/planGate.ts).
-    const [{ data: widget }, planDenied] = await Promise.all([
-      readWidgetRow(),
-      widgetPlanDenied(config, workspaceId, [WIDGET_PLAN_CHAT]),
-    ]);
-
-    if (!widget?.enabled || widget.chat_enabled === false || planDenied.has(WIDGET_PLAN_CHAT)) {
-      return res.status(403).json({ error: 'Chat not enabled' });
+    if (!(await widgetChatOpen(config, supabase, workspaceId, async () => (await readWidgetRow()).data))) {
+      return res.status(403).json(CHAT_NOT_ENABLED);
     }
 
     // Pass E12-Hardening — the AI-off verdict, once (platformAiVerdict).
     const { off: platformAiOff, reason: platformAiOffReason } = await platformAiVerdict(config, workspaceId);
 
 
-    let convId = body.conversation_id || null;
     // This request created the conversation (the winner of a concurrent pair only).
     let createdConversation = false;
 
@@ -2304,10 +2225,6 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
     });
     if (fileOnly && !(await fileSendable())) return res.status(409).json(ATTACHMENT_UNAVAILABLE);
 
-    let visitorScopeRead: Promise<VisitorConversationScope | null> | null = null;
-    const visitorScope = () => (visitorScopeRead ??= signedVisitorId
-      ? resolveVisitorConversationScope(supabase, workspaceId, signedVisitorId)
-      : Promise.resolve(null));
     // The session the body names (an older widget sends its own) only when
     // it is the signed visitor's; the current widget sends none. Another
     // visitor's would reuse their conversation, link a new one to their
@@ -2317,136 +2234,18 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
     const ownSessionId = body.session_id && signedVisitorId
       ? await signedVisitorSessionId(supabase, workspaceId, signedVisitorId, body.session_id)
       : null;
-    // The message joined the visitor's live conversation instead of the one
-    // the widget asked for (a new thread, an ended or foreign one, a
-    // resolved one with a newer live one beside it): the widget loads it.
-    let continued = false;
-    // The conversation named cannot take this message: not this visitor's,
-    // or closed.
-    let namedUnusable = false;
-    // The conversation named, when it already has its contact.
-    let withContact: string | null = null;
-    // The visitor's own conversation the widget named, closed: the one a
-    // message racing the inactivity close goes back to
-    // (liveConversationForNextMessage, migration 284).
-    let namedClosed: { id: string; status: string; metadata: unknown } | null = null;
-
-    // Verify conversation ownership if provided: by the signed visitor alone
-    // (verifyConversationOwnership reads it from the request).
-    if (convId) {
-      const ownership = await verifyConversationOwnership(config, convId, workspaceId, null, null, req);
-      // A read that failed starts no second thread: the widget sends the message again.
-      if (ownership.failed) return res.status(500).json({ error: 'Message send failed', code: 'MESSAGE_PERSIST_FAILED' });
-      if (!ownership.valid) {
-        convId = null; // Will create new conversation
-        namedUnusable = true;
-      } else {
-        const conv = ownership.conversation;
-        if (conv.contact_id) withContact = conv.id;
-        // Threads created before the session link existed carry no
-        // visitor_session_id. Fill it (never overwrite) from this visitor's
-        // own cookie session so the operator's presence panel can find them.
-        if (!conv.visitor_session_id && conv.status !== 'closed') {
-          const linkSessionId = await resolveCookieVisitorSessionId(supabase, req, workspaceId);
-          if (linkSessionId) {
-            await supabase.from('conversations')
-              .update({ visitor_session_id: linkSessionId })
-              .eq('id', convId).is('visitor_session_id', null);
-          }
-        }
-        // Shared lifecycle: `closed` is archived and must never be revived —
-        // the message below starts a brand new conversation instead (the
-        // one exception: it raced the inactivity close, see
-        // liveConversationForNextMessage below).
-        // `pending`/`resolved` stay untouched here: those transitions are
-        // customer-reply transitions applied AFTER the message is committed
-        // (applyInboundConversationLifecycle), so they emit a timeline event
-        // and a realtime update instead of changing status silently.
-        if (conv.status === 'closed') {
-          namedClosed = { id: convId, status: conv.status, metadata: conv.metadata };
-          convId = null;
-          namedUnusable = true;
-        } else if (conv.status === 'resolved') {
-          // Resolved is live for the visitor: the message reopens it. Unless
-          // a newer open or pending conversation of theirs exists (a stale
-          // tab, an operator's late reply that reopened another): that one
-          // is the current one, and the message goes there.
-          const newer = await findLiveVisitorConversation(supabase, workspaceId, await visitorScope(), {
-            excludeId: convId, statuses: ['open', 'pending'],
-          });
-          if (newer && Date.parse(String(newer.updatedAt || '')) > Date.parse(String(conv.updated_at || ''))) {
-            convId = newer.id;
-            continued = true;
-          }
-        }
-      }
+    // The conversation the message goes on in (services/widget/openConversation.ts).
+    const visitor = { config, supabase, req, workspaceId, signedVisitorId, ownSessionId };
+    const found = await findOpenConversation(visitor, body);
+    // A read that failed starts no second thread: the widget sends the message again.
+    if (found.failed === true) return res.status(500).json({ error: 'Message send failed', code: 'MESSAGE_PERSIST_FAILED' });
+    if (found.closedTicket) {
+      // Nothing was written: the visitor follows the ticket up with these words.
+      const view = await readVisitorTicket(supabase, workspaceId, signedVisitorId!, found.closedTicket);
+      return res.status(409).json({ error: 'ticket_closed', code: 'ticket_closed', ticket: view?.ticket ?? null });
     }
-
-    // A new thread (force_new_conversation, "+ New conversation" or the first
-    // message of a fresh one), or the named conversation cannot take it:
-    // while the visitor has a live conversation the message goes there (and
-    // nothing is created, so no quota is spent); else, when the one it named
-    // was closed by the inactivity close within the grace (the message raced
-    // the close), that one, put back as it was (the same thread: not
-    // `continued`); else a new one is created, never an older one by
-    // identity (forceNew below).
-    const wantsNext = body.force_new_conversation === true || namedUnusable;
-    if (!convId && wantsNext) {
-      const live = await liveConversationForNextMessage(config, supabase, workspaceId, await visitorScope(), { closed: namedClosed });
-      if (live?.reopened) {
-        convId = live.id;
-      } else if (live) {
-        convId = live.id;
-        continued = true;
-      }
-    }
-
-    // Try to find existing conversation by visitor identity
-    if (!convId && !wantsNext && signedVisitorId) {
-      // By session (the visitor's own)
-      if (ownSessionId) {
-        const { data: existingConv } = await supabase
-          .from('conversations').select('id')
-          .eq('workspace_id', workspaceId).eq('visitor_session_id', ownSessionId)
-          .in('status', INBOUND_REUSABLE_STATUSES as unknown as string[])
-          .order('updated_at', { ascending: false }).limit(1).maybeSingle();
-        if (existingConv) convId = existingConv.id;
-      }
-
-      // By the visitor's contact (services/widget/visitorContact.ts)
-      if (!convId) {
-        const contact = await findVisitorContact<{ id: string }>(supabase, workspaceId, signedVisitorId);
-
-        if (contact) {
-          // Prefer an existing open/pending thread for this contact so
-          // returning visitors land in the same conversation instead of
-          // spawning a new one each visit.
-          // open / pending / resolved are continuable; `closed` is archived
-          // and deliberately excluded so it spawns a new conversation. So is
-          // another channel's conversation of the same contact.
-          const { data: existingConv } = await supabase
-            .from('conversations').select('id')
-            .eq('workspace_id', workspaceId).eq('contact_id', contact.id)
-            // Never the contact's thread on another channel.
-            .or(WIDGET_CHANNEL_FILTER)
-            .in('status', INBOUND_REUSABLE_STATUSES as unknown as string[])
-            .order('updated_at', { ascending: false }).limit(1).maybeSingle();
-          if (existingConv) {
-            // No silent status change: pending/resolved transition after the
-            // message is committed, with timeline event + realtime echo.
-            convId = existingConv.id;
-          }
-        }
-      }
-
-      // SECURITY: there is deliberately NO fallback that resolves a contact by
-      // the visitor-supplied `visitor_email` / `visitor_phone` and appends to
-      // that contact's open thread. Those fields are unverified claims — the
-      // old fallback let anyone who typed a customer's email post into (and
-      // receive the conversation_id of) that customer's conversation.
-      // Cross-device continuation goes through /identity/verify/confirm or
-      // the continuity cookie instead.
-    }
+    const { continued, wantsNext, withContact } = found;
+    let convId = found.convId;
 
     // Create new conversation
     let introGreeting: Extract<IntroGreeting, { ok: true }> | null = null;
@@ -2476,17 +2275,13 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
       // line or an AI nudge (the widget greets under neither); the gates are
       // the intro's own (resolveIntroGreeting).
       const wantsGreeting = !!data.ai_intro && !platformAiOff && !data.smart_rule && !data.nudge_context;
+      const introLocale = wantsGreeting && data.ai_intro?.locale
+        ? await visitorAiLocale(config, workspaceId, data.ai_intro.locale, req.headers['accept-language']) ?? data.ai_intro.locale
+        : undefined;
       const [contactId, greeting] = await Promise.all([
-        ensureVisitorContact(supabase, {
-          workspaceId,
-          visitorId: signedVisitorId,
-          sessionId: ownSessionId,
-          name: body.visitor_name || null,
-          email: body.visitor_email || null,
-          phone: body.visitor_phone || null,
-        }),
+        contactForConversation(visitor, body),
         wantsGreeting
-          ? resolveIntroGreeting(config, workspaceId, data.ai_intro?.locale).catch((err) => {
+          ? resolveIntroGreeting(config, workspaceId, introLocale).catch((err) => {
             console.warn('[widget-message] intro greeting skipped:', err?.message || err);
             return null;
           })
@@ -2494,161 +2289,18 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
       ]);
       introGreeting = greeting?.ok === true ? greeting : null;
 
-      // Cross-widget continuity: pin the contact on this device's visitor
-      // sessions and refresh the continuity cookie so the CALL widget skips
-      // its pre-call form for the same person.
-      if (contactId) {
-        try {
-          // The signed visitor's sessions only, as for the contact above.
-          if (signedVisitorId) {
-            await pinContactOnVisitorSessions(supabase, workspaceId, signedVisitorId, contactId);
-          }
-          await issueContinuityCookieForContact(
-            supabase, req, res, workspaceId, contactId, 'chat_widget',
-          );
-        } catch (e) {
-          console.warn('[widget] cross-widget identity link failed:', e?.message || e);
-        }
-      }
-
-      const subjectText = body.message ? cutText(body.message, 80) : (data.attachment_id ? '[Attachment]' : null);
-      // Atomic match-or-create (migration 071), under one advisory lock per
-      // signed visitor (lockKey below). Two genuinely different messages
-      // sent at the same instant by the same visitor converge on ONE
-      // conversation when the second may match the first by contact: the
-      // loser blocks on the lock and then matches the winner's row. A new
-      // thread's first message matches nobody by identity (forceNew), so two
-      // of those at the very same instant (two fresh tabs with nothing live,
-      // the guard above having run outside the lock) can still make two: a
-      // live-only contact match inside the RPC would close that, a change
-      // of SQL for a later migration of its own (not 284). `closed` threads
-      // are never matched, so the archived one stays archived.
-      //
-      // Lost-response retry safety: the widget client sends NEITHER
-      // visitor_id NOR session_id on POST /message (identity there is the
-      // signed visitor, from the HttpOnly `dvsid` cookie or the credential
-      // header), and a new thread's first message matches nobody by
-      // identity, so p_match_session_id/p_match_contact_id below never find
-      // the thread a retry of it should land in. Concretely: visitor sends
-      // message 1, the server creates conversation A and inserts message A, but the
-      // HTTP response is lost before the client sees `conversation_id`. The
-      // client still believes it has no conversation. A retry (manual or
-      // via resendMessage(), reusing the SAME client_message_id) would,
-      // without this, call ensure_active_conversation a second time with no
-      // match key that could find conversation A — creating a second
-      // conversation B with a duplicate logical message. That is a real
-      // conversation-level duplicate no `client_message_id` check inside a
-      // single conversation can catch, since it never learns conversation A
-      // exists.
-      //
-      // Fix: reuse the RPC's existing `p_match_thread_key` mechanism (today
-      // only exercised by channel bridges — Telegram/WhatsApp/etc. thread
-      // ids) as a client-message-scoped creation-idempotency key. It is
-      // matched — inside the SAME advisory-locked transaction as the
-      // insert — BEFORE the session/contact fallback, so a retry with the
-      // identical client_message_id deterministically finds conversation A
-      // instead of creating conversation B, and namespaced
-      // (`widget_cmid:`) so it can never collide with a real external
-      // channel thread key.
-      //
-      // This does NOT weaken "+ New conversation": forcingNew() always
-      // mints a brand-new client_message_id for that first message (see
-      // runtime.js sendMessage), so the thread-key match only ever reunites
-      // RETRIES of the exact same compose attempt — it never reattaches to
-      // an unrelated prior open conversation the way matching on a stable
-      // visitor/session identity would.
-      const widgetThreadKey = clientMessageId ? `widget_cmid:${clientMessageId}` : null;
-      // "+ New conversation" (force_new_conversation): the visitor asked for
-      // a NEW thread, so nothing may match by who they are. The contact
-      // (and session) match below would hand back their latest open thread
-      // — the very one they chose to leave — and the "new" message would
-      // land in it. Only the client-message key stays: it reunites retries
-      // of this same first message with the thread it created.
-      // After a close or an unusable id the same holds: live (found above) or
-      // new, never an older thread of theirs.
-      const forceNew = wantsNext;
-      // One lock per signed visitor, so two first messages of theirs
-      // (two tabs) serialize inside the RPC; a retry also matches its own
-      // thread key first. Without a signed visitor, as before.
-      const lockKey = (signedVisitorId ? `visitor:${signedVisitorId}` : null)
-        || clientMessageId || body.session_id || body.visitor_id || contactId || `anon:${Date.now()}:${Math.random()}`;
-      // The link (not a match key): which session this conversation belongs
-      // to, so presence-by-conversation and the Visitors list can pair them.
-      // Taken from the signed cookie because the widget sends no session_id.
-      // It stays out of p_match_session_id on purpose — see above: a new
-      // compose must never reattach to an older open thread by identity.
-      const linkSessionId = ownSessionId || await resolveCookieVisitorSessionId(supabase, req, workspaceId);
-      const { data: ensured, error: convErr } = await supabase.rpc('ensure_active_conversation', {
-        p_workspace_id: workspaceId,
-        p_lock_key: lockKey,
-        p_match_thread_key: widgetThreadKey,
-        p_match_session_id: forceNew ? null : ownSessionId,
-        p_match_contact_id: forceNew ? null : contactId,
-        p_contact_id: contactId,
-        p_visitor_session_id: linkSessionId,
-        p_subject: subjectText,
-        // Applied on INSERT only (072): a matched or retried thread is never
-        // changed. A greeted one is the AI's from its first moment (never
-        // managed_by_ai: its first turn stays the visitor's question's).
-        p_metadata: {
-          ...(widgetThreadKey ? { channel_thread_key: widgetThreadKey } : {}),
-          ...(introGreeting ? { ai_state: 'ai_managed', source: 'ai_agent_intro' } : {}),
-        },
-      });
-
-      if (convErr) throw convErr;
-      const ensuredRow = Array.isArray(ensured) ? ensured[0] : ensured;
-      if (!ensuredRow?.id) throw new Error('conversation creation failed');
-      convId = ensuredRow.id as string;
-      const createdNewConversation = Boolean(ensuredRow.created);
-      createdConversation = createdNewConversation;
-
-      // Only the winner emits creation events — the losing concurrent request
-      // attached to an existing conversation and must not duplicate them.
-      if (createdNewConversation) {
-        // Phase 4b — record canonical 'created' timeline event.
-        // Payload contract: { source: 'widget' }
-        void recordConversationEvent(config, {
-          workspaceId,
-          conversationId: convId!,
-          eventType: 'created',
-          actorType: 'visitor',
-          actorId: null,
-          payload: { source: 'widget' },
-        });
-        // If the visitor was already identified at conversation creation
-        // (pre-chat, continuity restored, or details with this message),
-        // surface that as 'identified' so the timeline reflects how the
-        // contact attached. A placeholder contact says nobody's name: its
-        // visitor is identified once they give their details.
-        if (contactId) {
-          const given = !!(body.visitor_name || body.visitor_email || body.visitor_phone);
-          void (async () => {
-            if (!given && !(await contactSaysWho(supabase, workspaceId, contactId))) return;
-            // Back again only with a conversation before this one: the form
-            // the visitor just filled made their contact ahead of it.
-            const { data: earlier } = await supabase
-              .from('conversations')
-              .select('id')
-              .eq('workspace_id', workspaceId)
-              .eq('contact_id', contactId)
-              .neq('id', convId!)
-              .limit(1);
-            await recordConversationEvent(config, {
-              workspaceId,
-              conversationId: convId!,
-              eventType: 'identified',
-              actorType: 'visitor',
-              actorId: null,
-              payload: {
-                contact_id: contactId,
-                method: body.visitor_email ? 'email' : (body.visitor_phone ? 'phone' : 'visitor_id'),
-                is_new_contact: !earlier?.length,
-              },
-            });
-          })().catch((err) => console.warn('[widget-message] identified event skipped:', err?.message || err));
-        }
-      }
+      ({ convId, created: createdConversation } = await createOpenConversation(visitor, res, contactId, {
+        details: body,
+        body,
+        // A retry of the same first message finds the thread it made; one
+        // written in a guided flow, the thread that flow's hand-over made.
+        threadKey: await flowThreadKey({ config, sb: supabase, req, workspaceId, visitorId: signedVisitorId }, data.flow_run)
+          ?? (clientMessageId ? `widget_cmid:${clientMessageId}` : null),
+        clientMessageId,
+        subject: body.message ? cutText(body.message, 80) : (data.attachment_id ? '[Attachment]' : null),
+        forceNew: wantsNext,
+        metadata: introGreeting ? { ai_state: 'ai_managed', source: 'ai_agent_intro' } : {},
+      }));
     }
 
     // The contact details the site passed with identify(), on the contact
@@ -2724,14 +2376,23 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
       }
     }
 
+    // What they answered before they had a conversation belongs to this one,
+    // and the department chosen there is used unless they chose one here.
+    const prechatDepartment = createdConversation && convId && signedVisitorId
+      ? await linkPrechatAnswers(config, supabase, { workspaceId, visitorId: signedVisitorId, conversationId: convId }) : null;
+
+    // What they chose in a guided flow stands before what they write in it.
+    const flow = await flowOfMessage({ config, sb: supabase, req, workspaceId, visitorId: signedVisitorId }, data.flow_run, convId!);
+
     const insertMetadata: Record<string, unknown> = {
       source: 'widget',
       visitor_id: body.visitor_id,
       session_id: ownSessionId || undefined,
       attachment_id: data.attachment_id || undefined,
-      department_id: (await widgetChatDepartmentId(config, workspaceId, data.department_id)) || undefined,
-      page_context: pageContext || undefined,
+      department_id: (await widgetChatDepartmentId(config, workspaceId, data.department_id || flow?.departmentId || prechatDepartment)) || undefined,
+      page_context: pageContext ? { ...pageContext, productId: undefined } : undefined,
       nudge_context: nudgeIdForAttribution ? { source: 'ai_proactive_nudge', nudge_id: nudgeIdForAttribution } : undefined,
+      ui_language: data.ui_language,
     };
     if (clientMessageId) insertMetadata.client_message_id = clientMessageId;
 
@@ -2775,7 +2436,7 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
           workspaceName: brand,
           pageTitle: pageContext?.currentPageTitle,
           pagePath: pageContext?.currentPagePath,
-        });
+        }, await visitorContentTexts(config, workspaceId, data.smart_rule.locale, snap.entitlements));
         if (opening) {
           const { data: row } = await supabase
             .from('conversation_messages').insert({
@@ -2886,6 +2547,8 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
         }
       }
     }
+
+    await flow?.over('said');
 
     // AI Proactive Nudge attribution — best-effort, never blocks the message.
     // Skipped on a duplicate replay: the original send already attributed
@@ -3024,7 +2687,8 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
         conversationId: convId,
         visitorMessageId: insertedMsg.id,
         question: messageBody,
-        shownLocale: await visitorWidgetLocale(config, workspaceId, req.headers['accept-language']),
+        shownLocale: await visitorTextLocale(config, workspaceId, data.ui_language, req.headers['accept-language']),
+        uiLanguage: data.ui_language,
         pageContext: pageContext || undefined,
         nudgeContext: nudgeContext || undefined,
         logTag: 'widget-message',
@@ -3513,8 +3177,12 @@ widgetRouter.put('/action', widgetRateLimit('default'), perfHttpMiddleware('widg
         // carries it (the dvsid cookie or the X-Widget-Visitor credential).
         const signedVisitorId = (req as WidgetScopedRequest).visitorId || null;
         if (!signedVisitorId) return res.json({ ok: true, matched: false });
+        // Where they are and that they are there is tracking: not without
+        // their consent where it is asked for.
+        const privacy = await trackingPrivacyOf(config, workspaceId);
+        if (!trackingAllowedOrOlderPage(req, privacy, req.body.consent)) return res.json({ ok: true, tracked: false });
         // The page as the workspace tracks it (P-01: no query string unless kept).
-        const page = trackedPage(current_page, (await trackingPrivacyOf(config, workspaceId)).keepQuery);
+        const page = trackedPage(current_page, privacy.keepQuery);
         // Liveness is coalesced server-side: the RPC only writes when the
         // visitor navigated or the row aged past the refresh interval, so a
         // 60 s heartbeat no longer costs a write per tick. Page-view history
@@ -3985,7 +3653,7 @@ widgetRouter.get('/manifest', widgetRateLimit('config'), async (req: Request, re
       livekit_sdk_entry: `${deliveryOrigin}/widget/${livekitSdkName}?v=${v}`,
       modules,
       locale: {
-        default: ws.widget_language === 'auto' ? ws.locale : ws.widget_language,
+        default: ws.widget_language === 'auto' || isPackLanguage(ws.widget_language) ? ws.locale : ws.widget_language,
         available: ['en', 'fa', 'tr'],
       },
       theme: { id: ws.theme || 'modern' },
@@ -4264,9 +3932,17 @@ const offlineMessageSchema = z.object({
   // (widgetChatDepartmentId); one that is no id never costs the message.
   department_id: z.string().uuid().optional().nullable().catch(null),
   locale: z.string().min(2).max(10).optional(),
+  ui_language: uiLanguageRef,
+  flow_run: flowRunRef,
   // A field people never see: whatever a script writes in it passes here and
   // gets the route's quiet answer, never a refusal that names it.
   honeypot: z.unknown().optional(),
+  // The workspace's own fields (docs/visitor-widget/P3A.md §4.4). The away
+  // thread's message is a chat message, and has none.
+  form: embeddedFormSchema.optional().nullable(),
+  // The ticket request whose answer never came, when this form is sent in its
+  // place (services/widget/tickets/left.ts).
+  client_ticket_id: z.string().uuid().toLowerCase().optional().catch(undefined),
 });
 
 /**
@@ -4280,7 +3956,7 @@ const offlineMessageSchema = z.object({
  * `client_message_id`, so its requests are checked and answered exactly as
  * before (offlineMessageSchema).
  */
-const awayMessageSchema = offlineMessageSchema.extend({
+const awayMessageSchema = offlineMessageSchema.omit({ form: true, client_ticket_id: true }).extend({
   message: z.string().max(5000).refine((m) => m.trim().length > 0),
   client_message_id: z.string().min(8).max(64),
   // What the widget already knows of the contact rides along (runtime-late.js),
@@ -4355,7 +4031,7 @@ async function priorOfflineCapture(
 async function appendAwayMessage(
   config: ServerConfig,
   supabase: ReturnType<typeof getServiceClient>,
-  input: { workspaceId: string; conversationId: string; message: string; clientMessageId: string; visitorId: string; name: string | null; email: string | null; phone: string | null; departmentId: string | null; shownLocale: string | null },
+  input: { workspaceId: string; conversationId: string; message: string; clientMessageId: string; visitorId: string; name: string | null; email: string | null; phone: string | null; departmentId: string | null; shownLocale: string | null; uiLanguage?: string },
 ): Promise<{ messageId: string } | null> {
   const findPrior = async () => {
     const { data } = await supabase
@@ -4378,6 +4054,7 @@ async function appendAwayMessage(
     metadata: {
       source: 'offline_capture', visitor_id: input.visitorId, client_message_id: input.clientMessageId,
       ...(input.departmentId ? { department_id: input.departmentId } : {}),
+      ...(input.uiLanguage ? { ui_language: input.uiLanguage } : {}),
     },
   }).select('id, conversation_id, sender_type, body, created_at, metadata, seen_at').single();
   if (error || !row) {
@@ -4387,64 +4064,18 @@ async function appendAwayMessage(
     return raced ? { messageId: raced } : null;
   }
 
-  const { off: platformAiOff, reason: platformAiOffReason } = await platformAiVerdict(config, input.workspaceId);
-  const { data: touched } = await supabase.from('conversations')
-    .update({ updated_at: new Date().toISOString() })
-    .eq('id', input.conversationId)
-    .select('status')
-    .maybeSingle();
-  let touchedStatus = typeof touched?.status === 'string' ? touched.status : null;
-  // As POST /message: a message that raced the inactivity close puts the
-  // conversation back as it was (within the grace), then runs its lifecycle.
-  if (touchedStatus === 'closed') {
-    const restored = await reopenAfterIdleCloseRace(config, supabase, {
-      workspaceId: input.workspaceId, conversationId: input.conversationId, messageId: row.id as string,
-    });
-    if (restored) touchedStatus = restored;
-  }
-  const lifecycle = await applyInboundConversationLifecycle(config, {
+  await deliverVisitorMessage(config, supabase, {
     workspaceId: input.workspaceId,
     conversationId: input.conversationId,
-    source: 'widget',
-    messageId: row.id,
-    knownStatus: touchedStatus,
-    message: { senderType: 'contact', direction: 'inbound', text: input.message, attachmentCount: 0 },
-  });
-  // In POST /message's order: the restore rewrites the metadata routing reads.
-  if (platformAiOff) {
-    await restoreMainInboxWhenAiOff(config, {
-      workspaceId: input.workspaceId, conversationId: input.conversationId, reason: platformAiOffReason, logTag: 'offline-messages',
-    });
-  }
-  void routeHumanBoundConversation(config, {
-    workspaceId: input.workspaceId,
-    conversationId: input.conversationId,
-    platformAiOff,
-    reopened: lifecycle?.transition === 'reopened_resolved',
-    quiet: true,
-  });
-  publishConversationEvent(
-    config, input.workspaceId, input.conversationId,
-    buildMessageEnvelope(row as Parameters<typeof buildMessageEnvelope>[0]),
-  ).catch(() => {});
-  void notifyInboundMessage(config, {
-    workspaceId: input.workspaceId,
-    conversationId: input.conversationId,
-    messageId: row.id,
+    row: row as StoredVisitorMessage,
     text: input.message,
     senderName: input.name || input.email || null,
-    channel: 'widget',
+    shownLocale: input.shownLocale,
+    uiLanguage: input.uiLanguage,
+    // They already read the away card.
+    quiet: true,
+    logTag: 'offline-messages',
   });
-  if (!platformAiOff) {
-    runAiAfterVisitorMessage(config, {
-      workspaceId: input.workspaceId,
-      conversationId: input.conversationId,
-      visitorMessageId: row.id as string,
-      question: input.message,
-      shownLocale: input.shownLocale,
-      logTag: 'offline-messages',
-    });
-  }
   void notifyOfflineCapture(config, input.workspaceId, {
     conversationId: input.conversationId,
     messageId: row.id as string,
@@ -4479,18 +4110,9 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
 
   const supabase = getServiceClient(config);
 
-  // The gates of POST /message (audit widgetapi-6): the widget and its chat
-  // switched on, and the plan's chat. A token outlives them (bootstrap
-  // issues one with chat off, /session/refresh never re-checks), and each
-  // capture is an Inbox conversation, a push and an owner's email.
-  const [{ data: widgetGate }, planDenied] = await Promise.all([
-    supabase.from('widget_settings').select('enabled, chat_enabled').eq('workspace_id', workspace_id).maybeSingle(),
-    widgetPlanDenied(config, workspace_id, [WIDGET_PLAN_CHAT]),
-  ]);
-  const gate = widgetGate as { enabled?: boolean | null; chat_enabled?: boolean | null } | null;
-  if (!gate?.enabled || gate.chat_enabled === false || planDenied.has(WIDGET_PLAN_CHAT)) {
-    return res.status(403).json({ error: 'Chat not enabled' });
-  }
+  // The gate of POST /message (services/widget/chatGate.ts): each capture is
+  // an Inbox conversation, a push and an owner's email.
+  if (!(await widgetChatOpen(config, supabase, workspace_id))) return res.status(403).json(CHAT_NOT_ENABLED);
 
   // Availability, server-side (re-used below). Away with `hide_widget` the
   // loader shows no widget at all, so nothing may be left: every other mode
@@ -4524,148 +4146,99 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
     }
   }
 
+  // The workspace's own fields, checked before anything is written; an answer
+  // kept by an earlier request with the same id is finished, never twice.
+  const formVisitor: FormVisitor = { config, sb: supabase, req, workspaceId: workspace_id, visitorId: readVisitorCookie(req, workspace_id)?.v || null };
+  const { prepared: extra, refused } = await prepareEmbeddedForm(
+    formVisitor, 'offline', away ? null : (parsed.data as z.infer<typeof offlineMessageSchema>).form,
+    { email, phone, name, message, department: parsed.data.department_id },
+  );
+  if (refused) return res.status(refused.status).json(refused.body);
+  let submission: SubmissionRow | null = null;
+  let visitorId = formVisitor.visitorId;
+  if (extra) {
+    // Answers belong to a visitor: one whose browser brought no
+    // signed id gets it here, as the pre-chat form gives it.
+    visitorId ??= resolveVisitorIdentity(req, res, workspace_id).visitorId;
+    const kept = await keepSubmission({ ...formVisitor, visitorId }, extra);
+    if ('refused' in kept) return res.status(kept.refused.status).json(kept.refused.body);
+    submission = kept;
+  }
+  // `continued`: in a conversation that was there, whose thread the widget loads.
+  const captured = (conversationId: string, messageId: string, continued = false) => res.json({
+    ok: true, captured: true, conversation_id: conversationId, transitioning: false, message_id: messageId, ...(continued ? { continued } : {}),
+  });
+  if (submission?.conversation_id && submission.message_id) return captured(submission.conversation_id, submission.message_id);
+  const saves = extra ? savesOf(extra) : {};
+
   // Stored on the message, where routing reads the visitor's choice.
-  const departmentId = await widgetChatDepartmentId(config, workspace_id, parsed.data.department_id);
+  const departmentId = await widgetChatDepartmentId(config, workspace_id, parsed.data.department_id || saves.department);
 
   // The away thread's first message while the visitor has a live
   // conversation (another tab, a stale fresh one): it goes on there
   // (appendAwayMessage), never in a second conversation, and the widget
   // loads that thread (`continued`, as for POST /message). The
   // leave-a-message form is a capture of its own, as before.
-  if (away && clientMessageId) {
-    const signedVisitorId = readVisitorCookie(req, workspace_id)?.v || null;
-    const live = signedVisitorId
-      ? await findLiveVisitorConversation(supabase, workspace_id, await resolveVisitorConversationScope(supabase, workspace_id, signedVisitorId))
-      : null;
-    if (live && signedVisitorId) {
-      const appended = await appendAwayMessage(config, supabase, {
-        workspaceId: workspace_id,
-        conversationId: live.id,
-        message,
-        clientMessageId,
-        visitorId: signedVisitorId,
-        name: name ? name.trim() || null : null,
-        email: email ? email.trim().toLowerCase() : null,
-        phone: normalizeVisitorPhone(phone),
-        departmentId,
-        shownLocale: locale || await visitorWidgetLocale(config, workspace_id, req.headers['accept-language']),
-      });
-      if (!appended) return res.status(500).json({ error: 'capture_failed' });
-      return res.json({
-        ok: true,
-        captured: true,
-        conversation_id: live.id,
-        transitioning: false,
-        message_id: appended.messageId,
-        continued: true,
-      });
-    }
+  const goOnIn = async (conversationId: string, continued = true) => {
+    const flow = await flowOfMessage(formVisitor, parsed.data.flow_run, conversationId);
+    const appended = await appendAwayMessage(config, supabase, {
+      workspaceId: workspace_id,
+      conversationId,
+      message,
+      clientMessageId: clientMessageId!,
+      visitorId: formVisitor.visitorId!,
+      name: name ? name.trim() || null : null,
+      email: email ? email.trim().toLowerCase() : null,
+      phone: normalizeVisitorPhone(phone),
+      departmentId: departmentId ?? await widgetChatDepartmentId(config, workspace_id, flow?.departmentId),
+      shownLocale: await visitorTextLocale(config, workspace_id, locale, req.headers['accept-language']),
+      uiLanguage: parsed.data.ui_language,
+    });
+    if (!appended) return res.status(500).json({ error: 'capture_failed' });
+    await flow?.over('offline');
+    return res.json({
+      ok: true,
+      captured: true,
+      conversation_id: conversationId,
+      transitioning: false,
+      message_id: appended.messageId,
+      ...(continued ? { continued } : {}),
+    });
+  };
+  if (away && clientMessageId && formVisitor.visitorId) {
+    const live = await findLiveVisitorConversation(supabase, workspace_id, await resolveVisitorConversationScope(supabase, workspace_id, formVisitor.visitorId));
+    if (live) return goOnIn(live.id);
   }
 
   // Online (availability resolved above), the widget should have sent a
   // normal /message: the capture is kept, and no owner is mailed.
   const transitioning = snap.state === 'online';
 
-  // Resolve visitor identity from cookie (set during /bootstrap).
-  const cookie = readVisitorCookie(req, workspace_id);
-  const visitorId = cookie?.v || null;
+  const { id: visitorSessionId, contactId: sessionContactId } = await newestVisitorSession(supabase, workspace_id, visitorId);
 
-  let visitorSessionId: string | null = null;
-  let sessionContactId: string | null = null;
-  if (visitorId) {
-    const { data: vs } = await supabase
-      .from('visitor_sessions')
-      .select('id, contact_id')
-      .eq('workspace_id', workspace_id)
-      .eq('visitor_id', visitorId)
-      .order('last_seen_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    visitorSessionId = vs?.id || null;
-    sessionContactId = (vs?.contact_id as string | null | undefined) || null;
-  }
-
-  // The contact: this visitor's own (their session's, or the one made for
-  // their cookie), given what the form collected, or a new one made from
-  // ANY of name, email or phone (a visitor who left only a phone must still
-  // be called back; until 2026-10 only an email made one).
-  //
-  // SECURITY (C6): the typed email/phone are UNVERIFIED. They must never
-  // attach this capture to an existing contact that holds them — that filed
-  // the visitor's thread (and the operator's replies) under somebody else's
-  // contact. Reuse only this visitor's OWN contact; otherwise create one,
-  // storing an address or number another contact already holds only as an
-  // unverified claim in metadata so the operator still sees it.
-  const typedEmail = email ? email.trim().toLowerCase() : null;
-  const typedPhone = normalizeVisitorPhone(phone);
-  const typedName = name ? name.trim() || null : null;
-  let contactId: string | null = null;
-  {
-    let own: { id: string; name: string | null; email: string | null; phone: string | null; metadata: Record<string, unknown> | null } | null = null;
-    if (sessionContactId) {
-      const { data } = await supabase
-        .from('contacts')
-        .select('id, name, email, phone, metadata')
-        .eq('workspace_id', workspace_id)
-        .eq('id', sessionContactId)
-        .maybeSingle();
-      own = data || null;
-    }
-    if (!own && visitorId) {
-      const { data } = await supabase
-        .from('contacts')
-        .select('id, name, email, phone, metadata')
-        .eq('workspace_id', workspace_id)
-        .contains('metadata', { visitor_id: visitorId })
-        .limit(1)
-        .maybeSingle();
-      own = data || null;
-    }
-    const given = !!(typedEmail || typedPhone || typedName);
-    const placement: UnverifiedIdentifierPlacement = given
-      ? await placeUnverifiedIdentifiers(supabase, workspace_id, typedEmail, typedPhone, own?.id ?? null)
-      : { email: null, phone: null, metadata: {} };
-
-    if (own) {
-      contactId = own.id;
-      const ownRow = own;
-      // The typed address and its claim marker change together, so an
-      // address typed here before keeps saying it is only a claim.
-      const patchFor = (free: UnverifiedIdentifierPlacement): Record<string, unknown> => {
-        const typed = claimChanges(ownRow, free);
-        return {
-          ...(typedName && !ownRow.name ? { name: typedName } : {}),
-          ...typed.columns,
-          ...(Object.keys(typed.metadata).length ? { metadata: { ...(ownRow.metadata || {}), ...typed.metadata } } : {}),
-        };
-      };
-      const patch = patchFor(placement);
-      if (Object.keys(patch).length) {
-        const { error: patchErr } = await supabase.from('contacts').update(patch).eq('id', contactId);
-        if (patchErr && isContactIdentityConflict(patchErr)) {
-          await supabase.from('contacts').update(patchFor(claimsOnly(placement))).eq('id', contactId);
-        }
-      }
-    } else if (given) {
-      const insertContact = (cols: { email: string | null; phone: string | null }) => supabase
-        .from('contacts')
-        .insert({
-          workspace_id,
-          email: cols.email,
-          name: typedName,
-          phone: cols.phone,
-          metadata: { source: 'offline_capture', visitor_id: visitorId, ...placement.metadata },
-        })
-        .select('id')
-        .single();
-      let { data: created, error: createErr } = await insertContact({ email: placement.email, phone: placement.phone });
-      if (createErr && isContactIdentityConflict(createErr)) {
-        ({ data: created, error: createErr } = await insertContact({ email: null, phone: null }));
-      }
-      contactId = createErr ? null : created?.id || null;
-    }
-  }
+  // The contact: this visitor's own, given what the form collected, or a new
+  // one; never another that holds the same address
+  // (services/widget/visitorContactDetails.ts).
+  // The workspace's own fields may ask for the same (`saves`): only what the
+  // form's own fields left empty.
+  const typedEmail = (email || saves.email || '').trim().toLowerCase() || null;
+  const typedPhone = normalizeVisitorPhone(phone || saves.phone);
+  const typedName = (name || saves.name || '').trim() || null;
+  const contactId = await contactOfTypedDetails(supabase, {
+    workspaceId: workspace_id, visitorId, ownContactId: sessionContactId,
+    typed: { name: typedName, email: typedEmail, phone: typedPhone }, source: 'offline_capture',
+  });
+  if (submission) submission = await linkSubmission(supabase, submission, { contact_id: contactId });
   if (formPrivacy?.consent) void recordPrivacyConsent(supabase, workspace_id, contactId, 'offline_form', formPrivacy.url);
+
+  // Sent in place of a ticket whose answer never came: it may be there.
+  const instead = away ? undefined : (parsed.data as z.infer<typeof offlineMessageSchema>).client_ticket_id;
+  const ticketBefore = () => (instead && formVisitor.visitorId ? sentTicket({ ...formVisitor, visitorId: formVisitor.visitorId, res }, instead, {
+    away: async () => snap.state === 'offline', language: locale ?? 'en', uiLanguage: parsed.data.ui_language, flowRun: parsed.data.flow_run,
+  }) : null);
+  let sent = await ticketBefore();
+  const said = () => !!sent?.messageId && !extra && sent.says(message);
+  if (said()) return captured(sent!.conversationId, sent!.messageId!, true);
 
   // Create conversation tagged 'offline'.
   // Phase 5 — offline capture is always a new conversation row, so
@@ -4678,7 +4251,9 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
   // anyway, tagged `over_quota`, counted like any conversation and shown to
   // operators. Every other refusal (not in the plan, unreadable) stands.
   let overQuota = false;
-  {
+  // An earlier request with these answers already made the conversation.
+  const madeBefore = submission?.conversation_id ?? (sent?.open ? sent.conversationId : null);
+  if (!madeBefore) {
     let locksOn = false;
     try { locksOn = config.selfHostBillingUnlimited !== true && await locksEnabled(config); } catch { locksOn = false; }
     if (locksOn) {
@@ -4690,56 +4265,153 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
       if (!ok) return;
     }
   }
-  const { data: conv, error: convErr } = await supabase
-    .from('conversations')
-    .insert({
-      workspace_id,
-      contact_id: contactId,
-      visitor_session_id: visitorSessionId,
-      status: 'open',
-      priority: 'normal',
-      tags: overQuota ? ['offline', 'over_quota'] : ['offline'],
-      subject: 'Offline message',
-      // The away thread goes on in this conversation (POST /message, typing,
-      // the email card): `visitor_id` proves it is this visitor's even with
-      // no session row, and the client id finds it again on a retry (and on
-      // a /message retry of the same bubble, as /message's own key).
-      // The form's own conversation names the visitor as well: it is in their
-      // list even when they have no session and left no contact.
-      ...(threadKey
-        ? { metadata: { source: 'offline_capture', ...(visitorId ? { visitor_id: visitorId } : {}), channel_thread_key: threadKey } }
-        : visitorId ? { metadata: { visitor_id: visitorId } } : {}),
-    })
-    .select('id')
-    .single();
+  // It goes on in a conversation that was there: a ticket of theirs.
+  let joined = !!madeBefore && !submission?.conversation_id;
+  const tags = overQuota ? ['offline', 'over_quota'] : ['offline'];
+  // The away thread goes on in this conversation (POST /message, typing,
+  // the email card): `visitor_id` proves it is this visitor's even with
+  // no session row, and the client id finds it again on a retry (and on
+  // a /message retry of the same bubble, as /message's own key).
+  // The form's own conversation names the visitor as well: it is in their
+  // list even when they have no session and left no contact.
+  const conversationMetadata = threadKey
+    ? { source: 'offline_capture', ...(visitorId ? { visitor_id: visitorId } : {}), channel_thread_key: threadKey }
+    : visitorId ? { visitor_id: visitorId } : null;
+  let made: { id: string } | null = madeBefore ? { id: madeBefore } : null;
+  let convErr: { message?: string } | null = null;
+  if (!made && formVisitor.visitorId && (away || instead) && await ticketsAreOn(config, workspace_id)) {
+    // A ticket may be on its way at this moment: one at a time, under the lock
+    // it is made in (visitor_ticket_create), so that the two are one conversation.
+    const { data, error } = await supabase.rpc('ensure_active_conversation', {
+      p_workspace_id: workspace_id, p_lock_key: `visitor:${formVisitor.visitorId}`, p_match_thread_key: threadKey,
+      p_contact_id: contactId, p_visitor_session_id: visitorSessionId, p_subject: 'Offline message', p_metadata: conversationMetadata ?? {},
+    });
+    const got = (Array.isArray(data) ? data[0] : data) as { id: string; created: boolean; matched_by: string } | null;
+    if (got && !got.created) {
+      if (away) return goOnIn(got.id, got.matched_by !== 'thread_key');
+      sent = await ticketBefore();
+      if (said()) return captured(sent!.conversationId, sent!.messageId!, true);
+      joined = true;
+    } else if (got) {
+      const { error: tagErr } = await supabase.from('conversations').update({ tags }).eq('id', got.id);
+      if (tagErr) console.warn('[offline-messages] tags not set:', got.id, tagErr.message);
+    }
+    [made, convErr] = [got ?? null, error];
+  } else if (!made) {
+    ({ data: made, error: convErr } = await supabase
+      .from('conversations')
+      .insert({
+        workspace_id,
+        contact_id: contactId,
+        visitor_session_id: visitorSessionId,
+        status: 'open',
+        priority: 'normal',
+        tags,
+        subject: 'Offline message',
+        ...(conversationMetadata ? { metadata: conversationMetadata } : {}),
+      })
+      .select('id')
+      .single());
+  }
 
-  if (convErr || !conv) {
+  if (convErr || !made) {
     console.error('[offline-messages] conversation insert failed:', convErr?.message);
     return res.status(500).json({ error: 'capture_failed' });
   }
+  // The answers have one conversation: the first to name it. The same form
+  // sent twice at once gives its own, still empty, back.
+  const conv = { id: made.id as string };
+  if (submission && !submission.conversation_id) {
+    const { data: claimed, error: claimErr } = await supabase.from('widget_form_submissions')
+      .update({ conversation_id: conv.id }).eq('id', submission.id).is('conversation_id', null).select('id').maybeSingle();
+    if (claimErr || !claimed) {
+      const { error: undoErr } = joined ? { error: null } : await supabase.from('conversations').delete().eq('id', conv.id).eq('workspace_id', workspace_id);
+      if (undoErr) console.error('[offline-messages] empty conversation not removed:', conv.id, undoErr.message);
+      const first = claimErr ? null : await readSubmission(supabase, workspace_id, submission.visitor_id, { id: submission.id });
+      if (!first?.conversation_id) return res.status(500).json({ error: 'capture_failed' });
+      conv.id = first.conversation_id;
+    }
+    submission = { ...submission, conversation_id: conv.id };
+  }
+  // What they chose in a guided flow stands before the message that ends it.
+  const flow = await flowOfMessage({ ...formVisitor, visitorId }, parsed.data.flow_run, conv.id);
+  const messageDepartment = departmentId ?? await widgetChatDepartmentId(config, workspace_id, flow?.departmentId);
+  // The answers read after the visitor's own words, in the thread, the mail
+  // and the push.
+  const extraLines = extra ? formAnswersBody('', extra.answers, extra.ask.words, extra.ask.language.id) : '';
+  const messageText = extraLines ? `${message}\n\n${extraLines}` : message;
+  const fileId = extra?.answers.find((a) => a.type === 'attachment')?.value as string | undefined;
 
   // Insert visitor message. One that cannot be stored is refused (the widget
   // keeps it and sends it again), and the conversation made for it goes: it
   // would stay in the Inbox empty. Not when it holds a message after all (the
   // insert's answer was lost, or another message came), or that is not known.
+  // In a ticket's conversation the same words sent again are one message.
+  const onceKey = submission ? `form:${submission.id}` : clientMessageId ?? (joined && instead ? `left:${instead}:${contentHash([messageText])}` : null);
   const { data: offlineMessage, error: messageErr } = await supabase.from('conversation_messages').insert({
     conversation_id: conv.id,
     sender_type: 'contact',
-    body: message,
+    body: messageText,
     metadata: {
       source: 'offline_capture', visitor_id: visitorId,
-      ...(clientMessageId ? { client_message_id: clientMessageId } : {}),
-      ...(departmentId ? { department_id: departmentId } : {}),
+      ...(submission ? { kind: FORM_ANSWERS_KIND, v: 1, submission_id: submission.id } : {}),
+      ...(fileId ? { attachment_id: fileId } : {}),
+      ...(onceKey ? { client_message_id: onceKey } : {}),
+      ...(messageDepartment ? { department_id: messageDepartment } : {}),
+      ...(parsed.data.ui_language ? { ui_language: parsed.data.ui_language } : {}),
     },
-  }).select('id').single();
+  }).select('id, conversation_id, sender_type, body, created_at, metadata, seen_at').single();
+  if (onceKey && messageErr?.code === '23505') {
+    // Written by the other request that sent the same, which told everybody.
+    const { data: prior } = await supabase.from('conversation_messages').select('id')
+      .eq('conversation_id', conv.id).filter('metadata->>client_message_id', 'eq', onceKey).maybeSingle();
+    if (prior?.id) {
+      if (fileId) await attachUploadedFileToMessage(config, fileId, workspace_id, conv.id, prior.id, { visitorId });
+      if (submission) await linkSubmission(supabase, submission, { message_id: prior.id });
+      return captured(conv.id, prior.id, joined);
+    }
+  }
   if (messageErr || !offlineMessage?.id) {
     console.error('[offline-messages] message insert failed:', messageErr?.message);
-    const { data: held, error: heldErr } = await supabase.from('conversation_messages').select('id').eq('conversation_id', conv.id).limit(1);
-    if (!heldErr && !held?.length) {
+    const { data: held, error: heldErr } = await supabase.from('conversation_messages').select('id, metadata').eq('conversation_id', conv.id).limit(2);
+    // A flow's summary alone is no message of theirs.
+    const messages = (held ?? []).filter((m) => (m.metadata as { kind?: unknown } | null)?.kind !== FLOW_SUMMARY_KIND);
+    if (!heldErr && !messages.length) {
       const { error: undoErr } = await supabase.from('conversations').delete().eq('id', conv.id).eq('workspace_id', workspace_id);
       if (undoErr) console.error('[offline-messages] empty conversation not removed:', conv.id, undoErr.message);
     }
     return res.status(500).json({ error: 'capture_failed' });
+  }
+
+  await flow?.over('offline');
+  if (fileId && !(await attachUploadedFileToMessage(config, fileId, workspace_id, conv.id, offlineMessage.id, { visitorId }))) {
+    console.warn('[offline-messages] file not attached:', fileId, 'message', offlineMessage.id);
+  }
+  // Best-effort: the capture stands, and the message names the answers.
+  if (submission) {
+    await linkSubmission(supabase, submission, { message_id: offlineMessage.id })
+      .catch((err) => console.warn('[offline-messages]', err instanceof Error ? err.message : err));
+  }
+
+  const ownersMail = {
+    conversationId: conv.id,
+    messageId: offlineMessage.id as string,
+    message: messageText,
+    email: email || typedEmail,
+    name: typedName,
+    phone: typedPhone,
+  };
+  if (joined) {
+    // The next message of a ticket they have, told as one (appendAwayMessage).
+    await deliverVisitorMessage(config, supabase, {
+      workspaceId: workspace_id, conversationId: conv.id, row: offlineMessage as StoredVisitorMessage, text: messageText,
+      senderName: typedName || typedEmail, attachmentCount: fileId ? 1 : 0,
+      shownLocale: await visitorTextLocale(config, workspace_id, locale, req.headers['accept-language']),
+      uiLanguage: parsed.data.ui_language, quiet: snap.state === 'offline', logTag: 'offline-messages',
+    });
+    void notifyOfflineCapture(config, workspace_id, ownersMail, { teamOnline: transitioning })
+      .catch((err) => console.warn('[offline-messages] notify failed:', err?.message));
+    return captured(conv.id, offlineMessage.id, true);
   }
 
   // A message left while nobody was there is still a customer's message: on
@@ -4749,9 +4421,10 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
     workspaceId: workspace_id,
     conversationId: conv.id,
     messageId: offlineMessage.id,
-    text: message,
-    senderName: name || email || null,
+    text: messageText,
+    senderName: name || email || typedName || typedEmail,
     channel: 'widget',
+    ...(fileId ? { attachmentCount: 1 } : {}),
   });
 
   // A person has to answer it: routing gives it to whoever can take it now,
@@ -4768,7 +4441,7 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
       availability_state: snap.state,
       availability_reason: snap.reason,
       transitioning,
-      contact_email: email || null,
+      contact_email: email || typedEmail,
       contact_phone: typedPhone,
       next_open_at: snap.next_open_at,
       ...(overQuota ? { over_quota: true } : {}),
@@ -4782,14 +4455,7 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
   // not lose the message; `transitioning` tells it so) and routing has just
   // given it to someone who is there, so a mail saying the workspace was
   // offline would be wrong.
-  void notifyOfflineCapture(config, workspace_id, {
-    conversationId: conv.id,
-    messageId: offlineMessage.id as string,
-    message,
-    email: email || null,
-    name: typedName,
-    phone: typedPhone,
-  }, { teamOnline: transitioning }).catch((err) => console.warn('[offline-messages] notify failed:', err?.message));
+  void notifyOfflineCapture(config, workspace_id, ownersMail, { teamOnline: transitioning }).catch((err) => console.warn('[offline-messages] notify failed:', err?.message));
 
   return res.json({
     ok: true,
@@ -4803,17 +4469,6 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
     ...(clientMessageId ? { message_id: offlineMessage.id } : {}),
   });
 });
-
-/**
- * A phone the visitor typed, as stored: Persian and Arabic-Indic digits as
- * ASCII, then + and digits only (identityMerge.ts does the same); null when
- * nothing is left.
- */
-function normalizeVisitorPhone(value?: string | null): string | null {
-  if (!value) return null;
-  const s = toAsciiDigits(value).trim().replace(/[^\d+]/g, '');
-  return s || null;
-}
 
 // ═══════════════════════════════════════════════════════════════════
 // Phase 8C — Widget call channels & queue (visitor-facing)
@@ -4992,7 +4647,10 @@ widgetRouter.post('/call-queue/:entryId/cancel', widgetRateLimit('message'), asy
 // { sent:false, reason }. Never throws — widget MUST tolerate any failure
 // and continue rendering normally.
 // ═══════════════════════════════════════════════════════════════════
+import { visitorAiLocale } from '../services/ai-agent/visitorAiLocale.js';
 import { maybeSendIntro, resolveIntroGreeting, storeIntroBeforeFirstMessage, type IntroGreeting } from '../services/ai-agent/intro.js';
+import { SUGGESTED_QUESTIONS } from '../services/ai-agent/ownerText.js';
+import { questionFlows } from '../services/widget/flows/questions.js';
 import { isMissingColumnError } from '../lib/missingColumn.js';
 
 widgetRouter.post('/ai-agent/intro', widgetRateLimit('message'), async (req: Request, res: Response) => {
@@ -5013,6 +4671,9 @@ widgetRouter.post('/ai-agent/intro', widgetRateLimit('message'), async (req: Req
   if (!parsed.success) return res.status(400).json({ error: 'invalid_body' });
 
   try {
+    const introLocale = parsed.data.locale
+      ? await visitorAiLocale(config, workspaceId, parsed.data.locale, req.headers['accept-language']) ?? parsed.data.locale
+      : undefined;
     // The widget's chat open since 2026-10-24: the greeting to draw, or the
     // visitor's live conversation to open instead (`conversation_live`).
     // Nothing is written, so no conversation id is looked at.
@@ -5020,7 +4681,7 @@ widgetRouter.post('/ai-agent/intro', widgetRateLimit('message'), async (req: Req
       return res.json(await maybeSendIntro(config, {
         workspaceId,
         visitorId: visitorId || null,
-        locale: parsed.data.locale,
+        locale: introLocale,
         preview: true,
       }));
     }
@@ -5048,7 +4709,7 @@ widgetRouter.post('/ai-agent/intro', widgetRateLimit('message'), async (req: Req
       conversationId,
       visitorSessionId: ownSessionId,
       visitorId: visitorId || null,
-      locale: parsed.data.locale,
+      locale: introLocale,
       forceNewConversation: parsed.data.force_new_conversation === true,
     });
     return res.json(result);
@@ -5079,19 +4740,27 @@ widgetRouter.get('/ai-agent/qna-suggestions', widgetRateLimit('default'), async 
   }).safeParse(req.query);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_params' });
 
-  const limit = parsed.data.limit || 10;
-  const locale = (parsed.data.locale || 'en').toLowerCase().split('-')[0];
+  const limit = parsed.data.limit || SUGGESTED_QUESTIONS;
 
   try {
+    const locale = parsed.data.locale
+      ? await visitorTextLocale(config, workspaceId, parsed.data.locale, req.headers['accept-language']) ?? 'en'
+      : 'en';
+    // A language the AI answers in beyond the region's: its own questions first, else today's.
+    const answered = parsed.data.locale
+      ? await visitorAiLocale(config, workspaceId, parsed.data.locale, req.headers['accept-language'])
+      : null;
     const sb = getServiceClient(config);
-    let { data } = await sb
+    const questionsIn = (language: string) => sb
       .from('ai_agent_qna')
       .select('id, question')
       .eq('workspace_id', workspaceId)
       .eq('enabled', true)
-      .eq('locale', locale)
+      .eq('locale', language)
       .order('created_at', { ascending: true })
       .limit(limit);
+    let { data } = await questionsIn(answered ?? locale);
+    if (answered && answered !== locale && !data?.length) ({ data } = await questionsIn(locale));
     if (!data || !data.length) {
       // Same cross-locale fallback as the KB article endpoint — a
       // workspace with all its Q&A authored in one locale shouldn't show
@@ -5105,8 +4774,14 @@ widgetRouter.get('/ai-agent/qna-suggestions', widgetRateLimit('default'), async 
         .limit(limit);
       data = fallback.data || [];
     }
+    // The words the visitor reads are the words a press sends (runtime.js wireQnaChips).
+    const texts = data?.length ? await visitorContentTexts(config, workspaceId, parsed.data.locale) : null;
+    // (One that starts a guided flow is sent only where that flow cannot be started.)
+    const flows = await questionFlows(config, workspaceId, (data || []).map((q) => q.id));
     return res.json({
-      questions: (data || []).map((q) => ({ id: q.id, question: q.question })),
+      questions: (data || []).map((q) => ({
+        id: q.id, question: texts?.find('ai_question', q.id, 'question', q.question) ?? q.question, ...(flows.has(q.id) ? { flow_id: flows.get(q.id) } : {}),
+      })),
     });
   } catch (err) {
     console.warn('[widget/qna-suggestions] failed:', err?.message);

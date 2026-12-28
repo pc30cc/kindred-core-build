@@ -55,7 +55,7 @@ import { commerceHttpRequest } from '../httpClient.js';
 import { StoreAnswerError } from '../storeAnswer.js';
 import { buildSignedHeaders } from '../signing.js';
 import { dialectForProtocol, headerName, LEGACY_DIALECT, type PluginDialect } from '../pluginDialect.js';
-import { sanitizeCommerceText, boundedArray } from '../sanitize.js';
+import { sanitizeCommerceText, sanitizeUrl, boundedArray } from '../sanitize.js';
 
 export interface OpenCartTransport {
   /** Approved origin (scheme+host+port) captured at pairing. */
@@ -323,6 +323,8 @@ export class OpenCartConnector implements DirectCommerceConnector {
     const p = obj(raw);
     return {
       ...base,
+      // A product read by its id may have its picture on the store's CDN.
+      imageUrl: sanitizeUrl(p.image),
       description: sanitizeCommerceText(p.description, 700),
       minimum: Math.max(1, Number(p.minimum) || 1),
       options: list(p.options, 20).map((o) => ({

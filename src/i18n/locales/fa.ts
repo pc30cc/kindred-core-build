@@ -1,6 +1,18 @@
 import type { TranslationKeys } from './en';
 import { widgetBridgeFa } from '../widgetBridge';
 import { widgetCatalogFa } from '../widgetCatalog';
+import { homeCardsFa, replyEstimateFa } from '../widgetHome';
+import { visitorLanguagesFa } from '../visitorLanguages';
+import { messageTranslationFa } from '../messageTranslation';
+import { contentTranslationFa } from '../contentTranslation';
+import { chatControlsFa } from '../chatControls';
+import { widgetFormsFa } from '../widgetForms';
+import { widgetFlowsFa } from '../widgetFlows';
+import { widgetShopFa } from '../widgetShop';
+import { widgetTicketsFa } from '../widgetTickets';
+import { contentTranslationHelpFa } from '../contentTranslationHelp';
+import { callScreenShareFa } from '../callScreenShare';
+import { aiAnswerLanguagesFa } from '../aiAnswerLanguages';
 import { adminAiModelsFa } from '../adminAiModels';
 import { adminCallsFa } from '../adminPages/calls';
 import { adminWidgetsFa } from '../adminPages/widgets';
@@ -23,6 +35,18 @@ import { commerceAuthorizeFa, pluginsFa } from '../plugins/fa';
 const fa: TranslationKeys = {
   widgetBridge: widgetBridgeFa,
   widgetCatalog: widgetCatalogFa,
+  homeCards: homeCardsFa,
+  replyEstimate: replyEstimateFa,
+  visitorLanguages: visitorLanguagesFa,
+  messageTranslation: messageTranslationFa,
+  contentTranslation: contentTranslationFa,
+  chatControls: chatControlsFa,
+  widgetForms: widgetFormsFa,
+  widgetFlows: widgetFlowsFa,
+  widgetShop: widgetShopFa,
+  widgetTickets: widgetTicketsFa,
+  contentTranslationHelp: contentTranslationHelpFa,
+  ...callScreenShareFa,
   adminAiModels: adminAiModelsFa,
   adminPages: {
     calls: adminCallsFa,
@@ -532,6 +556,32 @@ const fa: TranslationKeys = {
         ai_operator_assist: 'کمک هوشمند به اپراتور',
         ai_advanced_tools: 'ابزارهای پیشرفتهٔ هوش مصنوعی',
         ai_model_choice: 'انتخاب مدل هوش مصنوعی',
+        ai_message_translation: 'ترجمهٔ گفتگو با هوش مصنوعی',
+        ai_multilingual_answers: 'پاسخ هوش مصنوعی به زبان بازدیدکننده',
+        content_translation: 'متن‌های ویجت و مرکز راهنما به چند زبان',
+        advanced_forms: 'فیلدهای دلخواه در فرم‌های گفتگو و ارسال فرم داخل گفتگو',
+        visitor_flows: 'گفتگوی مرحله‌ای با گزینه، کارت و فرم',
+        widget_product_cards: 'کارت محصول‌های فروشگاه شما در گفتگو',
+        widget_cart: 'افزودن به سبد خرید از داخل گفتگو',
+        widget_coupons: 'کدهای تخفیف شما در گفتگو',
+        widget_tickets: 'ثبت و پیگیری تیکت بازدیدکننده در ویجت',
+        widget_home_cards: 'کارت‌های صفحه‌ی اول ویجت',
+        widget_quick_topics: 'دکمه‌های موضوع در ویجت',
+        widget_booking_page: 'دکمه‌ی رزرو وقت در ویجت',
+        widget_help_search: 'جست‌وجو در راهنمای ویجت',
+        widget_reply_estimate: 'زمان تقریبی پاسخ در ویجت',
+        widget_queue_place: 'نمایش نوبت در صف به بازدیدکننده',
+        widget_visitor_languages: 'ویجت به زبان بازدیدکننده',
+        visitor_mail_languages: 'ایمیل پاسخ به زبان بازدیدکننده',
+        widget_chat_menu: 'منوی گفتگو با صدا و گفتگوهای قبلی',
+        widget_chat_window: 'گفتگو در پنجره‌ی جدا',
+        widget_end_chat: 'پایان دادن به گفتگو توسط بازدیدکننده',
+        widget_chat_export: 'چاپ گفتگو یا ذخیره به‌صورت PDF',
+        widget_rating_styles: 'ستاره، چهره یا عدد برای امتیاز گفتگو',
+        widget_transcript_email: 'ارسال متن گفتگو با ایمیل',
+        widget_rating_reminder: 'ایمیل یادآوری امتیاز',
+        widget_call_actions: 'تماس و درخواست تماس از داخل گفتگو',
+        call_screen_share: 'اشتراک صفحه در تماس با بازدیدکننده',
         knowledge_base: 'پایگاه دانش', help_center: 'مرکز راهنما',
         call_center: 'مرکز تماس', call_recording: 'ضبط تماس', call_queue: 'صف تماس', voice_video: 'تماس صوتی و تصویری',
         team_calls: 'تماس با همکاران در پنل و اپ‌های موبایل',
@@ -1103,6 +1153,8 @@ const fa: TranslationKeys = {
     resolvedConversations: 'حل‌شده یا بسته',
     autoClosedConversations: 'بسته‌شدهٔ خودکار',
     autoClosedHint: 'گفتگوهایی (در هر کانالی) که سیستم پس از چند ساعت بی‌پیامی، وقتی باز یا در انتظار بازدیدکننده بودند، بست. جزو حل‌شده‌ها شمرده نمی‌شوند.',
+    visitorClosedConversations: 'پایان توسط بازدیدکننده',
+    visitorClosedHint: 'گفتگوهایی که خود بازدیدکننده، وقتی باز یا در انتظار او بودند، پایان داد. جزو حل‌شده‌ها شمرده نمی‌شوند.',
     avgResponse: 'نیازمند پاسخ',
     systemHealthy: 'همه سرویس‌ها فعال هستند',
     modules: 'ماژول‌های شما',
@@ -1144,6 +1196,8 @@ const fa: TranslationKeys = {
       errNoVisitor: 'هنوز پیامی از بازدیدکننده در این گفتگو نیست.',
       errRateLimited: 'درخواست‌های زیادی ارسال شده است. کمی صبر کنید و دوباره تلاش کنید.',
       errNoCredit: 'اعتبار هوش مصنوعی این فضای کاری تمام شده است. مالک می‌تواند از صفحهٔ صورتحساب اعتبار اضافه کند.',
+      errNoPrice: 'این مدل هوش مصنوعی هنوز قیمت ندارد و نمی‌شود از آن استفاده کرد. لطفاً به پشتیبانی خبر بدهید.',
+      errInProgress: 'همین درخواست در حال انجام است. چند لحظه صبر کنید و دوباره تلاش کنید.',
       errGeneric: 'تولید پیشنهاد ممکن نشد: {{msg}}',
       noKnowledge: 'بدون استفاده از منبع دانش',
       notes: {
@@ -1153,6 +1207,7 @@ const fa: TranslationKeys = {
         ai_provider_not_configured: 'ارائه‌دهنده هوش مصنوعی پیکربندی نشده است',
         retrieval_failed: 'جست‌وجو در پایگاه دانش ناموفق بود',
         low_confidence: 'پیش‌نویس با اطمینان پایین',
+        unconfirmed_facts_removed: 'جزئیاتی که در هیچ‌یک از منابع شما نبود از پیش‌نویس حذف شد',
         generic: 'در تهیه پیش‌نویس مشکل جزئی رخ داد',
       },
       sources: 'منابع:',
@@ -1351,6 +1406,7 @@ const fa: TranslationKeys = {
     closed: 'بسته',
     closedBox: 'بسته‌شده',
     closedAuto: 'خودکار',
+    closedVisitor: 'پایان توسط بازدیدکننده',
     markAwaitingReply: 'گذاشتن در انتظار بازدیدکننده',
     markAwaitingReplyHint: 'گفتگو تا پاسخ بازدیدکننده کنار گذاشته می‌شود و با اولین پیام او خودکار به «باز» برمی‌گردد.',
     awaitingReplyActiveHint: 'در انتظار پاسخ بازدیدکننده؛ با پیام بعدی او خودکار به «باز» برمی‌گردد.',
@@ -1460,6 +1516,14 @@ const fa: TranslationKeys = {
     'timeline.waitingSoFar': 'تا الان {{seconds}} ثانیه',
     'timeline.conversationStarted': 'اپراتور گفتگو را شروع کرد',
     'timeline.capturedOffline': 'پیام در زمان آفلاین دریافت شد',
+    'timeline.ticketCreated': 'بازدیدکننده تیکت ثبت کرد',
+    'timeline.ticketFollowUp': 'در ادامه‌ی {{reference}}',
+    'timeline.ticketFollowUpOfClosed': 'در ادامه‌ی یک تیکت بسته‌شده',
+    'timeline.ticketSource.chat': 'از داخل گفتگو',
+    'timeline.ticketSource.home': 'از صفحه‌ی اول ویجت',
+    'timeline.ticketSource.list': 'از فهرست تیکت‌هایش',
+    'timeline.ticketSource.offline': 'وقتی تیم در دسترس نبود',
+    'timeline.ticketSource.flow': 'از گفتگوی مرحله‌ای',
     'timeline.escalationRequested': 'بازدیدکننده اپراتور انسانی خواست',
     'timeline.departmentAssigned': 'دپارتمان تعیین شد',
     'timeline.rated': 'بازدیدکننده به گفتگو امتیاز داد',
@@ -1523,6 +1587,7 @@ const fa: TranslationKeys = {
     'timeline.reason.failed': 'اتصال ناموفق بود',
     'timeline.reason.inactivity': 'خودکار، بدون پیام',
     'timeline.reason.inactivityHours': 'خودکار، پس از {{hours}} ساعت بی‌پیامی',
+    'timeline.reason.visitor': 'پایان توسط بازدیدکننده',
     'timeline.reason.customer_replied_after_inactivity_close': 'بازدیدکننده هم‌زمان با بسته‌شدن خودکار نوشت',
     'timeline.availability.within_hours': 'در ساعات کاری',
     'timeline.availability.outside_hours': 'خارج از ساعات کاری',
@@ -1738,6 +1803,7 @@ const fa: TranslationKeys = {
     'system.closedBy': '{name} گفتگو را بست',
     'system.closed': 'گفتگو بسته شد',
     'system.closedInactive': 'گفتگو پس از مدتی بی‌پیامی به‌طور خودکار بسته شد',
+    'system.closedByVisitor': 'بازدیدکننده گفتگو را پایان داد',
     'system.erased': 'این پیام به درخواست بازدیدکننده پاک شده است',
     'system.noAgentAvailable': 'در حال حاضر هیچ‌یک از همکاران ما آنلاین نیست. پیام شما ثبت شد و به‌محض بازگشت یکی از همکاران، همین‌جا پاسخ می‌دهیم.',
     'system.inQueue': 'بازدیدکننده در صف پشتیبانی منتظر است',
@@ -2526,12 +2592,14 @@ const fa: TranslationKeys = {
       assigned: 'گفتگوهای ارجاع‌شده',
       resolved: 'گفتگوهای حل‌شده',
       autoClosed: 'بسته‌شدهٔ خودکار',
+      visitorClosed: 'پایان توسط بازدیدکننده',
       lastSeen: 'آخرین فعالیت',
       date: 'تاریخ',
     },
     satisfactionValue: '{{avg}} ({{n}})',
     satisfactionHint: 'میانگین امتیاز بازدیدکنندگان پس از گفتگو (۱ تا ۵) و تعداد امتیازها در این بازه',
     autoClosedHint: 'گفتگوهای این اپراتور که سیستم پس از چند ساعت بی‌پیامی، وقتی باز یا در انتظار بازدیدکننده بودند، بست. جزو حل‌شده‌ها شمرده نمی‌شوند.',
+    visitorClosedHint: 'گفتگوهای این اپراتور که خود بازدیدکننده، وقتی باز یا در انتظار او بودند، پایان داد. جزو حل‌شده‌ها شمرده نمی‌شوند.',
     aiSatisfaction: 'رضایت از دستیار هوش مصنوعی',
     aiSatisfactionHint: 'میانگین امتیاز بازدیدکنندگان (۱ تا ۵) به گفتگوهایی که فقط هوش مصنوعی به آن‌ها پاسخ داد و تعداد امتیازها در این بازه. در رضایت هیچ اپراتوری حساب نمی‌شود.',
     col: {
@@ -2542,6 +2610,7 @@ const fa: TranslationKeys = {
       conversations: 'حل‌شده / ارجاع‌شده',
       satisfaction: 'رضایت',
       autoClosed: 'بسته‌شدهٔ خودکار',
+      visitorClosed: 'پایان توسط بازدیدکننده',
     },
   },
   mobileSettings: {
@@ -3920,6 +3989,8 @@ const fa: TranslationKeys = {
       operator_say_now: 'ارسال پیام اپراتور با هوش مصنوعی',
       ai_agent_topic_guard: 'تشخیص پرسش‌های خارج از موضوع',
       brand_radar_ai_visibility: 'دیده‌پذیری هوش مصنوعی در رادار برند',
+      message_translation: 'ترجمهٔ گفتگو (صندوق ورودی)',
+      content_translation: 'ترجمهٔ متن‌های خودتان (ترجمه با هوش مصنوعی)',
     },
 
     status: 'وضعیت',
@@ -4004,6 +4075,8 @@ const fa: TranslationKeys = {
       recording_stopped: 'توقف ضبط',
       recording_failed: 'ضبط ناموفق',
       operator_note_added: 'ثبت یادداشت',
+      screen_share_started: 'اشتراک صفحه شروع شد',
+      screen_share_stopped: 'اشتراک صفحه تمام شد',
     },
     console: {
       phase: {
@@ -7266,7 +7339,7 @@ const fa: TranslationKeys = {
             global: { title: 'جهانی — فقط انگلیسی', description: 'پلتفرم فقط انگلیسی، بدون انتخاب‌گر زبان و با واحد دلار آمریکا.', currency: 'دلار آمریکا (USD)' },
           },
         },
-        languages: { title: 'زبان‌های فعال', description: 'زبان‌هایی که پنل می‌تواند به آن‌ها نمایش داده شود. بعد از فعال کردن، «زبان پیش‌فرض» و «انتخاب زبان» را در بخش «عمومی» تنظیم کنید؛ اگر انتخاب زبان نمایش داده نشود، همه فقط زبان پیش‌فرض را می‌بینند.', descriptionMulti: 'زبان‌های پلتفرم: هم پنل (با صفحه‌های ورود و ثبت‌نام و سوپرادمین) و هم آنچه بازدیدکنندگان و مشتریان می‌بینند (ویجت گفتگو، پاسخ‌های هوش مصنوعی، تلگرام، ایمیل‌ها و پایگاه دانش). برای محدود کردن فقط پنل، در بخش «عمومی» گزینه «انتخاب زبان» را روی «نمایش داده نشود» بگذارید و زبان پیش‌فرض را انتخاب کنید: پنل فقط به همان زبان نمایش داده می‌شود و بازدیدکنندگان همچنان همه زبان‌های فعال این بخش را دارند.', descriptionPinned: 'حالت کشور / منطقه یک زبان را هم برای پنل و هم برای بازدیدکنندگان و مشتریان ثابت می‌کند.', iranNote: 'برند، تومان و درگاه‌های ایرانی با زبان پنل عوض نمی‌شوند. این زبان‌ها مال خود پنل‌اند (صفحه‌های ورود و ثبت‌نام و سوپرادمین هم)؛ آنچه بازدیدکنندگان و مشتریان می‌بینند (ویجت گفتگو، پاسخ‌های هوش مصنوعی، تلگرام، ایمیل‌ها و پایگاه دانش) فارسی می‌ماند.', textOnly: 'فقط متن برند', locked: 'انتخاب زبان به‌دلیل حالت کشور / منطقه روی {{languages}} قفل شده است. برای ویرایش زبان‌ها، حالت چندمنطقه‌ای را انتخاب کنید.' },
+        languages: { title: 'زبان‌های فعال', description: 'زبان‌هایی که پنل می‌تواند به آن‌ها نمایش داده شود. بعد از فعال کردن، «زبان پیش‌فرض» و «انتخاب زبان» را در بخش «عمومی» تنظیم کنید؛ اگر انتخاب زبان نمایش داده نشود، همه فقط زبان پیش‌فرض را می‌بینند.', descriptionMulti: 'زبان‌های پلتفرم: هم پنل (با صفحه‌های ورود و ثبت‌نام و سوپرادمین) و هم آنچه بازدیدکنندگان و مشتریان می‌بینند (ویجت گفتگو، پاسخ‌های هوش مصنوعی، تلگرام، ایمیل‌ها و پایگاه دانش). برای محدود کردن فقط پنل، در بخش «عمومی» گزینه «انتخاب زبان» را روی «نمایش داده نشود» بگذارید و زبان پیش‌فرض را انتخاب کنید: پنل فقط به همان زبان نمایش داده می‌شود و بازدیدکنندگان همچنان همه زبان‌های فعال این بخش را دارند.', descriptionPinned: 'حالت کشور / منطقه یک زبان را هم برای پنل و هم برای بازدیدکنندگان و مشتریان ثابت می‌کند.', iranNote: 'برند، تومان و درگاه‌های ایرانی با زبان پنل عوض نمی‌شوند. این زبان‌ها مال خود پنل‌اند (صفحه‌های ورود و ثبت‌نام و سوپرادمین هم)؛ آنچه بازدیدکنندگان و مشتریان می‌بینند (ویجت گفتگو، پاسخ‌های هوش مصنوعی، تلگرام، ایمیل‌ها و پایگاه دانش) فارسی می‌ماند.', locked: 'انتخاب زبان به‌دلیل حالت کشور / منطقه روی {{languages}} قفل شده است. برای ویرایش زبان‌ها، حالت چندمنطقه‌ای را انتخاب کنید.' },
         localized: {
           title: 'برندینگ محلی', description: 'متن پلتفرم و اطلاعات سئو برای هر زبان فعال.', saved: 'برندینگ {{locale}} ذخیره شد', saveLocale: 'ذخیره {{locale}}', placeholder: '{{field}} را وارد کنید',
           fields: {
@@ -7283,13 +7356,14 @@ const fa: TranslationKeys = {
       emailTemplates: {
         edition: { iran: 'در حال ویرایش قالب‌های ایمیل نسخه‌ی ایران هستید. نسخه‌ی بین‌المللی قالب‌های خودش را دارد.', international: 'در حال ویرایش قالب‌های ایمیل نسخه‌ی بین‌المللی هستید. نسخه‌ی ایران قالب‌های خودش را دارد.' },
         filterCategory: 'فیلتر بر اساس دسته', allCategories: 'همه دسته‌ها', categories: { auth: 'احراز هویت', transactional: 'تراکنشی', notification: 'اعلان‌ها', billing: 'مالی و صورتحساب' },
-        slugs: { card_transfer_waiting: 'فیش کارت به کارت در انتظار بررسی (مدیران پلتفرم)', billing_transfer_rejected: 'رد واریز کارت به کارت', visitor_reply_notice: 'پاسخ به پیام بازدیدکننده (ایمیل به بازدیدکننده)', ai_model_alert: 'هشدار مدل هوش مصنوعی (مدیران پلتفرم)', verification_code: 'کد تأیید', email_test: 'ایمیل آزمایشی', offline_message_received: 'دریافت پیام آفلاین', offline_messages_summary: 'خلاصه‌ی پیام‌های آفلاین', subscription_activated: 'فعال شدن پلن', wallet_deposit_received: 'شارژ کیف پول', ai_credit_purchased: 'خرید اعتبار هوش مصنوعی', trial_ending_soon: 'نزدیک شدن پایان دوره‌ی آزمایشی', trial_expired: 'پایان دوره‌ی آزمایشی', email_verify: 'تأیید ایمیل', password_reset: 'بازنشانی رمز عبور', magic_link: 'ورود با پیوند یک‌بارمصرف', welcome: 'ایمیل خوش‌آمدگویی', invite_member: 'دعوت عضو تیم', invite_otp: 'کد تأیید دعوت', payment_success: 'پرداخت موفق', payment_failed: 'پرداخت ناموفق', subscription_renewed: 'تمدید اشتراک', subscription_cancelled: 'لغو اشتراک', new_conversation: 'گفتگوی جدید', task_assigned: 'تخصیص وظیفه', account_expiry: 'هشدار انقضای حساب', system_alert: 'هشدار سیستم', invoice_issued: 'صدور صورتحساب', invoice_reminder: 'یادآوری پرداخت', invoice_due: 'سررسید صورتحساب', invoice_past_due: 'صورتحساب معوق', wallet_autopay_insufficient: 'کسری موجودی کیف پول', payment_received: 'دریافت پرداخت', subscription_restored: 'فعال‌سازی مجدد اشتراک', subscription_free_fallback: 'انتقال به پلن رایگان', billing_renewal_reminder: 'یادآوری تمدید پلن', billing_renewed: 'تمدید پلن', billing_expired: 'پایان پلن', billing_plan_changed: 'تغییر پلن', billing_change_scheduled: 'ثبت تغییر پلن', billing_payment_receipt: 'رسید پرداخت', billing_plan_activated: 'فعال شدن پلن', billing_trial_ending: 'نزدیک شدن پایان دوره‌ی آزمایشی', billing_trial_ended: 'پایان دوره‌ی آزمایشی', operator_unread_digest: 'اپراتور — گفتگوهای منتظر', operator_conversation_transcript: 'اپراتور — متن گفتگو', operator_invoice_paid: 'اپراتور — پرداخت دریافت‌شده', operator_weekly_summary: 'اپراتور — خلاصه‌ی هفتگی', operator_product_update: 'اپراتور — اعلان محصول', billing_card_renewed: 'تمدید پلن با کارت', billing_card_payment_failed: 'پرداخت ناموفق با کارت', billing_card_removed: 'حذف کارت', billing_locked_data_deletion: 'اطلاع حذف داده‌های قفل‌شده', billing_ai_pack_purchased: 'افزوده شدن اعتبار هوش مصنوعی', visitor_conversation_transcript: 'بازدیدکننده — متن گفتگو' },
+        slugs: { card_transfer_waiting: 'فیش کارت به کارت در انتظار بررسی (مدیران پلتفرم)', billing_transfer_rejected: 'رد واریز کارت به کارت', visitor_reply_notice: 'پاسخ به پیام بازدیدکننده (ایمیل به بازدیدکننده)', visitor_rating_reminder: 'یادآوری امتیاز (ایمیل به بازدیدکننده)', ai_model_alert: 'هشدار مدل هوش مصنوعی (مدیران پلتفرم)', verification_code: 'کد تأیید', email_test: 'ایمیل آزمایشی', offline_message_received: 'دریافت پیام آفلاین', offline_messages_summary: 'خلاصه‌ی پیام‌های آفلاین', subscription_activated: 'فعال شدن پلن', wallet_deposit_received: 'شارژ کیف پول', ai_credit_purchased: 'خرید اعتبار هوش مصنوعی', trial_ending_soon: 'نزدیک شدن پایان دوره‌ی آزمایشی', trial_expired: 'پایان دوره‌ی آزمایشی', email_verify: 'تأیید ایمیل', password_reset: 'بازنشانی رمز عبور', magic_link: 'ورود با پیوند یک‌بارمصرف', welcome: 'ایمیل خوش‌آمدگویی', invite_member: 'دعوت عضو تیم', invite_otp: 'کد تأیید دعوت', payment_success: 'پرداخت موفق', payment_failed: 'پرداخت ناموفق', subscription_renewed: 'تمدید اشتراک', subscription_cancelled: 'لغو اشتراک', new_conversation: 'گفتگوی جدید', task_assigned: 'تخصیص وظیفه', account_expiry: 'هشدار انقضای حساب', system_alert: 'هشدار سیستم', invoice_issued: 'صدور صورتحساب', invoice_reminder: 'یادآوری پرداخت', invoice_due: 'سررسید صورتحساب', invoice_past_due: 'صورتحساب معوق', wallet_autopay_insufficient: 'کسری موجودی کیف پول', payment_received: 'دریافت پرداخت', subscription_restored: 'فعال‌سازی مجدد اشتراک', subscription_free_fallback: 'انتقال به پلن رایگان', billing_renewal_reminder: 'یادآوری تمدید پلن', billing_renewed: 'تمدید پلن', billing_expired: 'پایان پلن', billing_plan_changed: 'تغییر پلن', billing_change_scheduled: 'ثبت تغییر پلن', billing_payment_receipt: 'رسید پرداخت', billing_plan_activated: 'فعال شدن پلن', billing_trial_ending: 'نزدیک شدن پایان دوره‌ی آزمایشی', billing_trial_ended: 'پایان دوره‌ی آزمایشی', operator_unread_digest: 'اپراتور — گفتگوهای منتظر', operator_conversation_transcript: 'اپراتور — متن گفتگو', operator_invoice_paid: 'اپراتور — پرداخت دریافت‌شده', operator_weekly_summary: 'اپراتور — خلاصه‌ی هفتگی', operator_product_update: 'اپراتور — اعلان محصول', billing_card_renewed: 'تمدید پلن با کارت', billing_card_payment_failed: 'پرداخت ناموفق با کارت', billing_card_removed: 'حذف کارت', billing_locked_data_deletion: 'اطلاع حذف داده‌های قفل‌شده', billing_ai_pack_purchased: 'افزوده شدن اعتبار هوش مصنوعی', visitor_conversation_transcript: 'بازدیدکننده — متن گفتگو' },
         availableVariables: 'متغیرهای قابل استفاده', subject: 'موضوع', subjectPlaceholder: 'موضوع ایمیل…', htmlBody: 'بدنه HTML', preview: 'پیش‌نمایش', previewTitle: 'پیش‌نمایش قالب ایمیل', plainTextBody: 'بدنه متن ساده (اختیاری)', plainTextPlaceholder: 'متن جایگزین ساده…', delete: 'حذف', duplicate: 'کپی برای زبان دیگر', update: 'به‌روزرسانی قالب', create: 'ساخت قالب',
         toasts: { loadFailed: 'بارگذاری قالب‌ها ناموفق بود', required: 'موضوع و بدنه HTML الزامی است', updated: 'قالب به‌روزرسانی شد', created: 'قالب ساخته شد', updateFailed: 'به‌روزرسانی قالب ناموفق بود', createFailed: 'ساخت قالب ناموفق بود', deleted: 'قالب حذف شد', deleteFailed: 'حذف قالب ناموفق بود', allLocales: 'این قالب برای تمام زبان‌های فعال وجود دارد', duplicated: 'قالب برای {{locale}} کپی شد', duplicateFailed: 'کپی قالب ناموفق بود', copied: '{{variable}} کپی شد', inUse: 'پلتفرم این ایمیل را می‌فرستد: قالبش را می‌توانید تغییر دهید، اما نمی‌توانید حذف یا خاموشش کنید.', contentRefused: 'ذخیره نشد. {{problems}}' },
         groups: { legacy: 'دیگر فرستاده نمی‌شود', notSentHere: 'در این نسخه فرستاده نمی‌شود' },
-        descriptions: { card_transfer_waiting: 'به همهٔ مدیران پلتفرم خبر می‌دهد که فیش کارت به کارت منتظر بررسی است؛ حداکثر یک پیام در هر ساعت.', billing_transfer_rejected: 'به کسی که فیش واریز را فرستاده خبر می‌دهد که تأیید نشد، با دلیل آن.', visitor_reply_notice: 'به بازدیدکننده‌ای که از سایت رفته خبر می‌دهد به پیامش در گفتگوی سایت پاسخ داده شده، با لینک سایت.', ai_model_alert: 'به همهٔ مدیران پلتفرم خبر می‌دهد که یک مدل هوش مصنوعی پاسخ نمی‌دهد یا ارائه‌دهنده کلید را رد کرده یا سهمیه‌اش تمام شده، و چه باید کرد.', email_verify: 'لینکی که حساب تازه با آن نشانی ایمیلش را تأیید می‌کند.', verification_code: 'کد یک‌بارمصرف برای ثبت‌نام با ایمیل، و برای مشتری فروشگاهی که سفارشش را پیگیری می‌کند.', password_reset: 'لینک انتخاب رمز تازه، از فرم فراموشی رمز یا فرستاده‌شده از سوپر ادمین.', invite_member: 'دعوت به تیم یک فضای کاری، همراه با لینک آن.', invite_otp: 'کد یک‌بارمصرفی که فرد دعوت‌شده برای پیوستن به تیم وارد می‌کند.', email_test: 'ایمیلی که سوپر ادمین از ارائه‌دهندگان ← ایمیل می‌فرستد تا ببیند ایمیل‌ها فرستاده می‌شوند.', visitor_conversation_transcript: 'متن گفتگویی که بازدیدکننده از پنجرهٔ گفتگو درخواست می‌کند.', operator_unread_digest: 'خلاصهٔ گفتگوهایی که هنوز منتظر پاسخ اپراتور هستند.', operator_conversation_transcript: 'متن گفتگویی که اپراتور به آن رسیدگی کرده، وقتی حل شد.', operator_invoice_paid: 'به مالک و مدیران فضای کاری خبر می‌دهد که پرداختی دریافت شد.', operator_weekly_summary: 'هفتهٔ فضای کاری در چند عدد: گفتگوها، حل‌شده‌ها و پیام‌ها.', operator_product_update: 'اطلاعیهٔ سوپر ادمین برای همهٔ اعضای تیم‌ها.', offline_message_received: 'به مالک و مدیران فضای کاری خبر می‌دهد که بازدیدکننده‌ای وقتی تیم در دسترس نبود پیام گذاشته است.', offline_messages_summary: 'چند پیام آفلاین دیگر در دقیقه‌های بعد رسید؛ یک بار و در پایان فرستاده می‌شود.', billing_renewal_reminder: 'یادآوری چند روز پیش از تمدید پلن.', billing_renewed: 'پلن از موجودی تمدید شد.', billing_expired: 'پلن بدون تمدید به پایان رسید.', billing_plan_changed: 'پلن هنگام تمدید به پلن دیگری تغییر کرد.', billing_change_scheduled: 'تغییر پلن برای پایان دوره ثبت شد.', billing_payment_receipt: 'رسید یک پرداخت.', billing_plan_activated: 'پلنی خریده یا ارتقا داده شد.', billing_trial_ending: 'دورهٔ آزمایشی تا چند روز دیگر تمام می‌شود.', billing_trial_ended: 'دورهٔ آزمایشی تمام شد.', billing_card_renewed: 'پلن با کارت ذخیره‌شده تمدید شد.', billing_card_payment_failed: 'پرداخت تمدید با کارت ذخیره‌شده انجام نشد.', billing_card_removed: 'کارت ذخیره‌شده حذف شد و پلن دیگر خودکار تمدید نمی‌شود.', billing_locked_data_deletion: 'داده‌های قفل‌شدهٔ بیش از سقف پلن در تاریخی پاک می‌شوند؛ ۳۰ و ۷ روز پیش از آن فرستاده می‌شود.', billing_ai_pack_purchased: 'بستهٔ اعتبار هوش مصنوعی خریده شد.', magic_link: 'لینک ورود، از نسخه‌ای قدیمی‌تر.', welcome: 'ایمیل خوش‌آمد، از نسخه‌ای قدیمی‌تر.', new_conversation: 'خبر گفتگوی تازه، از نسخه‌ای قدیمی‌تر؛ حالا اپراتورها خلاصهٔ گفتگوهای منتظر را می‌گیرند.', task_assigned: 'خبر واگذاری کار، از نسخه‌ای قدیمی‌تر.', account_expiry: 'هشدار پایان اعتبار حساب، از نسخه‌ای قدیمی‌تر؛ ایمیل‌های صورتحساب جای آن را گرفته‌اند.', system_alert: 'هشدار سیستم، از نسخه‌ای قدیمی‌تر.', billingV2: 'ایمیلی از صورتحساب قدیمی (فاکتورها و کیف پول) که ایمیل‌های صورتحساب امروز جای آن را گرفته‌اند.' },
+        descriptions: { card_transfer_waiting: 'به همهٔ مدیران پلتفرم خبر می‌دهد که فیش کارت به کارت منتظر بررسی است؛ حداکثر یک پیام در هر ساعت.', billing_transfer_rejected: 'به کسی که فیش واریز را فرستاده خبر می‌دهد که تأیید نشد، با دلیل آن.', visitor_reply_notice: 'به بازدیدکننده‌ای که از سایت رفته خبر می‌دهد به پیامش در گفتگوی سایت پاسخ داده شده، با لینک سایت.', visitor_rating_reminder: 'یک روز پس از گفتگویی که هوش مصنوعی حل کرده، یک بار از بازدیدکننده می‌خواهد به آن امتیاز بدهد. چیزی از متن گفتگو در آن نیست.', ai_model_alert: 'به همهٔ مدیران پلتفرم خبر می‌دهد که یک مدل هوش مصنوعی پاسخ نمی‌دهد یا ارائه‌دهنده کلید را رد کرده یا سهمیه‌اش تمام شده، و چه باید کرد.', email_verify: 'لینکی که حساب تازه با آن نشانی ایمیلش را تأیید می‌کند.', verification_code: 'کد یک‌بارمصرف برای ثبت‌نام با ایمیل، و برای مشتری فروشگاهی که سفارشش را پیگیری می‌کند.', password_reset: 'لینک انتخاب رمز تازه، از فرم فراموشی رمز یا فرستاده‌شده از سوپر ادمین.', invite_member: 'دعوت به تیم یک فضای کاری، همراه با لینک آن.', invite_otp: 'کد یک‌بارمصرفی که فرد دعوت‌شده برای پیوستن به تیم وارد می‌کند.', email_test: 'ایمیلی که سوپر ادمین از ارائه‌دهندگان ← ایمیل می‌فرستد تا ببیند ایمیل‌ها فرستاده می‌شوند.', visitor_conversation_transcript: 'متن گفتگویی که بازدیدکننده از پنجرهٔ گفتگو درخواست می‌کند.', operator_unread_digest: 'خلاصهٔ گفتگوهایی که هنوز منتظر پاسخ اپراتور هستند.', operator_conversation_transcript: 'متن گفتگویی که اپراتور به آن رسیدگی کرده، وقتی حل شد.', operator_invoice_paid: 'به مالک و مدیران فضای کاری خبر می‌دهد که پرداختی دریافت شد.', operator_weekly_summary: 'هفتهٔ فضای کاری در چند عدد: گفتگوها، حل‌شده‌ها و پیام‌ها.', operator_product_update: 'اطلاعیهٔ سوپر ادمین برای همهٔ اعضای تیم‌ها.', offline_message_received: 'به مالک و مدیران فضای کاری خبر می‌دهد که بازدیدکننده‌ای وقتی تیم در دسترس نبود پیام گذاشته است.', offline_messages_summary: 'چند پیام آفلاین دیگر در دقیقه‌های بعد رسید؛ یک بار و در پایان فرستاده می‌شود.', billing_renewal_reminder: 'یادآوری چند روز پیش از تمدید پلن.', billing_renewed: 'پلن از موجودی تمدید شد.', billing_expired: 'پلن بدون تمدید به پایان رسید.', billing_plan_changed: 'پلن هنگام تمدید به پلن دیگری تغییر کرد.', billing_change_scheduled: 'تغییر پلن برای پایان دوره ثبت شد.', billing_payment_receipt: 'رسید یک پرداخت.', billing_plan_activated: 'پلنی خریده یا ارتقا داده شد.', billing_trial_ending: 'دورهٔ آزمایشی تا چند روز دیگر تمام می‌شود.', billing_trial_ended: 'دورهٔ آزمایشی تمام شد.', billing_card_renewed: 'پلن با کارت ذخیره‌شده تمدید شد.', billing_card_payment_failed: 'پرداخت تمدید با کارت ذخیره‌شده انجام نشد.', billing_card_removed: 'کارت ذخیره‌شده حذف شد و پلن دیگر خودکار تمدید نمی‌شود.', billing_locked_data_deletion: 'داده‌های قفل‌شدهٔ بیش از سقف پلن در تاریخی پاک می‌شوند؛ ۳۰ و ۷ روز پیش از آن فرستاده می‌شود.', billing_ai_pack_purchased: 'بستهٔ اعتبار هوش مصنوعی خریده شد.', magic_link: 'لینک ورود، از نسخه‌ای قدیمی‌تر.', welcome: 'ایمیل خوش‌آمد، از نسخه‌ای قدیمی‌تر.', new_conversation: 'خبر گفتگوی تازه، از نسخه‌ای قدیمی‌تر؛ حالا اپراتورها خلاصهٔ گفتگوهای منتظر را می‌گیرند.', task_assigned: 'خبر واگذاری کار، از نسخه‌ای قدیمی‌تر.', account_expiry: 'هشدار پایان اعتبار حساب، از نسخه‌ای قدیمی‌تر؛ ایمیل‌های صورتحساب جای آن را گرفته‌اند.', system_alert: 'هشدار سیستم، از نسخه‌ای قدیمی‌تر.', billingV2: 'ایمیلی از صورتحساب قدیمی (فاکتورها و کیف پول) که ایمیل‌های صورتحساب امروز جای آن را گرفته‌اند.' },
         locales: { label: 'زبان', noRow: 'بدون قالب' },
         notices: { legacy: 'دیگر چیزی این ایمیل را نمی‌فرستد. ردیف‌های آن همان‌طور که بودند نگه داشته شده‌اند و اینجا دیده می‌شوند؛ جز نام برند، سال و نشانی پشتیبانی، چیزی جای متغیرهایش را پر نمی‌کند.', notSentInEdition: 'این نسخه هرگز این ایمیل را نمی‌فرستد. ردیف‌های آن نگه داشته شده‌اند و اینجا دیده می‌شوند، اما به دست کسی نمی‌رسند.', fallback: 'ایمیل‌های این نسخه به {{languages}} نوشته می‌شوند. این ردیف فقط وقتی فرستاده می‌شود که ردیف {{primary}} نباشد یا خاموش باشد.', neverSent: 'این نسخه هرگز به این زبان ایمیل نمی‌فرستد. این ردیف نگه داشته شده و اینجا دیده می‌شود، اما به دست کسی نمی‌رسد.', readOnly: 'این ردیف را اینجا می‌توانید ببینید. فقط زبان‌هایی که پلتفرم ارائه می‌دهد ویرایش می‌شوند (تنظیمات ← زبان‌ها).', inactive: 'این ردیف خاموش است، پس ایمیل از ردیف زبان دیگری فرستاده می‌شود. با ذخیره، دوباره روشن می‌شود.', missing: 'هنوز قالبی به این زبان نیست.', alwaysOn: 'پلتفرم این ایمیل را می‌فرستد، پس قالبش همیشه روشن است: متنش را می‌توانید تغییر دهید، اما نمی‌توانید خاموش یا حذفش کنید.', unknown: 'پلتفرم این قالب را نمی‌شناسد و چیزی آن را نمی‌فرستد.' },
+        visitorLocale: { more: 'زبان‌های بیشتر', label: 'زبان‌های بیشتر بازدیدکننده', option: '{{language}} (منتشرنشده)', review: 'این متن ترجمه‌ی ماشینی است و هنوز کسی که زبان مادری‌اش این باشد آن را نخوانده است. پیش از آن‌که به دست بازدیدکننده برسد، آن را بخوانید یا بدهید بخوانند.', notPublished: 'این ایمیل به این زبان به دست بازدیدکننده نمی‌رسد، چون این زبان منتشر نشده است (تنظیمات ویجت ← زبان‌های بازدیدکننده).', switchedOff: 'این ایمیل هنوز به این زبان به دست بازدیدکننده نمی‌رسد، چون «ایمیل بازدیدکننده به زبان ویجت او باشد» خاموش است (تنظیمات ویجت ← زبان‌های بازدیدکننده).', live: 'بازدیدکننده‌ای که ویجت را به این زبان می‌خواند همین ایمیل را می‌گیرد.' },
         previewPanel: { sampleNote: 'با مقدارهای نمونه و با ظاهر این نسخه، همان‌طور که فرستاده می‌شود. از اینجا چیزی فرستاده نمی‌شود.', email: 'ایمیل', text: 'متن ساده', desktop: 'رایانه', mobile: 'گوشی', light: 'روشن', dark: 'تیره', loading: 'در حال ساختن پیش‌نمایش…', failed: 'پیش‌نمایش ساخته نشد. HTML را بررسی کنید و دوباره امتحان کنید.', empty: 'برای دیدن پیش‌نمایش، بدنهٔ HTML را بنویسید.' },
         problems: { title: 'پیش از ذخیره بررسی کنید', hint: 'ایمیلی با این موارد ممکن است کوتاه شود، تغییر کند یا به هرزنامه برود:', forbidden_element: 'یک عنصر <{{element}}> دارد که ایمیل نباید داشته باشد. برای ذخیره، آن را بردارید.', event_handler: 'یک عنصر ویژگی اسکریپت (on…) دارد. برای ذخیره، آن را بردارید.', hidden_element: 'چیزی جز خط پیش‌نمایش پنهان شده است. فیلترهای هرزنامه به متن پنهان اعتماد نمی‌کنند. برای ذخیره، آن را نمایان کنید یا بردارید.', background_url: 'تصویر پس‌زمینه دارد. بسیاری از برنامه‌های ایمیل آن را نشان نمی‌دهند و فیلترهای هرزنامه به آن اعتماد نمی‌کنند. برای ذخیره، آن را بردارید.', too_many_images: 'بیش از دو تصویر دارد.', image_without_size_or_alt: 'تصویری بدون عرض، ارتفاع یا متن جایگزین دارد.', foreign_link: 'لینکی به بیرون از نشانی‌های خود پلتفرم می‌رود، یا به نشانی‌ای جز پشتیبانی ایمیل می‌زند.', foreign_image: 'تصویری از بیرون از نشانی‌های خود پلتفرم بارگذاری می‌شود. برای ذخیره، آن را بردارید.', script_link: 'لینکی اسکریپت اجرا می‌کند. برای ذخیره، آن را بردارید.', bad_link: 'لینکی نشانی کامل وب (https://…) نیست.', too_large: 'محتوا بیش از حد طولانی است. جیمیل ایمیل طولانی را همراه با پانویسش کوتاه می‌کند.', missing_variable: 'این ایمیل بدون {{variable}} به کار نمی‌آید. برای ذخیره، آن را در متن بگذارید.', unknown_variable: '{{variable}} متغیر این ایمیل نیست و گیرنده آن را همان‌طور که نوشته شده می‌بیند.', unknown: 'چیزی در محتوا نیاز به بررسی دارد ({{code}}).' },
         test: { send: 'یک ایمیل آزمایشی برایم بفرست', sending: 'در حال فرستادن…', sent: 'ایمیل آزمایشی به {{email}} فرستاده شد.', hint: 'به نشانی خودتان و با مقدارهای نمونه فرستاده می‌شود.', failed: 'ایمیل آزمایشی فرستاده نشد ({{code}}).', limit: 'فعلاً آزمایش‌های زیادی فرستاده‌اید. چند دقیقهٔ دیگر دوباره امتحان کنید.', noAddress: 'حساب شما نشانی ایمیل تأییدشده‌ای برای فرستادن آزمایش ندارد.' },
@@ -7504,7 +7578,7 @@ const fa: TranslationKeys = {
       title: "مدیریت پلن‌ها", overview: { subtitle: "قیمت، قابلیت‌ها و محدودیت‌های هر پلن و فضاهای کاری‌ای که اشتراکش را دارند.", plans: "پلن‌ها", plansHint: "{{active}} فعال · {{hidden}} پنهان", paid: "پلن‌های پولی", paidHint: "{{count}} رایگان", subscriptions: "اشتراک‌ها", subscriptionsHint: "{{trialing}} آزمایشی · {{pastDue}} سررسید گذشته", top: "بیشترین اشتراک", topHint: "{{count}} اشتراک", topHint_one: "{{count}} اشتراک", onPlan: "اشتراک", capabilities: "قابلیت‌ها", noPrice: "قیمتی ثبت نشده", details: "همهٔ قابلیت‌ها و محدودیت‌ها", hideDetails: "بستن جزئیات", noLimits: "محدودیتی تنظیم نشده", names: "نام‌ها", search: "جستجوی فضای کاری یا پلن", allStatuses: "همهٔ وضعیت‌ها", count: "{{count}} اشتراک", count_one: "{{count}} اشتراک", noMatch: "اشتراکی با این جستجو پیدا نشد", deactivate: "غیرفعال کردن پلن" }, capabilitiesLoaded: "مبتنی بر رجیستری · {{count}} قابلیت بارگذاری شد", createPlan: "ساخت پلن", createNewPlan: "ساخت پلن جدید", editPlan: "ویرایش", empty: "هنوز پلنی وجود ندارد", active: "فعال", inactive: "غیرفعال", free: "رایگان", hidden: "پنهان", trialDays: "{{count}} روز آزمایشی", legacyCount: "{{count}} کلید قدیمی", legacyCount_one: "{{count}} کلید قدیمی", noDescription: "بدون توضیح", monthly: "ماهانه", yearly: "سالانه", monthShort: "ماه", yearShort: "سال", capabilitySummary: "قابلیت‌ها ({{enabled}} از {{total}}) · {{modules}} ماژول · {{channels}} کانال · {{features}} ویژگی", workspace: "فضای کاری", plan: "پلن", subscription: "اشتراک", status: "وضعیت", provider: "ارائه‌دهنده", periodEnd: "پایان دوره", actions: "عملیات", noSubscriptions: "اشتراکی وجود ندارد", revoke: "لغو", selectWorkspace: "انتخاب فضای کاری", selectPlan: "انتخاب پلن", registryLoadFailed: "بارگذاری رجیستری قابلیت‌ها ناموفق بود", confirmDeactivate: "این پلن غیرفعال شود؟", confirmRevoke: "اشتراک این فضای کاری لغو شود؟", modules: "ماژول‌ها", channels: "کانال‌ها", features: "ویژگی‌ها", limits: "محدودیت‌ها", unlimited: "نامحدود", reload: "بارگذاری دوباره", cancel: "انصراف", update: "به‌روزرسانی", set: "ثبت",
       tabs: { plans: "پلن‌ها ({{count}})", subscriptions: "اشتراک‌ها ({{count}})", assign: "اختصاص پلن", console: "کنسول فضای کاری", diagnostics: "عیب‌یابی" }, badges: { noOverride: "بدون بازنویسی", internal: "داخلی", locked: "قفل‌شده" }, sources: { override: "بازنویسی", plan: "پلن", default: "پیش‌فرض", registry: "رجیستری" }, statuses: { none: "بدون اشتراک", active: "فعال", trialing: "آزمایشی", canceled: "لغوشده", cancelled: "لغوشده", past_due: "سررسید گذشته", expired: "منقضی", inactive: "غیرفعال", free_fallback: "بازگشت به پلن رایگان", paused: "متوقف", pending: "در انتظار" },
       messages: { created: "پلن ساخته شد", updated: "پلن به‌روزرسانی شد", deactivated: "پلن غیرفعال شد", assigned: "پلن اختصاص یافت", revoked: "اشتراک لغو شد", actionFailed: "انجام این کار ناموفق بود. لطفاً دوباره تلاش کنید." }, validation: { title: "اعتبارسنجی", nameSlugRequired: "نام و شناسه پلن الزامی است", slugTaken: "پلن دیگری همین شناسه را دارد", invalidPrice: "برخی از قیمت‌ها مبلغ معتبری نیستند", errors: "{{count}} خطای اعتبارسنجی", errors_one: "{{count}} خطای اعتبارسنجی", unknownKeys: "{{count}} کلید ناشناخته هنگام ذخیره حفظ می‌شود", issues: { unknown_entitlement: "در رجیستری قابلیت‌ها وجود ندارد — هنگام ذخیره همان‌طور که هست نگه داشته می‌شود.", entitlement_not_boolean: "باید روشن یا خاموش (true/false) باشد.", limit_in_entitlements: "این یک محدودیت است و جای آن در بخش «محدودیت‌ها» است، نه در دسترسی‌های روشن/خاموش.", unknown_limit: "در رجیستری قابلیت‌ها وجود ندارد — هنگام ذخیره همان‌طور که هست نگه داشته می‌شود.", credit_not_unlimited: "مقدار اعتبار است: صفر یا بیشتر، نه نامحدود (‎-1).", limit_not_number: "باید عدد باشد (‎-1 یعنی نامحدود).", not_a_limit: "این کلید در رجیستری از نوع محدودیت نیست." } },
-      form: { creditUsd: "به دلار آمریکا، با نرخ ارزی که در {{date}} منتشر شده.", creditNoRate: "نرخ ارزی منتشر نشده است؛ این مبلغ به ریال (IRR) است، همان واحدی که ذخیره می‌شود. نرخ را در «مالی و حسابرسی»، بخش هوش مصنوعی منتشر کنید.", creditNotUnlimited: "مقدار اعتبار است: صفر یا بیشتر، نه نامحدود.", planName: "نام پلن", slug: "شناسه پلن", description: "توضیحات", sortOrder: "ترتیب نمایش", trialDays: "روزهای آزمایشی", freePlan: "پلن رایگان", hidden: "پنهان از کاربران", modulesHint: "ماژول‌های اصلی این پلن که از رجیستری قابلیت‌ها دریافت می‌شوند.", channelsHint: "کانال‌های پیام‌رسانی در دسترس فضاهای کاری این پلن.", featuresHint: "ویژگی‌های روشن/خاموش، گروه‌بندی‌شده بر اساس حوزه.", limitsHintBefore: "محدودیت‌های عددی؛ برای نامحدود از", limitsHintAfter: "استفاده کنید.", pricingHintIntl: "قیمت هر ارز. سایت به ارز منطقهٔ خود پرداخت می‌گیرد: دلار آمریکا در حالت چندمنطقه‌ای و جهانی (برای همهٔ زبان‌ها) و لیر ترکیه در سایت فقط‌ترکی.", priceUnitHintIntl: "قیمت‌ها را همان‌طور که مشتری می‌بیند وارد کنید: به واحد کامل و با اعشار مجاز (مثلاً ۲۹ یا ۲۹٫۹۹). ذخیره‌سازی به واحدی انجام می‌شود که پرداخت با آن انجام می‌شود (سنت، کوروش).", pricingHint: "قیمت هر ارز؛ درگاه پرداخت بر اساس زبان خودکار انتخاب می‌شود.", priceUnitHint: "قیمت‌ها را همان‌طور که مشتری می‌بیند وارد کنید: دلار، یورو و لیر به واحد کامل و با اعشار مجاز (مثلاً ۲۹ یا ۲۹٫۹۹) و قیمت ایران به تومان. تبدیل به واحدی که پرداخت با آن انجام می‌شود خودکار است.", priceInvalid: "مبلغ معتبر وارد کنید؛ مثلاً ۲۹ یا ۲۹٫۹۹", translationsHint: "نام و توضیح بومی‌شده پلن برای هر زبان.", localizedName: "نام پلن به زبان {{locale}}", localizedDescription: "توضیح پلن به زبان {{locale}}", legacyHint: "این کلیدها در پلن ذخیره شده‌اند اما در رجیستری فعلی نیستند. هنگام ذخیره حفظ می‌شوند و در بخش عیب‌یابی قابل بررسی‌اند.", legacyEntitlements: "دسترسی‌های قدیمی", legacyLimits: "محدودیت‌های قدیمی", updatePlan: "به‌روزرسانی پلن", createPlan: "ساخت پلن", sections: { general: "عمومی", modules: "ماژول‌ها ({{count}})", channels: "کانال‌ها ({{count}})", features: "ویژگی‌ها ({{count}})", limits: "محدودیت‌ها ({{count}})", pricing: "قیمت‌گذاری", translations: "ترجمه‌ها", legacy: "⚠ قدیمی" } },
+      form: { creditUsd: "به دلار آمریکا، با نرخ ارزی که در {{date}} منتشر شده.", creditNoRate: "نرخ ارزی منتشر نشده است؛ این مبلغ به ریال (IRR) است، همان واحدی که ذخیره می‌شود. نرخ را در «مالی و حسابرسی»، بخش هوش مصنوعی منتشر کنید.", creditNotUnlimited: "مقدار اعتبار است: صفر یا بیشتر، نه نامحدود.", planName: "نام پلن", slug: "شناسه پلن", description: "توضیحات", sortOrder: "ترتیب نمایش", trialDays: "روزهای آزمایشی", freePlan: "پلن رایگان", hidden: "پنهان از کاربران", modulesHint: "ماژول‌های اصلی این پلن که از رجیستری قابلیت‌ها دریافت می‌شوند.", channelsHint: "کانال‌های پیام‌رسانی در دسترس فضاهای کاری این پلن.", widgetWorkHint: "همه‌ی امکانات جدید ویجت و گفتگو این‌جاست و تا برای این پلن روشن نکنید خاموش است. وقتی خاموش باشد، فضاهای کاری این پلن و بازدیدکننده‌هایشان همان چیز قبلی را دارند و تنظیمات ذخیره‌شده پاک نمی‌شود.", featuresHint: "ویژگی‌های روشن/خاموش، گروه‌بندی‌شده بر اساس حوزه.", limitsHintBefore: "محدودیت‌های عددی؛ برای نامحدود از", limitsHintAfter: "استفاده کنید.", pricingHintIntl: "قیمت هر ارز. سایت به ارز منطقهٔ خود پرداخت می‌گیرد: دلار آمریکا در حالت چندمنطقه‌ای و جهانی (برای همهٔ زبان‌ها) و لیر ترکیه در سایت فقط‌ترکی.", priceUnitHintIntl: "قیمت‌ها را همان‌طور که مشتری می‌بیند وارد کنید: به واحد کامل و با اعشار مجاز (مثلاً ۲۹ یا ۲۹٫۹۹). ذخیره‌سازی به واحدی انجام می‌شود که پرداخت با آن انجام می‌شود (سنت، کوروش).", pricingHint: "قیمت هر ارز؛ درگاه پرداخت بر اساس زبان خودکار انتخاب می‌شود.", priceUnitHint: "قیمت‌ها را همان‌طور که مشتری می‌بیند وارد کنید: دلار، یورو و لیر به واحد کامل و با اعشار مجاز (مثلاً ۲۹ یا ۲۹٫۹۹) و قیمت ایران به تومان. تبدیل به واحدی که پرداخت با آن انجام می‌شود خودکار است.", priceInvalid: "مبلغ معتبر وارد کنید؛ مثلاً ۲۹ یا ۲۹٫۹۹", translationsHint: "نام و توضیح بومی‌شده پلن برای هر زبان.", localizedName: "نام پلن به زبان {{locale}}", localizedDescription: "توضیح پلن به زبان {{locale}}", legacyHint: "این کلیدها در پلن ذخیره شده‌اند اما در رجیستری فعلی نیستند. هنگام ذخیره حفظ می‌شوند و در بخش عیب‌یابی قابل بررسی‌اند.", legacyEntitlements: "دسترسی‌های قدیمی", legacyLimits: "محدودیت‌های قدیمی", updatePlan: "به‌روزرسانی پلن", createPlan: "ساخت پلن", sections: { general: "عمومی", modules: "ماژول‌ها ({{count}})", channels: "کانال‌ها ({{count}})", features: "ویژگی‌ها ({{count}})", limits: "محدودیت‌ها ({{count}})", pricing: "قیمت‌گذاری", translations: "ترجمه‌ها", legacy: "⚠ قدیمی" } },
       console: { title: "دسترسی مؤثر فضای کاری", description: "یک فضای کاری انتخاب کنید تا پلن نهایی، بازنویسی‌ها و مصرف آن را ببینید. نشان منبع مشخص می‌کند هر مقدار از کجا آمده و پاک‌کردن بازنویسی، مقدار پلن یا رجیستری را به ارث می‌برد.", selectHint: "برای مشاهده دسترسی‌های مؤثر، یک فضای کاری انتخاب کنید.", overrideApplied: "بازنویسی اعمال شد", overrideFailed: "اعمال بازنویسی ناموفق بود", overrideIdMissing: "شناسه بازنویسی یافت نشد؛ دوباره بارگذاری کنید", overridesLoadFailed: "بازنویسی‌های این فضای کاری بارگذاری نشد؛ برای پاک‌کردن، دوباره بارگذاری کنید", confirmClear: "این بازنویسی حذف شود؟ مقدار از پلن یا رجیستری به ارث می‌رسد.", overrideCleared: "بازنویسی حذف شد؛ مقدار پلن به ارث می‌رسد", clearFailed: "حذف بازنویسی ناموفق بود", enterLimit: "مقداری وارد کنید؛ برای نامحدود ۱- را بنویسید", invalidLimit: "مقدار باید ۱- یا عدد صحیح نامنفی باشد", limitApplied: "بازنویسی محدودیت اعمال شد", limitCleared: "بازنویسی محدودیت حذف شد", forcedOn: "بازنویسی فعال — اجبار به روشن", forcedOff: "بازنویسی فعال — اجبار به خاموش", overrideActive: "بازنویسی فعال", note: "یادداشت", forceOffTitle: "اجبار این قابلیت به خاموش برای فضای کاری", forceOnTitle: "اجبار این قابلیت به روشن برای فضای کاری", forceOff: "اجبار خاموش", forceOn: "اجبار روشن", clearTitle: "حذف بازنویسی و ارث‌بری از پلن یا رجیستری", clear: "پاک کردن", renews: "تمدید", limitHintBefore: "برای نامحدود از", limitHintAfter: "استفاده کنید. مقدار اینجا محدودیت پلن را بازنویسی می‌کند و پاک‌کردن، ارث‌بری را برمی‌گرداند.", effective: "مقدار مؤثر", setLimitTitle: "ثبت بازنویسی این محدودیت برای فضای کاری", usageSnapshot: "نمای مصرف" },
       diagnostics: { title: "عیب‌یابی دسترسی‌ها", description: "اختلاف میان JSON ذخیره‌شده پلن و رجیستری قابلیت‌ها.", registry: "رجیستری", plansChecked: "پلن‌های بررسی‌شده", unknownKeys: "کلیدهای ناشناخته دیتابیس", missingKeys: "کلیدهای بدون استفاده رجیستری", invalidLimits: "محدودیت‌های نامعتبر", unknownTitle: "کلیدهای ناشناخته دیتابیس (قدیمی یا انحراف)", noUnknown: "موردی نیست؛ همه کلیدهای ذخیره‌شده با رجیستری تطابق دارند.", unusedTitle: "کلیدهای رجیستری که هیچ پلنی استفاده نمی‌کند", allUsed: "همه کلیدهای رجیستری حداقل در یک پلن وجود دارند.", invalidTitle: "مقادیر نامعتبر محدودیت" },
       assign: { title: "اختصاص پلن به فضای کاری", description: "اختصاص دستی پلن بدون پرداخت.", button: "اختصاص", interval: "دورهٔ صورتحساب", endsOn: "تاریخ پایان (اختیاری)", running: "پلن فعلی: {{plan}}، تا {{end}}.", runningOpen: "پلن فعلی: {{plan}}، بدون تاریخ پایان.", noneRunning: "این فضای کاری اکنون پلنی ندارد.", changed: "پلن این فضای کاری بعد از باز شدن این صفحه تغییر کرده است؛ دوباره بررسی کنید.", unknown: "پلن فعلی این فضای کاری خوانده نشد.", newEnd: "دورهٔ جدید در {{end}} تمام می‌شود.", endPassed: "تاریخ پایانی در آینده انتخاب کنید.", confirmTitle: "پلن فعلی جایگزین شود؟", confirmNew: "پلن جدید {{plan}} است، تا {{end}}.", confirmEarlier: "این زودتر از پایان دورهٔ فعلی است.", confirmPaid: "هزینهٔ دورهٔ فعلی پرداخت شده و باقی‌ماندهٔ آن به موجودی برنمی‌گردد." },
@@ -8853,6 +8927,7 @@ const fa: TranslationKeys = {
     },
   },
   aiAgent: {
+    answerLanguages: aiAnswerLanguagesFa,
     loadFailed: 'بارگذاری انجام نشد.',
     persona: {
       title: 'شخصیت و رفتار',
@@ -9311,6 +9386,7 @@ const fa: TranslationKeys = {
         providerModel: 'ارائه‌دهنده / مدل',
         sources: 'منابعی که دستیار پیدا کرد',
       },
+      understoodAs: 'زبان پیام: {{language}}',
       analysis: {
         title: 'پیام آزمایشی',
         message: 'پیام بازدیدکننده',
@@ -10597,6 +10673,7 @@ const fa: TranslationKeys = {
       refresh: 'به‌روزرسانی',
       viewAnalytics: 'مشاهده تحلیل‌ها',
       empty: 'هنوز فعالیتی ثبت نشده است.',
+      notSentForLanguage: 'پیام خودکار فرستاده نشد، چون متنش به زبان بازدیدکننده نیست: {{names}}',
       filter: { all: 'همه', answered: 'پاسخ داده‌شده', suggested: 'پیشنهاد شده', handoff: 'انتقال یافته', no_answer: 'بدون پاسخ', needs_review: 'نیازمند بررسی' },
       describe: {
         suggested: 'هوش مصنوعی پاسخی به اپراتور پیشنهاد داد',
@@ -12279,6 +12356,10 @@ const fa: TranslationKeys = {
       appearance: 'ظاهر',
       behavior: 'رفتار',
       smart: 'هوشمندسازی',
+      flows: 'گفتگوی مرحله‌ای',
+      tickets: 'تیکت',
+      shop: 'خرید',
+      tools: 'ابزارهای گفتگو',
       prechat: 'فرم پیش از گفتگو',
       availability: 'ساعات پاسخگویی',
       domains: 'دامنه‌ها',
@@ -12288,6 +12369,10 @@ const fa: TranslationKeys = {
       appearance: 'قالب، رنگ‌ها و متن‌ها',
       behavior: 'ماژول‌ها و حریم خصوصی',
       smart: 'حرکت‌های خودکار ویجت',
+      flows: 'مسیرهای قدم‌به‌قدم برای بازدیدکننده',
+      tickets: 'درخواست با موضوع و کد پیگیری',
+      shop: 'کارت محصول، سبد خرید و کد تخفیف',
+      tools: 'منو، پنجره‌ی جدا، پایان گفتگو و PDF',
       prechat: 'فیلدهای پیش از گفتگو',
       availability: 'ساعات کاری و حضور',
       domains: 'دامنه‌های مجاز نمایش ویجت',
@@ -12301,6 +12386,7 @@ const fa: TranslationKeys = {
       errorNetwork: 'ارتباط با سرور برقرار نشد و تغییر ذخیره نشد. اتصال خود را بررسی کنید و دوباره تلاش کنید.',
       errorSession: 'نشست شما به پایان رسیده است. دوباره وارد شوید؛ تغییر ذخیره نشد.',
       errorPlan: 'پلن شما این تنظیم را شامل نمی‌شود، بنابراین ذخیره نشد.',
+      errorPlanUnread: 'پلن شما خوانده نشد، بنابراین تغییر ذخیره نشد. چند لحظه بعد دوباره تلاش کنید.',
       errorInvalid: 'یکی از مقدارها پذیرفته نشد (بیش از حد طولانی یا نامعتبر است)، بنابراین ذخیره نشد.',
       errorInvalidField: '«{{field}}» پذیرفته نشد (بیش از حد طولانی یا نامعتبر است)، بنابراین ذخیره نشد.',
       errorForbidden: 'اجازهٔ تغییر این تنظیم را ندارید.',
@@ -12314,6 +12400,7 @@ const fa: TranslationKeys = {
     locked: {
       title: '{{feature}} در پلن شما نیست',
       body: 'تنظیمات این بخش را می‌بینید، اما نمی‌توانید آن‌ها را تغییر دهید. برای ویرایش، پلن خود را ارتقا دهید.',
+      moreTitle: 'این امکانات در پلن فعلی شما نیست',
     },
     smart: {
       title: 'هوشمندسازی ابزارک',
@@ -12389,7 +12476,7 @@ const fa: TranslationKeys = {
         action: 'عملکرد دکمه',
         actions: {
           none: 'بدون دکمه', open_chat: 'باز کردن گفتگو', open_home: 'باز کردن خانه',
-          open_kb: 'باز کردن پایگاه دانش', open_article: 'باز کردن یک مطلب راهنما', open_url: 'باز کردن یک پیوند',
+          open_kb: 'باز کردن پایگاه دانش', open_article: 'باز کردن یک مطلب راهنما', open_url: 'باز کردن یک پیوند', start_flow: 'شروع گفتگوی مرحله‌ای',
         },
         url: 'نشانی پیوند',
         urlInvalid: 'یک پیوند معتبر با http یا https وارد کنید.',
@@ -12623,7 +12710,7 @@ const fa: TranslationKeys = {
       colorInvalid: 'رنگ را با # و شش رقم یا حرف وارد کنید، مثلاً #1A2B3C. وقتی کامل شود ذخیره می‌شود.',
       languageAuto: 'خودکار (زبان بازدیدکننده)',
       languageAutoHint: 'بازدیدکننده زبان مرورگر خود را می‌بیند، اگر پلتفرم آن را داشته باشد؛ در غیر این صورت {{language}}.',
-      replyTimeDefault: 'معمولاً در چند دقیقه پاسخ می‌دهیم',
+      replyTimeDefault: 'بازدیدکننده می‌بیند تیم شما آنلاین است یا نه',
       fabLabelPlaceholder: 'مثلاً: {{brand}} دستیار ویژه شما',
       fabLabelPlaceholderIntl: 'مثلاً: دستیار ویژه شما',
       colorsSection: 'رنگ‌ها',

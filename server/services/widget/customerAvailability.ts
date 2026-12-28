@@ -228,6 +228,13 @@ export interface WorkspaceAvailabilityPrefs {
    * every member counts, as before migration 278's columns were read.
    */
   chatMemberIds?: string[];
+  /**
+   * The members or their status (in the widget's snapshot also its hours)
+   * could not be read: the database client answers `{ error }`, it does not
+   * throw, and what is above says less than is true. Chats go on as with everyone there; the widget says neither
+   * online nor away (availability.ts `unknown`).
+   */
+  unread?: true;
 }
 
 /** The workspace_members columns chatReceivingMemberIds reads. */
@@ -292,22 +299,22 @@ export async function loadWorkspaceAvailabilityPrefs(
   workspaceId: string,
 ): Promise<WorkspaceAvailabilityPrefs> {
   const sb = getServiceClient(config);
-  const { data: members } = await readChatMemberRows(sb, workspaceId);
+  const { data: members, error: membersError } = await readChatMemberRows(sb, workspaceId);
   const rows = members || [];
   const memberIds = rows
     .map((m) => m.user_id)
     .filter((id): id is string => !!id);
   const prefsByUser = new Map<string, AvailabilityPrefsRow>();
-  if (!memberIds.length) return { memberIds, prefsByUser, chatMemberIds: [] };
+  if (!memberIds.length) return { memberIds, prefsByUser, chatMemberIds: [], ...(membersError ? { unread: true as const } : {}) };
   const chatMemberIds = await chatReceivingMemberIds(config, workspaceId, rows);
 
   // Global prefs (workspace_id IS NULL) — where the Account › Availability
   // page writes. Per-workspace overrides can be layered later.
-  const { data: prefRows } = await readGlobalAvailabilityPrefs(sb, memberIds);
+  const { data: prefRows, error: prefsError } = await readGlobalAvailabilityPrefs(sb, memberIds);
   for (const r of prefRows || []) {
     if (r.user_id) prefsByUser.set(r.user_id, r);
   }
-  return { memberIds, prefsByUser, chatMemberIds };
+  return { memberIds, prefsByUser, chatMemberIds, ...(prefsError ? { unread: true as const } : {}) };
 }
 
 /**

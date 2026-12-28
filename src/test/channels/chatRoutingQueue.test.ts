@@ -162,7 +162,7 @@ describe('readQueueStatus', () => {
     expect(await readQueueStatus(config, 'ws1', { ...waiting, status: 'pending' })).toEqual({ position: 5, wait_minutes: null });
   });
 
-  it('nulls without a query when not waiting; nulls on an error or a nonsense row', async () => {
+  it('nulls without a query when not waiting; nulls before 276 or on a nonsense row; a failed read is a failure', async () => {
     rpcCalls.length = 0;
     for (const conv of [
       { ...waiting, assigned_to: 'u1' },
@@ -174,8 +174,13 @@ describe('readQueueStatus', () => {
       expect(await readQueueStatus(config, 'ws1', conv)).toEqual({ position: null, wait_minutes: null });
     }
     expect(rpcCalls).toHaveLength(0);
+    for (const code of ['42883', 'PGRST202']) {
+      queueStatus = { data: null, error: { code, message: 'no function' } };
+      expect(await readQueueStatus(config, 'ws1', waiting)).toEqual({ position: null, wait_minutes: null });
+    }
+    // Not "not waiting": the widget would never ask about this wait again.
     queueStatus = { data: null, error: { message: 'boom' } };
-    expect(await readQueueStatus(config, 'ws1', waiting)).toEqual({ position: null, wait_minutes: null });
+    await expect(readQueueStatus(config, 'ws1', waiting)).rejects.toThrow('boom');
     queueStatus = { data: [{ queue_position: 0, wait_minutes: -2 }], error: null };
     expect(await readQueueStatus(config, 'ws1', waiting)).toEqual({ position: null, wait_minutes: null });
     queueStatus = { data: [{ queue_position: 1.5, wait_minutes: 2 }], error: null };

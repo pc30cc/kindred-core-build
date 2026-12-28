@@ -2,10 +2,27 @@ import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { clearedClosedMarkers } from '../../shared/inactivityClose.js';
 import { recordAuditAndEvent } from './conversationEvents.js';
-import { continueConversationThread } from './conversationLifecycle.js';
-import { patchConversationMetadata } from './conversationMetadata.js';
+import { patchConversationMetadataIf } from './conversationMetadata.js';
 import { onSupportConversationChanged } from './platformSupport/changes.js';
 import { publishOperatorEvent } from './realtime/publish.js';
+
+/**
+ * The conversation was brought back out of the end it was in: that end's
+ * markers go (shared/inactivityClose.ts), and with `continues` the stamp that
+ * its thread ended (conversationLifecycle.ts continueConversationThread). The
+ * status is open already, so its visitor may have ended it again since: that
+ * end has a `closed_at` of its own, and nothing of it is touched.
+ */
+export async function clearEndOfConversation(
+  config: ServerConfig,
+  a: { workspaceId: string; conversationId: string; closedAt: string | null; from: string; continues: boolean },
+): Promise<void> {
+  const patch = {
+    ...(a.from === 'closed' ? clearedClosedMarkers() : {}),
+    ...(a.continues ? { routing_thread_ended_at: null } : {}),
+  };
+  if (Object.keys(patch).length) await patchConversationMetadataIf(config, a, patch, { closed_at: a.closedAt });
+}
 
 /**
  * An operator continues a finished conversation, which reopens it:
@@ -39,13 +56,12 @@ export async function reopenForOperator(
       .eq('id', a.conversationId)
       .eq('workspace_id', a.workspaceId)
       .eq('status', a.from)
-      .select('id, updated_at')
+      .select('id, updated_at, closed_at:metadata->>closed_at')
       .maybeSingle();
     if (!data) return false;
-    // Out of `closed`: the close it was in is over (shared/inactivityClose.ts).
-    if (a.from === 'closed') {
-      await patchConversationMetadata(config, a.conversationId, clearedClosedMarkers(), a.workspaceId);
-    }
+    await clearEndOfConversation(config, {
+      ...a, closedAt: (data as { closed_at?: string | null }).closed_at ?? null, continues: a.continueThread !== false,
+    });
     void recordAuditAndEvent(config, {
       workspaceId: a.workspaceId,
       conversationId: a.conversationId,
@@ -65,9 +81,6 @@ export async function reopenForOperator(
       changes: { status: { from: a.from, to: 'open' } },
       updated_at: (data as { updated_at?: string }).updated_at,
     });
-    if (a.continueThread !== false) {
-      await continueConversationThread(config, { workspaceId: a.workspaceId, conversationId: a.conversationId });
-    }
     void onSupportConversationChanged(config, { workspaceId: a.workspaceId, conversationId: a.conversationId });
     return true;
   } catch (err) {

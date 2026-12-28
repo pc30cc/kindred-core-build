@@ -35,6 +35,9 @@ function loadAsset(path: string) {
   new Function(SOURCES[path]).call(window);
 }
 
+/** Core's own parts (runtime.js `corePart`), each for an option of the workspace. */
+export const CORE_PARTS = ['forms', 'flows', 'tickets', 'shop', 'controls', 'lang', 'home', 'calls'].map((id) => `public/widget/runtime-part-${id}.js`);
+
 export type Dict = Record<string, unknown>;
 export const win = window as unknown as Dict;
 
@@ -49,12 +52,14 @@ export type RendererFactory = (base: BaseRenderer, env: Dict) => Renderer;
 interface PresentationModule { id?: string; create: (env: Dict) => Renderer; prepare?: () => Promise<void> }
 
 export interface RuntimeInstance {
-  open: () => boolean;
+  open: (quiet?: boolean) => boolean;
   close: () => boolean;
   isOpen: () => boolean;
   setTab: (key: string, articleSlug?: string) => void;
   /** Smart Engagement's panel surface (false: refused, e.g. while a conversation is active). */
   showSmart: (surface: Record<string, unknown>) => boolean;
+  /** The visitor's identity read again: a repaint of the view on screen. */
+  refreshIdentity: () => void;
   __test: {
     /** Core's send path itself (chatUI.sendMessage), whatever the composer shows. */
     send: (text: string) => void;
@@ -64,6 +69,8 @@ export interface RuntimeInstance {
     /** The thread list read again (its Retry). */
     retryConversations: () => void;
     callSurface: (patch: Dict) => void;
+    /** `ctx.language`, what Core offers its menus: null while there is nothing to choose. */
+    language: { options: Array<{ id: string; name: string; dir: string }>; current: string; open: () => void; pick: (id: string) => void } | null;
     chatState: () => { drafts: Record<string, string>; aiThinking: boolean; freshIntent: boolean } & Dict;
   };
 }
@@ -133,6 +140,29 @@ export interface BootOptions {
    * releaseEmoji()) or 'fail' (onerror for both names).
    */
   emoji?: 'load' | 'hold' | 'fail';
+  /** runtime-home.js, -queue.js, -lang.js, -form.js, -flow.js, -shop.js, -ticket.js, -menu.js, -window.js and -print.js: the shipped file after a tick (default), or 'fail'. */
+  home?: 'load' | 'fail';
+  queue?: 'load' | 'fail';
+  lang?: 'load' | 'fail';
+  form?: 'load' | 'fail';
+  flow?: 'load' | 'fail';
+  shop?: 'load' | 'fail';
+  ticket?: 'load' | 'fail';
+  menu?: 'load' | 'fail';
+  window?: 'load' | 'fail';
+  print?: 'load' | 'fail';
+  /** runtime-calls.js and runtime-share.js (docs/visitor-widget/P7.md): the shipped file after a tick (default), the script given, or 'fail'. */
+  calls?: 'load' | 'fail' | (() => void);
+  share?: 'load' | 'fail' | (() => void);
+  /** The visitor languages' own files (runtime-i18n-<file>.js): the script `pack(id-file)` gives after a tick, or 'fail'. */
+  pack?: ((file: string) => string) | 'fail';
+  /**
+   * Core's parts (runtime-part-<id>.js): 'before' (default) as the loader
+   * leaves them, in before Core starts; else Core asks for them itself, and
+   * they answer after a tick ('tick'), when releaseParts() says ('hold') or
+   * never (onerror, 'fail').
+   */
+  coreParts?: 'before' | 'tick' | 'hold' | 'fail';
   config?: Record<string, unknown>;
   conversations?: ConversationSeed[];
   /** Keeps the thread list's answer until releaseConversations() (home paints its skeleton meanwhile). */
@@ -221,6 +251,8 @@ export interface Harness {
   unread: number[];
   /** The panel's state each time Core told the loader it changed it (shell.onOpenState). */
   openStates: boolean[];
+  /** How often Core told the loader the language changed (shell.onLanguage). */
+  languageChanges: () => number;
   /** The public bus's events (`publicEvents: true`). */
   events: Array<{ name: string; payload: unknown }>;
   releaseKbSearch: () => void;
@@ -230,6 +262,10 @@ export interface Harness {
   releaseExt: () => void;
   /** Answers the held late pack requests (`late: 'hold'`). */
   releaseLate: () => void;
+  /** Answers the held requests for Core's parts (`coreParts: 'hold'`), or for those of `ids`. */
+  releaseParts: (...ids: string[]) => void;
+  /** The held ones do not come after all: onerror, for the canonical retry too. */
+  failParts: () => void;
   /** Answers the held thread list requests (`holdConversations`). */
   releaseConversations: () => void;
   /** Answers the held history requests (`holdHistory`). */
@@ -292,6 +328,7 @@ export function boot(opts: BootOptions = {}): Harness {
   let pollCidHook: (() => string | null) | null = null;
   const unread: number[] = [];
   const openStates: boolean[] = [];
+  let languageChanges = 0;
   const events: Array<{ name: string; payload: unknown }> = [];
   if (opts.publicEvents) win.__gs_public_events = { emit: (name: string, payload: unknown) => { events.push({ name, payload }); } };
   const heldSearches: Array<() => void> = [];
@@ -382,6 +419,8 @@ export function boot(opts: BootOptions = {}): Harness {
   const heldLate: Array<() => void> = [];
   const heldConversations: Array<() => void> = [];
   const heldEmoji: Array<() => void> = [];
+  const heldParts: Array<{ id: string; answer: () => void; lost: () => void }> = [];
+  let partsLost = false;
   const realTemplate = opts.renderer === 't1' || opts.renderer === 't2' ? opts.renderer : null;
   const realAppend = document.head.appendChild.bind(document.head);
   vi.spyOn(document.head, 'appendChild').mockImplementation(<T extends Node>(node: T): T => {
@@ -407,6 +446,48 @@ export function boot(opts: BootOptions = {}): Harness {
         const answer = () => { new Function(read('public/widget/runtime-emoji.js')).call(window); load(); };
         if (opts.emoji === 'hold') heldEmoji.push(answer);
         else setTimeout(answer, 0);
+        return node;
+      }
+      // The home cards, the queue's place, the language selector, the forms, a flow, the shopping cards and the tickets: the shipped files (or an error,
+      // the canonical retry included).
+      const lazy = /\/runtime-(home|queue|lang|form|flow|shop|ticket|menu|window|print)\b[^/]*\.js/.exec(script.src);
+      if (lazy) {
+        const name = lazy[1] as 'home' | 'queue' | 'lang' | 'form' | 'flow' | 'shop' | 'ticket' | 'menu' | 'window' | 'print';
+        setTimeout(() => {
+          if (opts[name] === 'fail') { if (typeof script.onerror === 'function') script.onerror(new Event('error')); return; }
+          new Function(read(`public/widget/runtime-${name}.js`)).call(window);
+          load();
+        }, 0);
+        return node;
+      }
+      // The call center's calls in the chat, and a screen shown in a call.
+      const ofCalls = /\/runtime-(calls|share)\b[^/]*\.js/.exec(script.src);
+      if (ofCalls) {
+        const name = ofCalls[1] as 'calls' | 'share';
+        const how = opts[name];
+        setTimeout(() => {
+          if (how === 'fail') { if (typeof script.onerror === 'function') script.onerror(new Event('error')); return; }
+          if (typeof how === 'function') how(); else new Function(read(`public/widget/runtime-${name}.js`)).call(window);
+          load();
+        }, 0);
+        return node;
+      }
+      const part = /\/(runtime-part-[a-z]+)\b[^/]*\.js/.exec(script.src);
+      if (part) {
+        const answer = () => { loadAsset(`public/widget/${part[1]}.js`); load(); };
+        const lost = () => { if (typeof script.onerror === 'function') script.onerror(new Event('error')); };
+        if (opts.coreParts === 'fail' || partsLost) setTimeout(lost, 0);
+        else if (opts.coreParts === 'hold') heldParts.push({ id: part[1].replace('runtime-part-', ''), answer, lost });
+        else setTimeout(answer, 0);
+        return node;
+      }
+      const own = /\/runtime-i18n-([a-z-]+?)\.[^/]*js/.exec(script.src);
+      if (own) {
+        setTimeout(() => {
+          if (typeof opts.pack !== 'function') { if (typeof script.onerror === 'function') script.onerror(new Event('error')); return; }
+          new Function(opts.pack(own[1])).call(window);
+          load();
+        }, 0);
         return node;
       }
       const extrasReq = /\/presentation-[a-z0-9-]+-x\b/.test(script.src);
@@ -504,6 +585,7 @@ export function boot(opts: BootOptions = {}): Harness {
   loadAsset('public/widget/runtime-kb.js');
   loadAsset('public/widget/runtime-ext.js');
   loadAsset('public/widget/runtime-rt-resolver.js');
+  if (!opts.coreParts || opts.coreParts === 'before') CORE_PARTS.forEach(loadAsset);
   loadAsset('public/widget/runtime.js');
 
   const base = win.__gs_presentation_default as PresentationModule;
@@ -569,6 +651,7 @@ export function boot(opts: BootOptions = {}): Harness {
     {
       shadowRoot: shadow, shellEl: host, launcher, setUnread(n: number) { unread.push(n); }, setOperatorTyping() {},
       onOpenState() { openStates.push(runtime.isOpen()); },
+      onLanguage() { languageChanges += 1; },
     },
   );
   if (opts.open !== false) runtime.open();
@@ -600,11 +683,18 @@ export function boot(opts: BootOptions = {}): Harness {
     pollConversationId: () => (pollCidHook ? pollCidHook() || null : null),
     unread,
     openStates,
+    languageChanges: () => languageChanges,
     events,
     releaseKbSearch: () => { while (heldSearches.length) heldSearches.shift()!(); },
     scripts,
     releaseExt: () => { while (heldExt.length) heldExt.shift()!(); },
     releaseLate: () => { while (heldLate.length) heldLate.shift()!(); },
+    releaseParts: (...ids) => {
+      const now = heldParts.splice(0);
+      heldParts.push(...now.filter((p) => ids.length > 0 && !ids.includes(p.id)));
+      now.filter((p) => !heldParts.includes(p)).forEach((p) => p.answer());
+    },
+    failParts: () => { partsLost = true; heldParts.splice(0).forEach((p) => p.lost()); },
     releaseConversations: () => { while (heldConversations.length) heldConversations.shift()!(); },
     releaseHistory: () => { while (heldHistory.length) heldHistory.shift()!(); },
     releaseEmoji: () => { while (heldEmoji.length) heldEmoji.shift()!(); },

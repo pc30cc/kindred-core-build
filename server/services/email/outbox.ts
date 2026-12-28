@@ -24,7 +24,9 @@
 // failure that cannot (a refused address, a suppressed one, a missing
 // setting, a refused sign-in) is never tried again. Delivery is at least
 // once: a worker that dies between the provider's acceptance and its own
-// record lets the lease run out, and the row is sent again.
+// record lets the lease run out, and the row is sent again. A mail whose
+// reason can pass while it waits is looked at once more before each attempt,
+// and cancelled when nobody wants it any longer (deliveryChecks.ts).
 //
 // A queued mail can carry a credential (a reset link's token), so the stored
 // request is sealed with PLUGIN_SECRETS_MASTER_KEY and dropped the moment the
@@ -44,6 +46,9 @@ import { IdleBackoff, IntervalGate } from '../jobs/idleBackoff.js';
 import { onProcessShutdown } from '../jobs/processShutdown.js';
 import { parseEmailAddress } from '../../../shared/emailProviders.js';
 import { sendEmail, type EmailRequest, type SendResult } from './index.js';
+import { withdrawnReason } from './deliveryChecks.js';
+
+export { registerDeliveryCheck } from './deliveryChecks.js';
 
 /**
  * isTransientEmailFailure's reading (index.ts), kept here so this module
@@ -503,6 +508,7 @@ interface OutboxRow {
   id: string;
   claim_token: string;
   payload: unknown;
+  dedupe_key?: string | null;
   attempts: number;
   max_attempts: number;
   give_up_at: string;
@@ -622,6 +628,12 @@ async function processRow(config: ServerConfig, row: OutboxRow): Promise<void> {
       errorCode: 'payload_unreadable',
       error: 'payload_unreadable: the queued mail could not be read (PLUGIN_SECRETS_MASTER_KEY missing or changed)',
     });
+    return;
+  }
+
+  const reason = await withdrawnReason(config, request, { dedupeKey: row.dedupe_key ?? null });
+  if (reason) {
+    await finish(config, row, 'cancelled', { errorCode: 'withdrawn', error: `withdrawn: ${reason}` });
     return;
   }
 

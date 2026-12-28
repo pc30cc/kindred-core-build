@@ -22,7 +22,7 @@
  *      | 'tag_added' | 'tag_removed'
  *      | 'ai_reply' | 'attachment_added'
  *      | 'resolved' | 'reopened'
- *      | 'note_added' | 'note_deleted'
+ *      | 'note_added' | 'note_deleted' | 'ticket_created'
  *  • actor_type taxonomy: 'agent' | 'visitor' | 'system' | 'ai'
  *
  * The widget MUST NOT read this table — operator-only by design.
@@ -47,7 +47,8 @@ export type ConversationEventType =
   | 'resolved'
   | 'reopened'
   | 'note_added'
-  | 'note_deleted';
+  | 'note_deleted'
+  | 'ticket_created';
 
 export type ConversationActorType = 'agent' | 'visitor' | 'system' | 'ai';
 

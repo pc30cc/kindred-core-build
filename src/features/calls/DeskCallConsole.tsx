@@ -20,6 +20,7 @@ import {
 import { TransferCallDialog } from '@/features/calls/TransferCallDialog';
 import { handOverOf } from '@/features/calls/handOver';
 import type { DeskCallConsoleProps } from '@/features/calls/DeskCallContext';
+import { recordingBlocksShare } from '../../../shared/callScreenShare';
 
 type EndedReason = 'ended_by_visitor' | 'ended_by_operator' | 'cancelled' | 'failed' | 'handed_over';
 
@@ -116,9 +117,10 @@ export function DeskCallConsole({ call, onToken, onOver, onAttention }: DeskCall
       onEndedConfirmed={onOver}
       onElsewhere={onElsewhere}
       onAttention={onAttention}
-      toolbarSlot={({ isLive }) => (
+      recording={recording.busy === 'start' || recordingBlocksShare(recording.state)}
+      toolbarSlot={({ isLive, sharing }) => (
         <>
-          <RecordingToolbarButton rec={recording} />
+          <RecordingToolbarButton rec={recording} sharing={sharing} />
           {isLive && (
             <TransferCallDialog
               workspaceId={workspaceId}

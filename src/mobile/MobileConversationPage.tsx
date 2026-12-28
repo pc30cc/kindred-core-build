@@ -21,6 +21,7 @@ import {
   Smile,
   Square,
   X,
+  Languages,
   CheckCircle2,
   Bot,
   Loader2,
@@ -30,6 +31,7 @@ import {
   User,
   RotateCcw,
   FileText,
+  ClipboardList,
 } from 'lucide-react';
 import {
   DropdownMenu,
@@ -51,6 +53,7 @@ import { useComposerDraft } from '@/hooks/useComposerDraft';
 import { useInboxListRealtime } from '@/hooks/useInboxListRealtime';
 import { useInboxRealtime } from '@/hooks/useInboxRealtime';
 import { useKeepScrollOnPrepend } from '@/hooks/useKeepScrollOnPrepend';
+import { useAutoGrow } from '@/hooks/useAutoGrow';
 import { useKeepThreadSeen } from '@/features/notifications/keepThreadSeen';
 import { ReplyNotDelivered } from '@/features/plugins/ReplyNotDelivered';
 import { isReplyUndelivered } from '@/features/plugins/replyDelivery';
@@ -59,6 +62,14 @@ import { FileOnTheWay, MessageAttachmentView } from '@/components/inbox/MessageA
 import { MessageText } from '@/components/inbox/MessageText';
 import { MissingFiles } from '@/components/inbox/MissingFiles';
 import { useReplyBox } from '@/components/inbox/replyBox';
+import { OutgoingPreview } from '@/components/inbox/translation/OutgoingPreview';
+import { ThreadTranslationBar, TranslateThreadButton } from '@/components/inbox/translation/ThreadTranslationBar';
+import { useOtherTexts } from '@/components/inbox/translation/bubbleText';
+import { TranslatedBubble, TranslateMessageButton } from '@/components/inbox/translation/TranslatedBubble';
+import { usePlanAccess } from '@/hooks/useEntitlements';
+import { useThreadTranslation } from '@/hooks/useThreadTranslation';
+import type { TakenTranslation } from '@/hooks/useOutgoingTranslation';
+import type { TranslationView } from '../../shared/messageTranslation';
 import type { MissingFile } from '../../shared/channels/missingFile';
 import { contactDisplayName, type ContactDisplayT } from '@/lib/contact-display';
 import { formatTime, formatDate } from '@/lib/date';
@@ -73,6 +84,15 @@ import { REQUESTER_KIND, type RequesterCardMeta } from '@/components/inbox/reque
 import { MessageReactionChips } from '@/components/inbox/MessageReactions';
 import type { MessageReaction } from '@/hooks/useConversations';
 import { isReadByVisitor } from '@/lib/inboxSeen';
+import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
+import { resolveChannelKey } from '@/components/inbox/ChannelBadge';
+import { REFUSED_TOAST } from '@/features/plugins/useReplyRefused';
+import { FormAnswersCard } from '@/features/widgetForms/FormAnswersCard';
+import { SendFormMenu } from '@/features/widgetForms/SendFormMenu';
+import { formErrorWords, isFormError } from '@/features/widgetForms/words';
+import { useFormSubmissions } from '@/hooks/useWidgetForms';
+import type { WidgetForm } from '@/lib/widget-forms-api';
+import { FORM_ANSWERS_KIND } from '../../shared/widgetForms';
 
 /** One attachment as `MessageAttachmentView` needs it. */
 interface TimelineAttachment {
@@ -96,6 +116,7 @@ interface TimelineMessage {
   read_at?: string | null;
   metadata?: SystemMessageMeta | null;
   reactions?: MessageReaction[];
+  translation?: TranslationView | null;
 }
 
 /** The fields of a conversation this screen actually reads. */
@@ -148,7 +169,7 @@ export default function MobileConversationPage() {
     if (deleted) navigate(`/${slug}/inbox`, { replace: true });
   }, [deleted, navigate, slug]);
 
-  const { data: messages, isLoading, hasOlder, loadingOlder, loadOlder } = useConversationMessages(conversationId);
+  const { data: messages, isLoading, hasOlder, loadingOlder, loadOlder, translated: threadTranslated } = useConversationMessages(conversationId);
   const sendMessage = useSendMessage();
   const updateConversation = useUpdateConversation();
   const markSeen = useMarkConversationSeen();
@@ -198,7 +219,7 @@ export default function MobileConversationPage() {
       setPreviewUrl(null);
     };
   }, [previewFile]);
-  const { takeReply } = useReplyBox(composer, conversationId);
+  const { takeReply, tell } = useReplyBox(composer, conversationId);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -207,6 +228,7 @@ export default function MobileConversationPage() {
   const stickToBottom = useRef(true);
   const fileRef = useRef<HTMLInputElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
+  useAutoGrow(textRef, draft);
   const recorder = useVoiceRecorder();
 
 
@@ -269,7 +291,8 @@ export default function MobileConversationPage() {
   /**
    * Images/videos have no height until they decode, so a thread ending with
    * media used to stop short of the last message. Observing the content box
-   * re-pins the view every time it grows while the operator is at the bottom.
+   * re-pins the view every time it grows while the operator is at the bottom;
+   * so does a view that gets shorter, as the message box grows.
    */
   useEffect(() => {
     const content = contentRef.current;
@@ -278,6 +301,7 @@ export default function MobileConversationPage() {
       if (stickToBottom.current) scrollToEnd();
     });
     ro.observe(content);
+    if (scrollerRef.current) ro.observe(scrollerRef.current);
     return () => ro.disconnect();
   }, []);
 
@@ -292,16 +316,95 @@ export default function MobileConversationPage() {
     ? contactDisplayName(conversation.contacts, conversation.id, displayT, conversation.visitor_country_name, locale)
     : '';
 
+  // Translation, by the desktop inbox's rule: while it is on here, a reply is
+  // seen in the visitor's language first, and only then sent.
+  const plan = usePlanAccess(workspace?.id);
+  const translation = useThreadTranslation({
+    workspaceId: workspace?.id,
+    conversationId: conversationId ?? null,
+    conversation,
+    messages: messages as unknown as TimelineMessage[] | undefined,
+    translated: threadTranslated,
+    draftKey: composer.key,
+    draftText: draft,
+    plan,
+  });
+  const { outgoing } = translation;
+  const otherTexts = useOtherTexts();
+  const translates = translation.gate !== 'off' && !!draft.trim() && outgoing.draftState !== 'skipped';
+  const translationHolds = translates
+    && (translation.gate === 'wait' || outgoing.draftState === 'translating' || outgoing.draftState === 'failed' || outgoing.taking);
+  const sendLabel = !translates ? t('inbox.send')
+    : t(translation.gate === 'wait' ? 'messageTranslation.preview.waiting'
+      : outgoing.draftState === 'ready' ? 'messageTranslation.preview.sendTranslation' : 'messageTranslation.preview.preview');
+
   const handleSend = async () => {
-    if (!conversationId || !workspace?.id || sendMessage.isPending || !composer.canSend) return;
-    const reply = takeReply({ name: name || t('inbox.visitor'), channel: conversation?.metadata?.channel });
-    if (!reply) return;
+    if (!conversationId || !workspace?.id || sendMessage.isPending || !composer.canSend || translationHolds) return;
+    if (translates) {
+      if (outgoing.draftState === 'none') void outgoing.preview();
+      else await sendTranslated();
+      return;
+    }
+    if (outgoing.draftState === 'skipped') outgoing.takeOriginal('draft');
+    await sendDraft();
+  };
+  const sendTranslated = async () => {
+    if (sendMessage.isPending || !composer.canSend) return;
+    const translated = await outgoing.takeForSend('draft');
+    if (translated) await sendDraft(translated);
+  };
+  const sendOriginal = async () => {
+    if (sendMessage.isPending || !composer.canSend) return;
+    if (outgoing.takeOriginal('draft')) await sendDraft();
+  };
+
+  /** What stands in the box, or its translation, is sent. */
+  const sendDraft = async (translated?: TakenTranslation) => {
+    if (!workspace?.id) return;
+    const reply = takeReply({ name: name || t('inbox.visitor'), channel: conversation?.metadata?.channel }, !!translated);
+    if (!reply) { translated?.putBack(); return; }
     // `mutateAsync`: heard also when the operator has left the screen. A
     // failure is `onFailed`'s to tell; the row is read again after either.
     const sent = await sendMessage
-      .mutateAsync({ ...reply, body: reply.body.trim(), workspaceId: workspace.id })
+      .mutateAsync({
+        ...reply,
+        body: reply.body.trim(),
+        ...(translated && {
+          body: translated.body,
+          translationId: translated.translationId,
+          onFailed: (error: unknown) => { reply.onFailed(error); translated.putBack(error); },
+        }),
+        workspaceId: workspace.id,
+      })
       .catch(() => null);
     if (sent?.attachment_unavailable) toast.error(t('inbox.attachNotSent'));
+  };
+
+  // The workspace's forms (docs/visitor-widget/P3A.md), by the desktop inbox's
+  // rule: only the website's chat has them. What was answered before the chat
+  // is in no message, and its visitor may be no contact yet: the menu has it.
+  const website = !!conversation && resolveChannelKey(conversation.metadata) === 'widget';
+  const { submissions: formAnswers, refetch: rereadFormAnswers } = useFormSubmissions(workspace?.id, website && conversationId ? { conversationId } : null);
+  /** The conversation whose answers are open. */
+  const [answersOf, setAnswersOf] = useState<string | null>(null);
+  const formAnswersToken = messages?.filter((m) => (m.metadata as { kind?: string } | null)?.kind === FORM_ANSWERS_KIND).map((m) => m.id).join();
+  useEffect(() => {
+    if (website && formAnswersToken) void rereadFormAnswers();
+  }, [website, formAnswersToken, rereadFormAnswers]);
+
+  /** One of them, to the visitor. What stands in the box stays there. */
+  const sendForm = async (form: WidgetForm, clientMessageId: string): Promise<boolean> => {
+    if (!workspace?.id || !conversationId || sendMessage.isPending) return false;
+    const to = { name: name || t('inbox.visitor'), channel: conversation?.metadata?.channel };
+    return sendMessage
+      .mutateAsync({
+        workspaceId: workspace.id, conversationId, body: '', formId: form.id, clientMessageId,
+        onFailed: (error) => {
+          if (isFormError(error)) toast.error(t('widgetForms.send.failed'), { description: formErrorWords(t, error), ...REFUSED_TOAST });
+          else tell(error, to, []);
+        },
+      })
+      .then(() => true, () => false);
   };
 
   const insertEmoji = (emoji: string) => {
@@ -371,6 +474,12 @@ export default function MobileConversationPage() {
 
         </button>
 
+        <TranslateThreadButton
+          key={conversationId}
+          translation={translation}
+          iconOnly
+          className="flex h-9 w-9 shrink-0 justify-center rounded-full p-0 text-primary active:bg-muted [&>svg]:h-[20px] [&>svg]:w-[20px]"
+        />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
@@ -387,6 +496,11 @@ export default function MobileConversationPage() {
                 onClick={() => navigate(`/${slug}/contacts/${conversation.contacts.id}`)}
               >
                 <User className="me-2 h-4 w-4" /> {t('nav.profile')}
+              </DropdownMenuItem>
+            )}
+            {formAnswers.length > 0 && (
+              <DropdownMenuItem onClick={() => setAnswersOf(conversationId ?? null)}>
+                <ClipboardList className="me-2 h-4 w-4" /> {t('widgetForms.answers.title')}
               </DropdownMenuItem>
             )}
             {conversationId && (
@@ -413,6 +527,7 @@ export default function MobileConversationPage() {
           </DropdownMenuContent>
         </DropdownMenu>
       </header>
+      <ThreadTranslationBar translation={translation} className="bg-card/95" />
 
       {/* Messages */}
       <div
@@ -463,6 +578,8 @@ export default function MobileConversationPage() {
             }
 
             const body = erasedMessageText(m, displayT) ?? m.body;
+            const said = { ...m, body };
+            const inbound = translation.inboundOf(said);
             const atts = m.attachments ?? (m.attachment ? [m.attachment] : []);
             return (
               <div key={m.id}>
@@ -499,10 +616,15 @@ export default function MobileConversationPage() {
                     <FileOnTheWay metadata={m.metadata} since={m.created_at} t={displayT} />
                     <MissingFiles files={m.missing_files} t={displayT} locale={locale} dir={dir as 'ltr' | 'rtl'} />
                     {body && (
-                      <p dir="auto" data-latin-digits="" className="whitespace-pre-wrap text-[15px] leading-relaxed [overflow-wrap:anywhere]">
-                        <MessageText text={body} />
-                      </p>
+                      <TranslatedBubble message={said} inbound={inbound} both={otherTexts.both} other={otherTexts.has(m.id)} onToggle={() => otherTexts.toggle(m.id)}>
+                        {(text, written, below) => (
+                          <p {...written} data-latin-digits="" className={cn('whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere]', below ? 'text-[13px]' : 'text-[15px]')}>
+                            <MessageText text={text} />
+                          </p>
+                        )}
+                      </TranslatedBubble>
                     )}
+                    <TranslateMessageButton inbound={inbound} withText className="mt-1 text-[11px] font-medium text-primary" />
                     <span className="mt-1 flex items-center justify-end gap-1 text-[11px] text-muted-foreground">
                       {formatTime(m.created_at)}
                       {isOutbound && !isReplyUndelivered(m.metadata) &&
@@ -572,7 +694,7 @@ export default function MobileConversationPage() {
                 <button
                   type="button"
                   onClick={handleSend}
-                  disabled={!canSend || sendMessage.isPending}
+                  disabled={!canSend || sendMessage.isPending || translationHolds}
                   className={cn(
                     'flex h-8 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold transition-all active:scale-95',
                     canSend
@@ -581,7 +703,7 @@ export default function MobileConversationPage() {
                   )}
                 >
                   <Send className="h-3.5 w-3.5 rtl:-scale-x-100" />
-                  {t('inbox.send')}
+                  {sendLabel}
                 </button>
               </div>
             </div>
@@ -604,6 +726,15 @@ export default function MobileConversationPage() {
             : 'calc(2px + max(0px, env(safe-area-inset-bottom) - var(--kb-inset, 0px)))',
         }}
       >
+        <OutgoingPreview
+          translation={translation}
+          disabled={sendMessage.isPending || !composer.canSend}
+          // A tap leaves the on-screen keyboard as it was.
+          onUsed={(byKeyboard) => { if (byKeyboard) textRef.current?.focus(); }}
+          onSendTranslation={() => { void sendTranslated(); }}
+          onSendOriginal={() => { void sendOriginal(); }}
+          className="mx-2 mb-0 mt-2"
+        />
         {recorder.recording ? (
           <div className="flex items-center gap-2 px-2 pt-1.5">
             <button
@@ -652,6 +783,16 @@ export default function MobileConversationPage() {
                 <Paperclip className="h-[22px] w-[22px]" />
               </button>
             )}
+            {/* A form goes alone: words in the box take its room. */}
+            {website && operatorAnswers && conversationId && (
+              <SendFormMenu
+                workspaceId={workspace?.id}
+                conversationId={conversationId}
+                disabled={sendMessage.isPending}
+                onSend={sendForm}
+                className={cn('h-11 rounded-full active:scale-90 [&>svg]:h-[21px] [&>svg]:w-[21px]', draft && 'hidden')}
+              />
+            )}
 
             {/* Everything else lives INSIDE the message field. */}
             <div className="flex min-h-[44px] min-w-0 flex-1 items-end gap-0.5 rounded-[22px] bg-muted/70 px-1.5 py-1 focus-within:bg-muted">
@@ -669,6 +810,7 @@ export default function MobileConversationPage() {
               <textarea
                 ref={textRef}
                 value={draft}
+                dir={translation.gate === 'on' && draft ? 'auto' : undefined}
                 onFocus={() => setEmojiOpen(false)}
                 onChange={(e) => setDraft(e.target.value)}
                 rows={1}
@@ -695,8 +837,8 @@ export default function MobileConversationPage() {
               <button
                 type="button"
                 onClick={handleSend}
-                disabled={!canSend || sendMessage.isPending}
-                aria-label={t('inbox.send')}
+                disabled={!canSend || sendMessage.isPending || translationHolds}
+                aria-label={sendLabel}
                 className={cn(
                   'flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-all active:scale-90',
                   canSend
@@ -706,6 +848,8 @@ export default function MobileConversationPage() {
               >
                 {sendMessage.isPending ? (
                   <Loader2 className="h-[18px] w-[18px] animate-spin" />
+                ) : translates && outgoing.draftState === 'none' ? (
+                  <Languages className="h-[18px] w-[18px]" />
                 ) : (
                   <Send className="h-[18px] w-[18px] rtl:-scale-x-100" />
                 )}
@@ -716,6 +860,18 @@ export default function MobileConversationPage() {
 
         {emojiOpen && canUseEmoji && !recorder.recording && <MobileEmojiPicker onPick={insertEmoji} />}
       </div>
+
+      <Sheet open={!!conversationId && answersOf === conversationId && formAnswers.length > 0} onOpenChange={() => setAnswersOf(null)}>
+        <SheetContent
+          side="bottom" dir={dir} aria-describedby={undefined}
+          // From its top: the first thing to press is a file further down.
+          onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).focus(); }}
+          className="outline-none max-h-[85dvh] overflow-y-auto rounded-t-[20px] border-0 p-4 pb-[calc(16px+env(safe-area-inset-bottom))]"
+        >
+          <SheetTitle className="pe-10 text-start text-[17px]">{t('widgetForms.answers.title')}</SheetTitle>
+          {conversationId && <FormAnswersCard workspaceId={workspace?.id} conversationId={conversationId} className="border-0 bg-transparent p-0 pt-3 [&>h3]:hidden [&_dd]:text-[15px]/snug [&_dt]:text-[13px] [&_p]:text-[14px]/snug [&_time]:text-[12px]" />}
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }

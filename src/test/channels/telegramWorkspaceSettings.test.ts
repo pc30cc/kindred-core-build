@@ -96,6 +96,23 @@ describe('settings parsing', () => {
     expect(parseTelegramSettings({ handlingMode: 'skynet' }).handlingMode).toBe('human_only');
   });
 
+  it('a stored built-in text that promised a quick answer is read as today’s', () => {
+    const old = {
+      en: ['Our team is offline right now — your message was saved and will be answered soon.', '✅ Connected to {department}. A teammate from this department will reply here shortly.'],
+      fa: ['همکاران ما در حال حاضر آنلاین نیستند؛ پیام شما ثبت شد و به‌زودی پاسخ داده می‌شود.', '✅ به بخش {department} وصل شدید. همکاران این بخش به‌زودی همین‌جا پاسخ می‌دهند.'],
+      tr: ['Ekibimiz şu anda çevrimdışı; mesajınız kaydedildi ve en kısa sürede yanıtlanacak.', '✅ {department} departmanına bağlandınız. Bu departmandan bir temsilci kısa süre içinde yanıtlayacak.'],
+    };
+    const today = defaultTelegramSettings().locales;
+    const read = parseTelegramSettings({ locales: Object.fromEntries(Object.entries(old).map(([l, [offline, deptConfirmed]]) => [l, { offline, deptConfirmed }])) }).locales;
+    for (const locale of settings.TELEGRAM_LOCALES) {
+      expect(read[locale]).toEqual(today[locale]);
+      expect(today[locale].offline).not.toBe(old[locale][0]);
+      expect(today[locale].deptConfirmed).not.toBe(old[locale][1]);
+      expect(today[locale].deptConfirmed).toContain('{department}');
+    }
+    expect(parseTelegramSettings({ locales: { en: { offline: 'We answer within the hour.' } } }).locales.en.offline).toBe('We answer within the hour.');
+  });
+
   it('reads former built-in texts as today’s, without changing custom copy', () => {
     const today = defaultTelegramSettings();
     const turkish = parseTelegramSettings({

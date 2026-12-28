@@ -52,6 +52,7 @@ import {
   CHUNK_COLUMNS, matchingArticles, matchingChunks, matchingQna, nearestChunks, type ChunkRow,
 } from './knowledgeSearch.js';
 import { errorMessage } from '../../lib/errorMessage.js';
+import { sameLanguage } from '../../../shared/translationLanguage.js';
 
 export type HybridSourceKind = 'qna' | 'kb_article' | 'learned_qna' | 'business_profile' | 'web_page' | 'file';
 
@@ -87,6 +88,14 @@ export interface HybridRetrievalInput {
   originalMessage: string;
   retrievalQuery: string;
   expandedQuery?: string;
+  /**
+   * What to look for in the languages of the knowledge, one query each
+   * (understand.ts), while the AI answers in more than the region's languages;
+   * empty when nothing could say it. Absent: that is off, and the search is
+   * the region's own. Only the words are searched with them: the meaning is
+   * the visitor's own message's.
+   */
+  glossQueries?: readonly string[];
   responseLanguage: string;
   inputLanguage?: string;
   limit?: number;
@@ -264,7 +273,11 @@ function computeTopicBoost(topics: TopicKey[], a: { title: string; content: stri
   return { topic: topicBoost, url: urlBoost };
 }
 
-function localeBonus(sourceLocale: string | null | undefined, responseLang: string, inputLang?: string): number {
+function localeBonus(sourceLocale: string | null | undefined, responseLang: string, inputLang: string | undefined, everyLanguage: boolean): number {
+  if (everyLanguage) {
+    if (!sourceLocale) return 0.3;
+    return sameLanguage(sourceLocale, responseLang) ? 1 : sameLanguage(sourceLocale, inputLang) ? 0.7 : 0.3;
+  }
   const sl = (sourceLocale || '').toLowerCase().split(/[-_]/)[0];
   const rl = (responseLang || '').toLowerCase().split(/[-_]/)[0];
   const il = (inputLang || '').toLowerCase().split(/[-_]/)[0];
@@ -326,13 +339,16 @@ export async function retrieveHybridSources(
     topics: [],
   };
 
-  const topics = detectTopics(`${input.originalMessage} ${input.expandedQuery || ''}`);
+  const { glossQueries } = input;
+  const topics = detectTopics(glossQueries?.length ? glossQueries.join(' ') : `${input.originalMessage} ${input.expandedQuery || ''}`);
   result.topics = topics;
 
   // Never throws; nothing is locked while billing locks are off or unreadable.
   const kbLock = await resolveKbLock(config, input.workspaceId);
 
-  const passageQuery: PassageQuery = { message: input.originalMessage, expanded: queryForKeyword };
+  const passageQuery: PassageQuery = {
+    message: input.originalMessage, expanded: queryForKeyword, ...(glossQueries ? { glosses: glossQueries, pairs: true } : {}),
+  };
   /** A chunk's place among the chunks of its source: its words, and its meaning when it is known. */
   const chunkRank = (content: string, vectorScore = 0) =>
     KEYWORD_WEIGHT * passageScore(passageQuery, content) + VECTOR_WEIGHT * vectorScore;
@@ -737,7 +753,7 @@ export async function retrieveHybridSources(
   const keywordWeight = result.vectorUsed ? KEYWORD_WEIGHT : KEYWORD_WEIGHT + VECTOR_WEIGHT;
   for (const m of merged) {
     const prio = SOURCE_PRIORITY[m.source_type] ?? 0.5;
-    const lb = localeBonus(m.locale, input.responseLanguage, input.inputLanguage);
+    const lb = localeBonus(m.locale, input.responseLanguage, input.inputLanguage, !!glossQueries);
     const boosts = computeTopicBoost(topics, {
       title: m.title || '',
       content: m.content || '',

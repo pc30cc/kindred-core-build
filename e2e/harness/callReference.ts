@@ -104,8 +104,10 @@ export function resolveCallChromium(explicit?: string): string | undefined {
   for (const dir of ['/opt/pw-browsers', '/opt/ms-playwright']) {
     if (!existsSync(dir)) continue;
     for (const sub of readdirSafe(dir).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse()) {
-      const candidate = path.join(dir, sub, 'chrome-linux', 'chrome');
-      if (existsSync(candidate)) return candidate;
+      for (const place of ['chrome-linux', 'chrome-linux64']) {
+        const candidate = path.join(dir, sub, place, 'chrome');
+        if (existsSync(candidate)) return candidate;
+      }
     }
   }
   return undefined;
@@ -313,6 +315,16 @@ function prepareFrame(args: PrepArgs): { canvas: string } {
   const frame = frames[args.index] as HTMLElement | undefined;
   if (!frame) throw new Error(`frame ${args.frame} #${args.index} not found (${frames.length})`);
   frame.setAttribute('data-qa-frame', '');
+  // Deviation 15 (owner, 2026-12-25): no promise of speed that nobody measured; the boards' callback line keeps the old one.
+  const said: Record<string, string> = {
+    'Tell us how to reach you and our team calls back fast.': 'Tell us how to reach you and our team calls you back.',
+    'راه ارتباطی را وارد کنید؛ تیم ما سریع تماس می‌گیرد.': 'راه ارتباطی را وارد کنید؛ تیم ما با شما تماس می‌گیرد.',
+  };
+  const texts = document.createTreeWalker(frame, NodeFilter.SHOW_TEXT);
+  for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+    const now = said[node.textContent!.trim()];
+    if (now) node.textContent = now;
+  }
   for (const cc of document.querySelectorAll<HTMLElement>('.cc')) {
     if (args.accent) {
       cc.style.setProperty('--a', args.accent.a);

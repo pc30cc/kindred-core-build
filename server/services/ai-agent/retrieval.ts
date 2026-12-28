@@ -5,7 +5,7 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { readRows } from '../../lib/pagedRows.js';
 import { resolveKbLock } from '../knowledge-base/locks.js';
-import { articlePassage, termCoverage, tokenize } from './passages.js';
+import { articlePassage, termCoverage, tokenize, type PassageQuery } from './passages.js';
 import { matchingArticles, matchingQna } from './knowledgeSearch.js';
 
 export interface RetrievedSource {
@@ -39,17 +39,23 @@ export async function retrieveSources(
   query: string,
   locale: string,
   limit = 5,
+  /** What to look for in the languages of the knowledge (HybridRetrievalInput.glossQueries). */
+  glossQueries?: readonly string[],
 ): Promise<RetrievedSource[]> {
   const sb = getServiceClient(config);
   const out: RetrievedSource[] = [];
+  const asked: PassageQuery = { message: query, ...(glossQueries ? { glosses: glossQueries, pairs: true } : {}) };
+  const score = (text: string) => (glossQueries
+    ? Math.max(...[query, ...glossQueries].map((q) => termCoverage(q, text, true)))
+    : scoreText(query, text));
 
   // 1) Q&A pairs first (locale-preferred)
-  for (const row of await matchingQna(sb, workspaceId, { message: query })) {
-    const score = Math.max(
-      scoreText(query, row.question) * 1.4,
-      scoreText(query, row.answer) * 0.6,
+  for (const row of await matchingQna(sb, workspaceId, asked)) {
+    const found = Math.max(
+      score(row.question) * 1.4,
+      score(row.answer) * 0.6,
     ) + (row.locale === locale ? 0.05 : 0);
-    if (score > 0) {
+    if (found > 0) {
       out.push({
         kind: 'qna',
         id: row.id,
@@ -57,7 +63,7 @@ export async function retrieveSources(
         content: row.answer,
         excerpt: row.answer.slice(0, 200),
         locale: row.locale,
-        score,
+        score: found,
       });
     }
   }
@@ -65,16 +71,17 @@ export async function retrieveSources(
   // 2) Published KB articles (locale-preferred, fallback to any). Articles
   // the plan has locked (over max_kb_articles) are invisible to the AI.
   const kbLock = await resolveKbLock(config, workspaceId);
-  let articles = await matchingArticles(sb, workspaceId, { message: query }, kbLock, locale);
-  if (articles.length === 0) articles = await matchingArticles(sb, workspaceId, { message: query }, kbLock);
+  // A gloss is looked for in every language of the knowledge at once.
+  let articles = glossQueries?.length ? [] : await matchingArticles(sb, workspaceId, asked, kbLock, locale);
+  if (articles.length === 0) articles = await matchingArticles(sb, workspaceId, asked, kbLock);
 
   for (const a of articles) {
-    const score = Math.max(
-      scoreText(query, a.title) * 1.2,
-      scoreText(query, a.excerpt || '') * 0.8,
-      scoreText(query, a.content || '') * 0.6,
+    const found = Math.max(
+      score(a.title) * 1.2,
+      score(a.excerpt || '') * 0.8,
+      score(a.content || '') * 0.6,
     ) + (a.locale === locale ? 0.05 : 0);
-    if (score > 0) {
+    if (found > 0) {
       out.push({
         kind: 'kb_article',
         id: a.id,
@@ -83,7 +90,7 @@ export async function retrieveSources(
         content: a.content,
         slug: a.slug,
         locale: a.locale,
-        score,
+        score: found,
       });
     }
   }
@@ -91,7 +98,7 @@ export async function retrieveSources(
   out.sort((a, b) => b.score - a.score);
   // An article is told by the part that matches, without its HTML.
   return out.slice(0, limit).map((s) => (s.kind === 'kb_article' && s.content
-    ? { ...s, content: articlePassage(s, { message: query }) }
+    ? { ...s, content: articlePassage(s, asked) }
     : s));
 }
 

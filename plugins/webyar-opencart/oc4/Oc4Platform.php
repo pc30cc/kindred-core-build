@@ -143,6 +143,23 @@ final class Oc4Platform implements Platform {
 		return array_map(fn ($d) => ['quantity' => (int)$d['quantity'], 'price' => (float)$d['price']], $this->get('model_catalog_product')->getDiscounts($productId));
 	}
 
+	public function productOptions(int $productId): array {
+		$this->get('load')->model('catalog/product');
+
+		return $this->get('model_catalog_product')->getOptions($productId);
+	}
+
+	public function soldByPlan(int $productId): bool {
+		$this->get('load')->model('catalog/product');
+
+		return (bool)$this->get('model_catalog_product')->getSubscriptions($productId);
+	}
+
+	public function cartRefresh(): array {
+		// As product/product's own script: $('#cart').load('…common/cart.info').
+		return ['kind' => 'load', 'url' => $this->link('common/cart.info'), 'from' => 'body > *', 'into' => '#cart'];
+	}
+
 	public function link(string $route, array $args = []): string {
 		$args = ['language' => (string)$this->config('config_language')] + $args;
 

@@ -73,7 +73,10 @@ final class ProductController {
 	}
 
 	public static function resolve_schema(): array {
-		return array( 'ids' => array( 'type' => 'array', 'required' => true ) );
+		return array(
+			'ids'      => array( 'type' => 'array', 'required' => true ),
+			'language' => array( 'type' => array( 'string', 'null' ), 'required' => false ),
+		);
 	}
 
 	public static function availability_schema(): array {
@@ -137,6 +140,10 @@ final class ProductController {
 		$products = wc_get_products( $args );
 		$products = array_values( array_filter( $products, array( ProductReader::class, 'is_public' ) ) );
 		$payload  = array_map( array( ProductReader::class, 'to_canonical' ), $products );
+		if ( $range ) {
+			// Which prices a hidden one lies between is that price, by asking often enough.
+			$payload = array_values( array_filter( $payload, static function ( $product ) { return ! $product['priceHidden']; } ) );
+		}
 
 		return new \WP_REST_Response(
 			array(
@@ -151,11 +158,12 @@ final class ProductController {
 
 	public function resolve( \WP_REST_Request $request ): \WP_REST_Response {
 		$ids = array_slice( (array) $request->get_param( 'ids' ), 0, self::MAX_LIMIT );
+		$language = $request->get_param( 'language' );
 		$products = array();
 		foreach ( $ids as $id ) {
 			$product = wc_get_product( (int) $id );
 			if ( $product instanceof \WC_Product && ProductReader::is_public( $product ) ) {
-				$products[] = ProductReader::to_canonical( $product );
+				$products[] = ProductReader::in_language( ProductReader::to_canonical( $product ), $product, is_string( $language ) ? $language : '' );
 			}
 		}
 		return new \WP_REST_Response( array( 'products' => $products ), 200 );
@@ -233,12 +241,14 @@ final class ProductController {
 			return new \WP_REST_Response( array( 'found' => false ), 404 );
 		}
 
+		$hidden = ProductReader::is_price_hidden( $target );
 		return new \WP_REST_Response(
 			array(
 				'found'           => true,
 				'stock_state'     => $target->is_on_backorder() ? 'backorder' : ( $target->is_in_stock() ? 'in_stock' : 'out_of_stock' ),
 				'stock_quantity'  => $target->managing_stock() ? $target->get_stock_quantity() : null,
-				'effective_price' => (string) ProductReader::display_price( $target, $target->get_price() ),
+				'effective_price' => $hidden ? '' : (string) ProductReader::display_price( $target, $target->get_price() ),
+				'price_hidden'    => $hidden,
 				'currency'        => get_woocommerce_currency(),
 			),
 			200

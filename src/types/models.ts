@@ -1,4 +1,5 @@
 // Core data models
+import type { PanelHomeCard } from '../../shared/widgetHomeCards';
 
 export interface Profile {
   id: string;
@@ -250,6 +251,30 @@ export interface WidgetSettings {
   inactivity_close_hours?: number | null;
   /** Email a visitor who left when the team replies (migration 310; absent before it: on). */
   visitor_reply_email?: boolean;
+  /** The home screen's cards (shared/widgetHomeCards.ts; migration 460, absent before it). */
+  home_cards?: PanelHomeCard[];
+  /** Show an estimate made of the team's own first replies while `reply_time_text` is null (migration 460). */
+  reply_time_estimate_enabled?: boolean;
+  /** The https page a "book a time" topic opens; null = it starts a conversation (migration 461c, absent before it). */
+  booking_url?: string | null;
+  /** Shopping in the chat (shared/widgetShop.ts; migration 463, absent before it): product cards, the cart on them, coupons. */
+  shop_cards_enabled?: boolean;
+  shop_cart_enabled?: boolean;
+  shop_coupons_enabled?: boolean;
+  /** Visitor tickets (shared/visitorTickets.ts; migration 464, absent before it): how they are offered, what the form asks. */
+  ticket_mode?: import('../../shared/visitorTickets').TicketMode;
+  ticket_form?: Record<string, unknown>;
+  /** What a visitor can do with their chat (shared/widgetControls.ts; migration 465, absent before it): the menu, a window of its own, "End chat", printing it, the two mails, the rating's look. */
+  chat_menu_enabled?: boolean;
+  chat_window_enabled?: boolean;
+  end_chat_enabled?: boolean;
+  chat_export_enabled?: boolean;
+  transcript_email_enabled?: boolean;
+  rating_reminder_enabled?: boolean;
+  rating_style?: 'auto' | 'stars' | 'faces' | 'numbers';
+  /** The call center's calls and callback inside the chat, and a screen shown in a live call (shared/callScreenShare.ts; migration 466, absent before it). */
+  call_actions_enabled?: boolean;
+  call_screen_share_enabled?: boolean;
   allowed_domains: string[];
   allow_subdomains: boolean;
   chat_enabled: boolean;
@@ -258,6 +283,8 @@ export interface WidgetSettings {
   locale: string;
   /** 'auto' (the visitor's browser, among the platform's languages, else `locale`) or one language. */
   widget_language?: string | null;
+  /** The visitor languages offered while `widget_language` is 'auto'; null = all of the platform's (migration 461). */
+  widget_languages?: string[] | null;
   debug_mode: boolean;
   // Phase 8 — Availability
   live_chat_enabled: boolean;

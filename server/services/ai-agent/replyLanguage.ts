@@ -28,7 +28,10 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { getPlatformAllowedLocales } from '../platformRegion.js';
 import type { ReplyLanguage } from './settings.js';
-import { decideResponseLanguage, saysLanguage } from './language.js';
+import { decideResponseLanguage, detectInputLanguageDetailed, saysLanguage } from './language.js';
+import { suggestedLanguage } from '../../../shared/answerLanguage.js';
+import { certainLanguage } from '../../../shared/translationLanguage.js';
+import { isPackLanguage } from '../../../shared/visitorLanguages.js';
 import { workspaceLocaleBeyondRegion } from './workspaceLanguage.js';
 
 /** 'fa-IR' → 'fa'; '' for nothing. */
@@ -108,6 +111,23 @@ export async function workspaceDefaultReplyLocale(
 }
 
 /**
+ * The same pin while the AI answers in more than the region's languages
+ * (`answers`, aiAnswerLanguages): one of those, or the workspace's own where
+ * it is not the region's (workspaceLanguage.ts). Every path that answers a
+ * visitor asks this one.
+ */
+export async function pinnedAnswerLocale(
+  config: ServerConfig,
+  workspaceId: string,
+  settings: { instructions?: unknown } | null | undefined,
+  answers: readonly string[],
+): Promise<string | null> {
+  if (resolveReplyLanguage(settings) !== 'workspace_default') return null;
+  const locale = await loadWorkspaceDefaultLocale(config, workspaceId);
+  return pinnedReplyLocale('workspace_default', locale, answers) ?? workspaceLocaleBeyondRegion(config, workspaceId, locale);
+}
+
+/**
  * The language the visitor answers to, from what they wrote (newest first):
  * their latest message that says it, by the rule a message's own answer
  * follows (German and French count as English where English is offered). Null
@@ -151,11 +171,57 @@ export async function earlierVisitorLocale(
   }
 }
 
+/** What the visitor wrote before a turn, and the language they read the widget in. */
+export interface VisitorTrail {
+  /** Their earlier messages, newest first. */
+  earlier: string[];
+  /** `ui_language` of the message the turn answers. */
+  uiLanguage: string | null;
+}
+
+/** For a turn that may answer in more than the region's languages (engine/contextStage.ts). Never throws. */
+export async function readVisitorTrail(
+  config: ServerConfig,
+  conversationId: string | null | undefined,
+  visitorMessageId: string | null | undefined,
+): Promise<VisitorTrail> {
+  const trail: VisitorTrail = { earlier: [], uiLanguage: null };
+  if (!conversationId) return trail;
+  try {
+    const { data } = await getServiceClient(config)
+      .from('conversation_messages')
+      .select('id, body, metadata, created_at')
+      .eq('conversation_id', conversationId)
+      .eq('sender_type', 'contact')
+      .order('created_at', { ascending: false })
+      .limit(EARLIER_MESSAGES_READ);
+    for (const row of (data || []) as Array<{ id?: string; body?: unknown; metadata?: { ui_language?: unknown } | null }>) {
+      if (row.id !== visitorMessageId) {
+        if (String(row.body || '').trim()) trail.earlier.push(String(row.body));
+      } else if (typeof row.metadata?.ui_language === 'string') trail.uiLanguage = row.metadata.ui_language;
+    }
+  } catch { /* the message itself decides */ }
+  return trail;
+}
+
+/** The language of the latest of these messages (newest first) that says one by itself, among all the AI may know. */
+export function earlierWrittenLanguage(textsNewestFirst: readonly string[], today: readonly string[], reads: string | null): string | null {
+  for (const text of textsNewestFirst) {
+    const language = certainLanguage(text) || suggestedLanguage(text, detectInputLanguageDetailed(text, { allowedLocales: today }), reads);
+    if (language) return language;
+  }
+  return null;
+}
+
 /**
  * The language a conversation's widget shows its visitor, for a run without
- * the visitor's own request (the operator's "Reply now", a draft): the
- * widget's one language when it has one, else the visitor's browser's. Null
- * when neither is known or offered. Never throws.
+ * the visitor's own request (the operator's "Reply now", a draft): what the
+ * widget spoke when they last wrote (`ui_language`, kept on their message
+ * while the Super Admin has set visitor languages up), else the widget's one
+ * language when it has one, else the visitor's browser's. A widget language
+ * the AI does not write in (a visitor language pack) is passed over, as in
+ * the visitor's own request (configSnapshot.ts visitorTextLocale). Null when
+ * none is known or offered. Never throws.
  */
 export async function conversationShownLocale(
   config: ServerConfig,
@@ -169,10 +235,17 @@ export async function conversationShownLocale(
   };
   try {
     const sb = getServiceClient(config);
+    if (conversationId) {
+      const { data: last } = await sb.from('conversation_messages')
+        .select('metadata').eq('conversation_id', conversationId).eq('sender_type', 'contact')
+        .order('created_at', { ascending: false }).limit(1).maybeSingle();
+      const spoken = offered((last as { metadata?: { ui_language?: unknown } | null } | null)?.metadata?.ui_language);
+      if (spoken) return spoken;
+    }
     const { data: widget } = await sb.from('widget_settings')
       .select('widget_language').eq('workspace_id', workspaceId).maybeSingle();
     const fixed = baseLocale((widget as { widget_language?: unknown } | null)?.widget_language);
-    if (fixed && fixed !== 'auto') return offered(fixed);
+    if (fixed && fixed !== 'auto' && (offered(fixed) || !isPackLanguage((widget as { widget_language?: unknown }).widget_language))) return offered(fixed);
     if (!conversationId) return null;
     const { data: conversation } = await sb.from('conversations')
       .select('visitor_session_id').eq('workspace_id', workspaceId).eq('id', conversationId).maybeSingle();

@@ -17,6 +17,7 @@ import KnowledgeQnaTab from '@/components/app/knowledge/KnowledgeQnaTab';
 import KnowledgeFilesTab from '@/components/app/knowledge/KnowledgeFilesTab';
 import { useKnowledgeAiTabs } from '@/components/app/knowledge/useKnowledgeAiTabs';
 import { isKbAiTab, kbTabFromParam, type KbTab } from '@/components/app/knowledge/knowledgeBaseTabs';
+import { TranslateLink } from '@/features/contentTranslation/TranslateLink';
 import { askFirst } from '@/features/unsaved/unsavedChanges';
 import { searchable, textMatcher } from '@/lib/searchText';
 import {
@@ -154,6 +155,7 @@ export default function KnowledgeBasePage() {
               <p className="text-sm text-muted-foreground mt-1.5 max-w-xl">
                 {t('knowledgeBase.subtitle')}
               </p>
+              {activeTab === 'articles' && may.manage && <TranslateLink kind="kb_article" className="mt-2 text-xs" />}
             </div>
           </div>
           {activeTab === 'articles' && may.manage && (

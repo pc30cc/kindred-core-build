@@ -61,16 +61,37 @@ import {
   resolveWidgetApiBase,
   resolveWidgetAssetBase,
 } from './public.js';
-import { getWidgetAssetName, getOptionalWidgetAssetName, getLoaderVersion, getRuntimeAssetName, runtimeDictLocale, widgetAssetUrl } from './manifest.js';
+import { getWidgetAssetName, getOptionalWidgetAssetName, getLoaderVersion, getRuntimeAssetName, runtimeDictLocale, visitorLanguageAssets, widgetAssetUrl } from './manifest.js';
 import { resolveEditionWidgetTemplateId, resolveWidgetTemplateId, widgetTemplateAssetKeys } from './presentationAssets.js';
 import { readChatTemplateRows } from './templateCatalog.js';
+import { bookingUrlFor, readBookingRows } from './booking.js';
+import { isVisitorLanguageShipped, readVisitorLanguageRows, visitorPackWords } from './visitorLanguages.js';
+import {
+  isPackLanguage,
+  NO_VISITOR_LANGUAGE_POLICY,
+  resolveVisitorLanguage,
+  visitorLanguage,
+  widgetVisitorLanguage,
+  type VisitorLanguagePolicy,
+  type WidgetVisitorLanguage,
+} from '../../../shared/visitorLanguages.js';
 import { EDITION_CHAT_WIDGET_TEMPLATES, chatWidgetTemplate, widgetDateHints, type ChatWidgetTemplate } from '../../../shared/widgetTemplates.js';
 import {
   resolveChatTemplateCatalog,
   resolveChatTemplateOptions,
+  visitorTopics,
   type ChatTemplateCatalog,
   type ChatTemplateOptions,
 } from '../../../shared/chatTemplateCatalog.js';
+import { NO_SNAPSHOT_FORMS, planHasForms, publicFormsConfig, type SnapshotForms } from './forms/publicForms.js';
+import { readWidgetForms } from './forms/store.js';
+import { planHasFlows, publicFlowsConfig, smartRulesWithFlows, startableFlows } from './flows/publicFlows.js';
+import { readLiveFlowIds } from './flows/store.js';
+import { publicShopConfig } from './shop/publicShop.js';
+import { publicTicketsConfig } from './tickets/publicTickets.js';
+import { publicControlsConfig } from './controls/controlParts.js';
+import { publicCallsConfig } from './calls/publicCalls.js';
+import { publicHomeCards, readHomeCards } from '../../../shared/widgetHomeCards.js';
 import { INTL_BRAND } from '../../../shared/internationalMode.js';
 import { resolveLauncherStyle } from '../../../shared/launcherStyles.js';
 import { onlineFirst, widgetTeamMembers, widgetTeamName } from '../../../shared/widgetTeam.js';
@@ -78,6 +99,9 @@ import { WEBYAR_BRAND, isWebyarKitEdition } from '../../../shared/webyarBrand.js
 import { resolveBrandAssets } from '../platformBrandAssets.js';
 import type { Edition } from '../../../shared/edition.js';
 import { isAuthoredWidgetText, resolveWelcomeMessage, widgetTextDefault } from '../../../shared/widgetTextDefaults.js';
+import { CONTENT_TRANSLATION_KEY } from '../../../shared/contentTranslation.js';
+import { contentTextsFor, NO_CONTENT_TEXTS, type ContentTexts } from '../contentTranslation/resolve.js';
+import { contentCardWords, contentHandoffPrechat, contentSmartRules, contentTemplateOptions } from './contentTexts.js';
 import { widgetWireColor } from '../../../shared/widgetColor.js';
 import { isPrechatFieldLocked, normalizePreChatPolicy } from '../../../shared/prechatPolicy.js';
 import { VISITOR_EMAIL_FEATURES_ENABLED } from '../../../shared/visitorEmail.js';
@@ -85,8 +109,11 @@ import { isPoweredByAllowedForPlan, buildPoweredByConfig } from './poweredBy.js'
 import {
   resolveWidgetEntitlements,
   applyWidgetEntitlementsToSettings,
+  planGives,
+  templateOptionsPlan,
   type WidgetEntitlements,
 } from './entitlements.js';
+import { templateOptionsForPlan, WIDGET_HELP_SEARCH_KEY, WIDGET_VISITOR_LANGUAGES_KEY } from '../../../shared/visitorWidgetPlanKeys.js';
 import { loadPublishedSmartRules, isSmartRuleUnexpired, type PublicSmartRule } from './smartEngagement.js';
 import { resolveEffectiveAiNudgePolicy } from './aiNudge/policy.js';
 import { businessHoursAllowedOf, resolveAvailability, resolveConversationQuotaFull, snapshotToWirePayload, type AvailabilitySnapshot } from './availability.js';
@@ -100,6 +127,7 @@ import {
   type WorkspaceAvailabilityPrefs,
 } from './customerAvailability.js';
 import { createStorageUrlResolver, hydrateUserAvatars, type StorageUrlResolver } from '../storage/urlResolver.js';
+import { homeCardImageUrls } from './homeCardImages.js';
 import { resolveAgentLogoUrl, type AgentMode } from '../ai-agent/settings.js';
 import {
   getPlatformAiAgentSettings,
@@ -110,6 +138,7 @@ import {
 import { PLATFORM_STATUS_UNAVAILABLE } from '../ai-agent/platformGuards.js';
 import { loadEffectiveCallChannels, type EffectiveCallChannels } from '../calls/controlPlane.js';
 import { getPlatformAllowedLocales, getPlatformEditionOrNull } from '../platformRegion.js';
+import { replyEstimateNow } from './replyEstimate.js';
 import { listWorkspaceConnections } from '../commerce/connectionSelection.js';
 import { getProviderDescriptor } from '../commerce/connectors/registry.js';
 import { isDirectProvider } from '../commerce/providers.js';
@@ -163,6 +192,29 @@ export const DEFAULT_WIDGET_SETTINGS = {
   fab_icon_color: '#ffffff',
   fab_image_storage_key: null as string | null,
   fab_image_url: null as string | null,
+  // Migration 460: no cards, and no measured reply time.
+  home_cards: [] as unknown,
+  reply_time_estimate_enabled: false,
+  // Migration 463: no shopping in the chat.
+  shop_cards_enabled: false,
+  shop_cart_enabled: false,
+  shop_coupons_enabled: false,
+  // Migration 464: no tickets.
+  ticket_mode: 'off',
+  ticket_form: {} as Record<string, unknown>,
+  // Migration 465: the chat keeps the controls it had.
+  chat_menu_enabled: false,
+  chat_window_enabled: false,
+  end_chat_enabled: false,
+  chat_export_enabled: false,
+  transcript_email_enabled: false,
+  rating_reminder_enabled: false,
+  rating_style: 'auto',
+  // Migration 466: no calls from the chat, and no screen shown in a call.
+  call_actions_enabled: false,
+  call_screen_share_enabled: false,
+  // Migration 461c: no page to book a time on.
+  booking_url: null as string | null,
   fab_text_color: '#ffffff',
   default_mode: 'chat',
   chat_enabled: true,
@@ -405,6 +457,12 @@ export interface WorkspaceWidgetSnapshot {
   team: TeamProfile[] | null;
   logoUrl: string | null;
   fabImageUrl: string | null;
+  /** The uploaded pictures of the home cards, by storage key (empty without any). */
+  homeImageUrls: ReadonlyMap<string, string>;
+  /** The workspace's own forms that are on, with the plan (migration 462). */
+  forms: SnapshotForms;
+  /** The guided flows that are live, with the plan (migration 462b). */
+  flowIds: string[];
   /** null = could not be read (resolves as every channel off). */
   callChannels: EffectiveCallChannels | null;
 }
@@ -426,6 +484,14 @@ export interface WidgetPlatformSnapshot {
   chatTemplates: Partial<Record<Edition, unknown>>;
   /** False while widget_edition_settings does not exist (before 275). */
   chatTemplatesReady: boolean;
+  /** The Super Admin's visitor languages per edition (shared/visitorLanguages.ts); empty before migration 461. */
+  visitorLanguages: Partial<Record<Edition, VisitorLanguagePolicy>>;
+  /** False while the column does not exist (before 461). */
+  visitorLanguagesReady: boolean;
+  /** Each brand's booking link (shared/widgetBooking.ts), for the platform's own workspace only; empty before migration 461c. */
+  bookingUrls: Partial<Record<Edition, string>>;
+  /** False while the column does not exist (before 461c). */
+  bookingReady: boolean;
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -529,8 +595,21 @@ function emptySnapshot(builtAt: number, degraded: boolean): WorkspaceWidgetSnaps
     team: null,
     logoUrl: null,
     fabImageUrl: null,
+    homeImageUrls: new Map(),
+    forms: NO_SNAPSHOT_FORMS,
+    flowIds: [],
     callChannels: null,
   };
+}
+
+/** The forms that are on; the departments a visitor may choose from only when one of them asks. */
+async function loadSnapshotForms(config: ServerConfig, sb: ServiceClient, workspaceId: string): Promise<SnapshotForms> {
+  const forms = await readWidgetForms(sb, workspaceId, { enabled: true });
+  const asks = forms.some((f) => f.document.fields.some((field) => field.type === 'department' && field.state !== 'hidden'));
+  if (!asks) return { forms, departments: [] };
+  const { resolveWidgetVisibleDepartments } = await import('../calls/departments.js');
+  const visible = await resolveWidgetVisibleDepartments(config, workspaceId, 'chat');
+  return { forms, departments: visible.map((d) => ({ id: d.id, label: d.name })) };
 }
 
 async function buildAiAgentInfo(
@@ -708,7 +787,7 @@ async function buildSnapshot(config: ServerConfig, workspaceId: string, ctx: Mem
   const chatMemberIdsRead: Promise<string[] | undefined> = needsPrefs && memberIds.length
     ? chatReceivingMemberIds(config, workspaceId, memberRows)
     : Promise.resolve(undefined);
-  const [prefsResult, chatMemberIds, teamResult, smart, aiProactive, aiAgent, logoUrl, fabImageUrl] = await Promise.all([
+  const [prefsResult, chatMemberIds, teamResult, smart, aiProactive, aiAgent, logoUrl, fabImageUrl, homeImageUrls, forms, flowIds] = await Promise.all([
     needsPrefs && memberIds.length
       ? readGlobalAvailabilityPrefs(sb, memberIds)
       : Promise.resolve({ data: [] as AvailabilityPrefsRow[], error: null }),
@@ -775,6 +854,25 @@ async function buildSnapshot(config: ServerConfig, workspaceId: string, ctx: Mem
           ? settings.fab_image_url.trim()
           : null))()
       : Promise.resolve(null),
+    // The home cards' uploaded pictures, derived the same way.
+    homeCardImageUrls(resolver, workspaceId, forConfig ? readHomeCards(settings.home_cards, workspaceId) : []),
+    // The workspace's own forms: read only for a plan that has them. A failed
+    // read leaves the widget its own forms, for the degraded lifetime.
+    forConfig && planHasForms(entitlements)
+      ? loadSnapshotForms(config, sb, workspaceId).catch((err: unknown) => {
+        console.error('[widget/config] forms read failed', err instanceof Error ? err.message : err);
+        degraded = true;
+        return NO_SNAPSHOT_FORMS;
+      })
+      : Promise.resolve(NO_SNAPSHOT_FORMS),
+    // The live flows, likewise: a failed read starts none.
+    forConfig && planHasFlows(entitlements)
+      ? readLiveFlowIds(sb, workspaceId).catch((err: unknown) => {
+        console.error('[widget/config] flows read failed', err instanceof Error ? err.message : err);
+        degraded = true;
+        return [] as string[];
+      })
+      : Promise.resolve([] as string[]),
   ]);
   note(prefsResult.error);
   if (teamResult.error || smart.error) degraded = true;
@@ -798,11 +896,14 @@ async function buildSnapshot(config: ServerConfig, workspaceId: string, ctx: Mem
     smart: { enabled: smart.enabled, rules: smart.rules },
     aiProactive,
     aiAgent,
-    availabilityPrefs: { memberIds, prefsByUser, chatMemberIds },
+    availabilityPrefs: { memberIds, prefsByUser, chatMemberIds, ...(membersResult.error || prefsResult.error || widgetResult.error ? { unread: true as const } : {}) },
     memberIds: new Set(memberIds.map((id) => id.toLowerCase())),
     team: teamResult.team,
     logoUrl,
     fabImageUrl,
+    homeImageUrls,
+    forms,
+    flowIds,
     callChannels,
   };
 }
@@ -866,11 +967,15 @@ const platformCache = new MemoCache<WidgetPlatformSnapshot>({
  * lifetime. A process that has never read it has nothing to keep.
  */
 let lastGoodChatTemplates: { builtAt: number; byEdition: Partial<Record<Edition, unknown>>; ready: boolean } | null = null;
+/** The visitor languages' last good read, for the same reason. */
+let lastGoodVisitorLanguages: { builtAt: number; byEdition: Partial<Record<Edition, VisitorLanguagePolicy>>; ready: boolean } | null = null;
+/** The booking links' last good read, likewise. */
+let lastGoodBooking: { builtAt: number; byEdition: Partial<Record<Edition, string>>; ready: boolean } | null = null;
 
 async function loadPlatformSnapshot(config: ServerConfig): Promise<WidgetPlatformSnapshot> {
   const builtAt = Date.now();
   const sb = getServiceClient(config);
-  const [widgetResult, preChat, namesResult, templateRows] = await Promise.all([
+  const [widgetResult, preChat, namesResult, templateRows, languageRows, bookingRows] = await Promise.all([
     // Single source of truth for widget URLs — never read platform_domains/branding for these.
     sb.from('widget_platform_settings')
       .select('widget_loader_base_url, widget_asset_base_url, widget_public_base_url, widget_api_base_url, default_welcome_message, powered_by_enabled, powered_by_text, powered_by_brand_text, powered_by_url')
@@ -885,12 +990,24 @@ async function loadPlatformSnapshot(config: ServerConfig): Promise<WidgetPlatfor
     // default template, as before). A failed read marks the snapshot
     // degraded (5 s) and serves the last good catalog meanwhile.
     readChatTemplateRows(sb),
+    // The visitor languages, read apart: their column is newer (461).
+    readVisitorLanguageRows(sb),
+    // The brands' booking links, apart for the same reason (461c).
+    readBookingRows(sb),
   ]);
   // An older build finishing late never replaces a newer good read.
   if (!templateRows.error && (!lastGoodChatTemplates || lastGoodChatTemplates.builtAt <= builtAt)) {
     lastGoodChatTemplates = { builtAt, byEdition: templateRows.byEdition, ready: templateRows.ready };
   }
   const catalogRows = templateRows.error && lastGoodChatTemplates ? lastGoodChatTemplates : templateRows;
+  if (!languageRows.error && (!lastGoodVisitorLanguages || lastGoodVisitorLanguages.builtAt <= builtAt)) {
+    lastGoodVisitorLanguages = { builtAt, byEdition: languageRows.byEdition, ready: languageRows.ready };
+  }
+  const languages = languageRows.error && lastGoodVisitorLanguages ? lastGoodVisitorLanguages : languageRows;
+  if (!bookingRows.error && (!lastGoodBooking || lastGoodBooking.builtAt <= builtAt)) {
+    lastGoodBooking = { builtAt, byEdition: bookingRows.byEdition, ready: bookingRows.ready };
+  }
+  const booking = bookingRows.error && lastGoodBooking ? lastGoodBooking : bookingRows;
   if (namesResult.error) {
     console.warn('[widget] platform brand name lookup failed:', namesResult.error.message);
   }
@@ -900,12 +1017,16 @@ async function loadPlatformSnapshot(config: ServerConfig): Promise<WidgetPlatfor
   }
   return {
     builtAt,
-    degraded: !!widgetResult.error || preChat.error || !!namesResult.error || templateRows.error,
+    degraded: !!widgetResult.error || preChat.error || !!namesResult.error || templateRows.error || languageRows.error || bookingRows.error,
     widget: (widgetResult.data as Record<string, unknown> | null) ?? null,
     preChatPolicy: preChat.value,
     names,
     chatTemplates: catalogRows.byEdition,
     chatTemplatesReady: catalogRows.ready,
+    visitorLanguages: languages.byEdition,
+    visitorLanguagesReady: languages.ready,
+    bookingUrls: booking.byEdition,
+    bookingReady: booking.ready,
   };
 }
 
@@ -947,6 +1068,8 @@ export function resolveEffectiveChatTemplate(
   platform: WidgetPlatformSnapshot,
   edition: Edition | null,
   settings: WidgetSettingsRow | null,
+  /** The plan's answer for the options that have a key of their own, whoever set them; null (unread): none of them. */
+  entitlements: WidgetEntitlements | null,
 ): EffectiveChatTemplate {
   const catalog = chatTemplateCatalogOf(platform, edition);
   const chosen = settings as { widget_template_id?: string | null; widget_template_options?: unknown } | null;
@@ -954,7 +1077,7 @@ export function resolveEffectiveChatTemplate(
   return {
     id,
     descriptor: chatWidgetTemplate(id),
-    options: resolveChatTemplateOptions(catalog, id, chosen?.widget_template_options),
+    options: templateOptionsForPlan(id, resolveChatTemplateOptions(catalog, id, chosen?.widget_template_options), templateOptionsPlan(entitlements)),
   };
 }
 
@@ -995,7 +1118,62 @@ export function widgetLocaleFor(
   return clampToPlatform(auto ? preferredPlatformLocale(acceptLanguage, platformLocales) || ws.locale : ws.widget_language, platformLocales);
 }
 
-/** widgetLocaleFor a request of the widget, from the cached snapshot; null when the settings cannot be read. */
+/** The Super Admin's visitor languages of an edition, from a platform snapshot; none for an edition that cannot be read. */
+export function editionVisitorLanguagePolicy(platform: WidgetPlatformSnapshot, edition: Edition | null): VisitorLanguagePolicy {
+  return (edition && platform.visitorLanguages?.[edition]) || NO_VISITOR_LANGUAGE_POLICY;
+}
+
+/** The same for one workspace: none while its plan does not have them, or cannot be read. */
+export function visitorLanguagePolicyOf(
+  platform: WidgetPlatformSnapshot, edition: Edition | null, entitlements: WidgetEntitlements | null,
+): VisitorLanguagePolicy {
+  if (!planGives(entitlements, WIDGET_VISITOR_LANGUAGES_KEY)) return NO_VISITOR_LANGUAGE_POLICY;
+  return editionVisitorLanguagePolicy(platform, edition);
+}
+
+/**
+ * The language a visitor reads the chat widget in (`ui_language` in the body
+ * of POST /bootstrap or the query of GET /config is their own pick), or null
+ * while the Super Admin has set none up: the widget then speaks as
+ * widgetLocaleFor says.
+ */
+export function visitorLanguageOf(
+  req: Request,
+  settings: { widget_language?: unknown; widget_languages?: unknown; locale?: unknown },
+  platform: WidgetPlatformSnapshot,
+  edition: Edition | null,
+  entitlements: WidgetEntitlements | null,
+): WidgetVisitorLanguage | null {
+  const asked = (req?.body as { ui_language?: unknown } | undefined)?.ui_language ?? req?.query?.ui_language;
+  return widgetVisitorLanguage({
+    policy: visitorLanguagePolicyOf(platform, edition, entitlements),
+    workspace: settings,
+    choice: typeof asked === 'string' ? asked.slice(0, 35) : undefined,
+    header: req?.headers?.['accept-language'],
+    shipped: isVisitorLanguageShipped,
+  });
+}
+
+/**
+ * The language of the bootstrap's own availability: the visitor's, else what
+ * the request says as before: a language only a pack has is then one the
+ * widget does not know (`und`), read as English and never as the pack's words
+ * or as what the owner wrote for English visitors.
+ */
+export function bootstrapLocaleHint(
+  req: Request, hint: string, { settings, entitlements }: Pick<WorkspaceWidgetSnapshot, 'settings' | 'entitlements'>, platform: WidgetPlatformSnapshot, edition: Edition | null,
+): string {
+  const language = settings ? visitorLanguageOf(req, settings as never, platform, edition, entitlements) : null;
+  return language?.id ?? (isPackLanguage(resolveVisitorLanguage(hint)) ? 'und' : hint);
+}
+
+/**
+ * widgetLocaleFor a request of the widget, from the cached snapshot; null when
+ * the settings cannot be read. This is the AI's reading (and the offline
+ * form's): the region's languages only, never the visitor's own pick of a
+ * widget language. A workspace that fixed its widget to a language the region
+ * does not have reads as automatic here, not as the region's first one.
+ */
 export async function visitorWidgetLocale(
   config: ServerConfig, workspaceId: string, acceptLanguage: unknown,
 ): Promise<string | null> {
@@ -1003,7 +1181,10 @@ export async function visitorWidgetLocale(
     const [snap, platformLocales] = await Promise.all([
       getWorkspaceWidgetSnapshot(config, workspaceId), getPlatformAllowedLocales(config),
     ]);
-    return snap.settings ? widgetLocaleFor(snap.settings, acceptLanguage, platformLocales) : null;
+    if (!snap.settings) return null;
+    const settings = snap.settings as { widget_language?: string | null; locale?: string | null };
+    const outside = isPackLanguage(settings.widget_language) && !platformLocales.includes(String(settings.widget_language).toLowerCase());
+    return widgetLocaleFor(outside ? { ...settings, widget_language: 'auto' } : settings, acceptLanguage, platformLocales);
   } catch {
     return null;
   }
@@ -1032,7 +1213,7 @@ export async function workspaceChatTemplate(config: ServerConfig, workspaceId: s
     const id = EDITION_CHAT_WIDGET_TEMPLATES[edition ?? 'iran'].default;
     return { id, descriptor: chatWidgetTemplate(id), options: {} };
   }
-  return resolveEffectiveChatTemplate(platform, edition, snap.settings);
+  return resolveEffectiveChatTemplate(platform, edition, snap.settings, snap.entitlements);
 }
 
 const quotaCache = new MemoCache<boolean | null>({
@@ -1162,6 +1343,52 @@ export interface WidgetConfigInputs {
 }
 
 /**
+ * The language a text for the visitor is written in when it has only the
+ * region's languages (the AI's, an e-mail's): the one the page says
+ * (`asked`), as far as the region has it, else visitorWidgetLocale. A widget
+ * that speaks a visitor language pack says that one here.
+ */
+export async function visitorTextLocale(
+  config: ServerConfig, workspaceId: string, asked: unknown, acceptLanguage: unknown,
+): Promise<string | null> {
+  const base = typeof asked === 'string' ? asked.trim().toLowerCase().split(/[-_]/)[0] : '';
+  if (base && (await getPlatformAllowedLocales(config)).includes(base)) return base;
+  return visitorWidgetLocale(config, workspaceId, acceptLanguage);
+}
+
+/** `config.language`: the language the widget speaks and, while the visitor may choose, the choices. */
+export interface WidgetLanguageConfig {
+  id: string;
+  dir: 'ltr' | 'rtl';
+  intl: string;
+  /** The loader's own sentences (loader.js LOADER_STRINGS), for a pack language only: it carries en, fa and tr. */
+  loader?: Record<string, string>;
+  /** Two or more languages to choose from, this one included; absent = no selector. */
+  options?: Array<{ id: string; name: string; dir: 'ltr' | 'rtl' }>;
+  /** This language's own file (`window.__gs_i18n[id]`), which a switch in the page loads; with `options` only. */
+  packUrl?: string;
+  /** The selector's stylesheet; with `options` only. */
+  styleUrl?: string;
+}
+
+function visitorLanguageConfig(ui: WidgetVisitorLanguage, assetUrl: (name: string | null) => string | null): WidgetLanguageConfig {
+  const { id, dir, intl } = visitorLanguage(ui.id);
+  const loader = visitorPackWords(id, 'loader');
+  // Only a language whose own file this build has can be switched to.
+  const options = ui.options.filter((option) => !!assetUrl(visitorLanguageAssets(option)?.pack ?? null));
+  const packUrl = assetUrl(visitorLanguageAssets(id)?.pack ?? null);
+  return {
+    id, dir, intl,
+    ...(loader ? { loader } : {}),
+    ...(options.length > 1 && packUrl ? {
+      options: options.map((option) => { const row = visitorLanguage(option); return { id: row.id, name: row.name, dir: row.dir }; }),
+      packUrl,
+      styleUrl: assetUrl(getWidgetAssetName('runtime-lang.css')) ?? undefined,
+    } : {}),
+  };
+}
+
+/**
  * The GET /api/widget/config body (and POST /bootstrap's inline `config`),
  * from the snapshot. Moved from the route; the output is unchanged apart
  * from the asset URLs (widgetAssetUrl) and the additive `modules.rt_*`.
@@ -1199,12 +1426,13 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
   // The team, with who of it is online; named below, in the widget's language.
   let teamOnline: Array<{ profile: TeamProfile; online: boolean }> = [];
   if (snap.team) {
+    // (Their status unread: nobody gets a dot, as the panel says neither online nor away.)
     // Resolve who's online right now so the widget can render a green status
     // dot on each avatar. Visitor-facing dots follow CUSTOMER availability
     // (manual status + schedule), never connection state.
     const presenceByUser = new Map<string, 'online' | 'offline'>();
     try {
-      const { available } = await listCustomerAvailableOperators(config, workspaceId, now, snap.availabilityPrefs);
+      const { available } = snap.availabilityPrefs.unread ? { available: [] } : await listCustomerAvailableOperators(config, workspaceId, now, snap.availabilityPrefs);
       for (const op of available) presenceByUser.set(op.user_id, 'online');
     } catch { /* presence is cosmetic — never fail the bootstrap */ }
     teamOnline = snap.team.map((p) => ({ profile: p, online: presenceByUser.get(p.id) === 'online' }));
@@ -1239,8 +1467,8 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
   const {
     id: templateId,
     descriptor: templateDescriptor,
-    options: templateOptions,
-  } = resolveEffectiveChatTemplate(platform, edition, ws);
+    options: resolvedTemplateOptions,
+  } = resolveEffectiveChatTemplate(platform, edition, ws, widgetEntitlements);
   // The track-order row (t2 home): asked only for a template with Core
   // features, so `default` / `intl` neither read commerce_connections nor
   // carry the key.
@@ -1272,18 +1500,73 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
   // Every server-side text of the payload (availability labels, the welcome,
   // the team's names) follows it, and so does the AI when a message does not
   // say its language (visitorWidgetLocale).
-  const effectiveLocale = widgetLocaleFor(ws, req?.headers?.['accept-language'], platformLocales);
+  // Once the Super Admin has set visitor languages up, they decide instead
+  // (visitorLanguageOf), and a pack language's words come from its pack.
+  const visitorUi = visitorLanguageOf(req, ws, platform, edition, widgetEntitlements);
+  const effectiveLocale = visitorUi?.id ?? widgetLocaleFor(ws, req?.headers?.['accept-language'], platformLocales);
+  const packServer = visitorUi ? visitorPackWords(effectiveLocale, 'server') : null;
+  // The workspace's own texts in that language, published and allowed by the
+  // plan (docs/visitor-widget/P2D.md §5.2). NO_CONTENT_TEXTS, which is most
+  // workspaces, changes nothing below: the body keeps its bytes. What the
+  // plan took out of `ws` has no translation either (an empty original).
+  const texts = await contentTextsFor(config, workspaceId, effectiveLocale, {
+    allowed: widgetEntitlements?.features[CONTENT_TRANSLATION_KEY],
+  });
+  const packOperator = packServer ? visitorPackWords(effectiveLocale, 'core')?.operator : undefined;
   // Online operators first so the stack leads with available staff; a member
   // without a name of their own is the widget's word for an operator, in
   // the language the widget speaks (`locale`; a `widgetLanguage` that names
   // one is the same).
   const teamMembers = onlineFirst(teamOnline.map(({ profile, online }) => ({
-    name: widgetTeamName(profile.fullName, effectiveLocale),
+    name: widgetTeamName(profile.fullName, effectiveLocale, packOperator),
     avatar: profile.avatar,
     online,
   })));
-  const effectiveWidgetLanguage =
-    platformLocales.length === 1
+  const forms = publicFormsConfig({
+    snapshot: snap.forms,
+    entitlements: widgetEntitlements,
+    attachments: ws.attachments_enabled === true,
+    texts,
+    language: effectiveLocale,
+    styleUrl: widgetAssetUrl(assetBase, getWidgetAssetName('runtime-form.css'), loaderVersion),
+  });
+  const startable = startableFlows(snap.flowIds, widgetEntitlements, ws.chat_enabled ?? true);
+  const flows = publicFlowsConfig(startable, effectiveLocale, widgetAssetUrl(assetBase, getWidgetAssetName('runtime-flow.css'), loaderVersion));
+  const shop = publicShopConfig({
+    entitlements: widgetEntitlements,
+    settings: ws,
+    language: effectiveLocale,
+    styleUrl: widgetAssetUrl(assetBase, getWidgetAssetName('runtime-shop.css'), loaderVersion),
+  });
+  const tickets = publicTicketsConfig({
+    entitlements: widgetEntitlements,
+    settings: ws,
+    language: effectiveLocale,
+    styleUrl: widgetAssetUrl(assetBase, getWidgetAssetName('runtime-ticket.css'), loaderVersion),
+    formStyleUrl: widgetAssetUrl(assetBase, getWidgetAssetName('runtime-form.css'), loaderVersion),
+  });
+  const calls = await publicCallsConfig(config, {
+    entitlements: widgetEntitlements,
+    settings: ws,
+    language: effectiveLocale,
+    styleUrls: {
+      actions: widgetAssetUrl(assetBase, getWidgetAssetName('runtime-calls.css'), loaderVersion),
+      share: widgetAssetUrl(assetBase, getWidgetAssetName('runtime-share.css'), loaderVersion),
+    },
+  });
+  const controls = publicControlsConfig({
+    entitlements: widgetEntitlements,
+    settings: ws,
+    templateId,
+    language: effectiveLocale,
+    styleUrl: widgetAssetUrl(assetBase, getWidgetAssetName('runtime-menu.css'), loaderVersion),
+    printStyleUrl: widgetAssetUrl(assetBase, getWidgetAssetName('runtime-print.css'), loaderVersion),
+    // Their items stand in the chat's menu, and a template without one gets it from here.
+    needed: !templateDescriptor?.coreFeatures && !!tickets,
+  });
+  const effectiveWidgetLanguage = visitorUi
+    ? (ws.widget_language && ws.widget_language !== 'auto' ? effectiveLocale : 'auto')
+    : platformLocales.length === 1
       ? platformLocales[0]
       : ws.widget_language && ws.widget_language !== 'auto'
         ? effectiveLocale
@@ -1315,6 +1598,9 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     edition === 'international' ? platformBrandName : platformBranding?.platform_name || '',
     poweredByPlanAllows && workspaceWantsPoweredBy,
   );
+  // The Super Admin's prefix is one text for every language: a pack language
+  // says its own (an empty prefix is the widget's own word).
+  if (poweredBy && packServer) poweredBy.text = '';
   // The International template credits the platform with its logo (the
   // RESPOK kit's horizontal mark, the one the app's launch screen wears;
   // the "color" variant, drawn for the widget's light surface). Absolute:
@@ -1324,7 +1610,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     // A template wearing the Open logo (its option logoDirection, t1-intl /
     // t2-intl only) credits with the Open lockup, so the footer agrees with
     // the launcher.
-    if ((templateOptions as { logoDirection?: unknown }).logoDirection === 'open') {
+    if ((resolvedTemplateOptions as { logoDirection?: unknown }).logoDirection === 'open') {
       (poweredBy as typeof poweredBy & { logo?: string }).logo = `${assetBase}${INTL_BRAND.horizontalOpen.light}`;
     }
   }
@@ -1352,6 +1638,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     businessHoursAllowed: businessHoursAllowedOf(snap.entitlements),
     availabilityPrefs: snap.availabilityPrefs,
     now,
+    texts,
   });
   // Dates: Jalali in Tehran time for Persian in the Iranian edition (as
   // before); Gregorian in the visitor's own zone in the International one.
@@ -1359,7 +1646,43 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
   // The launcher's look (shared/launcherStyles.ts): what the row says,
   // normalised (an unknown icon is `chat`, a pill needs its text). `ws` has
   // the plan applied, so without widget_launcher_icon it is a chat circle.
+  const aiAgent = aiAgentNow(snap.aiAgent, aiPlatform, availability.state);
+  // A topic that names the AI, or a page, is only that while it is there
+  // (visitorTopics); `topics` is absent where the template has none.
+  const optionsInLanguage = contentTemplateOptions(texts, resolvedTemplateOptions);
+  const templateOptions = optionsInLanguage.topics
+    ? {
+      ...optionsInLanguage,
+      topics: visitorTopics(optionsInLanguage.topics, {
+        aiAnswers: aiAgent.visitorFacing,
+        locale: effectiveLocale,
+        contact: packServer?.topicContact,
+        booking: await bookingUrlFor(config, { platform, edition, workspaceId, settings: ws, topics: optionsInLanguage.topics }),
+        flows: startable,
+        callback: calls?.actions === true,
+      }),
+    }
+    : optionsInLanguage;
+  const homeCards = publicHomeCards({
+    cards: readHomeCards(ws.home_cards, workspaceId),
+    locales: [effectiveLocale, ws.locale],
+    imageUrl: (key) => snap.homeImageUrls.get(key),
+    chatEnabled: ws.chat_enabled ?? true,
+    kbEnabled: ws.kb_enabled ?? true,
+    flows: startable,
+    words: contentCardWords(texts, effectiveLocale),
+  });
+  // The estimated reply time (P1 §5): opt-in, and only while the owner wrote
+  // no reply time of their own ('' hides the line).
+  const replyEstimate = ws.reply_time_estimate_enabled === true && typeof ws.reply_time_text !== 'string'
+    ? await replyEstimateNow(config, workspaceId, ws, now)
+    : null;
+  const language = visitorUi ? visitorLanguageConfig(visitorUi, assetUrl) : null;
   const launcher = resolveLauncherStyle({ shape: ws.fab_shape, icon: ws.fab_icon, label: ws.fab_label });
+  // Only a text the owner wrote has a translation; the defaults are the widget's own words in every language.
+  const welcome = isAuthoredWidgetText(ws.welcome_message, 'welcome')
+    ? texts.find('widget_text', '', 'welcome', ws.welcome_message)
+    : null;
   const widgetConfig = {
     enabled: true,
     workspaceId,
@@ -1395,27 +1718,39 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     // `widget_settings.logo_url` (an operator-typed external link) or the
     // workspace's own logo derived from its storage key — snapshot.
     logoUrl: snap.logoUrl,
-    launcherText: resolveLocalizedDefault(
-      ws.launcher_text,
-      'launcher',
-      effectiveLocale,
-    ),
+    launcherText: packServer
+      ? (isAuthoredWidgetText(ws.launcher_text, 'launcher') ? ws.launcher_text.trim() : packServer.launcher)
+      : resolveLocalizedDefault(
+        ws.launcher_text,
+        'launcher',
+        effectiveLocale,
+      ),
     // The workspace's own welcome, else the Super Admin's platform default,
     // else the built-in one in the widget's language: one rule with the
     // panel's placeholder (shared/widgetTextDefaults.ts). An English seed
     // left in a row counts as unset in every language.
-    welcomeMessage: resolveWelcomeMessage(ws.welcome_message, platformWidget?.default_welcome_message, effectiveLocale),
+    welcomeMessage: welcome?.trim() ?? (packServer
+      ? (isAuthoredWidgetText(ws.welcome_message, 'welcome') ? ws.welcome_message.trim() : packServer.welcome)
+      : resolveWelcomeMessage(ws.welcome_message, platformWidget?.default_welcome_message, effectiveLocale)),
     // Workspace-authored reply-time note for the widget header. An explicit
     // empty string means "hide it"; NULL (never configured) falls back to
     // the locale default in the presentation layer.
-    replyTimeText: typeof ws.reply_time_text === 'string' ? ws.reply_time_text.trim() : null,
+    replyTimeText: typeof ws.reply_time_text === 'string'
+      ? texts.text('widget_text', '', 'reply_time', ws.reply_time_text).trim()
+      : null,
+    // Additive, only with something to say (shared/replyEstimate.ts): minutes
+    // the widget then says beside whether the team is there.
+    ...(replyEstimate ? { replyEstimate } : {}),
 
     greetingMessage: ws.greeting_message || '',
-    placeholderText: ws.placeholder_text || '',
-    offlineMessage: ws.offline_message || '',
+    placeholderText: texts.text('widget_text', '', 'placeholder', ws.placeholder_text) || '',
+    offlineMessage: texts === NO_CONTENT_TEXTS ? ws.offline_message || '' : availability.offline_message,
     position: ws.position || 'bottom-right',
     locale: effectiveLocale,
     widgetLanguage: effectiveWidgetLanguage,
+    // Additive, only once the Super Admin has set visitor languages up
+    // (docs/visitor-widget/P2A.md §5.2).
+    ...(language ? { language } : {}),
     loaderVersion,
     theme: ws.theme || 'modern',
     fab: {
@@ -1425,7 +1760,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
       // The agent's face is a person's silhouette (runtime-fab.css), never a
       // letter (owner, 2026-10-24): no `initial` is sent, not even the
       // workspace's.
-      label: ws.fab_label || '',
+      label: texts.text('widget_text', '', 'launcher_label', ws.fab_label) || '',
       chatLabel: ws.fab_chat_label || '',
       helpLabel: ws.fab_help_label || '',
       scale: ws.fab_scale ?? 100,
@@ -1504,7 +1839,8 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     // The runtime in the language the widget speaks (the build's
     // runtime-<locale>.js, from the same `widgetLanguage` and `locale` this
     // body gives it), else the full runtime.js (manifest.ts).
-    runtimeUrl: assetUrl(getRuntimeAssetName(runtimeDictLocale(effectiveWidgetLanguage, effectiveLocale))),
+    runtimeUrl: assetUrl((packServer && visitorLanguageAssets(effectiveLocale)?.runtime)
+      || getRuntimeAssetName(runtimeDictLocale(effectiveWidgetLanguage, effectiveLocale))),
     styleUrl: assetUrl(runtimeCssName),
     callRuntimeUrl: assetUrl(callRuntimeJsName),
     templateId,
@@ -1515,6 +1851,33 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     // store that can answer order questions (getStoreOrders); absent
     // otherwise, so other payloads are unchanged.
     ...(trackOrder ? { commerce: { trackOrder: true } } : {}),
+    // Additive, only while the workspace has cards to show at the end of the
+    // home screen (shared/widgetHomeCards.ts): the cards in the widget's
+    // language and their stylesheet, which Core asks for with `modules.home`
+    // when the home screen is first drawn in an open panel.
+    ...(homeCards.length ? { homeCards, homeStyleUrl: assetUrl(getWidgetAssetName('runtime-home.css')) } : {}),
+    // Additive, only for a workspace with a form of its own that is on and a
+    // plan that has them (docs/visitor-widget/P3A.md §4), with `modules.form`.
+    ...(forms ? { forms } : {}),
+    // Additive, only for a workspace with a live guided flow and a plan that
+    // has them (docs/visitor-widget/P3B.md §4.1), with `modules.flow`.
+    ...(flows ? { flows } : {}),
+    // Additive, only while the workspace turned shopping in the chat on and
+    // its plan has it (docs/visitor-widget/P4.md §4), with `modules.shop`.
+    ...(shop ? { shop } : {}),
+    // Additive, only while the workspace offers tickets and its plan has them
+    // (docs/visitor-widget/P5.md §4), with `modules.ticket` and `modules.form`.
+    ...(tickets ? { tickets } : {}),
+    // Additive, only while the workspace turned one of the chat's own controls
+    // on and its plan has it (docs/visitor-widget/P6.md §4), with `modules.menu`.
+    ...(controls ? { controls } : {}),
+    // Additive, only while the workspace turned calls from the chat or a shown
+    // screen on and its plan has it (docs/visitor-widget/P7.md §5.1), with
+    // `modules.calls` and `modules.share`.
+    ...(calls ? { calls } : {}),
+    // Additive, only for a plan with it: the help list's search field in the
+    // templates that had none (t1 and t2 always draw theirs).
+    ...(!templateDescriptor?.coreFeatures && planGives(widgetEntitlements, WIDGET_HELP_SEARCH_KEY) ? { helpSearch: true } : {}),
     // Additive, only while visitor email is switched on (shared/visitorEmail.ts;
     // off since 2026-10-21): the away thread's "where should the reply go"
     // email step (runtime-late.js) is drawn only then. Absent otherwise.
@@ -1556,6 +1919,32 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
         late: assetUrl(getWidgetAssetName('runtime-late.js')),
         extras: assetUrl(getWidgetAssetName(templateDescriptor.extras)),
       } : {}),
+      ...(homeCards.length ? { home: assetUrl(getWidgetAssetName('runtime-home.js')) } : {}),
+      // The place in the queue for a template without Core features (the
+      // others have it in their late pack), only while its option is on;
+      // requested when the server says the visitor is waiting.
+      ...(templateOptions.queuePlace && !templateDescriptor?.coreFeatures ? { queue: assetUrl(getWidgetAssetName('runtime-queue.js')) } : {}),
+      // The language selector, only while the visitor has something to choose.
+      ...(language?.options ? { lang: assetUrl(getWidgetAssetName('runtime-lang.js')) } : {}),
+      ...(forms || tickets ? { form: assetUrl(getWidgetAssetName('runtime-form.js')) } : {}),
+      ...(flows ? { flow: assetUrl(getWidgetAssetName('runtime-flow.js')) } : {}),
+      ...(shop ? { shop: assetUrl(getWidgetAssetName('runtime-shop.js')) } : {}),
+      ...(tickets ? { ticket: assetUrl(getWidgetAssetName('runtime-ticket.js')) } : {}),
+      ...(controls ? { menu: assetUrl(getWidgetAssetName('runtime-menu.js')) } : {}),
+      ...(controls?.window ? { window: assetUrl(getWidgetAssetName('runtime-window.js')) } : {}),
+      ...(controls?.export ? { print: assetUrl(getWidgetAssetName('runtime-print.js')) } : {}),
+      ...(calls?.actions ? { calls: assetUrl(getWidgetAssetName('runtime-calls.js')) } : {}),
+      ...(calls?.share ? { share: assetUrl(getWidgetAssetName('runtime-share.js')) } : {}),
+      // Core's own parts for these (runtime.js `corePart`): the loader brings
+      // them with the files of the first open.
+      ...(forms || tickets ? { 'part-forms': assetUrl(getWidgetAssetName('runtime-part-forms.js')) } : {}),
+      ...(flows ? { 'part-flows': assetUrl(getWidgetAssetName('runtime-part-flows.js')) } : {}),
+      ...(shop ? { 'part-shop': assetUrl(getWidgetAssetName('runtime-part-shop.js')) } : {}),
+      ...(tickets ? { 'part-tickets': assetUrl(getWidgetAssetName('runtime-part-tickets.js')) } : {}),
+      ...(controls || tickets || (calls && templateDescriptor?.coreFeatures) ? { 'part-controls': assetUrl(getWidgetAssetName('runtime-part-controls.js')) } : {}),
+      ...(language?.options ? { 'part-lang': assetUrl(getWidgetAssetName('runtime-part-lang.js')) } : {}),
+      ...(homeCards.length ? { 'part-home': assetUrl(getWidgetAssetName('runtime-part-home.js')) } : {}),
+      ...(calls ? { 'part-calls': assetUrl(getWidgetAssetName('runtime-part-calls.js')) } : {}),
       rt_resolver: assetUrl(getWidgetAssetName('runtime-rt-resolver.js')),
       rt_centrifugo: assetUrl(getWidgetAssetName('runtime-rt-centrifugo.js')),
       rt_supabase: assetUrl(getWidgetAssetName('runtime-rt-supabase.js')),
@@ -1568,14 +1957,17 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
       engineUrl: smartPayload.enabled
         ? assetUrl(smartEngineName)
         : null,
-      rules: smartPayload.rules,
+      rules: smartRulesWithFlows(contentSmartRules(texts, smartPayload.rules, effectiveLocale), startable),
       // AI Proactive Nudge — PublicAiProactive only, see resolveEffectiveAiNudgePolicy.
       aiProactive: aiProactiveSnapshot,
     },
     // Phase 4 — AI Agent snapshot. Used by the widget runtime to decide
     // whether to suppress the generic welcome greeting (the AI intro will
     // take its place after pre-chat).
-    aiAgent: aiAgentNow(snap.aiAgent, aiPlatform, availability.state),
+    aiAgent: texts === NO_CONTENT_TEXTS ? aiAgent : {
+      ...aiAgent,
+      handoffPrechatMessageLocalized: contentHandoffPrechat(texts, aiAgent.handoffPrechatMessageLocalized, effectiveLocale),
+    },
   };
 
   return { status: 200, body: widgetConfig };
@@ -1630,6 +2022,8 @@ export async function bootstrapAvailability(
   localeHint: string,
   now: Date,
   quotaFull: boolean | null,
+  /** The workspace's published texts for this visitor (visitorContentTexts). */
+  texts?: ContentTexts,
 ): Promise<ReturnType<typeof snapshotToWirePayload>> {
   const availability = await resolveAvailability(config, {
     workspaceId,
@@ -1638,6 +2032,7 @@ export async function bootstrapAvailability(
     businessHoursAllowed: businessHoursAllowedOf(snap.entitlements),
     availabilityPrefs: snap.availabilityPrefs,
     now,
+    texts,
   });
   return snapshotToWirePayload(availability, { quota_full: quotaFull });
 }
@@ -1716,6 +2111,8 @@ export function __resetWidgetConfigCachesForTests(): void {
   snapshots.clear();
   platformCache.clear();
   lastGoodChatTemplates = null;
+  lastGoodVisitorLanguages = null;
+  lastGoodBooking = null;
   quotaCache.clear();
   storeOrdersCache.clear();
   rebuildGate.reset();

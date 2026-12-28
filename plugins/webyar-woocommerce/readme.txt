@@ -6,7 +6,7 @@ Tested up to: 6.7
 Requires PHP: 7.4
 WC requires at least: 8.0
 WC tested up to: 9.4
-Stable tag: 1.2.7
+Stable tag: 1.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -46,6 +46,11 @@ License URI: https://www.gnu.org/licenses/gpl-2.0.html
 ۴. وارد حساب کاربری خود شوید، ورک‌اسپیس مدنظر را انتخاب کنید و سطوح دسترسی را تأیید کنید.
 
 == Changelog ==
+
+= 1.3.0 =
+* Customers can add a product to their cart from the chat. It is off until you turn it on in the plugin's settings and in WebYar.
+* The price, the options and the stock are always your store's own, checked again at the moment of adding. The chat never places an order.
+* On a product page, the chat knows which product the customer is looking at.
 
 = 1.2.7 =
 * Only products visitors can find in the store are sent: published, not hidden, not password-protected. After updating, press "Sync products" once to remove the others sent before.
@@ -91,6 +96,11 @@ License URI: https://www.gnu.org/licenses/gpl-2.0.html
 * First release of the WebYar store connection.
 
 == Changelog fa_IR ==
+
+= 1.3.0 =
+* مشتری می‌تواند محصول را از داخل گفتگو به سبد خریدش اضافه کند. تا وقتی آن را در تنظیمات افزونه و در وب‌یار روشن نکنید، خاموش است.
+* قیمت، گزینه‌ها و موجودی همیشه از خود فروشگاه خوانده می‌شود و هنگام افزودن دوباره بررسی می‌شود. گفتگو هیچ سفارشی ثبت نمی‌کند.
+* در صفحه‌ی محصول، گفتگو می‌داند مشتری کدام محصول را می‌بیند.
 
 = 1.2.7 =
 * فقط محصولاتی فرستاده می‌شوند که بازدیدکننده در فروشگاه می‌بیند: منتشرشده، غیرپنهان و بدون رمز. پس از به‌روزرسانی یک بار «همگام‌سازی محصولات» را بزنید تا بقیه حذف شوند.

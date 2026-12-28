@@ -49,6 +49,8 @@ away answers now (`aiAgent`, from that availability; an open page hears it as
 `apiBase` / `assetBase` from the request, the locale clamp, and everything about
 the visitor: token, cookies, origin checks.
 
+A screen shown in a call reads its switch and its plan key from the workspace snapshot too (`server/services/calls/screenShareGate.ts`): whoever shows asks again every 30 s, so a switch or a plan that is turned off ends a running share within about a minute (`docs/visitor-widget/P7.md` §4.2).
+
 Rules common to the three caches:
 
 - **Stale-while-revalidate.** Past its lifetime a GOOD entry is still served
@@ -164,6 +166,11 @@ cannot rotate through its own /64. Per minute:
 | `upload` | attachments | 10 | 10 | 40 |
 | `transcript` | POST /conversations/:id/transcript (per 10 minutes) | 3 | 3 | 10 |
 | `kb_suggest` | GET /kb-suggest (instant answers) | 30 | 30 | 300 |
+| `shop` | POST /shop/products, /shop/coupon (cards in a chat) | 60 | 60 | 600 |
+| `shop_cart` | POST /shop/cart/authorize (opening and adding; prices share the last one for 90 s) | 30 | 30 | 300 |
+| `tickets` | GET /tickets (a visitor's own tickets and the form); POST /tickets counts under `message` | 30 | 30 | 300 |
+| `chat_end` | POST /conversations/:id/close (the visitor ends their own chat) | 10 | 10 | 100 |
+| `chat_export` | GET /conversations/:id/export (the chat, to be printed) | 6 | 6 | 60 |
 
 GET /kb-suggest (instant answers while a first message is written) has its own
 bucket and its own process ceiling: the help center's `/api/widget/kb/*` routes

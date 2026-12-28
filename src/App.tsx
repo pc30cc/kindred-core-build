@@ -81,6 +81,7 @@ const KnowledgeBasePage = lazyPage(() => import("@/pages/app/KnowledgeBasePage")
 const KnowledgeArticleEditorPage = lazyPage(() => import("@/pages/app/knowledge/ArticleEditorPage"));
 const KnowledgeAiBuilderPage = lazyPage(() => import("@/pages/app/knowledge/AiBuilderPage"));
 const WidgetPage = lazyPage(() => import("@/pages/app/WidgetPage"));
+const TranslationsPage = lazyPage(() => import("@/pages/app/TranslationsPage"));
 const PluginsPage = lazyPage(() => import("@/pages/app/PluginsPage"));
 const PluginDetailPage = lazyPage(() => import("@/pages/app/PluginDetailPage"));
 // AI Agent (Phase 1 foundation)
@@ -241,6 +242,7 @@ const WORKSPACE_PAGES: Record<string, Preloadable> = {
   contacts: ContactsPage,
   visitors: VisitorsPage,
   widget: WidgetPage,
+  translations: TranslationsPage,
   plugins: PluginsPage,
   billing: BillingPage,
   seo: SeoPage,
@@ -578,6 +580,9 @@ const App = ({ initialLocale, initialTranslations }: AppProps) => (
                 <Route path="contacts/:id" element={<PlanLockedOverlay moduleKey="contacts"><ContactDetailPage /></PlanLockedOverlay>} />
                 <Route path="visitors" element={<PlanLockedOverlay moduleKey="visitor_tracking"><VisitorsPage /></PlanLockedOverlay>} />
                 <Route path="widget" element={<RequireWorkspaceAdmin><PlanLockedOverlay channelKey="chat_widget"><WidgetPage /></PlanLockedOverlay></RequireWorkspaceAdmin>} />
+                {/* The workspace's own texts in several languages: also for whoever edits only
+                    the help center (the server says which texts), and it says itself what the plan lacks. */}
+                <Route path="translations" element={<TranslationsPage />} />
                 <Route path="plugins" element={<RequireWorkspaceAdmin><PluginsPage /></RequireWorkspaceAdmin>} />
                 <Route path="plugins/:pluginId" element={<RequireWorkspaceAdmin><PluginDetailPage /></RequireWorkspaceAdmin>} />
                 <Route path="billing" element={<RequireWorkspaceAdmin><BillingPage /></RequireWorkspaceAdmin>} />

@@ -15,6 +15,8 @@ export const LIVEKIT_NAME = 'vendor/livekit-client.umd.min.4e5f6a7b.js';
 
 export interface CallWidgetBuildManifest {
   files: Record<string, string>;
+  /** The visitor languages' one hash, then each file's own part: "<hash> ar de pt-br" is runtime-i18n-de.<hash>.js; absent without a pack. */
+  packs?: string;
   livekit: string | null;
   fonts: string | null;
 }

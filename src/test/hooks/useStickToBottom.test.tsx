@@ -16,6 +16,8 @@ import { useStickToBottom } from '@/hooks/useStickToBottom';
  */
 
 let resizeCallbacks: Array<() => void> = [];
+/** Which observers were asked to watch an element. */
+let watched = new Map<Element, Array<() => void>>();
 
 class FakeResizeObserver {
   private fire: () => void;
@@ -23,7 +25,7 @@ class FakeResizeObserver {
     this.fire = () => this.cb();
     resizeCallbacks.push(this.fire);
   }
-  observe() { /* single element per test */ }
+  observe(el: Element) { watched.set(el, [...(watched.get(el) ?? []), this.fire]); }
   // A real disconnect stops delivering. The fake has to as well, or a hook
   // that re-attaches looks like one that fires twice.
   disconnect() { resizeCallbacks = resizeCallbacks.filter((f) => f !== this.fire); }
@@ -59,6 +61,7 @@ function setup(props: Harness) {
 beforeEach(() => {
   calls = [];
   resizeCallbacks = [];
+  watched = new Map();
   // The hook's effects run during render(), so every stub has to be on the
   // prototype before the first one mounts. jsdom also reports 0 for every
   // layout box, so give elements a real shape — otherwise "am I at the
@@ -150,6 +153,31 @@ describe('content that lands late', () => {
     calls = [];
     act(() => { resizeCallbacks.forEach((fire) => fire()); });
     expect(calls).toEqual([{ top: CONTENT_HEIGHT, behavior: 'auto' }]);
+  });
+
+  it('re-pins when the pane itself gets shorter, as the message box under it grows', () => {
+    const { el } = setup({ conversationKey: 'c1', revision: 1 });
+    act(() => { el.dispatchEvent(new Event('scroll')); });
+    calls = [];
+    act(() => { (watched.get(el) ?? []).forEach((fire) => fire()); });
+    expect(calls).toEqual([{ top: CONTENT_HEIGHT, behavior: 'auto' }]);
+  });
+
+  it('a scroll event on the way down, or after a change of size, does not count as leaving the end', () => {
+    const { el } = setup({ conversationKey: 'c1', revision: 1 });
+    act(() => { el.dispatchEvent(new Event('scroll')); });
+    const grown = (px: number) => Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => CONTENT_HEIGHT + px });
+    const repins = () => { calls = []; act(() => { resizeCallbacks.forEach((fire) => fire()); }); return calls.length; };
+    grown(300);
+    act(() => { el.dispatchEvent(new Event('scroll')); });
+    expect(repins()).toBe(1);
+    el.scrollTop += 100;
+    act(() => { el.dispatchEvent(new Event('scroll')); });
+    expect(repins()).toBe(1);
+    // The reader's own way up still is.
+    el.scrollTop -= 200;
+    act(() => { el.dispatchEvent(new Event('scroll')); });
+    expect(repins()).toBe(0);
   });
 
   it('does not re-pin under a reader who scrolled up', () => {

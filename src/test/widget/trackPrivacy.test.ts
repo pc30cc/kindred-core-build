@@ -13,6 +13,8 @@
  *     with consent, whatever the workspace's setting;
  *   - a database before migration 281 (no such columns) reads the settings
  *     again without them, and the defaults apply;
+ *   - Smart Engagement's figures, the AI nudges and the live presence follow
+ *     the same setting; a page from before they said it is not dropped;
  *   - a crawler Bot analytics names is answered ok and nothing is read or
  *     stored for it: page view, session, presence, event, nudge.
  *
@@ -90,7 +92,8 @@ vi.mock('../../../server/services/billing/visitorLimit.js', async (orig) => ({
 
 const { widgetRouter } = await import('../../../server/routes/widget.js');
 const { createSessionToken } = await import('../../../server/services/widget/security.js');
-const { trackedPage, trackedReferrer, trackingAllowed } = await import('../../../server/services/widget/trackingPrivacy.js');
+const { trackedPage, trackedReferrer, trackingAllowed, trackingAllowedOrOlderPage } = await import('../../../server/services/widget/trackingPrivacy.js');
+const { issueVisitorCredential } = await import('../../../server/services/widget/visitorIdentity.js');
 // /event reads the settings through the workspace's widget snapshot.
 const { __resetWidgetConfigCachesForTests } = await import('../../../server/services/widget/configSnapshot.js');
 
@@ -300,6 +303,48 @@ describe('POST /event (gsAnalytics.track): the same rules', () => {
   });
 });
 
+describe('POST /smart/event, POST /nudge/evaluate and PUT /action: the same setting', () => {
+  const send = (method: 'post' | 'put', path: string, body: Row, headers: Record<string, string> = {}) => {
+    __resetWidgetConfigCachesForTests();
+    db.ops.length = 0;
+    let r = request(app)[method](`/api/widget/${path}`).set('Origin', ORIGIN).set('X-Widget-Token', createSessionToken(WS, ORIGIN)).set('X-Forwarded-For', '45.33.32.156');
+    for (const [k, v] of Object.entries(headers)) r = r.set(k, v);
+    return r.send({ workspace_id: WS, ...body });
+  };
+  const signed = () => issueVisitorCredential({ v: VISITOR, w: WS, iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 3600 });
+  const figure = (over: Row, headers?: Record<string, string>) => send('post', 'smart/event', { rule_id: VISITOR, rule_version: 1, event_type: 'shown', idempotency_key: 'k-123456', ...over }, headers);
+  const nudge = (over: Row, headers?: Record<string, string>) => send('post', 'nudge/evaluate', over, headers);
+  const beat = (over: Row, headers?: Record<string, string>) => send('put', 'action', { action: 'heartbeat', session_id: 'sess-1', current_page: '/a', ...over }, { 'x-widget-visitor': signed(), ...headers });
+  async function refused(over: Row, headers?: Record<string, string>) {
+    for (const [name, call, body] of [['smart/event', figure, { ok: true, tracked: false }], ['nudge/evaluate', nudge, { decision: 'suppress' }], ['action', beat, { ok: true, tracked: false }]] as const) {
+      const res = await call(over, headers);
+      expect([res.status, res.body], name).toEqual([200, body]);
+      expect(writes(), name).toEqual([]);
+    }
+  }
+  async function taken(over: Row, headers?: Record<string, string>) {
+    for (const [name, call] of [['smart/event', figure], ['action', beat]] as const) expect((await call(over, headers)).body, name).not.toHaveProperty('tracked');
+  }
+
+  it('hold while the workspace waits for consent and nothing was said, and after a no', async () => {
+    settings({ tracking_requires_consent: true });
+    await refused({ consent: null });
+    await refused({ consent: false });
+    await taken({ consent: true });
+    // A page from before these requests said it sends them only once it may.
+    await taken({});
+  });
+
+  it('on the default setting only a no or the browser\'s signal holds them', async () => {
+    settings();
+    await taken({ consent: null });
+    await taken({});
+    await refused({ consent: false });
+    await refused({ consent: null }, { 'Sec-GPC': '1' });
+    await taken({ consent: true }, { 'Sec-GPC': '1' });
+  });
+});
+
 describe('the helpers', () => {
   it('trackedPage keeps the path (and the query only when asked), never the fragment', () => {
     expect(trackedPage('/a/b?x=1#y', false)).toBe('/a/b');
@@ -327,6 +372,9 @@ describe('the helpers', () => {
     expect(trackingAllowed(req(), asks, true)).toBe(true);
     expect(trackingAllowed(req('1'), free, undefined)).toBe(false);
     expect(trackingAllowed(req('1'), free, true)).toBe(true);
+    // Only an absent word is an older page; null is "nothing was said".
+    expect([trackingAllowedOrOlderPage(req(), free, null), trackingAllowedOrOlderPage(req('1'), free, null), trackingAllowedOrOlderPage(req(), asks, null)]).toEqual([true, false, false]);
+    expect(trackingAllowedOrOlderPage(req('1'), asks, undefined)).toBe(true);
     // Only `true` is consent.
     expect(trackingAllowed(req(), asks, 'yes')).toBe(false);
   });

@@ -76,6 +76,7 @@ function makeFakeSupabase() {
         return b;
       },
       single: async () => ({ data: { ...settingsRow }, error: null }),
+      maybeSingle: async () => ({ data: { ...settingsRow }, error: null }),
     };
     return b;
   }

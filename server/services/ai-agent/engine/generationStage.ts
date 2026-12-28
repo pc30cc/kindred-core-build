@@ -35,7 +35,7 @@ import {
   createRealActionRunner, createConversationIdempotencyStore, readExecutedActionKeys,
   wantsBusinessHours, renderToolResults, businessHoursToolResult, BUSINESS_HOURS_DIRECTIVE, type GateContext,
 } from '../actions/index.js';
-import { resolveHandoffAckMessage, pickActionNotDone, pickHandoffAck, ownerFallbackMessage, undeliveredReplyOutcome } from './helpers.js';
+import { resolveHandoffAckMessage, pickActionNotDone, pickHandoffAck, ownerFallbackLine, undeliveredReplyOutcome } from './helpers.js';
 import { runCommerceToolStage } from '../commerce-tools/runner.js';
 import { runWhmcsToolStage, hasWhmcsData, intentForAccountData, type WhmcsStageResult } from '../commerce-tools/whmcsRunner.js';
 import { listWorkspaceConnections, selectConnection } from '../../commerce/connectionSelection.js';
@@ -54,7 +54,14 @@ import type { RetrievalStageResult } from './retrievalStage.js';
 import type { AnswerStageResult } from './answerStage.js';
 import { repairCommerceLinks, urlsFromToolResults, urlsInText, verifyStoreLinks } from '../commerce-tools/answerLinks.js';
 import type { OrderStatusCard } from '../commerce-tools/orderCard.js';
+import { asksForDiscount, inventsACode } from '../commerce-tools/couponIntent.js';
+import { asksOfPageProduct, cardsInText, couponOffer, foundNothing, onlyPageProduct, pageProductStage, shopTurnOf, withPageProduct } from '../commerce-tools/shopCards.js';
+import { shopMeta, type ShopMeta } from '../../../../shared/widgetShop.js';
 import { plainAnswer } from '../plainAnswer.js';
+import { checkedAnswer } from '../answerCheck.js';
+import { withoutPersonPromise } from '../actions/personPromiseLanguages.js';
+import { aiFixedLine } from '../fixedLines.js';
+import { textForRules } from '../messageLanguage.js';
 
 export interface GenerationStageResult {
   aiResult: Awaited<ReturnType<typeof executeAICompletion>>;
@@ -73,6 +80,8 @@ export interface GenerationStageResult {
    * the commerce stage beside its tool results, never part of the prompt.
    */
   orderCard?: OrderStatusCard | null;
+  /** The products and the coupon the reply names (commerce-tools/shopCards.ts): decided from its final text. */
+  shop?: ShopMeta | null;
 }
 
 export async function runGenerationStage(
@@ -91,8 +100,10 @@ export async function runGenerationStage(
   const {
     sb, locale, inputLanguage, languageMeta, detectedTopicsMeta, topTopicSlug,
     guidanceMeta, availability, state,
-    operatorGuidance, memoryBlock, memoryTurnPatch,
+    operatorGuidance, memoryBlock, memoryTurnPatch, multilingual,
   } = ctxStage;
+  /** What the word lists below read: the question, or its English while the AI answers in every visitor language. */
+  const readable = textForRules(question, multilingual);
   const { decision } = decisionStage;
   const { sources, queryMeta, built } = retrieval;
   const {
@@ -218,11 +229,11 @@ export async function runGenerationStage(
   // Business hours set in the workspace panel answer an hours question with
   // no knowledge-base entry and no tool setup. Described from the settings
   // row the availability resolver already read — no query of its own.
-  const hoursFromSettings = wantsBusinessHours(question) ? businessHoursToolResult(availability) : null;
+  const hoursFromSettings = wantsBusinessHours(readable) ? businessHoursToolResult(availability) : null;
   if (hoursFromSettings) {
     toolResultsBlock = renderToolResults([hoursFromSettings]);
     readOnlyToolResults.push({ name: 'get_business_hours', ok: true, source: 'workspace_settings' });
-  } else if (enabledActionNames.includes('get_business_hours') && wantsBusinessHours(question)) {
+  } else if (enabledActionNames.includes('get_business_hours') && wantsBusinessHours(readable)) {
     toolResultsBlock = renderToolResults([{
       name: 'get_business_hours',
       data: { operators_online: availability.state === 'online', availability_reason: availability.reason },
@@ -244,10 +255,32 @@ export async function runGenerationStage(
     pageOrigin: pageContext?.currentPageOrigin ?? null,
     pagePath: pageContext?.currentPagePath ?? null,
   };
-  const commerceStage = await runCommerceToolStage(config, {
-    workspaceId, conversationId: conversationId || null, question,
+  const storeTools = (asked: string) => runCommerceToolStage(config, {
+    workspaceId, conversationId: conversationId || null, question: asked,
     locale, connections: commerceConnections ?? undefined, ...commerceSite,
   }).catch(() => ({ toolResults: [], toolsUsed: [] } as Awaited<ReturnType<typeof runCommerceToolStage>>));
+  // Product cards and coupons (commerce-tools/shopCards.ts), for a visitor of
+  // the widget whose workspace turned them on. The product of the page is read
+  // by its id when the question is about it and names no other.
+  const shopTurn = await shopTurnOf(config, workspaceId, conversationId || null);
+  const pageProduct = answer.pageProduct ?? (shopTurn.products && pageContext?.productId && asksOfPageProduct(readable, pre.isPageIntent)
+    ? await pageProductStage(config, pageContext.productId, commerceConnections, { workspaceId, conversationId: conversationId || null, question: readable, locale, ...commerceSite })
+    : null);
+  const pageProductAlone = !!pageProduct && onlyPageProduct(readable);
+  let commerceStage = pageProductAlone ? pageProduct! : await storeTools(readable);
+  // A product is found by its name as the store writes it, which may be the
+  // visitor's own language and not English.
+  if (!pageProductAlone && readable !== question && commerceStage.toolResults.every((r) => (r.data as { error_code?: unknown } | undefined)?.error_code === 'product_not_found')) {
+    const inOwnWords = await storeTools(question);
+    if (inOwnWords.toolResults.length) commerceStage = inOwnWords;
+  }
+  if (pageProduct && !pageProductAlone) commerceStage = withPageProduct(pageProduct, commerceStage);
+  // The coupon of a visitor who asks for a discount: its words are a fact of
+  // this turn, its code is not (the card reads it from the workspace).
+  const coupon = shopTurn.coupons && decision.canAutoReply && (asksForDiscount(question) || (readable !== question && asksForDiscount(readable)))
+    ? await couponOffer(config, workspaceId, pageContext?.currentPageOrigin ?? null, locale)
+    : null;
+  if (coupon) commerceStage = { ...commerceStage, toolResults: [...(foundNothing(commerceStage) ? [] : commerceStage.toolResults), coupon.fact] };
   const commerceUrls = [...urlsFromToolResults(commerceStage.toolResults), ...(commerceStage.allowedUrls ?? [])];
   const orderCard = commerceStage.orderCard ?? null;
   // The signed-in store customer changed (or signed out) in this browser:
@@ -267,7 +300,7 @@ export async function runGenerationStage(
     .slice(-4);
   const whmcsStage: WhmcsStageResult | null = commerceConnections && commerceConnections.some((c) => c.provider_type === 'whmcs')
     ? await runWhmcsToolStage(config, {
-        workspaceId, conversationId: conversationId || null, question, locale,
+        workspaceId, conversationId: conversationId || null, question: readable, locale,
         connections: commerceConnections, ...commerceSite, previousVisitorTurns,
       }).catch(() => null)
     : null;
@@ -312,13 +345,16 @@ export async function runGenerationStage(
   const clarificationPolicy = resolveClarificationPolicy(settings, answer.clarificationAttemptCount);
   const systemPrompt = buildSystemPrompt(settings, locale, {
     ...workspacePromptOptions({
-      settings, locale, inputLanguage, name: ctxStage.workspaceName, pages: wsContext, runtime: runtimeCfg, topicSlug: topTopicSlug,
+      settings, locale, inputLanguage: multilingual?.understanding.language ?? inputLanguage, name: ctxStage.workspaceName, pages: wsContext, runtime: runtimeCfg, topicSlug: topTopicSlug,
     }),
     clarificationsAsked: clarificationPolicy.asked,
     enabledActions: enabledActionNames,
     // vNext — private, non-visitor-visible context.
     operatorGuidanceBlock: operatorGuidance?.promptBlock || null,
-    aiControlContract: buildAiControlContract({ allowGuidanceRequest: allowGuidanceRequest, allowAccountDataRequest: offerAccountData }),
+    aiControlContract: buildAiControlContract({
+      allowGuidanceRequest: allowGuidanceRequest, allowAccountDataRequest: offerAccountData, ...(multilingual ? { multilingual: true } : {}),
+    }),
+    ...(multilingual ? { multilingual: true } : {}),
   });
   // Phase 11 — real role-tagged history. Providers that accept a message
   // array get system + user/assistant turns + the current message; the
@@ -346,6 +382,7 @@ export async function runGenerationStage(
       toolResults: toolBlock,
       nudgeContext: nudgeContext || null,
       clarifyingQuestionAllowed: clarificationPolicy.canAskNow,
+      ...(multilingual ? { glossQueries: Object.values(multilingual.understanding.search) } : {}),
       retrievalQuery: built?.retrievalQuery ?? null,
     }) + (hoursFromSettings ? `\n\n${BUSINESS_HOURS_DIRECTIVE}` : '')
       + (directive ? `\n\n${directive}` : '') + (decisionStage.assistFirstActive
@@ -353,6 +390,9 @@ export async function runGenerationStage(
       : '');
   const historyMessages = messagesFor(turnsSince(historyCutoffMs));
   const userPrompt = composeUserPrompt(toolResultsBlock, whmcsStage?.directive ?? null, historyCut, historyMessages);
+
+  /** What the answer was written from: the last prompt sent. */
+  let sent = { prompt: userPrompt, messages: historyMessages };
 
   let aiResult;
   /** Observability for the empty-output retry (P0-18). */
@@ -548,9 +588,9 @@ export async function runGenerationStage(
     decisionTimeline.push(`whmcs_model_requested_${aiControl.accountData}`);
     generationMeta.whmcs_fallback = 'requested';
     whmcsFallback = await runWhmcsToolStage(config, {
-      workspaceId, conversationId: conversationId || null, question, locale,
+      workspaceId, conversationId: conversationId || null, question: readable, locale,
       connections: commerceConnections, ...commerceSite, previousVisitorTurns,
-      forcedIntent: intentForAccountData(aiControl.accountData, question),
+      forcedIntent: intentForAccountData(aiControl.accountData, readable),
     }).catch(() => null);
     // Regenerate only when real rows came back. A refusal (not signed in,
     // no permission, unavailable) adds nothing the first answer lacked.
@@ -576,6 +616,7 @@ export async function runGenerationStage(
       if (regenerated && String(regenerated.text || '').trim()) {
         const reparsed = parseAiControl(regenerated.text || '');
         aiResult = { ...regenerated, text: reparsed.text };
+        sent = { prompt: fallbackPrompt, messages: fallbackMessages };
         // Bounded to ONE extra round: a second request is ignored.
         aiControl = { ...reparsed.control, accountData: null };
         generationMeta.whmcs_fallback = 'regenerated';
@@ -606,23 +647,20 @@ export async function runGenerationStage(
     wsContext?.pricingUrl, wsContext?.contactUrl, wsContext?.helpUrl, pageContext?.currentPageUrl,
     ...urlsInText(operatorGuidance?.promptBlock),
   ];
-  if (commerceUrls.length) {
-    aiResult = { ...aiResult, text: repairCommerceLinks(aiResult.text || '', commerceUrls, knownPages) };
-  }
-  // WHMCS links: only the ones this turn's results carried survive on the
-  // billing host; a retyped one is repaired or dropped the same way.
-  if (whmcsUrls.length) {
-    aiResult = { ...aiResult, text: repairCommerceLinks(aiResult.text || '', whmcsUrls, knownPages) };
-  }
-  aiResult = {
-    ...aiResult,
-    text: await verifyStoreLinks(config, workspaceId, aiResult.text || '', {
+  const withStoreLinks = async (written: string): Promise<string> => {
+    let text = written;
+    if (commerceUrls.length) text = repairCommerceLinks(text, commerceUrls, knownPages);
+    // WHMCS links: only the ones this turn's results carried survive on the
+    // billing host; a retyped one is repaired or dropped the same way.
+    if (whmcsUrls.length) text = repairCommerceLinks(text, whmcsUrls, knownPages);
+    return verifyStoreLinks(config, workspaceId, text, {
       connections: commerceConnections ?? undefined, ...commerceSite,
       conversationId: conversationId || null,
       allowedUrls: commerceUrls,
       knownPages,
-    }).catch(() => aiResult.text || ''),
+    }).catch(() => text);
   };
+  aiResult = { ...aiResult, text: await withStoreLinks(aiResult.text || '') };
 
   // Fold model-reported state into the deterministic memory patch. Model
   // input is advisory: bounded fields only, never counters or authorization.
@@ -682,6 +720,8 @@ export async function runGenerationStage(
   // ─── Phase 3 — plan → gate → execute → record, BEFORE delivery (3.8) ────
   let actionsMeta: Record<string, unknown> | null = null;
   let actionHandoffExecuted = false;
+  /** The model asked for an action and none was taken. */
+  let actionNotDone = false;
   // The reply without its action block is the only one anything below may
   // deliver or log, whatever becomes of the block itself.
   const modelText = aiResult.text || '';
@@ -710,7 +750,7 @@ export async function runGenerationStage(
         conversationId,
         conversationWorkspaceId: convRow?.workspace_id ?? null,
         visitorMessageId,
-        visitorText: question,
+        visitorText: readable === question ? question : `${question}\n${readable}`,
         enabledActionNames,
         mode: settings.mode,
         aiEnabled: settings.mode !== 'off',
@@ -727,6 +767,8 @@ export async function runGenerationStage(
         // handoff, or a genuine verified-information gap on this turn.
         strategyHandoffRequired:
           strategy.decisionType === 'handoff'
+          // The same request, read in a language the gate's own words do not know.
+          || (!!multilingual && ctxStage.humanRequest.explicit)
           || (strategy.groundingMode === 'unverified' && settings.handoff_when_no_kb_match !== false),
         currentPriority: convRow?.priority ?? null,
         currentTags: Array.isArray(convRow?.tags) ? (convRow.tags as string[]) : [],
@@ -754,6 +796,7 @@ export async function runGenerationStage(
       });
       aiResult = { ...aiResult, text: pipeline.text };
       actionHandoffExecuted = pipeline.handoffExecuted;
+      actionNotDone = actionPlan.blockPresent && !pipeline.anySideEffectExecuted;
       actionsMeta = {
         catalog_size: Object.keys(ACTION_CATALOG).length,
         enabled: enabledActionNames,
@@ -779,6 +822,105 @@ export async function runGenerationStage(
   // The chat shows an answer's characters as they are: what is logged, stored
   // and delivered from here on carries no Markdown marks.
   aiResult = { ...aiResult, text: plainAnswer(aiResult.text || '') };
+
+  // ─── Answers in every visitor language: the facts and the language ─────
+  // answerCheck.ts, after everything that rewrites the text: a price, link
+  // or code that is in nothing the model was given is written again once,
+  // then left out. Nothing here for a turn in today's languages.
+  /** Too little of the answer was true to send, and it goes the way of an answer that is none. */
+  let nothingConfirmed = false;
+  let safeLine = false;
+  if (multilingual) {
+    const handedOver = actionHandoffExecuted || holderAtStart === 'waiting';
+    // "I am connecting you" in a language claims.ts does not read; what the
+    // model says it promised and no sentence shows is written again instead.
+    const honest = (text: string, control: AiControl) => {
+      if (handedOver || !multilingual.beyondRules) return { text, untruePromise: false };
+      const kept = withoutPersonPromise(text, locale, pickActionNotDone(locale));
+      return { text: kept, untruePromise: kept === text && control.promisesPerson === true && text !== pickActionNotDone(locale) };
+    };
+    const own = honest(aiResult.text || '', aiControl);
+    if (own.text !== aiResult.text) decisionTimeline.push('person_promise_removed');
+    aiResult = { ...aiResult, text: own.text };
+    let again: { result: typeof aiResult; control: AiControl } | null = null;
+    const checked = await checkedAnswer({
+      text: aiResult.text || '',
+      replyLanguage: aiControl.replyLanguage,
+      untruePromise: own.untruePromise,
+      locale,
+      question,
+      sources: [systemPrompt, sent.prompt, ...sent.messages.map((m) => m.content), ...knownPages.filter((u): u is string => !!u)],
+      mayRegenerate: generationMeta.whmcs_fallback !== 'regenerated',
+      regenerate: async (correction) => {
+        const result = await executeAICompletionWithConfig(config, aiConfig, {
+          workspaceId,
+          prompt: `${sent.prompt}\n\n${correction}`,
+          systemPrompt,
+          messages: sent.messages,
+          maxTokens: 600,
+          temperature: 0.2,
+          requestId: `${input.runCtx?.runId ?? visitorMessageId}:facts`,
+        }, input.runCtx ?? undefined);
+        const said = parseAiControl(result.text || '');
+        const { text, untruePromise } = honest(plainAnswer(stripUnverifiedClaims(
+          parseActionPlan(await withStoreLinks(said.text)).text,
+          pickActionNotDone(locale),
+          { actionNotDone, handedOver },
+        )), said.control);
+        again = { result: { ...result, text }, control: said.control };
+        return { text, replyLanguage: said.control.replyLanguage, untruePromise };
+      },
+    });
+    const { check } = checked;
+    const used = again as { result: typeof aiResult; control: AiControl } | null;
+    if (checked.second && used) {
+      const { replyLanguage, noConfirmedAnswer, clarifyingQuestion } = used.control;
+      aiResult = used.result;
+      aiControl = { ...aiControl, replyLanguage, noConfirmedAnswer, clarifyingQuestion };
+    }
+    if (checked.text === null) {
+      // A chat handed over in this turn is told so; it need not ask again.
+      safeLine = true;
+      nothingConfirmed = !actionHandoffExecuted && (!decision.canAutoReply || settings.handoff_on_low_confidence === true);
+      aiControl = { ...aiControl, clarifyingQuestion: false };
+    }
+    if (check.missing.length) {
+      // What the refused answer stated is not remembered either.
+      delete memoryPatch.addAttempt;
+      delete memoryPatch.addEntities;
+    }
+    aiResult = { ...aiResult, text: checked.text ?? aiFixedLine(actionHandoffExecuted ? 'handoff' : 'noConfirmed', locale) };
+    vnextMeta.answer_check = check;
+    if (check.regenerated) decisionTimeline.push('answer_check_regenerated');
+    if (check.dropped) decisionTimeline.push(safeLine ? 'answer_check_safe_line' : 'answer_check_sentence_dropped');
+  }
+
+  // ─── What the reply shows beside its words (commerce-tools/shopCards.ts) ─
+  // A code in an answer of a workspace with coupons is a code nobody gave: the
+  // offer's own words go instead, or the line for what has no confirmed answer.
+  let codeWithheld = false;
+  if (shopTurn.coupons && inventsACode(aiResult.text || '', {
+    given: [coupon?.words, toolResultsBlock].join('\n'),
+    sources: [systemPrompt, sent.prompt, ...sent.messages.map((m) => m.content)].join('\n'),
+    asked: !!coupon,
+  })) {
+    codeWithheld = true;
+    aiResult = { ...aiResult, text: coupon?.words || aiFixedLine('noConfirmed', locale) };
+    delete memoryPatch.addAttempt;
+    delete memoryPatch.addEntities;
+    delete memoryPatch.awaitingUserAction;
+    decisionTimeline.push('coupon_code_withheld');
+  }
+  // Nothing is drawn beside a line that stands for an answer, nor beside a handover.
+  const answered = !safeLine && !actionHandoffExecuted && aiResult.text !== pickActionNotDone(locale);
+  const found = shopTurn.products && !codeWithheld ? commerceStage.shop : undefined;
+  const shop = answered
+    ? shopMeta({
+        connectionId: found?.connectionId,
+        products: found ? [...(pageProduct?.shop?.products ?? []), ...cardsInText(aiResult.text || '', found.products)] : [],
+        couponId: coupon?.id,
+      })
+    : null;
 
   // ─── Was the reply a clarifying question? (clarification.ts) ──────────
   // The model's own word in its status block decides; without it, the
@@ -823,12 +965,14 @@ export async function runGenerationStage(
 
   // Clarifying questions can legitimately be short / "I'm not sure".
   // Only post-validate when we expected a confident answer.
-  const valid =
-    strategy.decisionType === 'ask_clarifying_question'
+  const valid = nothingConfirmed
+    ? { ok: false as const, reason: 'answer_not_confirmed' }
+    : safeLine || strategy.decisionType === 'ask_clarifying_question'
       ? { ok: true as const }
       : postValidateAnswer(aiResult.text || '', {
           groundingMode: strategy.groundingMode as PostValidateContext['groundingMode'],
           escalateOnUncertainty: settings.handoff_when_no_kb_match !== false,
+          noConfirmedAnswer: multilingual?.beyondRules === true && aiControl.noConfirmedAnswer === true,
         });
   if (!valid.ok) {
     // The AI itself bailed out. This becomes a handoff ONLY if the durable
@@ -867,6 +1011,7 @@ export async function runGenerationStage(
       metadata: {
         ...baseRuntimeMeta(), answer_strategy: strategyMeta, locale, language: languageMeta,
         retrieval: queryMeta, generation: generationMeta,
+        ...(vnextMeta.answer_check ? { answer_check: vnextMeta.answer_check } : {}),
         handoff_attempt_source: 'post_validation_failed',
         handoff_committed: handoffDurable,
         // Only a committed transition may claim to be the final handoff source.
@@ -889,7 +1034,7 @@ export async function runGenerationStage(
     }
     const display = deriveAgentDisplay(settings);
     // The owner's line only in the visitor's language (helpers.ts).
-    const handoffAckBody = ownerFallbackMessage(settings.fallback_message, locale)
+    const handoffAckBody = await ownerFallbackLine(config, settings, locale, multilingual?.beyondRules === true)
       || await resolveHandoffAckMessage(
         config, workspaceId, locale,
         availability.state === 'offline',
@@ -911,5 +1056,5 @@ export async function runGenerationStage(
     return { terminal: { ran: true, action: 'handoff', reason: valid.reason, runId, messageId: inserted.id } };
   }
 
-  return { aiResult, actionsMeta, actionHandoffExecuted, aiControl, memoryPatch, vnextMeta, ...(orderCard ? { orderCard } : {}) };
+  return { aiResult, actionsMeta, actionHandoffExecuted, aiControl, memoryPatch, vnextMeta, ...(orderCard ? { orderCard } : {}), ...(shop ? { shop } : {}) };
 }

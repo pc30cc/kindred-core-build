@@ -17,6 +17,7 @@ import { resolve } from 'node:path';
 type Kb = {
   suggestArticles: (o: Record<string, unknown>) => void;
   loadArticle: (o: Record<string, unknown>) => void;
+  loadCategories: (o: Record<string, unknown>) => void;
 };
 const w = window as unknown as { __gs_mod_kb: Kb };
 beforeEach(() => { new Function(readFileSync(resolve(process.cwd(), 'public/widget/runtime-kb.js'), 'utf8')).call(window); });
@@ -75,5 +76,40 @@ describe('loadArticle', () => {
       'https://api.test/api/widget/kb/article?workspace_id=ws&locale=fa&slug=s',
       'https://api.test/api/widget/kb/article?workspace_id=ws&locale=fa&slug=s&meta=1',
     ]);
+  });
+
+  it('says why there is none: 404 for one taken back, 0 for a network that failed', async () => {
+    const got: unknown[] = [];
+    const ask = async (fetchWith: () => Promise<unknown>) => {
+      w.__gs_mod_kb.loadArticle({ apiBase: 'https://api.test', workspaceId: 'ws', slug: 's', fetchWith, onResult: (r: unknown) => got.push(r) });
+      await settle();
+    };
+    await ask(() => answer(200, { article: { slug: 's' } }));
+    await ask(() => answer(404, { error: 'not_found' }));
+    await ask(() => Promise.reject(new TypeError('net')));
+    expect(got).toEqual([
+      { ok: true, status: 200, article: { slug: 's' } }, { ok: false, status: 404, article: null }, { ok: false, status: 0, article: null },
+    ]);
+  });
+});
+
+describe('loadCategories', () => {
+  it('names the home cards\' articles only when there are some, and hands their answer on', async () => {
+    const urls: URL[] = [];
+    const got: Array<Record<string, unknown>> = [];
+    const featured = [{ slug: 'a', title: 'A', excerpt: '' }];
+    const ask = async (slugs: string[] | undefined, body: unknown) => {
+      w.__gs_mod_kb.loadCategories({
+        apiBase: 'https://api.test', workspaceId: 'ws', locale: 'fa', featured: slugs,
+        fetchWith: (u: string) => { urls.push(new URL(u)); return answer(200, body); }, onResult: (r: Record<string, unknown>) => got.push(r),
+      });
+      await settle();
+    };
+    await ask(undefined, { categories: [], articles: [], article_total: 0 });
+    await ask([], { categories: [], articles: [] });
+    await ask(['a', 'b c'], { categories: [], articles: [], featured });
+    expect(urls.map((u) => u.searchParams.get('featured'))).toEqual([null, null, 'a,b c']);
+    expect(got[0]).toMatchObject({ ok: true, total: 0, featured: undefined });
+    expect(got[2]).toMatchObject({ ok: true, featured });
   });
 });

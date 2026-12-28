@@ -23,6 +23,7 @@ import { detectTopics } from '../queryExpansion.js';
 import { topicEvidence } from '../topics/detector.js';
 import type { MaybeRunInput } from './types.js';
 import type { PreflightResult } from './preflightStage.js';
+import { textForRules } from '../messageLanguage.js';
 import type { ContextStageResult } from './contextStage.js';
 
 /** What this stage reads of the metadata an earlier AI reply was stored with. */
@@ -61,7 +62,10 @@ export async function runRetrievalStage(
   const { workspaceId, conversationId } = input;
   const question = (input.question || '').trim();
   const { pageContext } = pre;
-  const { locale, inputLanguage } = ctxStage;
+  const { locale, inputLanguage, multilingual } = ctxStage;
+  // What the rules below read; the search and the embedding keep the visitor's own words.
+  const readable = textForRules(question, multilingual);
+  const glossQueries = multilingual ? Object.values(multilingual.understanding.search) : undefined;
 
   // From here we either suggest or auto-reply. Both need retrieval.
   // Phase B — conversation-aware query builder + Phase C synonym expansion.
@@ -70,6 +74,7 @@ export async function runRetrievalStage(
     workspaceId,
     conversationId,
     currentMessage: question,
+    ...(readable !== question ? { readable } : {}),
     inputLanguage,
     widgetLocale: locale,
   });
@@ -90,13 +95,13 @@ export async function runRetrievalStage(
   const priorIntentText = built.clarification?.originalIntent || priorVisitorTurn?.text || '';
 
   const retrievalDecision = decideKnowledgeRetrieval({
-    smallTalk: isPlainSmallTalk(question),
+    smallTalk: isPlainSmallTalk(readable),
     // Domain vocabulary of the CURRENT message. The builder already computes
     // this; recompute when it returned nothing so the signal never depends on
     // how the query was rewritten.
     domainTopics: ((built.topics || []).length
       ? built.topics
-      : detectTopics(question)) as string[],
+      : detectTopics(readable)) as string[],
     addedTerms: built.addedTerms || [],
     workspaceTopicSlugs: topicEvidence(ctxStage.detectedTopicsMeta?.detectedTopics || [])
       .map((t) => t?.slug).filter(Boolean),
@@ -124,6 +129,7 @@ export async function runRetrievalStage(
     originalMessage: built.originalMessage,
     retrievalQuery: built.retrievalQuery,
     expandedQuery: built.expandedQuery,
+    ...(glossQueries ? { glossQueries } : {}),
     responseLanguage: locale,
     inputLanguage,
     limit: 5,
@@ -164,6 +170,8 @@ export async function runRetrievalStage(
     fallback_reason: fallbackReason,
     selected_sources: selectedSourcesMeta,
     page_context: pageContextDebug || null,
+    // The words themselves are not kept.
+    ...(glossQueries?.length ? { gloss: true } : {}),
     // E5 — standardized observable retrieval debug (Inspector reads this).
     retrieval_debug: retrievalDebug,
     excluded_sources_summary: excludedSummary,

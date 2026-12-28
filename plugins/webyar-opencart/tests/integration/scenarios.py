@@ -83,6 +83,8 @@ p = (js.get('products') or [{}])[0]
 check('persian_language_and_toman', p.get('id') == '40' and 'تومان' in p.get('price', {}).get('formatted', '') and js['context']['language'] == 'fa-ir', js)
 st, js, _ = api('products/search', {'terms': ['iphone'], 'language': 'tr'})
 check('unknown_language_falls_back_to_store_default', js.get('context', {}).get('language') == 'en-gb', js.get('context'))
+named = {tag: api('products/get', {'ids': [40], 'language': tag})[1]['products'][0]['name'] for tag in ('fa', 'en', 'de')}
+check('a_product_by_id_is_named_in_the_asked_language', 'آیفون' in named['fa'] and named['en'] == named['de'] != named['fa'], named)
 st, js, _ = api('products/get', {'ids': [42]})
 p = (js.get('products') or [{}])[0]
 opt_names = [o['name'] for o in p.get('options', [])]

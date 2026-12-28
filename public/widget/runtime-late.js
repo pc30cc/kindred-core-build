@@ -11,18 +11,24 @@
  * and its markup is never drawn without it. Gated like runtime-ext.js: each
  * feature only for a renderer declaring it (`api.feat(name)`).
  *
- *   csat       the rating card's transcript link (POST
- *              /api/widget/conversations/:id/transcript, `view.csat.transcript`).
- *              The rating itself is Core's for every template (runtime.js
- *              `ctx.rating`: GET and POST …/csat, `view.csat`, the card's
- *              controls), whose answer the link and the menu read
- *   chatMenu   the chat bar's ⋯ (`vm.menu` for `chatHeaderHtml`): the
- *              transcript by email, when the server offers it, and the
- *              notification sounds on/off (Core's `uiPrefsStore.soundEnabled`,
- *              remembered for this visitor in localStorage `gs:sound:<workspace>`);
- *              one conversation (Core's `ctx.convNav`, the renderer's or its
- *              extras' `pastChats`): the earlier ones first, with their
- *              unseen answers (`n`), also on a fresh thread, never in one
+ *   csat       the rating card's transcript link (`view.csat.transcript`):
+ *              drawn while the workspace offers it (`config.controls.transcript`)
+ *              and the server does for this conversation; pressed, it asks
+ *              runtime-menu.js, which asks the visitor and sends. The rating
+ *              itself is Core's for every template (runtime.js `ctx.rating`:
+ *              GET and POST …/csat, `view.csat`, the card's controls), whose
+ *              answer the link and the menu read
+ *   chatMenu   the chat bar's ⋯ (`vm.menu` for `chatHeaderHtml`): what the
+ *              widget's parts offer (Core's registry, `ctx.menuNow()`,
+ *              docs/visitor-widget/P6.md §6: each is run by its id, and an id
+ *              nobody offers does nothing), and between them, by their order,
+ *              the pack's own: the notification sounds on/off (20; Core's
+ *              `uiPrefsStore.soundEnabled`, remembered for this visitor in
+ *              localStorage `gs:sound:<workspace>`), the transcript by email
+ *              (80, as the card's link), and with one conversation (Core's
+ *              `ctx.convNav`, the renderer's or its extras' `pastChats`) the
+ *              earlier ones (10), with their unseen answers (`n`), also on a
+ *              fresh thread, never in one
  *   reactions  a message's reactions (`metadata.reactions` for
  *              `messagesHtml`, `view.react`): GET …/conversations/:id/reactions
  *              when a thread shows (again after 60 s and after a reconnect),
@@ -106,9 +112,17 @@
     var a = api.panel.getRootNode().activeElement;
     if (threadShown(api) && !(a && a.hasAttribute && a.hasAttribute('data-prechat'))) api.renderBody();
   }
-  function focusOn(el) { if (el) { try { el.focus({ preventScroll: true }); } catch (_) {} } }
+  /** `scroll`: what `el` stands in may scroll to it (a long list). */
+  function focusOn(el, scroll) { if (el) { try { el.focus({ preventScroll: !scroll }); } catch (_) {} } }
   // The server's rule (zod's `.email()`), as Core's Util.isValidEmail.
   var EMAIL_RE = /^(?!\.)(?!.*\.\.)([A-Z0-9_'+\-\.]*)[A-Z0-9_+-]@([A-Z0-9][A-Z0-9\-]*\.)+[A-Z]{2,}$/i;
+  /** Core's Util.asciiDigits. */
+  function ascii(text) {
+    return text.replace(/[۰-۹٠-٩\u0966-\u096f\uff08\uff09\uff0b\uff0d\uff0e\uff10-\uff19\u2212\u30fc]/g, function (c) {
+      c = c.charCodeAt(0);
+      return c > 0xff00 ? String.fromCharCode(c - 0xfee0) : c > 0x2000 ? '-' : String((c > 0x960 ? c - 6 : c) & 15);
+    });
+  }
 
   // ═══ After a chat (`csat`, `chatMenu`) ═══
   function afterChat(api) {
@@ -131,15 +145,30 @@
     // transcript, which reads the same answer, and the bar's menu.
     var R = ctx.rating;
     var convFor = R.of;
-    var call = R.call;
-    var ask = R.ask;
+    /** runtime-menu.js's part while the workspace offers the transcript by email: it asks the visitor and sends it. Else nothing of it is drawn. */
+    function mail() {
+      return config.controls && config.controls.transcript && opts().transcriptEmail !== false && ctx.controls ? ctx.controls.ui() : null;
+    }
+    /** What the server says of `cid`'s transcript comes with its rating's answer. */
+    function askOffer(cid) { if (cid && mail()) R.ask(cid); }
     /** The card's and the menu's transcript: null unless the server offers it (or it was asked for). */
     function transcriptVm(c) {
       var t = c.srv && c.srv.transcript;
-      if (opts().transcriptEmail === false || (c.tr || 'idle') === 'idle' && !(t && t.available)) return null;
+      if (!mail() || (c.tr || 'idle') === 'idle' && !(t && t.available && t.to)) return null;
       return { state: c.tr || 'idle', to: c.to || (t && t.to) || '' };
     }
-    function repaint(cid) { R.show(cid); }
+    /**
+     * `el` as an item's `run` gets it, the element the focus goes back to.
+     * The bar and the card are rewritten whole: a focus given to it later
+     * goes to what `now()` finds in its place.
+     */
+    function lasting(el, now) {
+      if (el) el.focus = function (how) {
+        var to = root.contains(el) ? el : now();
+        if (to) HTMLElement.prototype.focus.call(to, how);
+      };
+      return el;
+    }
     R.seen = function () { api.paintChatHeader(); };
     // A repaint gives the card's link its focus back (Core gives the card's
     // own controls theirs; a link gone, sent or refused: the card).
@@ -150,20 +179,6 @@
       keepLink = !!(a && a.hasAttribute && a.hasAttribute('data-csat-transcript'));
       return orig(s, extra, view);
     });
-    function sendTranscript(cid, c) {
-      if (c.tr === 'sending' || c.tr === 'sent' || c.tr === 'no') return;
-      c.tr = 'sending';
-      repaint(cid);
-      var tz = null;
-      try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch (_) {}
-      call(cid, 'transcript', { locale: ctx.locale, tz: tz }, function (status, j) {
-        if (status === 200) { c.tr = 'sent'; c.to = String(j.to || ''); }
-        // A try later can work (the network, the mail provider, the pace);
-        // the limits, a missing address or a switched-off option cannot.
-        else c.tr = !status || status >= 500 && status !== 503 || status === 429 && j.error !== 'limit_reached' && j.error !== 'workspace_limit' ? 'failed' : 'no';
-        repaint(cid);
-      });
-    }
     // The card's transcript link, delegated on the thread's host (bound once).
     api.on('wired', function (host) {
       var link = keepLink && host.querySelector('[data-csat] [data-csat-transcript]');
@@ -173,8 +188,8 @@
       host.__gsLate = 1;
       host.addEventListener('click', function (ev) {
         var el = ev.target && ev.target.closest ? ev.target.closest('[data-csat-transcript]') : null;
-        var cid = chatStore.get().conversationId;
-        if (el && cid) sendTranscript(cid, convFor(cid));
+        var ui = el && mail();
+        if (ui) ui.transcript(lasting(el, function () { return host.querySelector('[data-csat-transcript]:not([disabled])') || host.querySelector('[data-csat]'); }));
       });
     });
 
@@ -189,25 +204,40 @@
     if (menuOn && soundAllowed) {
       try { if (window.localStorage.getItem(soundKey) === '0') uiPrefsStore.set({ soundEnabled: false }); } catch (_) {}
     }
+    function dots() { return header.querySelector('[data-chat-menu-toggle]'); }
+    /** What the widget's parts offer now (Core's registry). */
+    function offered() { return ctx.menuNow ? ctx.menuNow() : []; }
     function menuVm(vm) {
+      if (!menuOn || !header || !vm) return null;
       var cid = chatStore.get().conversationId;
-      // One conversation (`pastChats`): the earlier ones, first, from any
-      // thread but a past one (a fresh thread too).
-      var hist = histOn && vm && !vm.past ? Number(vm.pastCount) || 0 : 0;
-      var thread = !!cid && !(vm && vm.isNew);
-      if (!menuOn || !header || !vm || !thread && !hist) return null;
-      // Not while the bar stands for the team after a pre-chat, nobody
-      // assigned yet (`vm.prechat`, boards 08·a-c draw no ⋯).
-      if (vm.prechat && !(vm.operator && vm.operator.name)) return null;
-      var items = hist ? [{ action: 'history', n: Number(vm.pastUnread) || 0 }] : [];
-      var c = thread && convFor(cid);
-      // Without the sound item (none, or a past thread) only the transcript could fill the menu: ask now.
-      if (thread && (!soundAllowed || vm.past) && opts().transcriptEmail !== false) ask(cid);
-      var tr = c && transcriptVm(c);
-      if (tr) items.push({ action: 'transcript', state: tr.state, to: tr.to });
+      // [order, item]: the parts' items, with a thread or without one, and the pack's own among them.
+      var all = offered().map(function (it) {
+        return [it.order || 0, { action: it.id, label: it.label, icon: it.icon, hint: it.hint, danger: !!it.danger, disabled: !!it.disabled }];
+      });
+      // One conversation (`pastChats`): the earlier ones, from any thread
+      // but a past one (a fresh thread too).
+      var hist = histOn && !vm.past ? Number(vm.pastCount) || 0 : 0;
+      var thread = !!cid && !vm.isNew;
+      // Of the pack's own alone there is no ⋯ without a thread, nor while the
+      // bar stands for the team after a pre-chat, nobody assigned yet
+      // (`vm.prechat`, boards 08·a-c draw none).
+      if (!all.length && (!thread && !hist || vm.prechat && !(vm.operator && vm.operator.name))) return null;
+      if (hist) all.push([10, { action: 'history', n: Number(vm.pastUnread) || 0 }]);
       // A past thread (history) is read, not followed: no sound there.
-      if (soundAllowed && !vm.past) items.push({ action: 'sound', on: !!uiPrefsStore.get().soundEnabled });
-      return items.length ? { open: menuOpen && menuCid === cid, items: items } : null;
+      if (soundAllowed && !vm.past) all.push([20, { action: 'sound', on: !!uiPrefsStore.get().soundEnabled }]);
+      // Without the sound item the transcript may be all there is, and a menu
+      // that is not there is never opened: its offer is asked for now.
+      else if (thread) askOffer(cid);
+      var tr = thread && transcriptVm(convFor(cid));
+      if (tr) all.push([80, { action: 'transcript', state: tr.state, to: tr.to }]);
+      all.sort(function (a, b) { return a[0] - b[0]; });
+      return all.length ? { open: menuOpen && menuCid === cid, items: all.map(function (a) { return a[1]; }) } : null;
+    }
+    /** A list longer than the panel has room for scrolls in it (and is no stop for Tab, which what scrolls is). */
+    function fit() {
+      var list = menuOpen && header.querySelector('[data-chat-menu]');
+      var room = list ? Math.floor(panel.getBoundingClientRect().bottom - list.getBoundingClientRect().top) - 12 : 0;
+      if (room > 0 && list.offsetHeight > room) { list.style.maxHeight = room + 'px'; list.style.overflowY = 'auto'; list.tabIndex = -1; }
     }
     /** The behaviour hook that finds `el` again in a repainted bar (its first `data-*`), or null. */
     function hookOf(el) {
@@ -224,12 +254,14 @@
       // The bar is rewritten whole: what had the focus in it (the back
       // button, the ⋯, an item) gets it back; an item gone, the ⋯.
       var el = active();
-      keepHead = el && header && header.contains(el) ? hookOf(el) : null;
-      if (keepHead) {
+      // (Painted twice in one go, the second paint finds no focus: the first one's is still to come back.)
+      if (el) keepHead = header && header.contains(el) ? hookOf(el) : null;
+      if (keepHead || menuOpen) {
         Promise.resolve().then(function () {
           var sel = keepHead;
           keepHead = null;
-          if (sel && header) focusOn(header.querySelector(sel) || (sel.indexOf('data-chat-menu') > 0 ? header.querySelector('[data-chat-menu-toggle]') : null));
+          fit();
+          if (sel && header) focusOn(header.querySelector(sel) || (sel.indexOf('data-chat-menu') > 0 ? dots() : null), menuOpen);
         });
       }
       return orig(vm);
@@ -238,29 +270,40 @@
       if (!open === !menuOpen) return;
       menuOpen = !!open;
       menuCid = chatStore.get().conversationId;
-      if (open && menuCid && opts().transcriptEmail !== false) ask(menuCid);
+      if (open) askOffer(menuCid);
       api.paintChatHeader();
+      fit();
       if (!focusIt) return;
       keepHead = null;
-      focusOn(header.querySelector(open ? '[data-chat-menu-action]' : '[data-chat-menu-toggle]'));
+      focusOn(open ? header.querySelector('[data-chat-menu-action]') : dots());
     }
     if (menuOn && header) {
       header.addEventListener('click', function (ev) {
         var t = ev.target && ev.target.closest ? ev.target : null;
         if (t && t.closest('[data-chat-menu-toggle]')) { setMenu(!menuOpen, true); return; }
         var item = t && t.closest('[data-chat-menu-action]');
-        var cid = chatStore.get().conversationId;
-        if (item && item.getAttribute('data-chat-menu-action') === 'history') {
+        if (!item || item.getAttribute('aria-disabled') === 'true') return;
+        var id = item.getAttribute('data-chat-menu-action');
+        if (id === 'history') {
           setMenu(false);
           if (ctx.convNav) ctx.convNav.openHistory('chat');
           return;
         }
-        if (!item || !cid) return;
-        if (item.getAttribute('data-chat-menu-action') === 'sound') {
+        if (id === 'sound') {
           var on = !uiPrefsStore.get().soundEnabled;
           uiPrefsStore.set({ soundEnabled: on });
           try { if (on) window.localStorage.removeItem(soundKey); else window.localStorage.setItem(soundKey, '0'); } catch (_) {}
-        } else if (item.getAttribute('aria-disabled') !== 'true') sendTranscript(cid, convFor(cid));
+          if (ctx.tabs) ctx.tabs.tell({ v: 1, t: 'sound', on: on });
+          return;
+        }
+        // Every other item is run by its id, inside this press; one that
+        // nobody offers (any more) does nothing, and goes.
+        var ui = id === 'transcript' && mail();
+        var part = !ui && offered().filter(function (it) { return it.id === id && !it.disabled; })[0];
+        if (!ui && !part) { api.paintChatHeader(); return; }
+        setMenu(false, true);
+        var from = lasting(dots(), dots);
+        if (ui) ui.transcript(from); else part.run(from);
       });
       // Arrows move through the items (from the ⋯ too), Home and End to the ends.
       header.addEventListener('keydown', function (ev) {
@@ -272,7 +315,7 @@
         var up = k === 'ArrowUp' || k === 'End';
         var to = k === 'Home' ? 0 : k === 'End' ? n - 1 : i < 0 ? (up ? n - 1 : 0) : (i + (up ? n - 1 : 1)) % n;
         ev.preventDefault();
-        focusOn(items[to]);
+        focusOn(items[to], true);
       });
       // Tab (or anything else) taking the focus out of the bar closes it.
       header.addEventListener('focusout', function () {
@@ -295,6 +338,12 @@
       }, true);
       // The sound item follows Core's preference, whoever changes it (the host page too).
       uiPrefsStore.subscribe(function () { if (menuOpen) api.paintChatHeader(); });
+      // What the parts offer is another answer now (Core's registry says so).
+      ctx.menuChanged = function () {
+        var ui = ctx.controls && ctx.controls.ui();
+        if (ui) ui.refresh();
+        api.paintChatHeader();
+      };
     }
 
     // Another thread, another view or a closed panel closes the menu; a
@@ -496,6 +545,11 @@
     var painted = false;    // this paint drew the steps
     var box = null;
     var boxSig = null;
+    // The workspace's own fields (config.forms.prechat): one more step after
+    // the questions, the form itself in the thread with its own button.
+    var forms = api.chatUI.forms;
+    var held = null;        // its focus and place, across a paint of the thread
+    function asksForm() { return !st.editing && !!(ctx.config.forms || {}).prechat; }
     function on() {
       return mode !== 'card' && (ctx.config.templateOptions || {}).prechatMode === 'steps';
     }
@@ -506,6 +560,8 @@
         i: 0, log: [], answers: {}, drafts: { name: v.name, email: v.email, phone: v.phone },
         busy: false, error: false, editing: editing, focus: editing || state === 'PRECHAT_FOR_HUMAN',
       };
+      // Only the workspace's own fields: its step is the first.
+      st.form = !st.keys.length && asksForm();
       api.paintChatHeader();
     }
     function stop() {
@@ -516,11 +572,11 @@
     function check(key, raw) {
       if (key === 'name') return raw.slice(0, 120);
       if (key === 'email') return EMAIL_RE.test(raw) ? raw : null;
-      // Persian and Arabic digits, spaces and punctuation; 00 or + is a
+      // Any keyboard's digits, spaces and punctuation; 00 or + is a
       // country code, else the edition's prefix without the leading zeros.
       // An Iranian number is ten digits, never beginning with 0, whether
       // typed with +98, 0098, 98 or 0 before them, or with both.
-      var d = raw.replace(/[۰-۹٠-٩]/g, function (c) { return String(c.charCodeAt(0) & 15); }).replace(/[\s\-().]/g, '');
+      var d = ascii(raw).replace(/[\s\-().]/g, '');
       var ten = PREFIX && /^(?:(?:\+|00)?98)?0?([1-9]\d{9})$/.exec(d);
       d = ten ? PREFIX + ten[1] : /^00/.test(d) ? '+' + d.slice(2) : d.charAt(0) === '+' || !PREFIX ? d : PREFIX + d.replace(/^0+/, '');
       return /^\+?\d{6,20}$/.test(d) ? d : null;
@@ -550,11 +606,48 @@
       for (var i = 0; i < st.keys.length; i++) {
         if (!Object.prototype.hasOwnProperty.call(st.answers, st.keys[i])) { st.i = i; st.focus = true; api.renderBody(); return; }
       }
-      submit();
+      if (asksForm()) {
+        st.form = st.focus = true;
+        api.renderBody();
+      } else submit();
+    }
+    /** The form's step: sent once it is complete, or without it when it did not come. */
+    function sendForm() {
+      if (!st || st.busy) return;
+      forms.ready(st.slot, function (complete) { if (complete && st && !st.busy) submit(); });
+    }
+    function placeForm() {
+      var rows = root.querySelectorAll('[data-chat-messages] .msg-row');
+      var last = rows[rows.length - 1];
+      // (No row: a first chat with nothing else to ask.)
+      var list = last ? last.parentNode : root.querySelector('[data-chat-messages] .messages');
+      if (!list) return;
+      st.slot = forms.place('prechat', list, last && last.nextSibling, {
+        actions: { submit: 'send' },
+        known: function () { return st ? st.answers : {}; },
+        enter: sendForm,
+        drawn: function (slot) {
+          if (!st || !st.form) return;
+          if (!slot.ui) { if (!st.busy) submit(); return; }
+          // Its privacy line, before its button.
+          if (!slot.host.querySelector('[data-prechat-privacy]')) identity.privacyInto(slot.ui.node, slot.ui.node.lastChild);
+          slot.host.setAttribute('data-gs-form-step', '');
+          if (st.focus) { st.focus = false; slot.ui.focus(); }
+        },
+      });
+      if (!st.slot || st.slot.over || st.slot.failed) {
+        // Switched off, or not come: the details alone.
+        if (!st.busy) submit();
+      } else if (st.slot.ui) st.slot.ui.set({ busy: st.busy });
+      else if (!st.waits) {
+        st.waits = true;
+        forms.late(st.slot, function () { if (st && st.form && !st.busy) submit(); });
+      }
     }
     function submit() {
       var a = st.answers;
-      if (!a.name && !a.email && !a.phone) {
+      var asks = st.slot && forms.answers(st.slot, [a.name, a.email, a.phone]);
+      if (!a.name && !a.email && !a.phone && !asks) {
         // Nothing given (every step was optional): the chat opens without;
         // the saved details being edited stay as they were.
         if (st.editing) api.showPrechatSummary(identity);
@@ -568,10 +661,11 @@
       st.error = false;
       api.renderBody();
       var editing = st.editing;
-      identity.submitPrechat({ name: a.name || '', email: a.email || '', phone: a.phone || '' }, function (ok, resp) {
+      identity.submitPrechat({ name: a.name || '', email: a.email || '', phone: a.phone || '', form: asks }, function (ok, resp) {
         if (!st) return;
         st.busy = false;
         if (ok) {
+          forms.sent(st.slot);
           var cb = done;
           stop();
           if (editing) {
@@ -584,12 +678,17 @@
         // A field the server refused goes back to its step; anything else
         // is said under the step, to try again.
         resp = resp || {};
+        if (st.slot && forms.refused(st.slot, resp)) return;
         var f = resp.field || st.keys.filter(function (k) { return resp.details && resp.details[k]; })[0];
         var at = f ? st.keys.indexOf(f) : -1;
         // The consent box (Core says it under the box): nothing else to say.
-        if (at < 0) st.error = f !== 'privacy';
+        if (at < 0) {
+          st.error = f !== 'privacy';
+          if (st.form && st.error && st.slot && st.slot.ui) st.slot.ui.set({ notice: ctx.config.forms.words.failed });
+        }
         else {
           st.i = at;
+          st.form = false;
           delete st.answers[f];
           st.log.push({ key: f, value: String(st.drafts[f] || '').trim(), ok: false, why: /_required$/.test(resp.error || '') ? 'required' : 'invalid' });
           st.focus = true;
@@ -608,6 +707,7 @@
       var editing = !PRECHAT[state];
       if (!st) start(editing);
       painted = true;
+      if (st.form) held = forms.hold(api.chatQ('[data-chat-messages]'));
       var handoff = state === 'HANDOFF_PRECHAT';
       return P.prechatStepsHtml({
         key: st.keys[st.i], log: st.log, firstName: firstName(),
@@ -634,7 +734,7 @@
     function boxVm() {
       var key = st.keys[st.i];
       return {
-        key: key, n: st.i + 1, total: st.keys.length, optional: !identity.isRequired(key),
+        key: key, n: st.i + 1, total: st.keys.length + (asksForm() ? 1 : 0), optional: !identity.isRequired(key),
         value: st.drafts[key] || '', prefix: key === 'phone' ? PREFIX : '', busy: st.busy, error: st.error,
       };
     }
@@ -643,7 +743,14 @@
     // message or a typing row repaint the thread, never the step).
     api.on('body', function () {
       if (api.shellStore.get().activeTab !== 'chat') return;
-      var vm = painted && st ? boxVm() : null;
+      var formStep = painted && st && st.form;
+      if (formStep) {
+        placeForm();
+        if (held) held();
+        held = null;
+        if (!st) return;
+      }
+      var vm = painted && st && !st.form ? boxVm() : null;
       // Editing the saved details: the steps take the composer's place too.
       if (vm && st.editing) inputBar.style.display = 'none';
       var sig = vm ? [vm.key, vm.n, vm.total, vm.busy, vm.error].join('|') : null;
@@ -688,6 +795,12 @@
     });
     // A new conversation (or another one) starts its pre-chat afresh.
     function reset() { mode = null; if (st) stop(); }
+    // In another language the step on screen is drawn again, its answer kept.
+    api.on('language', function () {
+      boxSig = box ? '' : boxSig;
+      var line = st && st.slot && st.slot.host.querySelector('[data-prechat-privacy]');
+      if (line) line.parentNode.removeChild(line);
+    });
     var startNew = api.chatUI.startNewConversation;
     api.chatUI.startNewConversation = function () {
       var out = startNew.apply(this, arguments);
@@ -779,6 +892,8 @@
       if (c.email) body.email = c.email;
       if (c.phone) body.phone = c.phone;
       if (req.departmentId) body.department_id = req.departmentId;
+      if (ctx.config.language) body.ui_language = ctx.config.language.id;
+      if (req.flowRun) body.flow_run = req.flowRun;
       captured[id] = 1;
       later = [];
       for (var k = 0; k < held.length; k++) if (held[k] !== id) later.push(held[k], null);
@@ -901,6 +1016,7 @@
       if (msgInput && (more || invited)) msgInput.setAttribute('placeholder', more || placeholder || '');
       invited = !!more;
     });
+    api.on('language', function (text) { placeholder = text; });
     // The composer and the tab follow presence and the conversation.
     var wasAway = awayOn();
     function sync() {
@@ -942,6 +1058,7 @@
     var timer = null;
     var asking = false;
     var over = {};       // queued rows the server said are not waiting any more
+    var place = null;    // the place this paint shows (`placeQueue`)
     /** Index of the queued row that is the thread's last word on routing, else -1. */
     function queuedRow(msgs) {
       for (var i = msgs.length - 1; i >= 0; i--) {
@@ -977,18 +1094,25 @@
         } else if (status > 399 && status < 500 && status !== 429) over[w.row] = 1; // refused: not asked again
         // The next ask is planned before the repaint (which would ask again).
         if (wanted()) timer = setTimeout(poll, 30000);
-        if (JSON.stringify(next) !== JSON.stringify(q)) { q = next; repaintThread(api); }
+        if (JSON.stringify(next) !== JSON.stringify(q)) { q = next; repaintThread(api); putPlace(); }
       });
     }
     api.wrap('messagesHtml', function (orig, s, extra, view) {
       var i = view && q ? queuedRow(s.messages || []) : -1;
+      place = null;
       if (i >= 0 && q.cid === String(chatStore.get().conversationId) && (s.messages[i].__id || i) === q.row) {
-        view.queue = { at: i, position: q.position, waitMinutes: q.waitMinutes, away: s.messages[i].metadata.reason === 'nobody_online' };
+        view.queue = place = { at: i, position: q.position, waitMinutes: q.waitMinutes, away: s.messages[i].metadata.reason === 'nobody_online' };
       }
       return orig(s, extra, view);
     });
     // Asked when such a row is shown, then every 30 s while it is wanted.
     api.on('body', function () { if (!timer && !asking) poll(); });
+    // A renderer without room for the line has it put in after the paint (P1.md §8),
+    // and after an answer: the thread's own markup is the same then, so its
+    // repaint changed nothing and wired nothing. (The thread is looked up: the
+    // one on screen may have been painted before this file came.)
+    function putPlace() { if (api.extras.placeQueue) api.extras.placeQueue(api.panel.querySelector('[data-chat-messages]'), place); }
+    api.on('wired', putPlace);
     document.addEventListener('visibilitychange', function () { if (!timer && !asking) poll(); });
     // A closed panel or another view pauses it; back, it asks at once.
     shellStore.subscribe(function () {
@@ -1008,7 +1132,7 @@
     var input = api.chatQ('[data-msg-input]');
     var bar = api.chatQ('[data-input-bar]');
     if (!zone || !input || !bar || (config.features || {}).knowledgeBase === false) return;
-    var cache = {};       // draft -> its articles, for this page
+    var cache = {};       // draft -> its articles, for this page in this language
     var html = '';        // the tray on screen ('' none)
     var timer = null;
     var abort = null;     // the request on its way (to abort for a newer one)
@@ -1046,6 +1170,7 @@
       var ctl = null;
       try { ctl = new AbortController(); } catch (_) {}
       var my = ++seq;
+      var kept = cache;
       abort = ctl;
       asking = q;
       api.ModuleLoader.loadFor(ctx, 'kb', 'runtime-kb.js', function () {
@@ -1056,7 +1181,7 @@
           query: q, limit: 2, signal: ctl ? ctl.signal : null,
           onResult: function (r) {
             if (my === seq) abort = asking = null;
-            if (r.ok) cache[q] = r.results || [];
+            if (r.ok) kept[q] = r.results || [];
             // Refused (the pace) or failed: quietly nothing, for a while.
             else { pausedUntil = Date.now() + 30000; hide(); return; }
             onDraft();
@@ -1100,6 +1225,15 @@
       opening = true;
       api.switchTab('help');
       kbUI.openArticle(slug);
+    });
+    // The articles of the language before are not this one's: neither what is kept nor what is on its way.
+    api.on('language', function () {
+      if (abort) { try { abort.abort(); } catch (_) {} }
+      abort = asking = null;
+      seq++;
+      cache = {};
+      hide();
+      onDraft();
     });
     api.on('kbOpen', function () { fromChat = opening; opening = false; });
     // runtime-ext.js stepped back already (the article closed): the chat, not the list.
@@ -1191,10 +1325,9 @@
    * capitalises them), one Persian ی / ک / ا, no ZWNJ or vowel marks, Latin digits.
    */
   function emojiNorm(s) {
-    return String(s || '').toLowerCase().replace(/ı/g, 'i').replace(/[يى]/g, 'ی').replace(/ك/g, 'ک')
+    return ascii(String(s || '').toLowerCase()).replace(/ı/g, 'i').replace(/[يى]/g, 'ی').replace(/ك/g, 'ک')
       .replace(/[آأإ]/g, 'ا').replace(/ة/g, 'ه').replace(/ؤ/g, 'و')
-      .replace(/[‌‍ـً-ٰٟ\u0307]/g, '')
-      .replace(/[۰-۹٠-٩]/g, function (c) { return String(c.charCodeAt(0) & 15); });
+      .replace(/[‌‍ـً-ٰٟ\u0307]/g, '');
   }
   function emojiFind(api) {
     var picker = api.chatQ('[data-emoji-picker]');
@@ -1279,13 +1412,32 @@
     });
   }
 
+  // ═══ The workspace's topics on home, put in by a renderer's extras, where the
+  // workspace asked for them (`homeTopics`, P2C.md §4.4) ═══
+  function homeTopics(api) {
+    // (As /config last said them: a change of language brings them anew.)
+    var topics = function () { return (api.ctx.config.templateOptions || {}).topics || []; };
+    if (!topics().length) return function () {};
+    var offered = false;   // this paint of home offers the chat
+    function place() {
+      var home = api.shellStore.get().activeTab === 'home' && api.panel.querySelector('.wy-home-scroll');
+      if (home && !home.closest('.wy-skeleton')) api.extras.placeHomeTopics(home, offered ? topics() : []);
+    }
+    api.wrap('homeHtml', function (orig, vm) { offered = !!vm.chatEnabled; return orig(vm); });
+    api.on('view', place);
+    // The home already on screen was painted before this.
+    return function () { if (api.shellStore.get().activeTab === 'home') api.renderBody(); };
+  }
+
   function create(api) {
     var kicks = [];
     if (api.feat('csat') || api.feat('chatMenu')) afterChat(api);
     if (api.feat('reactions')) kicks.push(reactions(api));
     if (api.feat('prechatSteps')) steps(api);
     if (api.feat('awayThread')) away(api);
-    if (api.feat('queuePosition')) kicks.push(queue(api));
+    var opts = (api.ctx.config || {}).templateOptions || {};
+    if (api.feat('queuePosition') || (opts.queuePlace && api.extras.placeQueue)) kicks.push(queue(api));
+    if (opts.homeTopics && api.extras.placeHomeTopics) kicks.push(homeTopics(api));
     if (api.feat('instantAnswers')) suggest(api);
     if (api.feat('dlProgress')) downloads(api);
     if (api.feat('emojiSearch')) emojiFind(api);
@@ -1306,5 +1458,5 @@
     return {};
   }
 
-  window.__gs_mod_late = { v: 3, create: create };
+  window.__gs_mod_late = { v: 4, create: create };
 })();

@@ -171,6 +171,33 @@ describe('the words of a draft', () => {
     expect(suggest.kbSuggestWords('پیش‌نویس', false)).toEqual(['پیش‌نویس']);
   });
 
+  it('Chinese and Japanese, written without spaces, and Korean are read by pairs of characters, as the AI reads them', () => {
+    expect(suggest.kbSuggestWords('如何退货？')).toEqual(['退货']);
+    expect(suggest.kbSuggestWords('你好，请问优惠券怎么用')).toEqual(['优惠', '惠券']);
+    expect(suggest.kbSuggestWords('商品を返品したいです')).toEqual(['商品', '返品']);
+    expect(suggest.kbSuggestWords('注文の変更はできますか')).toEqual(['注文', '変更']);
+    expect(suggest.kbSuggestWords('환불하고 싶어요')).toEqual(['환불']);
+    expect(suggest.kbSuggestWords('배송비는 얼마인가요?')).toEqual(['배송', '송비']);
+    // A word in Katakana whole (キャンペーン has the first pairs of キャンセル), beside Latin words as ever.
+    expect(suggest.kbSuggestWords('iPhoneケースをキャンセルしたい')).toEqual(['iphone', 'ケース', 'キャンセル']);
+    // A pair with Hiragana in it only where the draft has nothing better.
+    expect(suggest.kbSuggestWords('届かない')).toEqual(['届か']);
+    // Greetings and filler, as in the other languages.
+    for (const filler of ['你好', '谢谢', '请问一下', 'こんにちは', 'お願いします', '안녕하세요', '어떻게 하나요']) {
+      expect(suggest.kbSuggestWords(filler), filler).toEqual([]);
+    }
+    // At most eight pairs, those typed last.
+    const long = suggest.kbSuggestWords('上周在你们店买了一双鞋子，尺码不合适，想换一个大一号的，请问怎么办理换货');
+    expect(long).toHaveLength(8);
+    expect(long.slice(-3)).toEqual(['办理', '理换', '换货']);
+    // The other languages' words are as they were, four at most.
+    expect(suggest.kbSuggestWords('one two three four five six')).toHaveLength(4);
+  });
+
+  it('digits of every keyboard are one number', () => {
+    for (const typed of ['۲۰۲۶', '٢٠٢٦', '２０２６', '२०२६']) expect(suggest.kbSuggestWords(`${typed} calendar`)).toEqual(['2026', 'calendar']);
+  });
+
   it('the filter is valid PostgREST logic whatever was typed, title and summary only', () => {
     for (const q of ['سلام, سفارشم', 'price (new)', 'a,b)c(d', '"quoted', '{x}', 'x.y.z', 'title.eq.1', 'c++ 50%', 'a:b']) {
       const words = suggest.kbSuggestWords(q);
@@ -199,8 +226,38 @@ describe('ranking', () => {
     expect(suggest.rankKbSuggestRows(rows, ['ارسال'], 3, null).map((r) => r.slug)).toEqual(['a', 'c']);
     expect(suggest.rankKbSuggestRows([{ title: 'x ارسال', excerpt: 'سفارش', locale: 'en' }, { title: 'ارسال', excerpt: '', locale: 'fa' }], ['ارسال', 'سفارش'], 2, 'fa')[0].locale).toBe('en');
   });
+  it('a translated row is found by its words and by those it was written with', () => {
+    const translated = [{ slug: 'de', title: 'Versand', excerpt: null, locale: 'de' }];
+    const written = () => ({ title: 'ارسال سفارش', excerpt: null });
+    expect(suggest.rankKbSuggestRows(translated, ['ارسال'], 3, null)).toEqual([]);
+    expect(suggest.rankKbSuggestRows(translated, ['ارسال'], 3, null, written)).toEqual(translated);
+    expect(suggest.rankKbSuggestRows(translated, ['versand'], 3, null, written)).toEqual(translated);
+  });
   it('limit', () => {
     expect(suggest.rankKbSuggestRows(rows, ['ارسال', 'سفارش'], 1, 'fa')).toHaveLength(1);
+  });
+});
+
+describe('Chinese and Japanese articles', () => {
+  const rows = [
+    { slug: 'zh-returns', title: '退货政策', excerpt: '', locale: 'zh-Hans' },
+    { slug: 'zh-signup', title: '如何注册', excerpt: '', locale: 'zh-Hans' },
+    { slug: 'ja-returns', title: '返品・交換について', excerpt: '', locale: 'ja' },
+    { slug: 'ja-hours', title: '営業時間について', excerpt: '', locale: 'ja' },
+    { slug: 'ja-campaign', title: 'キャンペーンのお知らせ', excerpt: '', locale: 'ja' },
+    { slug: 'ja-cancel', title: '注文のキャンセル', excerpt: '', locale: 'ja' },
+  ];
+  const found = (draft: string) => suggest.rankKbSuggestRows(rows, suggest.kbSuggestWords(draft), 3, null).map((r) => r.slug);
+  it('the article about it, not the one that shares the words of asking', () => {
+    expect(found('如何退货')).toEqual(['zh-returns']);
+    expect(found('商品を返品したいのですが')).toEqual(['ja-returns']);
+    expect(found('キャンセルしたいです')).toEqual(['ja-cancel']);
+  });
+  it('a word of three characters is marked whole, its pairs after it', () => {
+    const row = { title: '优惠券使用说明', excerpt: '每单一张优惠券，优惠不可叠加' };
+    expect(suggest.kbMatchedWords(row, suggest.kbSuggestWords('优惠券怎么用'))).toEqual(['优惠券', '优惠', '惠券']);
+    // Words that stand apart stay apart.
+    expect(suggest.kbMatchedWords({ title: 'Shoe returns', excerpt: 'Return shoes' }, ['shoe', 'return'])).toEqual(['shoe', 'return']);
   });
 });
 
@@ -272,6 +329,22 @@ describe('GET /api/widget/kb-suggest', () => {
     expect(two.body.results[1]).toMatchObject({ matches: ['کفش', 'لباس'], readingMinutes: 1 });
     // Title or summary, any word; never the text.
     expect(holder.or.some((f) => f.includes('title.ilike.%کفش%') && f.includes('excerpt.ilike.%مرجوعی%') && !f.includes('content'))).toBe(true);
+  });
+
+  it('answers a Chinese and a Japanese draft, which have no spaces', async () => {
+    const about: Row[] = [
+      article('zh-returns', '退货政策', '七天内可以退货', { locale: 'zh-Hans' }), article('zh-signup', '如何注册', '', { locale: 'zh-Hans' }),
+      article('ja-returns', '返品・交換について', '', { locale: 'ja' }), article('ja-hours', '営業時間について', '', { locale: 'ja' }),
+    ];
+    // The stand-in reads no filter: each draft with the two articles of its language, and the filter looked at.
+    for (const [q, locale, slug, word] of [['如何退货？', 'zh-Hans', 'zh-returns', '退货'], ['商品を返品したい', 'ja', 'ja-returns', '返品']]) {
+      fresh(about.filter((a) => a.locale === locale));
+      suggest.__resetKbSuggestCachesForTests();
+      const res = await ask({ workspace_id: WS, q, locale });
+      expect(res.body.results.map((r: Row) => r.slug)).toEqual([slug]);
+      expect(res.body.results[0].matches).toEqual([word]);
+      expect(holder.or.some((f) => f.includes(`title.ilike.%${word}%`))).toBe(true);
+    }
   });
 
   it('the workspace comes from the token: none given is the token\'s; another is 403; no token is 401', async () => {
@@ -358,8 +431,10 @@ describe('GET /api/widget/kb-suggest', () => {
         expect(res.body.results.map((r: Row) => r.snippet)).toEqual(expected.map((r) => suggest.kbSnippet(r.excerpt, words)));
       }
     }
-    // Twelve answers from one remembered entry.
-    expect(suggest.__kbSuggestCacheSizesForTests().rows).toBe(1);
+    // Twelve answers from two remembered entries: Persian, which this widget
+    // offers, has its own (its published translations, none here), the
+    // languages it does not offer share the originals'.
+    expect(suggest.__kbSuggestCacheSizesForTests().rows).toBe(2);
   });
 });
 

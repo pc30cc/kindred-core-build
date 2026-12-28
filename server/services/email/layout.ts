@@ -61,6 +61,7 @@
 import type { Edition } from '../../../shared/edition.js';
 import { EDITION_PROFILE } from '../../../shared/edition.js';
 import { decodeEntities } from '../../../shared/markupScan.js';
+import { visitorLanguage } from '../../../shared/visitorLanguages.js';
 import type { EmailCategory } from './providers/types.js';
 
 /* ───────────────────────────────────────────────────────────── palettes ── */
@@ -168,6 +169,16 @@ const LATIN_TYPE: TypeScale = {
   body: [16, 26], h1: [26, 33], h1Ls: '-0.3px', note: [14, 22], key: [15, 22], meta: [12, 18],
   foot: [13, 21], legal: [12, 18], btn: [16, 22], bubble: [15, 23], callout: [15, 24],
 };
+
+/**
+ * The scale by script: Arabic letters (Persian, Arabic, Urdu) want the taller
+ * lines, and no letters but the Latin and Cyrillic ones may be drawn closer
+ * together, which would cut joined letters apart.
+ */
+function typeFor(lang: string): TypeScale {
+  if (['fa', 'ar', 'ur', 'ckb', 'ps'].includes(lang)) return PERSIAN_TYPE;
+  return ['he', 'hi', 'zh', 'ja', 'ko'].includes(lang) ? { ...LATIN_TYPE, h1Ls: '0' } : LATIN_TYPE;
+}
 
 /** A Latin face for codes and other Latin runs, in every language (digits stay typeable). */
 const LATIN_UI = "'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
@@ -1180,7 +1191,7 @@ function contextFor(opts: StyleContentOptions): StyleContext {
   return {
     p: opts.scheme === 'dark' ? palettes.dark : palettes.light,
     pin: palettes.light,
-    t: fa ? PERSIAN_TYPE : LATIN_TYPE,
+    t: typeFor(baseLocale(opts.locale)),
     font: fonts.stack,
     codeFont: fa ? LATIN_UI : fonts.stack,
     rtl,
@@ -1452,7 +1463,8 @@ export function renderEmailDocument(input: EmailDocumentInput): string {
   const { p, t, font, start, rtl } = ctx;
   const palettes = EMAIL_PALETTES[brand.edition] ?? EMAIL_PALETTES.international;
   const fonts = fontsFor(locale);
-  const lang = escapeText(locale);
+  // A visitor language is written whole (pt-BR, zh-Hans): a screen reader needs the script.
+  const lang = escapeText(visitorLanguage(input.locale)?.id ?? locale);
   const title = escapeText(input.title.replace(/[\r\n]+/g, ' '));
 
   const { preheader, rest } = extractPreheader(input.contentHtml);

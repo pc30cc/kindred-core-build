@@ -221,7 +221,8 @@ describe('shared eligibility guard', () => {
 // ── Part 2: ingest wiring ────────────────────────────────────────────────
 const read = (p: string) => readFileSync(resolve(process.cwd(), p), 'utf8');
 const inbound = read('server/services/channels/inboundProcessing.ts');
-const widget = read('server/routes/widget.ts');
+// The route, and the part of it that finds or opens the conversation (shared with the guided flows).
+const widget = read('server/routes/widget.ts') + read('server/services/widget/openConversation.ts');
 const ingestRoute = read('server/routes/internalChannels.ts');
 const conversationsRoute = read('server/routes/conversations.ts');
 

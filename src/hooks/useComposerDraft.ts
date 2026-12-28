@@ -47,7 +47,7 @@ export function useDraftText({ box, workspaceId, threadId }: DraftOf<'inbox' | '
   }, [key]);
 
   /** Takes the text out to be sent, also an empty one. */
-  const take = (): TakenDraft | null => (key ? takeComposerDraft(key) : null);
+  const take = (translated = false): TakenDraft | null => (key ? takeComposerDraft(key, translated) : null);
 
   return { key, text, attachment, setText, take };
 }
@@ -142,7 +142,7 @@ export function useComposerDraft({ allowedMimes, ...of }: DraftOf<'inbox' | 'tea
   }, [key, upload]);
 
   /** Takes the draft out to be sent; null while it cannot be (see `sendable`). */
-  const take = (): TakenDraft | null => (sendable(composerDraft(key)) ? takeDraft() : null);
+  const take = (translated = false): TakenDraft | null => (sendable(composerDraft(key)) ? takeDraft(translated) : null);
 
   return { key, text, setText, attachment, upload, retryUpload, removeAttachment, canSend: sendable({ text, attachment }), take };
 }

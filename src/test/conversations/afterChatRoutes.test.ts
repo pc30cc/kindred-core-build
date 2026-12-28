@@ -5,19 +5,21 @@
  *
  *   GET  /api/widget/conversations/:id/csat
  *        → { closed_id, rateable, rating, operator, subject ('operator' | 'ai'
- *            | null), transcript: { available, to } }
+ *            | null), transcript: { available, to, confirm? } }
  *   POST /api/widget/conversations/:id/csat {closed_id, rating, comment?}
  *        → 200 {ok, rating} | 400 invalid_rating | 403 csat_disabled /
  *          CONVERSATION_ACCESS_DENIED | 409 not_ratable / already_rated (+ rating)
  *          | 503 csat_unavailable
- *   POST /api/widget/conversations/:id/transcript {locale?, tz?}
+ *   POST /api/widget/conversations/:id/transcript {confirm, locale?, tz?}
  *        → 200 {ok, to} | 403 transcript_disabled | 409 no_email / nothing_to_send
+ *          / recipient_changed (src/test/widget/controls/transcriptRoute.test.ts)
  *          | 429 rate_limited (+ retry_after) / limit_reached / workspace_limit
  *          | 502 send_failed | 503 email_unavailable
  *
  * The REAL widgetRouter (and the real ownership check, rate limits, rating
  * and transcript services) runs in-process against an in-memory data layer;
- * the effective template, the email service and the timeline are stand-ins.
+ * the effective template, the plan, the email service, its suppression list
+ * and the timeline are stand-ins.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
@@ -25,6 +27,7 @@ import express from 'express';
 import type { AddressInfo } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { createFakeServiceDb, fakeServiceClient, type FakeServiceDb, type Row } from './fakeServiceDb';
+import { transcriptClaim } from '../widget/controls/transcriptClaim';
 
 /** A JSON answer, read field by field by the assertions. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- parsed JSON, asserted on its shape
@@ -36,6 +39,8 @@ const state = vi.hoisted(() => ({
   template: 't2',
   options: {} as Record<string, unknown>,
   provider: true,
+  /** The plan has the transcript (migration 465: a plan key of its own). */
+  plan: true,
   edition: 'iran' as 'iran' | 'international',
   brandName: 'فروشگاه <b>آبی</b>' as string | null,
   sendResult: { success: true, provider: 'resend' } as { success: boolean; provider: string; error?: string },
@@ -50,6 +55,11 @@ vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeServ
 // visitor email is switched on (shared/visitorEmail.ts; off since 2026-10-21,
 // checked as such in src/test/widget/visitorEmailSwitch.test.ts).
 vi.mock('../../../shared/visitorEmail.js', () => ({ VISITOR_EMAIL_FEATURES_ENABLED: true, VISITOR_EMAIL_TEMPLATE_OPTIONS: ['transcriptEmail'] }));
+vi.mock('../../../server/services/widget/entitlements.js', async (orig) => ({
+  ...(await orig<typeof import('../../../server/services/widget/entitlements.js')>()),
+  resolveWidgetCapability: async (_c: unknown, _ws: string, key: string) => key === 'widget_transcript_email' && state.plan,
+}));
+vi.mock('../../../server/services/email/suppressions.js', () => ({ isEmailSuppressed: async () => false }));
 vi.mock('../../../server/services/widget/visitorIdentity.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/services/widget/visitorIdentity.js')>()),
   readVisitorCookie: () => (state.visitor ? { v: state.visitor } : null),
@@ -197,14 +207,21 @@ function answeredAndClosed(contact?: Row | null): { cid: string; closedId: strin
 }
 const csat = (cid: string) => call('GET', `/api/widget/conversations/${cid}/csat?workspace_id=${WS}`);
 const rate = (cid: string, body: Row) => call('POST', `/api/widget/conversations/${cid}/csat`, { workspace_id: WS, ...body });
-const transcript = (cid: string, body: Row = {}) => call('POST', `/api/widget/conversations/${cid}/transcript`, { workspace_id: WS, ...body });
+/** The visitor's "yes" to the address GET …/csat shows. */
+const yes = async (cid: string): Promise<string | undefined> => (await csat(cid)).body.transcript?.confirm;
+const transcript = async (cid: string, body: Row = {}) =>
+  call('POST', `/api/widget/conversations/${cid}/transcript`, { workspace_id: WS, confirm: await yes(cid), ...body });
 const ratings = () => state.db.tables.conversation_ratings || [];
 const ledger = () => state.db.tables.conversation_transcript_emails || [];
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(NOW) });
+  vi.stubEnv('PLATFORM_SIGNING_SECRET', 'after-chat-routes-signing-secret-0123456789');
   state.db = createFakeServiceDb();
+  state.db.rpc = (fn, args) => (fn === 'visitor_transcript_claim' ? transcriptClaim(state.db, args) : { data: null, error: null });
   state.db.tables.profiles = [{ id: SARA, full_name: 'Sara', avatar_storage_key: 'avatars/sara.png' }];
+  state.db.tables.widget_settings = [{ workspace_id: WS, transcript_email_enabled: true }];
+  state.plan = true;
   state.visitor = 'visitor-1';
   state.template = 't2';
   state.options = {};
@@ -218,7 +235,7 @@ beforeEach(() => {
   state.published.length = 0;
   __resetWidgetRateLimitsForTests();
 });
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
 
 describe('the closed line in the visitor\'s thread', () => {
   it('a close writes it once; /history and /poll carry it exactly once, a visible system row; then GET …/csat rates it', async () => {
@@ -297,7 +314,7 @@ describe('GET …/csat', () => {
       rating: null,
       operator: { name: 'Sara', avatar: 'https://cdn.test/avatars/sara.png' },
       subject: 'operator',
-      transcript: { available: true, to: 'a•••@example.com' },
+      transcript: { available: true, to: 'a•••@example.com', confirm: expect.any(String) },
     });
   });
 
@@ -371,14 +388,15 @@ describe('GET …/csat', () => {
     const { cid } = answeredAndClosed();
     state.options = { csat: false };
     expect((await csat(cid)).body).toMatchObject({ rateable: false });
-    // Every template rates (the option on by default); the transcript is t1's and t2's only.
+    // Every template rates (the option on by default), and every one offers
+    // the transcript a workspace has (migration 465).
     state.options = {};
     state.template = 't1';
     expect((await csat(cid)).body).toMatchObject({ rateable: true, transcript: { available: true } });
     state.template = 'default';
-    expect((await csat(cid)).body).toMatchObject({ rateable: true, transcript: { available: false } });
+    expect((await csat(cid)).body).toMatchObject({ rateable: true, transcript: { available: true } });
     state.options = { csat: false };
-    expect((await csat(cid)).body).toMatchObject({ rateable: false, transcript: { available: false } });
+    expect((await csat(cid)).body).toMatchObject({ rateable: false, transcript: { available: true } });
   });
 
   it('a failed read on the transcript\'s side hides the link, never the rating', async () => {
@@ -531,9 +549,9 @@ describe('POST …/csat', () => {
 });
 
 describe('the transcript: availability (GET …/csat)', () => {
-  it('only with a provider, an email on the contact, a human reply, the option on and a template that offers it', async () => {
+  it('only with a provider, an email on the contact, a human reply, the plan, the workspace\'s switch and the template\'s option on', async () => {
     const { cid } = answeredAndClosed();
-    expect((await csat(cid)).body.transcript).toEqual({ available: true, to: 'a•••@example.com' });
+    expect((await csat(cid)).body.transcript).toEqual({ available: true, to: 'a•••@example.com', confirm: expect.any(String) });
     state.provider = false;
     expect((await csat(cid)).body.transcript).toEqual({ available: false, to: null });
     state.provider = true;
@@ -544,12 +562,17 @@ describe('the transcript: availability (GET …/csat)', () => {
       const { cid: c } = answeredAndClosed(contact);
       expect((await csat(c)).body.transcript, JSON.stringify(contact)).toEqual({ available: false, to: null });
     }
-    // Template 1 offers it (its menu), default and intl do not.
-    state.template = 't1';
-    expect((await csat(cid)).body.transcript.available).toBe(true);
-    for (const t of ['default', 'intl']) {
+    // Every template offers it: t1 and t2 in their own menu, the others in the menu of migration 465.
+    for (const t of ['t1', 'default', 'intl']) {
       state.template = t;
-      expect((await csat(cid)).body.transcript.available, t).toBe(false);
+      expect((await csat(cid)).body.transcript.available, t).toBe(true);
+    }
+    state.plan = false;
+    expect((await csat(cid)).body.transcript).toEqual({ available: false, to: null });
+    state.plan = true;
+    for (const row of [{ workspace_id: WS, transcript_email_enabled: false }, { workspace_id: WS }]) {
+      state.db.tables.widget_settings = [row];
+      expect((await csat(cid)).body.transcript, JSON.stringify(row)).toEqual({ available: false, to: null });
     }
   });
 
@@ -637,7 +660,7 @@ describe('POST …/transcript', () => {
     expect(transcriptTimeZone('Europe/Istanbul', 'iran')).toBe('Europe/Istanbul');
   });
 
-  it('refuses another visitor (403), a template without it (403), no provider (503), no email (409), no human reply (409)', async () => {
+  it('refuses another visitor (403), the option off (403), a plan without it (403), no provider (503), no email (409), no human reply (409)', async () => {
     const { cid } = answeredAndClosed();
     state.visitor = 'visitor-2';
     expect((await transcript(cid)).body).toMatchObject({ code: 'CONVERSATION_ACCESS_DENIED' });
@@ -646,10 +669,10 @@ describe('POST …/transcript', () => {
     state.options = { transcriptEmail: false };
     expect(await transcript(cid)).toMatchObject({ status: 403, body: { error: 'transcript_disabled', code: 'TRANSCRIPT_DISABLED' } });
     state.options = {};
-    state.template = 'default';
+    state.plan = false;
     expect(await transcript(cid)).toMatchObject({ status: 403, body: { error: 'transcript_disabled', code: 'TRANSCRIPT_DISABLED' } });
     __resetWidgetRateLimitsForTests();
-    state.template = 't2';
+    state.plan = true;
     state.provider = false;
     expect(await transcript(cid)).toMatchObject({ status: 503, body: { error: 'email_unavailable' } });
     state.provider = true;
@@ -680,13 +703,16 @@ describe('POST …/transcript', () => {
     expect(await transcript(cid)).toMatchObject({ status: 502, body: { error: 'send_failed' } });
     expect(state.events[state.events.length - 1]).toMatchObject({ eventType: 'transcript_emailed', payload: { status: 'failed' } });
     state.sendResult = { success: true, provider: 'resend' };
+    // A "yes" given before the third one went, for another tab's click after it.
+    const confirm = await yes(cid);
     expect((await transcript(cid)).status).toBe(200);
     __resetWidgetRateLimitsForTests();
-    vi.setSystemTime(NOW + 60 * 60_000);
-    expect(await transcript(cid)).toMatchObject({ status: 429, body: { error: 'limit_reached' } });
+    vi.setSystemTime(NOW + 33 * 60_000);
+    expect(await transcript(cid, { confirm })).toMatchObject({ status: 429, body: { error: 'limit_reached' } });
     expect(ledger().map((r) => r.status)).toEqual(['sent', 'sent', 'failed', 'sent']);
     expect((await csat(cid)).body.transcript).toEqual({ available: false, to: null });
 
+    vi.setSystemTime(NOW + 60 * 60_000);
     const { cid: other } = answeredAndClosed();
     for (let i = 0; i < 100; i += 1) {
       ledger().push({ id: randomUUID(), workspace_id: WS, conversation_id: randomUUID(), status: 'failed', created_at: new Date(NOW + 60 * 60_000 - i * 1000).toISOString() });
@@ -714,8 +740,9 @@ describe('POST …/transcript', () => {
 
   it('before migration 276: 503 email_unavailable, nothing sent', async () => {
     const { cid } = answeredAndClosed();
+    const confirm = await yes(cid);
     state.db.missing.add('conversation_transcript_emails');
-    expect(await transcript(cid)).toMatchObject({ status: 503, body: { error: 'email_unavailable' } });
+    expect(await transcript(cid, { confirm })).toMatchObject({ status: 503, body: { error: 'email_unavailable' } });
     expect(state.sent).toHaveLength(0);
   });
 

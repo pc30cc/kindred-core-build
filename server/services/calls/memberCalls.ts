@@ -33,6 +33,7 @@ import {
 } from './operatorIdentity.js';
 import { resolveCallProvider } from './providerResolver.js';
 import type { CallProviderId } from './providers/types.js';
+import { releaseScreenShare } from './screenShare.js';
 import { TEAM_CALL_ENTRY_SOURCE } from './teamCall.js';
 import { endTeamCallsOfMember } from './teamCallLifecycle.js';
 
@@ -55,6 +56,7 @@ export async function takeMemberOutOfCalls(config: ServerConfig, userId: string,
     const calls = await visitorCallsOf(config, userId, workspaceId);
     await Promise.all(calls.map(async (one) => {
       await Promise.all([...one.identities].map((identity) => takeOut(config, one.call, identity)));
+      await releaseScreenShare(config, one.call.id, 'left', (share) => one.identities.has(share.identity));
       try {
         await settleVisitor(config, one, userId);
       } catch (err) {
@@ -186,6 +188,7 @@ export async function takeOutIfGone(
     return false;
   }
   await takeOut(config, call, identity);
+  await releaseScreenShare(config, call.id, 'left', (share) => share.identity === identity);
   return true;
 }
 

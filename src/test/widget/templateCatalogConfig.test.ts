@@ -184,6 +184,19 @@ describe('GET /config body: templateId and templateOptions from the catalog', ()
     expect(text).not.toContain('نسیم');
   });
 
+  it('topics on the home reach the widget only once a workspace turned them on; off or never set, no key', async () => {
+    const topics = [{ label: 'قیمت‌ها', icon: 'tag' }];
+    for (const [options, shown] of [[{ topics }, false], [{ topics, homeTopics: false }, false], [{ topics, homeTopics: true }, true]] as const) {
+      await fresh((t) => { withCatalog()(t); choose('t1', options)(t); });
+      const sent = (await body()).templateOptions as Record<string, unknown>;
+      expect(sent.topics).toEqual(topics);
+      expect('homeTopics' in sent, JSON.stringify(options)).toBe(shown);
+    }
+    // Template 2 has no such place.
+    await fresh((t) => { withCatalog()(t); choose('t2', { topics, homeTopics: true })(t); });
+    expect((await body()).templateOptions).not.toHaveProperty('homeTopics');
+  });
+
   it('a disabled choice wears the catalog default (and its choice is kept)', async () => {
     await fresh((t) => {
       withCatalog({ default: 't2', items: { t1: { enabled: false }, t2: { enabled: true } } })(t);

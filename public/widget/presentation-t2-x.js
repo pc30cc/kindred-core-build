@@ -11,7 +11,7 @@
  * these surfaces is the template's own (presentation-t2.css).
  *
  * CONTRACT (docs/operations/WIDGET_TEMPLATE_RULES.md §1)
- *   window.__gs_mod_extras = { id: 't2', v: 3, create: function (H) { return { <surface>: fn, … }; } }
+ *   window.__gs_mod_extras = { id: 't2', v: 4, create: function (H) { return { <surface>: fn, … }; } }
  *   H = the renderer's helpers: esc, t, tf, L, digits, fmtNum, ico,
  *       avatarHtml, storeAvatarHtml, systemPillHtml, config, lang, fa.
  *   `id` is the RENDERER's (a skin over t2 wears this file too) and `v` the
@@ -26,18 +26,24 @@
  *                         ended»), and under it the rating card when Core
  *                         passes one for this row (`csat.closedId === m.__id`):
  *                           csat = { closedId, name, avatar, rating (1..5 | 0),
- *                                    comment, state, transcript }
+ *                                    comment, state, transcript, scale }
  *                           state: 'ask' | 'sending' | 'error' (a retry) |
  *                                  'done' (rated) | 'gone' (can no longer be rated)
  *                           transcript: null | { state, to }, state 'idle' |
  *                                  'sending' | 'sent' | 'failed' (a retry) | 'no'
+ *                           scale: the look the workspace chose, drawn in the
+ *                                  faces' place (scale({ rating, done, busy, names:
+ *                                  [the five words] }) -> HTML); null: the faces
  *                         Hooks: [data-csat] (the card), [data-csat-rate=1..5]
  *                         [aria-pressed], [data-csat-comment], [data-csat-submit],
  *                         [data-csat-transcript].
- *   chatMenuHtml(menu)    the chat bar's ⋯ and its menu: menu = { open, items },
- *                         item { action: 'history', n } (one conversation, `pastChats`:
- *                         the earlier ones, `n` their unseen answers) |
- *                         { action: 'transcript', state, to } | { action: 'sound', on }.
+ *   chatMenuHtml(menu)    the chat bar's ⋯ and its menu: menu = { open, items }, items
+ *                         in their order: { action: 'history', n } (one conversation,
+ *                         `pastChats`: the earlier ones, `n` their unseen answers) |
+ *                         { action: 'transcript', state, to } | { action: 'sound', on } |
+ *                         what another part of the widget offers (docs/visitor-widget/P6.md
+ *                         §6): { action (its id), label, icon (its own SVG), hint, danger,
+ *                         disabled }, any of them drawn the same way.
  *                         Hooks: [data-chat-menu-toggle][aria-expanded],
  *                         [data-chat-menu][role=menu], [data-chat-menu-action].
  *   reactHtml(m)          a message's reactions under its bubble (feature `reactions`;
@@ -71,6 +77,13 @@
  *                         conversation, `pastChats`): vm = { current (a current
  *                         conversation exists), online }. Hooks: [data-past-bar],
  *                         [data-chat-current] (to the current one, else a fresh thread).
+ *
+ * On the module itself (docs/visitor-widget/P1.md §8; the late
+ * module calls it after a paint, so it is no part of the versioned contract):
+ *   placeQueue(thread, q) the visitor's place under the thread's queued line (the
+ *                         `queuePlace` option): q = { position, waitMinutes (null:
+ *                         unknown), away }, null takes it away; again as often as
+ *                         wished. Marker: [data-queue-place].
  */
 (function () {
   'use strict';
@@ -118,15 +131,18 @@
   var ORDER_STEPS = ['Placed', 'Preparing', 'Shipped', 'Delivered'];
   function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
+  var place = null;
+
   function create(H) {
     var esc = H.esc;
     // A string or English: a locale 'constructor' must not reach Object.prototype.
     var COPY = (typeof DICT[H.lang] == 'string' ? DICT[H.lang] : DICT.en).split('|');
     var COPY_EN = DICT.en.split('|');
-    /** This file's own copy (fa / en / tr; English otherwise), `{name}` placeholders filled with plain text. */
+    var PACK = H.config.words || {};
+    /** This file's own copy (fa / en / tr; any other language from its pack, Core's `config.words`), `{name}` placeholders filled with plain text. */
     function XL(key, vars) {
       var i = COPY_KEYS.indexOf(key);
-      var s = i < 0 ? '' : COPY[i] || COPY_EN[i] || '';
+      var s = i < 0 ? '' : PACK[key] || COPY[i] || COPY_EN[i] || '';
       for (var k in vars || {}) {
         if (Object.prototype.hasOwnProperty.call(vars, k)) s = s.split('{' + k + '}').join(String(vars[k]));
       }
@@ -167,21 +183,23 @@
       var open = '<div class="msg-row system"><div class="csat' + (c.state === 'done' ? ' done' : '') +
         '" data-csat role="group" tabindex="-1" aria-label="' + esc(title) + '">';
       var close = transcriptHtml(c.transcript) + '</div></div>';
+      var busy = c.state === 'sending';
+      // The look the workspace chose (Core's `scale`), else the faces.
+      var scale = c.scale ? c.scale({ rating: r, done: c.state === 'done', busy: busy, names: [1, 2, 3, 4, 5].map(function (n) { return XL('csat' + n); }) }) : '';
       // Rated: the chosen face and a thanks; no form.
       if (c.state === 'done') {
-        return open + (r ? '<span class="cf" aria-hidden="true">' + face(r, 26) + '</span>' : '') +
+        return open + (scale || (r ? '<span class="cf" aria-hidden="true">' + face(r, 26) + '</span>' : '')) +
           '<div role="status"><h3>' + esc(XL('csatThanks')) + '</h3>' +
           (r ? '<p>' + esc(XL('csatRated', { r: XL('csat' + r) })) + '</p>' : '') + '</div>' + close;
       }
       var head = open + (name ? H.avatarHtml(name, c.avatar, 44) : H.storeAvatarHtml(44)) + '<h3>' + esc(title) + '</h3>';
       if (c.state === 'gone') return head + '<p class="er" role="status">' + esc(XL('csatGone')) + '</p>' + close;
-      var busy = c.state === 'sending';
       var faces = '';
       for (var i = 1; i <= 5; i++) {
         faces += '<button type="button" data-csat-rate="' + i + '" aria-pressed="' + (r === i) + '"' +
           (busy ? ' disabled' : '') + ' aria-label="' + esc(XL('csat' + i)) + '">' + face(i, 26) + '</button>';
       }
-      return head + '<p>' + esc(XL('csatSub')) + '</p><div class="faces">' + faces + '</div>' +
+      return head + '<p>' + esc(XL('csatSub')) + '</p>' + (scale || '<div class="faces">' + faces + '</div>') +
         '<textarea class="ta" data-csat-comment rows="2" maxlength="1000" dir="auto" aria-label="' + esc(XL('csatComment')) +
           '" placeholder="' + esc(XL('csatComment')) + '"' + (busy ? ' readonly' : '') + '>' + esc(c.comment || '') + '</textarea>' +
         (c.state === 'error' ? '<p class="er" role="alert">' + esc(XL('csatFailed')) + '</p>' : '') +
@@ -199,6 +217,12 @@
         (csat && csat.closedId === m.__id ? csatHtml(csat) : '');
     }
 
+    /** What another part of the widget put in the menu: its icon, its words and a line under them; '' without words. */
+    function partHtml(it) {
+      return !it.label ? '' : '<button type="button" role="menuitem" data-chat-menu-action="' + esc(it.action) + '" tabindex="-1"' +
+        (it.disabled ? ' aria-disabled="true"' : '') + (it.danger ? ' data-danger' : '') + '>' + (it.icon || '') +
+        '<span>' + esc(it.label) + (it.hint ? ' <small>' + esc(it.hint) + '</small>' : '') + '</span></button>';
+    }
     function chatMenuHtml(menu) {
       var items = (menu && menu.items) || [];
       if (!items.length) return '';
@@ -215,6 +239,7 @@
             return '<button type="button" role="menuitemcheckbox" aria-checked="' + !!it.on + '" data-chat-menu-action="sound" tabindex="-1">' +
               svg(BELL + (it.on ? '' : P('M4 4l16 16')), 18, 1.8) + '<span>' + esc(XL('menuSound')) + '</span><i class="sw" aria-hidden="true"></i></button>';
           }
+          if (it.action !== 'transcript') return partHtml(it);
           var st = it.state;
           return '<button type="button" role="menuitem" data-chat-menu-action="transcript" tabindex="-1"' +
             (st === 'sending' || st === 'sent' || st === 'no' ? ' aria-disabled="true"' : '') + '>' +
@@ -296,7 +321,7 @@
       var now = new Date();
       var days = Math.round((d - new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12)) / 864e5);
       if (isNaN(days) || days < 0) return '';
-      var tag = H.lang === 'fa' ? 'fa-IR-u-ca-' + (H.config.calendar === 'gregorian' ? 'gregory' : 'persian') : H.lang === 'tr' ? 'tr-TR' : 'en-US';
+      var tag = H.lang === 'fa' ? 'fa-IR-u-ca-' + (H.config.calendar === 'gregorian' ? 'gregory' : 'persian') : H.config.intl || (H.lang === 'tr' ? 'tr-TR' : 'en-US');
       try {
         return new Intl.DateTimeFormat(tag, days < 7 ? { weekday: 'long' } : { day: 'numeric', month: 'long' }).format(d);
       } catch (_) { return ''; }
@@ -362,11 +387,43 @@
         }).join('') + '</div>';
     }
 
+    // ── The visitor's place in the queue (`queuePlace`) ──
+    /** The last queued line drawn (known by its words, which no other line has), or null. */
+    function queuedLine(thread) {
+      var lines = thread.querySelectorAll('.msg-system-pill');
+      for (var i = lines.length - 1; i >= 0; i--) {
+        var text = lines[i].textContent;
+        if (text === H.t('routingInQueue') || text === H.t('routingAllBusy')) return lines[i].parentNode;
+      }
+      return null;
+    }
+    function placeQueue(thread, q) {
+      if (!thread) return;
+      var line = q && q.position > 0 ? queuedLine(thread) : null;
+      // Nobody online (`away`): the place alone, no minutes.
+      var text = line ? H.tf(q.waitMinutes > 0 && !q.away ? 'queuePlaceWait' : 'queuePlace', '')
+        .split('{n}').join(H.digits(q.position)).split('{min}').join(H.digits(q.waitMinutes)) : '';
+      var row = thread.querySelector('[data-queue-place]');
+      if (!text) { if (row) row.parentNode.removeChild(row); return; }
+      if (!row) {
+        row = thread.ownerDocument.createElement('div');
+        row.className = 'msg-row system';
+        row.setAttribute('data-queue-place', '');
+        row.innerHTML = '<span class="pill"></span>';
+      }
+      if (row.textContent !== text) row.firstChild.textContent = text;
+      if (line.nextSibling !== row) line.parentNode.insertBefore(row, line.nextSibling);
+    }
+    place = placeQueue;
+
     return {
       closedHtml: closedHtml, chatMenuHtml: chatMenuHtml, reactHtml: reactHtml, reactBtnHtml: reactBtnHtml, awayReplyHtml: awayReplyHtml,
       orderCardHtml: orderCardHtml, kbSuggestHtml: kbSuggestHtml, pastBarHtml: pastBarHtml,
     };
   }
 
-  window.__gs_mod_extras = { id: 't2', v: 3, create: create };
+  window.__gs_mod_extras = { id: 't2', v: 4, create: create };
+  // There from the start (the late module looks for it before the renderer
+  // takes this file); draws once created.
+  window.__gs_mod_extras.placeQueue = function (el, what) { if (place) place(el, what); };
 })();

@@ -36,6 +36,7 @@ import { InviteWaitDialog } from './InviteWaitDialog';
 import { useLocalMediaPreview, type LocalPreviewState } from '@/hooks/useLocalMediaPreview';
 import { useOperatorCall } from '@/features/calls/OperatorCallContext';
 import { VideoCallStage, AudioCallStage } from '@/features/calls/CallStage';
+import { OwnScreen, ScreenShareControls, SharedScreen } from '@/features/calls/ScreenShareParts';
 import { usePlanAccess } from '@/hooks/useEntitlements';
 import { fetchLimitUsage } from '@/lib/entitlements-api';
 import {
@@ -77,7 +78,7 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName }: Si
   const wsPath = useWorkspacePath();
 
   const {
-    surface, waitingForVisitor, creating, loading, live, preview,
+    surface, waitingForVisitor, creating, loading, live, share, preview,
     floatingMode, setFloatingMode, registerDock,
     latestForConversation, sendInvite, cancelInvite, hangup, closeTerminal, refreshLatest, lastEnded,
   } = useOperatorCall();
@@ -376,10 +377,12 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName }: Si
 
             {surface.phase === 'connected' && (
               <>
+                <SharedScreen share={share} />
                 {isVideo
                   ? <VideoCallStage remote={live.remote} />
                   : <AudioCallStage remote={live.remote} />}
-                <div className="flex items-center justify-center gap-2 pt-1">
+                <OwnScreen share={share} className="mx-auto w-1/2" />
+                <div className={cn('flex items-center justify-center gap-2 pt-1', (share.on || share.note) && 'flex-wrap')}>
                   <Button
                     size="sm"
                     variant="outline"
@@ -406,6 +409,7 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName }: Si
                       {live.cameraEnabled ? <Video className="w-3.5 h-3.5" /> : <VideoOff className="w-3.5 h-3.5" />}
                     </Button>
                   )}
+                  <ScreenShareControls share={share} look="card" />
                   <Button
                     size="sm"
                     variant="default"

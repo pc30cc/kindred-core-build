@@ -25,7 +25,10 @@
  * (a room whose participants, permissions and connection quality the test
  * controls) together with a fake `AudioContext` whose state the test sets,
  * and `context()` hands back what the presentation was given (the audio
- * facade the ringback lends it).
+ * facade the ringback lends it). A screen shown in a call is faked the way
+ * livekit-client 2.18 and the browser do it, in the same order: `picks` is
+ * what the visitor answers the browser's question, `room.permit()` the room
+ * service, `room.show()` the operator's screen.
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -411,9 +414,9 @@ export function fakeApi(route: (req: ApiRequest) => ApiAnswer | Promise<ApiAnswe
 
 // ─── A fake media client (LiveKit's surface the engine uses) ───────────────
 
-export interface FakeTrack { sid: string; kind: 'audio' | 'video'; attach(): HTMLMediaElement; detach(el?: unknown): void; stop?(): void; stopped?: number }
-export interface FakeParticipant { identity: string; isLocal: boolean; trackPublications: Map<string, FakePublication> }
-export interface FakePublication { track: FakeTrack; kind?: string; isMuted?: boolean }
+export interface FakeTrack { sid: string; kind: 'audio' | 'video'; source?: string; attach(): HTMLMediaElement; detach(el?: unknown): void; stop?(): void; stopped?: number }
+export interface FakeParticipant { identity: string; isLocal: boolean; trackPublications: Map<string, FakePublication>; attributes?: Record<string, string> }
+export interface FakePublication { track: FakeTrack; kind?: string; isMuted?: boolean; source?: string }
 export interface FakeLocalParticipant extends FakeParticipant {
   setMicrophoneEnabled(on: boolean): Promise<unknown>;
   setCameraEnabled(on: boolean): Promise<unknown>;
@@ -426,6 +429,15 @@ export interface FakeLocalParticipant extends FakeParticipant {
   publishTrack?(t: FakeTrack, o: { source?: string }): Promise<unknown>;
   created: Array<{ audio?: unknown; video?: unknown }>;
   published: Array<{ kind: string; source?: string }>;
+  /** The visitor's screen (docs/visitor-widget/P7.md): the connection's own id, its rights (1 camera, 2 microphone, 3 screen), what it sent. */
+  sid: string;
+  permissions: { canPublishSources: number[] };
+  createScreenTracks(o: unknown): Promise<FakeScreen[]>;
+  unpublishTrack(t: FakeTrack, stop?: boolean): Promise<unknown>;
+  publishData(data: Uint8Array, o: { reliable?: boolean; topic?: string }): Promise<void>;
+  sent: Array<{ text: string; reliable?: boolean; topic?: string }>;
+  /** Every `unpublishTrack` that found nothing to take back (livekit-client warns about it on the visitor's page). */
+  unknown: number;
 }
 export interface FakeRoom {
   options: unknown;
@@ -435,9 +447,22 @@ export interface FakeRoom {
   localParticipant: FakeLocalParticipant;
   remoteParticipants: Map<string, FakeParticipant>;
   on(event: string, fn: (...args: unknown[]) => void): FakeRoom;
+  off(event: string, fn: (...args: unknown[]) => void): FakeRoom;
+  /** How many listeners the room has. */
+  listeners(): number;
   emit(event: string, ...args: unknown[]): void;
-  /** A remote participant joins with an audio track (+ video): in the room, then ParticipantConnected. */
-  join(identity: string, opts?: { video?: boolean; mic?: boolean }): FakeParticipant;
+  /** A remote participant joins with an audio track (+ video): in the room, then ParticipantConnected. `app`: one that says nothing of a shown screen. */
+  join(identity: string, opts?: { video?: boolean; mic?: boolean; app?: boolean }): FakeParticipant;
+  /** Whether the room is recorded, and that it is (or no longer). */
+  isRecording: boolean;
+  record(on: boolean): void;
+  /** A remote participant shows a screen, or stops: in the room, then TrackSubscribed / TrackUnsubscribed. */
+  show(identity: string): FakeScreen;
+  hide(identity: string): void;
+  /** The room service gives the visitor the right to publish a screen, or takes it back (`first`: which of its two messages arrives first then). */
+  permit(on: boolean, first?: 'right' | 'track'): void;
+  /** Somebody of the room says something on a topic. */
+  say(identity: string, text: string, topic?: string): void;
   /** A remote participant's microphone or camera goes off (`on` false) or on: LiveKit mutes the track, which stays in the room. */
   mute(identity: string, kind: 'audio' | 'video', on?: boolean): void;
   /** A remote participant leaves: out of the room, then ParticipantDisconnected. */
@@ -458,6 +483,8 @@ export interface FakeLiveKitControls {
   camDenials: number;
   /** room.connect() rejects with this message. */
   connectError: string | null;
+  /** The room is reached when this resolves; at once by default. */
+  connecting?: Promise<void>;
   /** Operators already in the room when the visitor connects. */
   present: string[];
   /** The state a new AudioContext starts in, and whether resume() outside a gesture works. */
@@ -471,19 +498,43 @@ export interface FakeLiveKitControls {
   earlyTracks?: FakeTrack[];
   /** With `early`: the browser's prompt, answered when this resolves. The client then opens its devices through `createTracks`, as livekit-client does. */
   prompt?: Promise<void>;
+  /** The browser can show a screen (getDisplayMedia), and what its question comes to: a kind of screen, or the error it ends with. None: it cannot. */
+  picks?: ScreenPick;
+  /** That question, answered when this resolves. */
+  picker?: Promise<void>;
+  /** Who of `present` has an app that says nothing of a shown screen. */
+  apps?: string[];
+  /** What the room does with a screen it is given; at once by default. */
+  publishing?: () => Promise<unknown>;
+}
+/** `displaySurface` of what the visitor picked, or the name of the error. */
+export type ScreenPick = 'monitor' | 'window' | 'browser' | 'NotAllowedError' | 'NotReadableError';
+/** A screen as livekit-client holds it: the visitor's own capture, or another participant's in the room. */
+export interface FakeScreen extends FakeTrack {
+  source: string;
+  attach(el?: HTMLMediaElement): HTMLMediaElement;
+  /** The elements that show it now. */
+  on: Set<unknown>;
+  mediaStreamTrack: EventTarget & { readyState: 'live' | 'ended'; stop(): void; getSettings(): Dict };
 }
 export interface FakeLiveKit extends FakeLiveKitControls {
   rooms: FakeRoom[];
   /** The last room the engine made. */
   room(): FakeRoom;
   audioContexts: FakeAudioContext[];
+  /** What getDisplayMedia was called with, each time. */
+  captures: unknown[];
+  /** Every screen the browser handed over. */
+  screens: FakeScreen[];
 }
 
-const ROOM_EVENTS = {
+export const ROOM_EVENTS = {
   Disconnected: 'disconnected', Reconnecting: 'reconnecting', Reconnected: 'reconnected',
   TrackSubscribed: 'trackSubscribed', TrackUnsubscribed: 'trackUnsubscribed',
   ParticipantConnected: 'participantConnected', ParticipantDisconnected: 'participantDisconnected',
   ConnectionQualityChanged: 'connectionQualityChanged', TrackMuted: 'trackMuted', TrackUnmuted: 'trackUnmuted',
+  SignalReconnecting: 'signalReconnecting', ParticipantAttributesChanged: 'participantAttributesChanged', RecordingStatusChanged: 'recordingStatusChanged',
+  LocalTrackUnpublished: 'localTrackUnpublished', ParticipantPermissionsChanged: 'participantPermissionsChanged', DataReceived: 'dataReceived',
 };
 
 /** Puts the fake media client (`window.LivekitClient`) and a fake AudioContext on `win`. */
@@ -495,11 +546,12 @@ export function installFakeLiveKit(win: Mounted['win'], init: Partial<FakeLiveKi
     rooms: [],
     room() { if (!lk.rooms.length) throw new Error('no room yet'); return lk.rooms[lk.rooms.length - 1]; },
     audioContexts: [],
+    captures: [], screens: [],
   };
   const track = (kind: 'audio' | 'video'): FakeTrack => {
     const sid = `TR_${kind}_${++n}`;
     return {
-      sid, kind,
+      sid, kind, source: kind === 'audio' ? 'microphone' : 'camera',
       attach() {
         const el = doc.createElement(kind);
         if (kind === 'audio') Object.assign(el, { srcObject: { id: `stream_${sid}` } });
@@ -508,11 +560,39 @@ export function installFakeLiveKit(win: Mounted['win'], init: Partial<FakeLiveKi
       detach() {},
     };
   };
-  const participant = (identity: string, kinds: Array<'audio' | 'video'>): FakeParticipant => {
+  const participant = (identity: string, kinds: Array<'audio' | 'video'>, app = false): FakeParticipant => {
     const pubs = new Map<string, FakePublication>();
-    for (const k of kinds) { const t = track(k); pubs.set(t.sid, { track: t, kind: k, isMuted: false }); }
-    return { identity, isLocal: false, trackPublications: pubs };
+    for (const k of kinds) { const t = track(k); pubs.set(t.sid, { track: t, kind: k, isMuted: false, source: t.source }); }
+    // (What the server writes on the token of a client that draws a shown screen as one.)
+    return { identity, isLocal: false, trackPublications: pubs, attributes: app ? {} : { share_view: '1' } };
   };
+  /** A screen; `mediaStreamTrack` ends as the browser's does: its own `stop()` is silent, the visitor's in the browser is told. */
+  const screen = (picked = 'monitor'): FakeScreen => {
+    const media = Object.assign(new win.EventTarget(), {
+      readyState: 'live' as 'live' | 'ended', stop() { media.readyState = 'ended'; }, getSettings: () => ({ displaySurface: picked }),
+    });
+    const t: FakeScreen = {
+      sid: `TR_screen_${++n}`, kind: 'video', source: 'screen_share', on: new Set(), mediaStreamTrack: media, stopped: 0,
+      attach(el) { const node = el ?? doc.createElement('video'); t.on.add(node); return node; },
+      detach(el) { if (el) t.on.delete(el); else t.on.clear(); },
+      stop() { t.stopped = (t.stopped ?? 0) + 1; media.stop(); },
+    };
+    return t;
+  };
+  // (jsdom has neither, and what is said in a room is bytes.)
+  Object.assign(win, { TextEncoder, TextDecoder });
+  if (init.picks) {
+    Object.defineProperty(win.navigator, 'mediaDevices', { configurable: true, value: {
+      getDisplayMedia(o: unknown) {
+        lk.captures.push(o);
+        const picked = lk.picks ?? 'monitor';
+        return (lk.picker ?? Promise.resolve()).then(() => {
+          if (/Error$/.test(picked)) throw Object.assign(new Error('no screen'), { name: picked });
+          return picked;
+        });
+      },
+    } });
+  }
   class Room implements FakeRoom {
     options: unknown;
     url: string | null = null;
@@ -524,9 +604,45 @@ export function installFakeLiveKit(win: Mounted['win'], init: Partial<FakeLiveKi
     constructor(options: unknown) {
       this.options = options;
       const videos = new Map<string, { track: FakeTrack }>();
+      const pending = new Map<FakeTrack, Promise<unknown>>();
+      const emit = (event: string, ...args: unknown[]) => this.emit(event, ...args);
       const local: FakeLocalParticipant = {
         identity: 'visitor', isLocal: true, trackPublications: new Map(), videoTrackPublications: videos, micCalls: [], camCalls: [],
         created: [], published: [],
+        sid: 'PA_visitor', permissions: { canPublishSources: [1, 2] }, sent: [], unknown: 0,
+        createScreenTracks: (o) => (win.navigator.mediaDevices as unknown as { getDisplayMedia(o: unknown): Promise<string> }).getDisplayMedia(o).then((picked) => {
+          const t = screen(picked);
+          lk.screens.push(t);
+          // livekit-client hears the end first, and takes the picture off the room.
+          t.mediaStreamTrack.addEventListener('ended', () => { void local.unpublishTrack(t); });
+          return [t];
+        }),
+        publishTrack(t, o) {
+          local.published.push({ ...o, kind: t.kind });
+          const done = (lk.publishing?.() ?? Promise.resolve()).then(() => {
+            pending.delete(t);
+            const pub: FakePublication = { track: t, kind: t.kind, source: o.source };
+            local.trackPublications.set(t.sid, pub);
+            videos.set(t.sid, pub);
+            return pub;
+          });
+          pending.set(t, done.catch(() => { pending.delete(t); }));
+          return done;
+        },
+        async unpublishTrack(t) {
+          if (pending.has(t)) await pending.get(t);
+          const pub = local.trackPublications.get(t.sid);
+          if (!pub) { local.unknown += 1; return undefined; }
+          t.stop?.();
+          local.trackPublications.delete(t.sid);
+          videos.delete(t.sid);
+          emit(ROOM_EVENTS.LocalTrackUnpublished, pub, local);
+          return pub;
+        },
+        publishData(data, o) {
+          local.sent.push({ ...o, text: new TextDecoder().decode(data) });
+          return Promise.resolve();
+        },
         setMicrophoneEnabled(on) {
           local.micCalls.push(on);
           if (on && lk.prompt && local.createTracks) return local.createTracks({ audio: true });
@@ -560,7 +676,9 @@ export function installFakeLiveKit(win: Mounted['win'], init: Partial<FakeLiveKi
           }
           return lk.prompt ? lk.prompt.then(() => out) : Promise.resolve(out);
         };
+        const publishScreen = local.publishTrack!;
         local.publishTrack = (t, o) => {
+          if (o.source === 'screen_share') return publishScreen(t, o);
           local.published.push({ kind: t.kind, source: o.source });
           if (t.kind === 'video') videos.set(t.sid, { track: t });
           return Promise.resolve({ track: t });
@@ -570,7 +688,38 @@ export function installFakeLiveKit(win: Mounted['win'], init: Partial<FakeLiveKi
       lk.rooms.push(this);
     }
     on(event: string, fn: (...a: unknown[]) => void) { (this.handlers[event] ||= []).push(fn); return this; }
+    off(event: string, fn: (...a: unknown[]) => void) { this.handlers[event] = (this.handlers[event] || []).filter((f) => f !== fn); return this; }
+    listeners() { return Object.values(this.handlers).reduce((sum, fns) => sum + fns.length, 0); }
     emit(event: string, ...args: unknown[]) { for (const fn of this.handlers[event] || []) fn(...args); }
+    isRecording = false;
+    record(on: boolean) {
+      this.isRecording = on;
+      this.emit(ROOM_EVENTS.RecordingStatusChanged, on);
+    }
+    show(identity: string) {
+      const p = this.remoteParticipants.get(identity)!, t = screen(), pub: FakePublication = { track: t, kind: 'video', source: t.source };
+      p.trackPublications.set(t.sid, pub);
+      this.emit(ROOM_EVENTS.TrackSubscribed, t, pub, p);
+      return t;
+    }
+    hide(identity: string) {
+      const p = this.remoteParticipants.get(identity)!;
+      for (const [sid, pub] of [...p.trackPublications]) {
+        if (pub.source !== 'screen_share') continue;
+        p.trackPublications.delete(sid);
+        this.emit(ROOM_EVENTS.TrackUnsubscribed, pub.track, pub, p);
+      }
+    }
+    permit(on: boolean, first: 'right' | 'track' = 'right') {
+      const lp = this.localParticipant, before = lp.permissions;
+      const right = () => { lp.permissions = { canPublishSources: on ? [1, 2, 3] : [1, 2] }; this.emit(ROOM_EVENTS.ParticipantPermissionsChanged, before, lp); };
+      // The server takes a picture without a right off the room, and livekit-client closes its capture before it says so.
+      const picture = () => { for (const pub of [...lp.trackPublications.values()]) if (!on && pub.source === 'screen_share') void lp.unpublishTrack(pub.track); };
+      for (const said of first === 'right' ? [right, picture] : [picture, right]) said();
+    }
+    say(identity: string, text: string, topic = 'screen_share') {
+      this.emit(ROOM_EVENTS.DataReceived, new TextEncoder().encode(text), this.remoteParticipants.get(identity), 0, topic);
+    }
     connect(url: string) {
       this.url = url;
       if (lk.connectError) {
@@ -578,12 +727,16 @@ export function installFakeLiveKit(win: Mounted['win'], init: Partial<FakeLiveKi
         this.emit(ROOM_EVENTS.Disconnected, 0);
         return Promise.reject(new Error(lk.connectError));
       }
-      for (const id of lk.present) this.remoteParticipants.set(id, participant(id, ['audio']));
-      this.connected = true;
+      const reached = () => {
+        for (const id of lk.present) this.remoteParticipants.set(id, participant(id, ['audio'], lk.apps?.includes(id)));
+        this.connected = true;
+      };
+      if (lk.connecting) return lk.connecting.then(reached);
+      reached();
       return Promise.resolve();
     }
-    join(identity: string, opts: { video?: boolean; mic?: boolean } = {}) {
-      const p = participant(identity, [...(opts.mic === false ? [] : ['audio' as const]), ...(opts.video ? ['video' as const] : [])]);
+    join(identity: string, opts: { video?: boolean; mic?: boolean; app?: boolean } = {}) {
+      const p = participant(identity, [...(opts.mic === false ? [] : ['audio' as const]), ...(opts.video ? ['video' as const] : [])], opts.app);
       this.remoteParticipants.set(identity, p);
       this.emit(ROOM_EVENTS.ParticipantConnected, p);
       return p;
@@ -605,7 +758,10 @@ export function installFakeLiveKit(win: Mounted['win'], init: Partial<FakeLiveKi
       if (this.disconnected) return;
       this.disconnected = true;
       this.connected = false;
-      void Promise.resolve().then(() => this.emit(ROOM_EVENTS.Disconnected, 'CLIENT_INITIATED'));
+      void Promise.resolve().then(() => {
+        for (const pub of [...this.localParticipant.trackPublications.values()]) if (pub.source === 'screen_share') void this.localParticipant.unpublishTrack(pub.track);
+        this.emit(ROOM_EVENTS.Disconnected, 'CLIENT_INITIATED');
+      });
     }
   }
   const param = { setValueAtTime() {}, exponentialRampToValueAtTime() {} };

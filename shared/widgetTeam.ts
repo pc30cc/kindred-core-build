@@ -78,11 +78,16 @@ export function widgetTeamMembers<T extends WidgetTeamMemberRow>(rows: readonly 
     .map(({ row }) => row);
 }
 
-/** A member's name in the team stack, in a widget speaking `locale` (fa, en, tr; a region tag reads as its language). */
-export function widgetTeamName(fullName: string | null | undefined, locale: string | null | undefined): string {
+/**
+ * A member's name in the team stack, in a widget speaking `locale` (fa, en,
+ * tr; a region tag reads as its language). `operator`: the widget's word for
+ * an operator in a language that is a pack (shared/visitorLanguages.ts).
+ */
+export function widgetTeamName(fullName: string | null | undefined, locale: string | null | undefined, operator?: string): string {
   // A profile name that is an email address is no name here either (I-10).
   const own = visitorDisplayName(fullName);
   if (own && launcherInitial([own])) return own;
+  if (operator) return operator;
   const lang = String(locale || '').toLowerCase().split('-')[0];
   return Object.prototype.hasOwnProperty.call(WIDGET_TEAM_NAME_FALLBACK, lang)
     ? WIDGET_TEAM_NAME_FALLBACK[lang]

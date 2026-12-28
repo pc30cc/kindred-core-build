@@ -35,7 +35,7 @@ function summaryHead(tracked: boolean, t: Translate): string[] {
       ]
       : []),
     t('operatorActivity.csv.replies'), t('operatorActivity.csv.assigned'), t('operatorActivity.csv.resolved'),
-    t('operatorActivity.csv.autoClosed'),
+    t('operatorActivity.csv.autoClosed'), t('operatorActivity.csv.visitorClosed'),
     ...(tracked ? [t('operatorActivity.csv.lastSeen')] : []),
   ];
 }
@@ -47,8 +47,8 @@ function summaryRow(o: OperatorActivityRow, tracked: boolean, t: Translate): Cel
     ...(tracked
       ? [o.online_minutes, (o.online_minutes / 60).toFixed(2), o.present_minutes, o.active_days, o.avg_minutes_per_active_day]
       : []),
-    // An older server does not split the automatic closes out: 0.
-    o.replies_sent, o.conversations_assigned, o.conversations_resolved, o.conversations_auto_closed ?? 0,
+    // An older server does not split the automatic closes and the visitors' ends out: 0.
+    o.replies_sent, o.conversations_assigned, o.conversations_resolved, o.conversations_auto_closed ?? 0, o.conversations_closed_by_visitor ?? 0,
     ...(tracked ? [o.last_seen || ''] : []),
   ];
 }

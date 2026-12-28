@@ -148,6 +148,27 @@
   }
 
   /**
+   * The words of a language that came in a file of its own
+   * (`window.__gs_i18n[id]`, scripts/build/widgetLocales.mjs: `{ dir, intl,
+   * core, words? }`): every language but English, Persian and Turkish, and
+   * those three too once the visitor switched to them. Null for a language
+   * this file speaks itself, and for one that did not load.
+   */
+  function packOf(locale) { return I18n.pack(locale); }
+
+  /** The script a text is in, by its first letter that tells one: 0 (none) to 6. */
+  function scriptOf(text) {
+    var m = /([A-Za-z\u00c0-\u024f])|([\u0400-\u052f])|([\u0590-\u05ff])|([\u0600-\u06ff])|([\u0900-\u097f])|([\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7a3])/.exec(text || '');
+    return m ? m.slice(1).findIndex(Boolean) + 1 : 0;
+  }
+
+  /** How a language is written: its direction and the tag its numbers and dates are written by. */
+  function languageOf(locale) {
+    var base = String(locale || 'en').toLowerCase().split('-')[0];
+    return packOf(locale) || (base === 'fa' ? { dir: 'rtl', intl: 'fa-IR' } : { dir: 'ltr', intl: base === 'tr' ? 'tr-TR' : 'en-US' });
+  }
+
+  /**
    * What the owner wrote, set in the widget's own lines ("Online · …"): a line
    * whose first letter reads the other way than the widget stands in isolates
    * (U+2068 … U+2069), so its closing mark stays at its end. A line that reads
@@ -170,17 +191,41 @@
    * language) and the offline message in place of the "we are away" sentence.
    * With them the reply-time text, ready for a line of the widget's. Read
    * again with every fresh availability; the live preview does the same.
+   *
+   * `config.dir` and `config.intl` say how the language is written, for the
+   * renderer; `config.point` is a pack language's decimal sign. A language that came in a pack brings the renderer's own words
+   * too: they go under the owner's in `config.words`, and never into
+   * `config.ownWords`, which is what the renderer's `t` puts before Core's
+   * (a template and Core name different sentences by the same key).
+   * `said`: the offline message stands on the surface already.
    */
-  function ownWords(config, locale) {
+  function ownWords(config, locale, said) {
     var own = ((config.availability || {}).labels || {}).own || {};
-    var words = config.words = {};
+    var words = config.ownWords = {};
+    var language = languageOf(locale);
+    config.dir = language.dir;
+    config.intl = language.intl;
+    if (language.words) try { config.point = (0.5).toLocaleString(language.intl).charAt(1); } catch (_) {}
+    else delete config.point;
+    // The platform's "Powered by" text, only in the language's own script.
+    var credit = config.poweredBy;
+    if (language.words && credit && credit.text && scriptOf(credit.text) !== scriptOf(language.core.poweredBy)) {
+      config.poweredBy = Object.assign({}, credit, { text: '' });
+    }
     function put(text, keys) {
       text = typeof text === 'string' ? text.trim() : '';
       if (text) keys.split(' ').forEach(function (k) { words[k] = ownText(text, locale); });
     }
-    put(own.online, 'online on availOnline');
+    // Nothing known about the team: no "online" of ours, the owner's label stays.
+    put(own.online || ((config.availability || {}).unknown && I18n.t(locale, 'homeReplyUnknown')), 'online on availOnline');
     put(own.offline, 'off away awayEmail availOffline');
-    put(offlineMessageOf(config), 'awayT');
+    if (!said) put(offlineMessageOf(config), 'awayT');
+    config.words = words;
+    if (language.words) {
+      var registry = window.__gs_presentation_registry;
+      var desc = registry && registry.resolve(config.templateId);
+      config.words = Object.assign({}, language.words[String(desc && desc.globalKey).replace('__gs_presentation_', '')], words);
+    }
     if (typeof config.replyTimeText === 'string') config.replyTimeText = ownText(config.replyTimeText.trim(), locale);
   }
 
@@ -236,17 +281,16 @@
    * invitation, a join) says so itself: read by its first letter, a Latin
    * name at the front would turn a Persian sentence around.
    */
-  function widgetDir(ctx) { return /^fa/i.test(ctx.locale || '') ? 'rtl' : 'ltr'; }
+  function widgetDir(ctx) { return languageOf(ctx.locale).dir; }
 
   /**
    * mm:ss (hh:mm:ss from an hour) in the locale's digits, as the row's own
    * time label reads (Persian digits in fa). Without Intl: plain digits.
    */
   function callDurationLabel(locale, seconds) {
-    var base = String(locale || 'en').toLowerCase().split('-')[0];
     var nf = null;
     try {
-      nf = new Intl.NumberFormat(base === 'fa' ? 'fa-IR' : base === 'tr' ? 'tr-TR' : 'en-US', { minimumIntegerDigits: 2, useGrouping: false });
+      nf = new Intl.NumberFormat(languageOf(locale).intl, { minimumIntegerDigits: 2, useGrouping: false });
     } catch (_) { nf = null; }
     function two(n) {
       if (nf) { try { return nf.format(n); } catch (_) { /* plain digits below */ } }
@@ -254,6 +298,68 @@
     }
     var hh = Math.floor(seconds / 3600);
     return (hh > 0 ? two(hh) + ':' : '') + two(Math.floor((seconds % 3600) / 60)) + ':' + two(seconds % 60);
+  }
+
+  /** What stands between the names of a list. */
+  function listSeparator(locale) {
+    return /^(fa|ar|ur)/i.test(locale || '') ? '، ' : /^(zh|ja)/i.test(locale || '') ? '、' : ', ';
+  }
+
+  /** A number in the visitor's digits. */
+  function localNumber(ctx, n) {
+    return /^fa/i.test(ctx.locale || '') ? String(n).replace(/\d/g, function (d) { return String.fromCharCode(0x6f0 + +d); }) : String(n);
+  }
+
+  /**
+   * The measured reply time (`config.replyEstimate`, shared/replyEstimate.ts
+   * `replyEstimateFor`): the chosen department's minutes, where it has its
+   * own, else the workspace's. '' with nothing measured (a department's 0
+   * included): no time is promised then (owner, 2026-12-25).
+   */
+  function replyEstimateText(ctx, t) {
+    var est = ctx.config.replyEstimate;
+    if (!est) return '';
+    var dep = ctx.departments && ctx.departments.getSelectedId && ctx.departments.getSelectedId();
+    var own = est.departments || {};
+    var n = dep && Object.prototype.hasOwnProperty.call(own, dep) ? own[dep] : est.minutes;
+    if (!(n > 0)) return '';
+    if (n >= 60) return t('homeReplyEstimateHour');
+    return t('homeReplyEstimate').split('{n}').join(localNumber(ctx, n));
+  }
+
+  /**
+   * What stands for a reply time while the team is online, by the name the
+   * renderers ask for it (`homeReplyFast`): the measured one, else ''; the
+   * renderer then says its online word alone. While nothing is known about the
+   * team that word is `homeReplyUnknown` already (ownWords), so it is said here
+   * only beside a label of the owner's.
+   */
+  function paceText(ctx, t) {
+    var av = ctx.config.availability || {};
+    return replyEstimateText(ctx, t) || (av.unknown && ((av.labels || {}).own || {}).online ? t('homeReplyUnknown') : '');
+  }
+
+  /**
+   * "We reply from Monday 9:00 AM": when the team is back
+   * (availability.next_open_at), '' without a time still to come. The weekday
+   * past today, the date past a week; Persian in Tehran time, unless the
+   * edition's hints say otherwise, any other language in the visitor's.
+   */
+  function backText(ctx, t) {
+    var config = ctx.config;
+    var at = new Date((config.availability || {}).next_open_at || NaN);
+    if (!(at > Date.now())) return '';
+    var fa = /^fa/i.test(ctx.locale || '');
+    var gregorian = config.calendar === 'gregorian';
+    var zone = !fa ? undefined : gregorian ? config.timeZone || undefined : 'Asia/Tehran';
+    function say(date, opts, tag) { opts.timeZone = zone; return new Intl.DateTimeFormat(tag, opts).format(date); }
+    function dayOf(date) { return say(date, { year: 'numeric', month: '2-digit', day: '2-digit' }, 'en-CA'); }
+    try {
+      var opts = { hour: 'numeric', minute: '2-digit' };
+      if (at - Date.now() > 6 * 864e5) { opts.day = 'numeric'; opts.month = 'long'; }
+      else if (dayOf(at) !== dayOf(new Date())) opts.weekday = 'long';
+      return t('homeReplyFrom').split('{time}').join(say(at, opts, fa ? 'fa-IR-u-ca-' + (gregorian ? 'gregory' : 'persian') : config.intl));
+    } catch (_) { return ''; }
   }
 
   function resolvePresentation(ctx, t) {
@@ -264,8 +370,13 @@
     var mod = desc ? window[desc.globalKey] : null;
     if (!mod || typeof mod.create !== 'function') return null;
     ownWords(ctx.config, ctx.locale);
+    // (t1 and t2 write the return time themselves.)
+    var saysBack = desc.globalKey === '__gs_presentation_default';
     return mod.create({
-      t: function (key) { return ctx.config.words[key] || t(key); },
+      t: function (key) {
+        return ctx.config.ownWords[key] || (key === 'homeReplyFast' ? paceText(ctx, t)
+          : (key === 'homeReplySlow' && saysBack && backText(ctx, t)) || t(key));
+      },
       escapeHtml: Util.escapeHtml,
       // Linking is Core's call, not a template's: the scheme allow-list and
       // the escaping are security, and every presentation has to inherit
@@ -291,6 +402,47 @@
       capabilities: { kbNeutral: true, csat: true, reactions: true, orderCard: true, prechatSteps: true, instantAnswers: true, chatMenu: true, awayThread: true, queuePosition: true, emojiSearch: true, dlProgress: true, kbAuthor: true },
     });
   }
+
+  /**
+   * The presentation of a widget whose visitor may change its language: an
+   * object with the renderer's own surfaces, each answered by the instance
+   * made for the language in use. Core and its modules keep (and wrap) this
+   * one; `swap(next)` puts another instance behind it, with the template
+   * extras the last one took.
+   */
+  function switchable(first) {
+    var now = first;
+    var taken = [];
+    function through(of, get) {
+      var out = {};
+      Object.keys(of).forEach(function (k) {
+        out[k] = typeof of[k] === 'function' ? function () { return get()[k].apply(null, arguments); } : of[k];
+      });
+      return out;
+    }
+    var face = through(first, function () { return now; });
+    if (first.format) face.format = through(first.format, function () { return now.format; });
+    if (first.extend) face.extend = function (mod, dry) {
+      var r = now.extend(mod, dry);
+      if (r && !dry && taken.indexOf(mod) < 0) taken.push(mod);
+      return r;
+    };
+    return {
+      face: face,
+      swap: function (next) {
+        taken.forEach(function (mod) { next.extend(mod); });
+        now = next;
+      },
+    };
+  }
+
+  /** `html` as a tree out of the page. */
+  function treeOf(html) {
+    var box = document.createElement('div');
+    box.innerHTML = html;
+    return box;
+  }
+  function everyIn(root) { return Array.prototype.slice.call(root.querySelectorAll('*')); }
 
   // ════════════════════════════════════════════════════════════════════
   // Util
@@ -410,9 +562,25 @@
       if (!v) return false;
       return /^(?!\.)(?!.*\.\.)([A-Z0-9_'+\-\.]*)[A-Z0-9_+-]@([A-Z0-9][A-Z0-9\-]*\.)+[A-Z]{2,}$/i.test(String(v).trim());
     },
-    /** Persian and Arabic-Indic digits as ASCII (what a Persian keyboard types). */
+    /**
+     * A number in ASCII, whatever keyboard typed it: Persian, Arabic-Indic,
+     * Devanagari and full-width digits, and the signs a Japanese one writes
+     * between them (shared/asciiDigits.ts; runtime-form.js and runtime-late.js
+     * have their own).
+     */
     asciiDigits: function (v) {
-      return String(v == null ? '' : v).replace(/[۰-۹٠-٩]/g, function (c) { return String(c.charCodeAt(0) & 15); });
+      return String(v == null ? '' : v).replace(/[۰-۹٠-٩\u0966-\u096f\uff08\uff09\uff0b\uff0d\uff0e\uff10-\uff19\u2212\u30fc]/g, function (c) {
+        c = c.charCodeAt(0);
+        return c > 0xff00 ? String.fromCharCode(c - 0xfee0) : c > 0x2000 ? '-' : String((c > 0x960 ? c - 6 : c) & 15);
+      });
+    },
+    /** A UUID, on a page without https too (crypto.randomUUID needs it). */
+    uuid: function () {
+      var b = window.crypto.getRandomValues(new Uint8Array(16));
+      b[6] = b[6] & 15 | 64;
+      b[8] = b[8] & 63 | 128;
+      return Array.prototype.map.call(b, function (x) { return (x + 256).toString(16).slice(1); }).join('')
+        .replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
     },
     isValidPhone: function (v) {
       if (!v) return false;
@@ -1030,6 +1198,102 @@
     return hashed ? { url: hashed, fallback: canonical } : { url: canonical, fallback: null };
   }
 
+  /** A file of the widget by its canonical name. */
+  function plainAsset(ctx, file) {
+    return ctx.assetBase + '/widget/' + file + '?v=' + encodeURIComponent(ctx.config.loaderVersion || ctx.config._loaderVersion || 'dev');
+  }
+
+  /**
+   * A lazy module with its stylesheet (`attr` marks the link; without it the
+   * module has none): load(cb) gives the module once both are in, null when either did not come
+   * (the next call asks again). `styleUrl()`: the stylesheet by its content
+   * hash, else it is asked for by its canonical name, as moduleSources does.
+   */
+  function lazyPart(ctx, name, attr, styleUrl) {
+    var styled = !attr;
+    var waits = null;
+    return function (cb) {
+      if (waits) { waits.push(cb); return; }
+      waits = [cb];
+      var mod = null, left = styled ? 1 : 2;
+      function done() {
+        if (--left) return;
+        var all = waits;
+        waits = null;
+        all.forEach(function (fn) { fn(styled ? mod : null); });
+      }
+      if (!styled) {
+        var canonical = plainAsset(ctx, 'runtime-' + name + '.css');
+        var hashed = styleUrl();
+        (function link(href, retry) {
+          var el = document.createElement('link');
+          el.rel = 'stylesheet';
+          el.setAttribute(attr, name);
+          el.onload = function () { styled = true; done(); };
+          el.onerror = function () {
+            if (el.parentNode) el.parentNode.removeChild(el);
+            if (retry) link(retry); else done();
+          };
+          el.href = href;
+          ctx.shell.shadowRoot.appendChild(el);
+        })(hashed || canonical, hashed && canonical);
+      }
+      ModuleLoader.loadFor(ctx, name, 'runtime-' + name + '.js', function (m) {
+        mod = m && m.v === 1 && typeof m.create === 'function' ? m : null;
+        done();
+      });
+    };
+  }
+
+  // ════════════════════════════════════════════════════════════════════
+  // Core's lazy parts (docs/operations/WIDGET_TEMPLATE_RULES.md §2, "Core's parts")
+  // ════════════════════════════════════════════════════════════════════
+  /** `more` with an answer that says nothing for each of `names`. */
+  function silent(names, more) {
+    names.split(' ').forEach(function (name) { more[name] = function () {}; });
+    return more;
+  }
+  /**
+   * What only an option of the workspace needs of Core: runtime-part-<id>.js,
+   * asked for where `on()` says /config has it. `api` is what the rest of the
+   * widget calls, always the same object: its own answers until the file is
+   * in, and for good where it is not; then what `make(module)` gives. The
+   * loader brings the file with those of the first open and waits a moment
+   * for it, so it is usually here already. Else `api.due` says it is on its
+   * way (8 seconds at most) and `api.later(fn)` keeps a call for the moment
+   * that is over, whichever way; then everything is painted again. One that
+   * comes after that is left alone: the page goes on as it began to without.
+   * `stamp` names what create() is handed (runtimeParts.test.ts): the file of
+   * another build, whose list is another one, is as good as none. A
+   * language switch may turn an option on that this page began without.
+   */
+  function corePart(ctx, id, stamp, on, api, make) {
+    var name = 'part-' + id;
+    var kept = [];
+    api.later = function (fn) { kept.push(fn); };
+    api.language = function () {
+      if (api.due !== undefined || !on()) return;
+      function take(mod) {
+        try { if (mod && mod.v === stamp) Object.assign(api, make(mod)); } catch (e) { Util.warn('Module failed: ' + name, e); }
+        api.due = false;
+      }
+      if (window['__gs_mod_' + name]) { take(window['__gs_mod_' + name]); return; }
+      api.due = true;
+      function end(mod) {
+        if (!api.due) return;
+        clearTimeout(timer);
+        take(mod);
+        // (What one of them was for may have left the screen meanwhile.)
+        kept.splice(0).forEach(function (fn) { try { fn(); } catch (_) {} });
+        ctx.repaint();
+      }
+      var timer = setTimeout(end, 8000);
+      ModuleLoader.loadFor(ctx, name, 'runtime-' + name + '.js', end);
+    };
+    api.language();
+    return api;
+  }
+
   // ════════════════════════════════════════════════════════════════════
   // ConvEpoch — the ONE canonical conversation epoch (P0-1)
   // ════════════════════════════════════════════════════════════════════
@@ -1154,6 +1418,12 @@
   // (src/test/widget/runtimeLocales.test.ts).
   // ════════════════════════════════════════════════════════════════════
   var I18n = (function () {
+    /** The pack of `locale` (packOf above), or null. */
+    function packFor(locale) {
+      var packs = typeof window !== 'undefined' && window.__gs_i18n;
+      var pack = packs && Object.prototype.hasOwnProperty.call(packs, locale) ? packs[locale] : null;
+      return pack && pack.core ? pack : null;
+    }
     var dict = {
       // @locale en
       en: {
@@ -1166,14 +1436,26 @@
         homeTeamOffline: "We're offline at the moment",
         homeStartChat: 'Start a conversation',
         homeLeaveMessage: 'Leave a message',
-        homeReplyFast: 'Typically replies in a few minutes',
+        homeReplyEstimate: 'Usually replies in about {n} minutes',
+        homeReplyEstimateHour: 'Usually replies in about an hour',
+        kbLoadError: 'We couldn\'t load the articles. Try again in a moment, or ask us in chat.',
+        kbLoadErrorNoChat: 'We couldn\'t load the articles. Try again in a moment.',
+        kbFound: 'Articles found: {n}',
+        kbSearchError: 'The search didn\'t work. Please try again.',
+        kbArticleGone: 'This article is no longer available.',
+        queuePlace: 'Your place in the queue: {n}',
+        queuePlaceWait: 'Your place in the queue: {n}, about {min} min',
+        homeCardPlay: 'Play the video',
+        newTab: 'opens in a new tab',
         homeReplySlow: "We'll reply here as soon as we're back",
+        homeReplyFrom: 'We reply from {time}',
+        homeReplyUnknown: 'Send us a message',
         homeHelpTitle: 'Find an answer',
         homeSeeAll: 'See all',
         voiceCall: 'Voice', videoCall: 'Video',
         typeMsg: 'Type a message...',
         reply: 'Quote', copy: 'Copy', you: 'You', wyAiAssistant: 'AI assistant', wyAiShort: 'AI',
-        intro: "Send us a message and we'll get back to you shortly.",
+        intro: "Send us a message and we'll answer you here.",
         name: 'Name', email: 'Email', phone: 'Phone number',
         continue: 'Continue', back: 'Back',
         prechatIntro: 'Before we start, please share a few details so we can stay in touch.',
@@ -1409,7 +1691,7 @@
         wyMoreArticles: 'More articles',
         wyArticlesSuggest: 'Suggested articles',
         wyConnectOperator: 'Connect to an operator',
-        wyPrecontactDesc: 'Tell us how to reach you and an operator will join shortly.',
+        wyPrecontactDesc: 'Tell us how to reach you and an operator will join the chat.',
         wyArticleHelpful: 'Was this article helpful?',
         wyHelpfulYes: 'Helpful',
         wyHelpfulNo: 'Not helpful',
@@ -1423,6 +1705,12 @@
         // a product URL is long, percent-encoded and unreadable, and printing
         // it told the visitor nothing they could act on.
         msgOpenLink: 'Open link',
+        dayToday: 'Today',
+        dayYesterday: 'Yesterday',
+        langTitle: 'Language',
+        langChange: 'Change language',
+        langChanged: 'Language changed',
+        langFailed: 'The language could not be changed. Please try again.',
 
       },
       // @locale fa
@@ -1436,8 +1724,20 @@
         homeTeamOffline: 'در حال حاضر آفلاین هستیم',
         homeStartChat: 'شروع گفتگو',
         homeLeaveMessage: 'پیغام بگذارید',
-        homeReplyFast: 'معمولاً در چند دقیقه پاسخ می‌دهیم',
+        homeReplyEstimate: 'معمولاً در حدود {n} دقیقه پاسخ می‌دهیم',
+        homeReplyEstimateHour: 'معمولاً در حدود یک ساعت پاسخ می‌دهیم',
+        kbLoadError: 'مقاله‌ها بارگذاری نشد. کمی بعد دوباره امتحان کنید یا در گفتگو بپرسید.',
+        kbLoadErrorNoChat: 'مقاله‌ها بارگذاری نشد. کمی بعد دوباره امتحان کنید.',
+        kbFound: '{n} مقاله پیدا شد',
+        kbSearchError: 'جستجو انجام نشد. دوباره امتحان کنید.',
+        kbArticleGone: 'این مقاله دیگر در دسترس نیست.',
+        queuePlace: 'نوبت شما در صف: {n}',
+        queuePlaceWait: 'نوبت شما در صف: {n}، حدود {min} دقیقه',
+        homeCardPlay: 'پخش ویدیو',
+        newTab: 'در زبانه‌ی تازه باز می‌شود',
         homeReplySlow: 'به‌محض بازگشت، همین‌جا در گفتگو پاسخ می‌دهیم',
+        homeReplyFrom: 'از {time} پاسخ می‌دهیم',
+        homeReplyUnknown: 'پیام خود را بفرستید',
         homeHelpTitle: 'پاسخ خود را پیدا کنید',
         homeSeeAll: 'مشاهده همه',
         voiceCall: 'تماس صوتی', videoCall: 'تماس تصویری',
@@ -1674,6 +1974,12 @@
         convRetry: 'تلاش مجدد',
         threadLoadError: 'بارگذاری این گفتگو انجام نشد',
         msgOpenLink: 'باز کردن لینک',
+        dayToday: 'امروز',
+        dayYesterday: 'دیروز',
+        langTitle: 'زبان',
+        langChange: 'تغییر زبان',
+        langChanged: 'زبان تغییر کرد',
+        langFailed: 'زبان تغییر نکرد. لطفاً دوباره امتحان کنید.',
 
       },
       // @locale tr
@@ -1687,8 +1993,20 @@
         homeTeamOffline: 'Şu anda çevrimdışıyız',
         homeStartChat: 'Sohbeti başlat',
         homeLeaveMessage: 'Mesaj bırakın',
-        homeReplyFast: 'Genellikle birkaç dakika içinde yanıtlıyoruz',
+        homeReplyEstimate: 'Genellikle yaklaşık {n} dakikada yanıtlıyoruz',
+        homeReplyEstimateHour: 'Genellikle yaklaşık bir saatte yanıtlıyoruz',
+        kbLoadError: 'Makaleler yüklenemedi. Birazdan yeniden deneyin ya da sohbetten sorun.',
+        kbLoadErrorNoChat: 'Makaleler yüklenemedi. Birazdan yeniden deneyin.',
+        kbFound: '{n} makale bulundu',
+        kbSearchError: 'Arama yapılamadı. Lütfen yeniden deneyin.',
+        kbArticleGone: 'Bu makale artık yayında değil.',
+        queuePlace: 'Sıradaki yeriniz: {n}',
+        queuePlaceWait: 'Sıradaki yeriniz: {n}, yaklaşık {min} dk',
+        homeCardPlay: 'Videoyu oynat',
+        newTab: 'yeni sekmede açılır',
         homeReplySlow: 'Döner dönmez burada yanıtlayacağız',
+        homeReplyFrom: '{time} itibarıyla yanıtlıyoruz',
+        homeReplyUnknown: 'Bize mesaj yazın',
         homeHelpTitle: 'Yanıtınızı bulun',
         homeSeeAll: 'Tümünü gör',
         voiceCall: 'Sesli', videoCall: 'Görüntülü',
@@ -1914,7 +2232,7 @@
         wyMoreArticles: 'Daha fazla makale',
         wyArticlesSuggest: 'Önerilen makaleler',
         wyConnectOperator: 'Operatöre bağlan',
-        wyPrecontactDesc: 'Size nasıl ulaşacağımızı yazın, bir operatör kısa sürede katılacak.',
+        wyPrecontactDesc: 'Size nasıl ulaşacağımızı yazın, bir operatör sohbete katılacak.',
         wyArticleHelpful: 'Bu makale yardımcı oldu mu?',
         wyHelpfulYes: 'Yardımcı oldu',
         wyHelpfulNo: 'Yardımcı olmadı',
@@ -1925,6 +2243,12 @@
         convRetry: 'Tekrar dene',
         threadLoadError: 'Bu konuşma yüklenemedi',
         msgOpenLink: 'Bağlantıyı aç',
+        dayToday: 'Bugün',
+        dayYesterday: 'Dün',
+        langTitle: 'Dil',
+        langChange: 'Dili değiştir',
+        langChanged: 'Dil değiştirildi',
+        langFailed: 'Dil değiştirilemedi. Lütfen tekrar deneyin.',
 
       },
       // @locale-end
@@ -1935,8 +2259,20 @@
         // string silently falls back to English.
         var base = String(locale || 'en').toLowerCase().split('-')[0];
         var l = dict[locale] ? locale : (dict[base] ? base : 'en');
-        return (dict[l] && dict[l][key]) || dict.en[key] || key;
+        var pack = packFor(locale);
+        return (pack && pack.core[key]) || (dict[l] && dict[l][key]) || dict.en[key] || key;
       },
+      pack: packFor,
+      /** A text of Core's own said in `from`, as `to` says it; null when it is none of them. */
+      translate: function (from, to, text) {
+        if (!text) return null;
+        for (var key in ((packFor(from) || {}).core || dict[from] || dict.en)) {
+          if (this.t(from, key) === text) return this.t(to, key);
+        }
+        return null;
+      },
+      /** Can the widget speak `locale` as it is, without a file more? */
+      has: function (locale) { return !!packFor(locale) || !!(dict[locale] && dict[locale].chat); },
     };
 
   })();
@@ -2314,6 +2650,7 @@
           workspaceId: ctx.workspaceId,
           conversationId: cid,
           operator: operatorQ(),
+          ticket: ctx.config.tickets ? 1 : undefined,
           sessionToken: ctx.sessionToken,
           fetchWith: ctx.fetchWith,
           onResult: function (result) {
@@ -2398,6 +2735,11 @@
           // The AI greeting on screen before the conversation exists ({ locale }):
           // the server stores its own copy before this first message.
           aiIntro: payload.aiIntro || null,
+          // The guided flow it was written in: its path goes before it (createFlows).
+          flowRun: payload.flowRun || null,
+          uiLanguage: ctx.config.language && ctx.config.language.id,
+          tickets: !!ctx.config.tickets,
+          pageProduct: pageProductOf(ctx.config),
 
           text: payload.text,
           onConversation: function (cid) {
@@ -2424,7 +2766,13 @@
           },
           onError: function (err) {
             markPollFailure();
-            if (ConvEpoch.valid(startEpoch) && hooks.onError) hooks.onError(err);
+            var closed = err && err.code === 'ticket_closed' && ctx.tickets;
+            function failed() {
+              // Also when the visitor has left that thread: its words wait for them.
+              if (closed && closed.ended(payload, err.ticket)) return;
+              if (ConvEpoch.valid(startEpoch) && hooks.onError) hooks.onError(err);
+            }
+            if (closed && closed.due) closed.later(failed); else failed();
             heard();
           },
         });
@@ -3141,6 +3489,8 @@
           email: payload.email || null,
           phone: payload.phone ? Util.asciiDigits(payload.phone) : null,
           privacy_consent: privacyAccepted || undefined,
+          // The workspace's own fields, asked with these (createForms).
+          form: payload.form,
         }),
       })
         .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, body: j }; }); })
@@ -3187,7 +3537,8 @@
       if (prechatTiming() === 'never') return false;
       // Show pre-chat whenever any field is asked. Required fields gate
       // submission inside the form; optional fields can be skipped.
-      return !!(s.prechat.ask_name || s.prechat.ask_email || s.prechat.ask_phone);
+      // The workspace's own fields alone are a form too.
+      return !!(s.prechat.ask_name || s.prechat.ask_email || s.prechat.ask_phone || (ctx.config.forms || {}).prechat);
     }
 
     // Contextual pre-chat decision (spec §4) — the flow the visitor is
@@ -3317,6 +3668,7 @@
           osc.start(t0 + n.at);
           osc.stop(t0 + n.at + n.dur + 0.02);
         }
+        return true; // it rang (createTabs: one ring for one message)
       } catch (_) { /* never break on audio */ }
     }
 
@@ -3330,7 +3682,9 @@
     // policy (no user gesture yet). Surfaces a "Tap to enable sound" hint
     // and starts the audio as soon as the visitor interacts with the page.
     var ringPendingUnlock = false;
-    function playRingtone() {
+    var ringFor = null; // the invitation it rings for
+    function playRingtone(id) {
+      ringFor = id ? String(id) : ringFor || '-';
       if (ringNodes) return; // already ringing
       if (!uiPrefsStore.get().soundEnabled) return;
       if (!userInteracted) {
@@ -3339,6 +3693,13 @@
         Util.log('[gs-widget] ringtone blocked: awaiting user gesture');
         return;
       }
+      ringPendingUnlock = false;
+      try { notifyStore.set({ ringPendingUnlock: false }); } catch (_) {}
+      // One of the visitor's tabs rings (createTabs).
+      if (ctx.tabs) ctx.tabs.ring(ringFor, startRing); else startRing();
+    }
+    function startRing() {
+      if (ringNodes || !ringFor) return; // (answered while it waited for its turn)
       var ctx = ensureAudioCtx();
       if (!ctx) return;
       function ringOnce() {
@@ -3374,11 +3735,13 @@
           ringNodes = null;
         },
       };
-      ringPendingUnlock = false;
-      try { notifyStore.set({ ringPendingUnlock: false }); } catch (_) {}
     }
-    function stopRingtone(reason) {
+    /** `heard`: another tab of the visitor's said so. `id`: only while it rings for that invitation (a frame may hold an older one beside it). */
+    function stopRingtone(reason, heard, id) {
+      if (id && ringFor && ringFor !== '-' && ringFor !== String(id)) return;
       if (ringNodes) ringNodes.stop();
+      if (ringFor && ctx.tabs && !heard) ctx.tabs.quiet(ringFor);
+      ringFor = null;
       ringPendingUnlock = false;
       try { notifyStore.set({ ringPendingUnlock: false }); } catch (_) {}
       Util.log('[gs-widget] ringtone stop', reason || 'unspecified');
@@ -3544,6 +3907,8 @@
 
     return {
       attach: attach,
+      /** The connection line in the language in use now. */
+      relabel: function () { renderBanner(transportStore.get()); },
       showToast: showToast,
       hideToast: hideToast,
       playBeep: playBeep,
@@ -3603,12 +3968,12 @@
 
     // The state is the server's at page load; it is read again
     // (GET /api/widget/availability) when the panel opens (at most once a
-    // minute), every few minutes while it is open and seen, and when the
+    // minute), once a minute while it is open and seen, and when the
     // team is due back (next_open_at, with a few seconds' spread), so a
     // visitor who opened the page before the hours began (or before they
     // ended) sees the team as it is now.
     var REFRESH_OPEN_MS = 60000;
-    var REFRESH_WATCH_MS = 180000;
+    var REFRESH_WATCH_MS = 55000;
     var lastFetch = Date.now();
     var fetching = false;
     var dueTimer = null;
@@ -3631,7 +3996,11 @@
     /** A fresh answer: the state, the offline mode, the labels and the offline message as the server has them now. */
     function apply(next) {
       if (!next || typeof next !== 'object') return;
-      availability = Object.assign({}, ctx.config.availability || {}, next);
+      // A check that could not tell (`unknown`) leaves the state known before
+      // it as it is; the first one that can takes the mark away.
+      var known = next.unknown && !availability.unknown ? { state: availability.state, next_open_at: availability.next_open_at } : { unknown: next.unknown };
+      availability = Object.assign({}, ctx.config.availability || {}, next, known);
+      if (!known.unknown) delete availability.unknown;
       ctx.config.availability = availability;
       ownWords(ctx.config, ctx.locale);
       offlineMode = modeOf(availability);
@@ -3708,6 +4077,7 @@
     }
 
     function labelFor(status) {
+      if (status === 'online' && availability.unknown && !(customLabels.own || {}).online) return t('homeReplyUnknown');
       if (customLabels[status]) return String(customLabels[status]);
       if (status === 'online') return t('availOnline');
       if (status === 'away') return t('availAway');
@@ -3723,14 +4093,19 @@
       var cur = presenceStore.get();
       var label = labelFor(status);
       var message = typeof availability.offline_message === 'string' ? availability.offline_message.trim() : '';
+      var unknown = !!availability.unknown;
+      var nextOpenAt = availability.next_open_at || null;
       if (cur.status === status && (cur.lastChange
-        ? cur.offlineMode === offlineMode && (cur.offlineMessage || '') === message && cur.label === label
+        ? cur.offlineMode === offlineMode && (cur.offlineMessage || '') === message && cur.label === label &&
+          !!cur.unknown === unknown && (cur.nextOpenAt || null) === nextOpenAt
         : serverState !== 'offline' || cur.label)) return;
       presenceStore.set({
         status: status,
         label: label,
         offlineMode: offlineMode,
         offlineMessage: message,
+        unknown: unknown,
+        nextOpenAt: nextOpenAt,
         liveChatEnabled: liveChatEnabled,
         lastChange: Date.now(),
       });
@@ -3773,6 +4148,8 @@
     return {
       wire: wire,
       publish: publish,
+      /** An availability another answer brought (a language switch's /config). */
+      apply: apply,
       /** Read the state again (the panel opened); at most once a minute. */
       refresh: function () { refresh(REFRESH_OPEN_MS); },
       isLiveChatEnabled: function () { return liveChatEnabled; },
@@ -3780,6 +4157,124 @@
     };
   }
 
+  // ════════════════════════════════════════════════════════════════════
+  // The visitor's file, on its way to the server
+  // ════════════════════════════════════════════════════════════════════
+  /**
+   * POST /attachments/init, then the bytes. Resolves to the attachment's id,
+   * or to null once `live()` is false (removed, replaced); rejects with the
+   * server's own reason as the message. `onInit(id)`: it has its id.
+   */
+  function uploadFile(ctx, file, conversationId, live, onInit) {
+    // An empty apiBase is a VALID value: it means "same origin", which is
+    // what a first-party embed gets.
+    var apiBase = (ctx.apiBase != null ? ctx.apiBase : ctx.config.apiBase) || '';
+    function post(path, body) {
+      return ctx.fetchWith(apiBase + '/api/widget/attachments/' + path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      }).then(function (r) {
+        return r.json().then(function (j) {
+          if (!r.ok) throw new Error((j && j.error) || '');
+          return j || {};
+        });
+      });
+    }
+    return post('init', { file_name: file.name, mime_type: file.type, size_bytes: file.size, conversation_id: conversationId || null }).then(function (j) {
+      if (!live()) return null;
+      if (!j.attachment_id) throw new Error('');
+      if (onInit) onInit(j.attachment_id);
+      return new Promise(function (resolve, reject) {
+        var reader = new FileReader();
+        reader.onload = function () { resolve(String(reader.result || '').split(',')[1] || ''); };
+        reader.onerror = function () { reject(new Error('read_failed')); };
+        reader.readAsDataURL(file);
+      }).then(function (b64) {
+        if (!live()) return null;
+        return post(j.attachment_id + '/upload', { data: b64 }).then(function () { return live() ? j.attachment_id : null; });
+      });
+    });
+  }
+
+  // ════════════════════════════════════════════════════════════════════
+  // The workspace's own forms (`config.forms`), and a ticket's: Core's part
+  // for them is runtime-part-forms.js. Here is what the rest asks of it, and
+  // what it hears while that file is on its way: a form it asks for then is
+  // put in once it is in, and what would be sent without it waits as long.
+  /** How the widget speaks, for a module: its id ('fa', 'pt-BR'), direction and Intl's name for it. */
+  function spokenBy(ctx) {
+    var spoken = ctx.config.language, own = languageOf(ctx.locale);
+    return { locale: spoken ? spoken.id : String(ctx.locale || 'en').split('-')[0], dir: own.dir, intl: own.intl };
+  }
+  /**
+   * Before a repaint of `root`: what brings the focus, the caret and the
+   * place read to back afterwards, when they were in a form.
+   */
+  function holdFocus(root) {
+    var el = root && root.getRootNode().activeElement;
+    var host = el && el.closest && (el.closest('[data-gs-flow], [data-gs-ticket]') || el.closest('[data-gs-form], [data-gs-shop]'));
+    if (!host || !root.contains(host)) return function () {};
+    var caret = null, tops = [];
+    try { if (el.selectionStart != null) caret = [el.selectionStart, el.selectionEnd]; } catch (_) {}
+    function up(fn) { for (var n = host.parentNode, i = 0; n && n !== root.parentNode; n = n.parentNode, i++) fn(n, i); }
+    up(function (n, i) { tops[i] = n.scrollTop; });
+    return function () {
+      if (!host.isConnected) return;
+      up(function (n, i) { if (tops[i]) n.scrollTop = tops[i]; });
+      try { el.focus({ preventScroll: true }); } catch (_) {}
+      if (caret) try { el.setSelectionRange(caret[0], caret[1]); } catch (_) {}
+    };
+  }
+  function createForms(ctx, make) {
+    var asked = {};       // 'prechat' | 'offline' | … -> its slot, until the file is in
+    function over(slot) { if (slot) slot.over = true; }
+    var forms = corePart(ctx, 'forms', 'e543', function () { return ctx.config.forms || ctx.config.tickets; }, silent('ahead answers refused thread typed', {
+      place: function (placement, parent, before, more) {
+        var form = more.form || (ctx.config.forms || {})[placement];
+        var slot = asked[placement];
+        if (!form) return null;
+        if (!slot || slot.over) {
+          slot = asked[placement] = { form: form, host: more.host, failed: false };
+          if (forms.due) forms.later(function () { if (!slot.over) forms.place.apply(null, slot.at); });
+        }
+        slot.at = [placement, parent, before, Object.assign({ slot: slot }, more)];
+        // Not come: who asked hears it, once, as of a form that could not be drawn.
+        if (!forms.due && !slot.failed) {
+          slot.failed = true;
+          Promise.resolve().then(function () { if (!slot.over && more.drawn) more.drawn(slot); });
+        }
+        return slot;
+      },
+      /** then(ok), as the part's own: without the form when it did not come. */
+      ready: function (slot, then) {
+        if (slot && forms.due) forms.later(function () { forms.ready(slot, then); }); else then(true);
+      },
+      late: function (slot, then) {
+        if (forms.due) { forms.later(function () { forms.late(slot, then); }); return; }
+        over(slot);
+        Promise.resolve().then(then);
+      },
+      sent: over,
+      leave: over,
+      speaks: function () { return spokenBy(ctx); },
+      hold: holdFocus,
+    }), make);
+    return forms;
+  }
+
+  // ════════════════════════════════════════════════════════════════════
+  // Products, the store's cart and coupons (`config.shop`, docs/visitor-widget/P4.md §7.1)
+  // ════════════════════════════════════════════════════════════════════
+  /**
+   * The product the store's own page says it shows (loader.js), a hint the
+   * server reads again from that store. Not once the page went somewhere else
+   * without a load, and only where cards are on.
+   */
+  function pageProductOf(config) {
+    var store = config._store || {};
+    return config.shop && config.shop.products && /^[1-9]\d{0,18}$/.test(store.product || '') &&
+      store.page === location.pathname + location.search ? store.product : undefined;
+  }
+  // (Core's parts for the shop and for `config.controls`: runtime-part-shop.js, runtime-part-controls.js.)
   // ════════════════════════════════════════════════════════════════════
   // UI.Chat — renders chat thread + pre-chat into shadow root.
   // Consumes: chatStore, identityStore, transportStore (read-only) + transport (actions)
@@ -3856,6 +4351,44 @@
     // identified.
     var prechatDraft = { name: '', email: '', phone: '' };
     var prechatSubmitting = false;
+    /** What is taller than the thread is shown from its beginning. */
+    function fromItsTop(host) {
+      var body = lastRenderedBody;
+      if (!body || !host.isConnected || !chatStickToBottom || host.offsetHeight < body.clientHeight) return;
+      chatStickToBottom = false;
+      body.scrollTop += host.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    }
+    // The workspace's own forms: with these two, and in the thread.
+    var forms = createForms(ctx, function (mod) {
+      return mod.create({
+        ctx: ctx,
+        messages: function () { return chatStore.get().messages || []; },
+        conversation: function () { return chatStore.get().conversationId || null; },
+        // A past or ended conversation takes nothing more.
+        open: function () { return !(ctx.convNav && ctx.convNav.past()) && !lastClosedRow(chatStore.get()); },
+        known: function () { return (identityStore.get() || {}).contact || {}; },
+        reading: function () { chatStickToBottom = false; },
+        repaint: function () { if (threadShown()) renderBody(); },
+        shown: fromItsTop,
+        sent: function (cid) {
+          transport.sent(true);
+          chatStickToBottom = true;
+          loadThread(cid, renderBody);
+        },
+      }, Util, ModuleLoader, spokenBy, uploadFile);
+    });
+    // The products and the coupon a message names, under it.
+    var shop = corePart(ctx, 'shop', '7eac', function () { return ctx.config.shop; }, silent('thread', {}), function (mod) {
+      return mod.create({
+        ctx: ctx,
+        messages: function () { return chatStore.get().messages || []; },
+        conversation: function () { return chatStore.get().conversationId || null; },
+        speaks: forms.speaks,
+        reading: function () { chatStickToBottom = false; },
+        repaint: function () { if (threadShown()) renderBody(); },
+        shown: fromItsTop,
+      }, Util, lazyPart);
+    });
 
 
     // ─── Chat auto-scroll ───
@@ -3866,8 +4399,23 @@
     var chatPinHost = null;
     var chatPinObserver = null;
 
+    // The step of a guided flow to be answered now: shown from its beginning
+    // when it does not fit above the bottom edge, until the visitor scrolls.
+    var chatStep = null;
+    // Where the thread was put last, and its sizes when they were last read:
+    // a scroll event of that place, or with other sizes, is not the visitor's.
+    var chatPinAt = 0;
+    var chatSizes = '';
+    function sizesOf(host) { return host.scrollHeight + '/' + host.clientHeight; }
+
     function pinToBottom(host) {
       try { host.scrollTop = host.scrollHeight; } catch (_) {}
+      if (chatStep && host.contains(chatStep)) {
+        var over = chatStep.getBoundingClientRect().top - host.getBoundingClientRect().top - 12;
+        if (over < 0) host.scrollTop += over;
+      }
+      chatPinAt = host.scrollTop;
+      chatSizes = sizesOf(host);
     }
 
     /**
@@ -3879,6 +4427,7 @@
      */
     function resetScrollAnchor() {
       chatStickToBottom = true;
+      chatStep = null;
     }
 
     function chatScrollToBottom(body, force, immediateOnly) {
@@ -3886,7 +4435,8 @@
       if (!force && !chatStickToBottom) return;
       if (force) chatStickToBottom = true;
       if (immediateOnly) { pinToBottom(body); return; }
-      var apply = function () { pinToBottom(body); };
+      // (Not once something above was shown meanwhile: showStep, the visitor's own scroll.)
+      var apply = function () { if (chatStickToBottom) pinToBottom(body); };
       apply();
       // A floor for the common cases (row entrance animation, webfont swap)
       // and for browsers without ResizeObserver. Anything slower than this —
@@ -3906,7 +4456,8 @@
      * grows its bubble from the 84px loading box to as much as 190px, which
      * is exactly how much of the last message used to disappear below the
      * fold. Watching the content box instead means the pin holds however
-     * late, and however often, the content settles.
+     * late, and however often, the content settles. `host` is watched for
+     * what takes room from it: a ticket's line above it, a tall message box.
      */
     function observeChatContent(host) {
       if (!host || typeof ResizeObserver !== 'function') return;
@@ -3925,14 +4476,29 @@
       try {
         chatPinObserver.disconnect();
         chatPinObserver.observe(content);
+        chatPinObserver.observe(host);
       } catch (_) {}
+    }
+
+    /** Shows a guided flow's step in the thread `body` (null: its newest message). */
+    function showStep(body, step) {
+      chatStickToBottom = true;
+      chatStep = step;
+      pinToBottom(body);
     }
 
     function bindChatScrollTracking(body) {
       if (!body || body.__gsScrollBound) return;
       body.__gsScrollBound = true;
       body.addEventListener('scroll', function () {
-        chatStickToBottom = (body.scrollHeight - body.scrollTop - body.clientHeight) < 60;
+        // (A turned phone, a line above that grew: the browser moves the thread itself.)
+        var sizes = sizesOf(body);
+        var still = Math.abs(body.scrollTop - chatPinAt) < 2 || sizes !== chatSizes;
+        chatSizes = sizes;
+        if (still && chatStep) return;
+        chatStep = null;
+        var low = (body.scrollHeight - body.scrollTop - body.clientHeight) < 60;
+        if (low || !still) chatStickToBottom = low;
       }, { passive: true });
     }
 
@@ -4083,7 +4649,9 @@
       for (var i = 0; i < chips.length; i++) {
         chips[i].addEventListener('click', function () {
           var question = this.getAttribute('data-qna-question');
-          if (!question || ext('chip', question)) return;
+          // One of the owner's may start a guided flow, as a topic does; it is asked where that cannot start.
+          var its = qnaState.questions.filter(function (q) { return q && q.flow_id && q.question === question; })[0];
+          if (!question || its && ctx.flows.start(its.flow_id) || ext('chip', question)) return;
           sendMessage(question, renderBody);
           // Chips only ever render while the AI still owns the thread (no
           // visitor message sent yet), so this is always the right moment.
@@ -4350,6 +4918,7 @@
       lastRenderedChatHtml = null;
       body.scrollTop = body.scrollHeight;
       ext('empty', body);
+      if (ctx.markTopics) ctx.markTopics();
     }
 
 
@@ -4399,6 +4968,7 @@
     var inviteTimer = null;
     function countInvitations(body) {
       if (inviteTimer || !body.querySelector('[data-ci-card].ci-status-pending')) return;
+      if (callBridge.inviteShown) callBridge.inviteShown();
       inviteTimer = setInterval(function () {
         var cards = body.isConnected ? body.querySelectorAll('[data-ci-card].ci-status-pending') : [];
         if (!cards.length) { clearInterval(inviteTimer); inviteTimer = null; return; }
@@ -4444,7 +5014,8 @@
       }
     }
 
-    function postCallInvitationAction(invitationId, action) {
+    /** `more`: what this action says beside who asks (`screen_share` of a join). */
+    function postCallInvitationAction(invitationId, action, more) {
       var c = callInvitationContext();
       if (!c.apiBase || !c.workspaceId || !c.token) {
         return Promise.reject(new Error('widget context not ready'));
@@ -4455,11 +5026,11 @@
         method: 'POST',
         credentials: 'include',
         headers: h,
-        body: JSON.stringify({
+        body: JSON.stringify(Object.assign({
           workspace_id: c.workspaceId,
           visitor_id: c.visitorId || undefined,
           session_id: c.sessionId || undefined,
-        }),
+        }, more)),
       }).then(function (r) {
         if (!r.ok) return r.json().catch(function () { return {}; })
           .then(function (b) { throw new Error(b.error || 'http_' + r.status); });
@@ -4498,6 +5069,16 @@
       if (!action || !invitationId) return;
       // Where the card lives (the widget's shadow root), for a failure's line.
       var ciRoot = btn.getRootNode ? btn.getRootNode() : null;
+      // One call at a time: another tab of the visitor's is in one.
+      if (action === 'join' && ctx.tabs && ctx.tabs.callElsewhere()) { showCallInvitationError(invitationId, 'call_elsewhere', ciRoot); return; }
+
+      // One call at a time: the call widget of this page has one. It is said,
+      // and the invitation stays open for when that is over.
+      if (action === 'join' && callBridge.elsewhere && callBridge.elsewhere()) {
+        if (callBridge.stopRingtone) callBridge.stopRingtone();
+        showCallInvitationError(invitationId, 'one_call', ciRoot);
+        return;
+      }
 
       btn.disabled = true;
       var prevText = btn.textContent;
@@ -4505,7 +5086,7 @@
         ? (t('ciJoining') || 'Joining…')
         : (t('ciDeclining') || 'Declining…');
       btn.setAttribute('aria-busy', 'true');
-      answering[invitationId] = true;
+      answering[invitationId] = action;
       // Either action ends the "ringing" phase from the visitor's POV.
       try {
         if (deps.callBridge && typeof deps.callBridge.stopRingtone === 'function') {
@@ -4542,9 +5123,13 @@
       //   3. Only call the join API once the runtime is actually ready.
       //   4. Surface a real error if the runtime never becomes available.
       btn.textContent = (t('ciOpeningCall') || 'Opening call…');
+      // What this browser can do with a shown screen goes with the join
+      // (null: this call shares none).
+      var sharing = callBridge.shareReady ? callBridge.shareReady() : null;
       ensureCallRuntimeReady(8000)
-        .then(function () {
-          return postCallInvitationAction(invitationId, 'join');
+        .then(function () { return sharing; })
+        .then(function (able) {
+          return postCallInvitationAction(invitationId, 'join', able ? { screen_share: able } : null);
         })
         .then(function (bundle) {
           delete answering[invitationId];
@@ -4560,6 +5145,7 @@
             invitationId: invitationId,
             callId: bundle.call_id,
             channel: bundle.call_type || channel,
+            share: bundle.screen_share,
           });
           patchInvitationStatusLocally(invitationId, 'joined');
           renderBody();
@@ -4724,6 +5310,10 @@
         var label;
         if (message === 'call_runtime_timeout' || message === 'call_runtime_load_failed' || message === 'call_runtime_loaded_but_missing_api' || message === 'call_runtime_unavailable') {
           label = (t('ciErrCallRuntime') || 'Call service is starting. Please tap Join again.');
+        } else if (message === 'call_elsewhere') {
+          label = ctx.config.controls.words.callElsewhere;
+        } else if (message === 'one_call') {
+          label = ctx.config.calls.words.oneCall;
         } else {
           label = (t('ciErrJoin') || 'Could not join the call. Please try again.');
         }
@@ -4768,7 +5358,7 @@
       function formError(msg) {
         var el = body.querySelector('[data-err="form"]');
         if (!el && msg) {
-          var anchor = body.querySelector('.prechat-fields') || body.querySelector('[data-prechat-submit]');
+          var anchor = body.querySelector('[data-gs-form="prechat"]') || body.querySelector('.prechat-fields') || body.querySelector('[data-prechat-submit]');
           if (!anchor || !anchor.parentNode) return;
           el = document.createElement('div');
           el.className = 'prechat-error err visible';
@@ -4781,6 +5371,7 @@
       /** The server's refusal, under its field when it names one. */
       function showRefusal(resp) {
         resp = resp || {};
+        if (forms.refused(asks, resp)) return;
         if (resp.error === 'privacy_consent_required') {
           identity.consentError(body.querySelector('[data-prechat-privacy]'), t('privacyConsentRequired'));
           return;
@@ -4824,6 +5415,19 @@
       // The workspace's privacy line, under the fields (identity.privacyInto).
       var fieldsEl = body.querySelector('.prechat-fields');
       if (fieldsEl && fieldsEl.parentNode) identity.privacyInto(fieldsEl.parentNode, fieldsEl.nextSibling);
+      var asks = opts.form && fieldsEl ? forms.place('prechat', fieldsEl.parentNode, fieldsEl.nextSibling, {
+        known: function () {
+          return { email: (getInput('email') || {}).value || (identityStore.get().contact || {}).email, phone: (getInput('phone') || {}).value || (identityStore.get().contact || {}).phone };
+        },
+        enter: function () { var b = body.querySelector('[data-prechat-submit]'); if (b) b.click(); },
+        // The button comes after what it sends (t2's card has it beside its last field).
+        drawn: function (slot) {
+          var b = slot.ui && slot.host.previousElementSibling && slot.host.previousElementSibling.querySelector('[data-prechat-submit]');
+          if (!b) return;
+          var line = slot.host.parentNode.querySelector('[data-prechat-privacy]') || slot.host;
+          line.parentNode.insertBefore(b, line.nextSibling);
+        },
+      }) : null;
       if (opts.autofocus !== false && !prechatSubmitting) {
         var firstInput = body.querySelector('.prechat-input');
         if (firstInput) try { firstInput.focus({ preventScroll: true }); } catch (_) {}
@@ -4864,21 +5468,30 @@
           submitBtn.disabled = true;
           submitBtn.style.opacity = '0.6';
           submitBtn.classList.add('is-loading');
-          identity.submitPrechat(payload, function (success, resp) {
+          function over() {
             prechatSubmitting = false;
             // The button may belong to a DOM that was replaced mid-flight.
-            try {
-              submitBtn.disabled = false;
-              submitBtn.style.opacity = '1';
-              submitBtn.classList.remove('is-loading');
-            } catch (_) {}
+            var btn = body.querySelector('[data-prechat-submit]') || submitBtn;
+            btn.disabled = false;
+            btn.style.opacity = '1';
+            btn.classList.remove('is-loading');
+          }
+          // The workspace's own fields too: checked, once their file is in.
+          forms.ready(asks, function (complete) {
+            if (!complete) { over(); return; }
+            payload.form = forms.answers(asks, [payload.name, payload.email, payload.phone]);
+            send();
+          });
+          function send() { identity.submitPrechat(payload, function (success, resp) {
+            over();
             if (!success) {
               showRefusal(resp);
               return;
             }
             prechatDraft = { name: '', email: '', phone: '' };
+            forms.sent(asks);
             if (typeof onSubmitted === 'function') onSubmitted();
-          });
+          }); }
         });
       }
     }
@@ -4988,6 +5601,9 @@
       rateAsk(cid);
       var srv = c.srv;
       if (!srv || srv.closed_id !== m.__id || (c.state !== 'done' && c.state !== 'gone' && !srv.rateable)) return null;
+      // The look the workspace chose (runtime-menu.js): the card waits for it, and has the template's own when it does not come.
+      var scale = ctx.controls ? ctx.controls.scale() : null;
+      if (scale === false) return null;
       // The AI's conversation names nobody (the workspace's mark), whoever closed it.
       var ai = srv.subject === 'ai';
       var op = (!ai && srv.operator) || {};
@@ -5007,6 +5623,7 @@
         state: c.state,
         subject: ai ? 'ai' : 'operator',
         transcript: null,
+        scale: scale,
       };
     }
     function rateSubmit(cid, c) {
@@ -5020,6 +5637,7 @@
         if (status === 200 || (status === 409 && j.error === 'already_rated')) {
           c.state = 'done';
           c.rating = +(j.rating && j.rating.score) || c.rating;
+          if (ctx.tabs) ctx.tabs.tell({ v: 1, t: 'changed', cid: String(cid) });
         } else c.state = status === 409 || status === 403 || status === 503 ? 'gone' : 'error';
         rateShow(cid);
       });
@@ -5076,12 +5694,7 @@
     function buildMessagesHtml(s, extraRowHtml) {
       var visitorHasReplied = s.messages.some(function (m) { return m.sender === 'visitor'; });
       if (!visitorHasReplied) loadQnaSuggestions();
-      // (An open invitation's end, on the clock its template counts by.)
-      return Presentation.messagesHtml(Object.assign({}, s, { messages: s.messages.map(function (m) {
-        var meta = m.metadata;
-        if (!meta || meta.kind !== 'call_invitation' || (meta.status || 'pending') !== 'pending') return m;
-        return Object.assign({}, m, { metadata: Object.assign({}, meta, { expires_at: onDeviceClock(meta.expires_at) }) });
-      }) }), extraRowHtml, {
+      var view = {
         typewriter: typewriter,
         qna: {
           questions: qnaState.questions,
@@ -5090,7 +5703,15 @@
         },
         // A plain thread only (a pre-chat card passed in has none).
         csat: extraRowHtml === undefined ? csatVm(s) : null,
-      });
+      };
+      var place = extraRowHtml === undefined && ctx.queueView && ctx.queueView(s);
+      if (place) view.queue = place;
+      // (An open invitation's end, on the clock its template counts by.)
+      return Presentation.messagesHtml(Object.assign({}, s, { messages: s.messages.map(function (m) {
+        var meta = m.metadata;
+        if (!meta || meta.kind !== 'call_invitation' || (meta.status || 'pending') !== 'pending') return m;
+        return Object.assign({}, m, { metadata: Object.assign({}, meta, { expires_at: onDeviceClock(meta.expires_at) }) });
+      }) }), extraRowHtml, view);
     }
 
     // Event wiring for a rendered messages list — shared by the normal chat
@@ -5347,11 +5968,15 @@
       // Idempotent paint: a poll/refresh that produces byte-identical markup
       // must NOT rewrite the DOM — rewriting kills the visitor's text
       // selection and replays the row entrance animation (visible "shake").
-      if (body === lastRenderedBody && html === lastRenderedChatHtml) return;
+      if (body === lastRenderedBody && html === lastRenderedChatHtml) { forms.thread(body); shop.thread(body); return; }
+      var back = forms.hold(body);
       paintMessages(body, html);
       lastRenderedBody = body;
       lastRenderedChatHtml = html;
+      forms.thread(body);
+      shop.thread(body);
       wireChatEvents(body);
+      back();
       var again = missing && body.querySelector('[data-thread-retry]');
       if (again) again.addEventListener('click', function () {
         again.disabled = true; // until the answer repaints
@@ -5371,12 +5996,15 @@
       var subtitle = resolveHandoffPrechatSubtitle(locale);
       var animateSubtitle = !handoffPrechatSubtitleAnimated;
       var cardHtml = renderHandoffPrechatCardHtml(identity, locale, subtitle, animateSubtitle);
+      var back = forms.hold(body);
       paintMessages(body, buildMessagesHtml(s, cardHtml));
       lastRenderedBody = body;
       lastRenderedChatHtml = null;
+      shop.thread(body);
 
       wireChatEvents(body);
-      wirePrechatForm(body, identity, onSubmitted, { autofocus: false });
+      wirePrechatForm(body, identity, onSubmitted, { autofocus: false, form: true });
+      back();
       if (animateSubtitle) {
         handoffPrechatSubtitleAnimated = true;
         startTypewriterFor('hc-subtitle', subtitle);
@@ -5426,13 +6054,15 @@
     }
 
     function renderPreChat(body, identity, locale, onSubmitted) {
+      var back = forms.hold(body);
       body.innerHTML = Presentation.prechatFormHtml(
         identity,
         prechatValues(),
         locale,
       );
 
-      wirePrechatForm(body, identity, onSubmitted, { autofocus: true });
+      wirePrechatForm(body, identity, onSubmitted, { autofocus: true, form: true });
+      back();
     }
 
 
@@ -5585,6 +6215,8 @@
         // The "Message inside the chat" this first message answers, if it
         // is on screen: the server stores the rule's text before it.
         smartRule: !s.conversationId && ctx.smartChatRule ? ctx.smartChatRule : null,
+        // The guided flow it was written in (kept by the message for its retries).
+        flowRun: (findByLocalId(localId) || {}).flowRun || null,
         // The AI greeting on screen before the conversation exists (the
         // intro preview): the server stores its own copy before this message.
         aiIntro: !s.conversationId ? localIntroOf(s.messages) : null,
@@ -5639,6 +6271,7 @@
           }
           if (info && info.openingMessage) { adoptOpeningMessage(localId, info.openingMessage); if (onChange) onChange(); }
           if (info && info.introMessage) { adoptOpeningMessage(localId, info.introMessage, true); if (onChange) onChange(); }
+          if (req.flowRun) ctx.flows.over(req.flowRun, 'message');
           if (info && info.continued) continueIn(localId, onChange);
           sendOver(localId, onChange, done);
         },
@@ -5760,7 +6393,14 @@
       var p = parkedAt(localId);
       return p < 0 ? null : parked.msgs[p];
     }
+    /**
+     * The visitor is ending the conversation: what of it failed and would go
+     * again waits for the answer (it would begin a new conversation once this
+     * one has ended). By localId: 1, or 2 when it came due meanwhile.
+     */
+    var held = null;
     function autoResend(localId, onChange, done) {
+      if (held && held[localId]) { held[localId] = 2; if (done) done(); return; }
       var msg = findByLocalId(localId);
       // Parked (a past conversation on screen): once its own is back.
       if (msg && parkedAt(localId) >= 0) { parked.due[localId] = 1; msg = null; }
@@ -5798,6 +6438,7 @@
      */
     var flushing = null; // { id }: the one on its way
     function flushQueued(onChange) {
+      if (held) return;
       var arr = chatStore.get().messages;
       // (One left in another conversation holds nothing here.)
       if ((flushing && arr.some(function (m) { return m.localId === flushing.id; })) || !canSendNow()) return;
@@ -5867,6 +6508,7 @@
         // pin the value the visitor actually had at compose time so a
         // resend targets the same department.
         departmentId: departmentId,
+        flowRun: ctx.flows ? ctx.flows.run() : null,
       });
       chatStore.set({ messages: messages });
       onChange();
@@ -5883,6 +6525,9 @@
      * the original message instead of inserting a duplicate.
      */
     function resendMessage(localId, onChange) {
+      // (Read, not written in: it would stay on its way.)
+      if (ctx.convNav && ctx.convNav.past()) return;
+      if (held && held[localId]) { held[localId] = 2; return; }
       var cs = chatStore.get();
       var msg = null;
       for (var i = 0; i < cs.messages.length; i++) {
@@ -5903,6 +6548,24 @@
       updateMessageByLocalId(localId, { status: 'sending', autoTries: 0 }, onChange);
       if (callBridge.sendChanged) callBridge.sendChanged(true);
       attemptSend(localId, msg.body, msg.attachmentId, msg.departmentId, msg.replyToMessageId, onChange);
+    }
+
+    /**
+     * The thread on screen was closed for good: what the visitor wrote in it
+     * and was not sent (and the message `id`, on its way) leaves it and is
+     * given back as one text. A file stays there, said not to be sent.
+     */
+    function takeBack(id) {
+      var texts = [];
+      var rest = [];
+      chatStore.get().messages.forEach(function (m) {
+        if (!m.localId || m.__id || m.sender !== 'visitor' || (m.status !== 'failed' && m.localId !== id)) { rest.push(m); return; }
+        clearAutoResend(m.localId);
+        if (m.body) texts.push(m.body);
+        if (m.attachmentId) rest.push(Object.assign({}, m, { body: '', status: 'failed', failReason: 'closed', failText: t('msgFailClosed') }));
+      });
+      chatStore.set({ messages: rest });
+      return texts.join('\n');
     }
 
     /**
@@ -5986,6 +6649,7 @@
             };
             if (THREAD_RETRY_MS[tries]) threadTimer = setTimeout(function () { if (threadAgain) threadAgain(tries + 1); }, THREAD_RETRY_MS[tries]);
           }
+          if (!result.failed && ctx.tickets) ctx.tickets.loaded(cid, result.ticket);
           onChange();
           if (missed.length && callBridge.threadMissed) callBridge.threadMissed(missed);
         },
@@ -6027,6 +6691,33 @@
     var fallbackDraft = {};   // what the visitor typed into it and did not send yet
     var fallbackDrawn = null; // the form as last drawn: its HTML and its privacy line
     var fallbackSending = false; // its message is on its way: a form drawn afresh meanwhile sends no second one
+    /** The last row of the form on screen in `body`, wherever the template put its button; null without one. */
+    function fallbackRow(body) {
+      var button = body.querySelector('[data-fb-submit]');
+      var row = button && button.parentNode;
+      return row && row !== body && !row.querySelector('[data-fb]') ? row : button;
+    }
+    /**
+     * What was typed into it and not sent. `given` stands in it when it is
+     * drawn next (from the ticket form, where that was written first).
+     */
+    function fallbackValues(given) {
+      if (given) { Object.assign(fallbackDraft, given); fallbackDrawn = null; }
+      return fallbackDraft;
+    }
+    /** The details the visitor just gave are theirs (the server keeps them on their contact): no pre-chat asks for them again. */
+    function contactGiven(details) {
+      if (!details.name && !details.email && !details.phone) return;
+      var known = identityStore.get().contact || {};
+      identityStore.set({
+        identityState: 'identified',
+        contact: Object.assign({}, known, {
+          name: details.name || known.name || '',
+          email: details.email || known.email || '',
+          phone: (details.phone && Util.asciiDigits(details.phone)) || known.phone || '',
+        }),
+      });
+    }
     function renderContactFallback(body, identity, locale, presence, onSent) {
       // Opened because the monthly chat quota is full (phase 4): say so
       // instead of "the team is offline", and keep what the visitor typed.
@@ -6040,8 +6731,8 @@
         ? Object.assign({}, presence || {}, { introLabel: t('quotaFullIntro') })
         : offlineText ? Object.assign({}, presence || {}, { introLabel: ownText(offlineText, ctx.locale) }) : presence;
       // The form says the offline message itself, once: its away notice keeps
-      // the template's sentence.
-      ctx.config.words.awayT = '';
+      // the template's sentence, in the visitor's language.
+      ownWords(ctx.config, ctx.locale, true);
       var html = Presentation.contactFallbackHtml(
         identity,
         (identityStore.get().contact) || {},
@@ -6061,6 +6752,7 @@
       var focused = body.getRootNode().activeElement;
       var focusKey = focused && body.contains(focused) ? focused.getAttribute('data-fb') : null;
       var caret = focusKey ? [focused.selectionStart, focused.selectionEnd] : null;
+      var back = forms.hold(body);
       body.innerHTML = html;
       fallbackDrawn = drawn;
       var draftEl = body.querySelector('[data-fb="message"]');
@@ -6094,6 +6786,7 @@
       });
 
       if (!submitBtn) return;
+      var asks = null;
       function sending(on) {
         fallbackSending = on;
         // The form on screen now, which may be a later one than the sender's.
@@ -6102,11 +6795,16 @@
         statusEl = body.querySelector('[data-fb-status]') || statusEl;
       }
       if (fallbackSending) sending(true);
-      // The workspace's privacy line, above the button (identity.privacyInto):
-      // the form's last field row's end, wherever the template put the button.
-      var fbRow = submitBtn.parentNode && submitBtn.parentNode !== body && !submitBtn.parentNode.querySelector('[data-fb]')
-        ? submitBtn.parentNode : submitBtn;
+      // The workspace's privacy line, above the button (identity.privacyInto).
+      var fbRow = fallbackRow(body);
       identity.privacyInto(fbRow.parentNode, fbRow);
+      // The workspace's own fields, above that line.
+      asks = forms.place('offline', fbRow.parentNode, fbRow.parentNode.querySelector('[data-prechat-privacy]') || fbRow, {
+        known: function () { return { email: get('email'), phone: get('phone') }; },
+        enter: function () { var b = body.querySelector('[data-fb-submit]'); if (b) b.click(); },
+      });
+      if (ctx.tickets) ctx.tickets.beside(fbRow.parentNode);
+      back();
       // The click handler's own `body` is the request's.
       var formRoot = body;
       // Whether the form asks the phone (then either way of reaching the visitor will do).
@@ -6134,6 +6832,11 @@
 
         sending(true);
         if (statusEl) { statusEl.textContent = ''; statusEl.className = 'fallback-status'; }
+        forms.ready(asks, function (complete) {
+          if (complete) send(payload); else sending(false);
+        });
+      });
+      function send(payload) {
 
         // Dedicated offline capture endpoint. This MUST NOT hit /message —
         // /message is only valid when the workspace is online. The server
@@ -6150,9 +6853,16 @@
         if (payload.name) body.name = payload.name;
         if (payload.email) body.email = payload.email;
         if (payload.phone) body.phone = Util.asciiDigits(payload.phone);
-        var departmentId = ctx.departments && ctx.departments.getSelectedId();
+        // Asked for in a guided flow: with its path, for the department chosen there.
+        var flowRun = ctx.flows && ctx.flows.run();
+        var departmentId = (flowRun && ctx.flows.department()) || (ctx.departments && ctx.departments.getSelectedId());
         if (departmentId) body.department_id = departmentId;
+        if (flowRun) body.flow_run = flowRun;
         if (identity.privacyAccepted()) body.privacy_consent = true;
+        if (ctx.config.language) body.ui_language = ctx.config.language.id;
+        // In place of a ticket whose answer never came, which may be there all the same.
+        if (fallbackDraft.ticket) body.client_ticket_id = fallbackDraft.ticket;
+        body.form = forms.answers(asks, [body.message, body.name, body.email, body.phone, body.department_id]);
         var before = chatStore.get().conversationId;
 
         ctx.fetchWith(ctx.apiBase + '/api/widget/offline-messages', {
@@ -6174,6 +6884,8 @@
             transport.sent(true);
             fallbackDraft = {};
             fallbackDrawn = null; // the next one is a new form
+            forms.sent(asks);
+            if (flowRun) ctx.flows.over(flowRun, 'offline');
             var msgKey = (data && data.transitioning) ? 'fallbackSentTransitioning' : 'fallbackSent';
             // Another conversation on screen by now (opened by the visitor, or
             // the team's) keeps it: this one comes with the visitor's list.
@@ -6200,21 +6912,11 @@
                 metadata: { kind: 'offline_received_local' },
               });
               chatStore.set({ messages: messages });
+              // It is in a conversation that was there: that thread, with the confirmation under it.
+              if (data && data.continued) continueIn('offline-received-' + now.getTime(), function () { if (typeof onSent === 'function') onSent(); });
             }
 
-            // The details just given are the visitor's (the server keeps them
-            // on their contact): no pre-chat asks for them again.
-            if (payload.name || payload.email || payload.phone) {
-              var prevContact = identityStore.get().contact || {};
-              identityStore.set({
-                identityState: 'identified',
-                contact: Object.assign({}, prevContact, {
-                  name: payload.name || prevContact.name || '',
-                  email: payload.email || prevContact.email || '',
-                  phone: (payload.phone && Util.asciiDigits(payload.phone)) || prevContact.phone || '',
-                }),
-              });
-            }
+            contactGiven(payload);
 
             if (statusEl) { statusEl.textContent = t(msgKey); statusEl.className = 'fallback-status ok'; }
             if (typeof onSent === 'function') onSent();
@@ -6224,6 +6926,7 @@
             // Said where it belongs: a field the server refused under it;
             // otherwise why (too many at once, no connection) on the status line.
             var st = err && err.status;
+            if (forms.refused(asks, err && err.body)) return;
             if (err && err.body && err.body.error === 'privacy_consent_required') {
               identity.consentError(formRoot.querySelector('[data-prechat-privacy]'), t('privacyConsentRequired'));
               return;
@@ -6241,7 +6944,7 @@
               statusEl.className = 'fallback-status error';
             }
           });
-      });
+      }
     }
 
     return {
@@ -6249,10 +6952,41 @@
       renderPreChat: renderPreChat,
       renderHandoffPrechatInline: renderHandoffPrechatInline,
       renderContactFallback: renderContactFallback,
+      fallbackRow: fallbackRow,
+      fallbackValues: fallbackValues,
+      contactGiven: contactGiven,
+      forms: forms,
+      shop: shop,
       sendMessage: sendMessage,
       resendMessage: resendMessage,
+      takeBack: takeBack,
       flushQueued: flushQueued,
       canSend: canSendNow,
+      /** The visitor asked to end the conversation: see `held`. */
+      holdUnsent: function () {
+        held = {};
+        chatStore.get().messages.forEach(function (m) { if (m.sender === 'visitor' && m.status === 'failed') held[m.localId] = 1; });
+      },
+      /**
+       * The answer is here. It ended (`gone`): what was held goes with it; it
+       * did not: that goes on as before. (What was written meanwhile goes in
+       * both cases.)
+       */
+      releaseUnsent: function (gone, onChange) {
+        var was = held || {};
+        held = null;
+        function stays(m) {
+          if (!gone || !was[m.localId]) return true;
+          clearAutoResend(m.localId);
+          return false;
+        }
+        if (gone) {
+          chatStore.set({ messages: chatStore.get().messages.filter(stays) });
+          if (parked) parked.msgs = parked.msgs.filter(stays);
+          if (parked && !parked.msgs.length) parked = null;
+        } else Object.keys(was).forEach(function (id) { if (was[id] > 1) autoResend(id, onChange); });
+        flushQueued(onChange);
+      },
       applySeen: applySeen,
       bootstrapHistory: bootstrapHistory,
       // P0-C / P0-3 — explicit thread selection. Loads exactly `cid`, never
@@ -6265,6 +6999,11 @@
       startTypewriter: startTypewriter,
       /** Re-arm "follow the newest message" — see resetScrollAnchor. */
       resetScrollAnchor: resetScrollAnchor,
+      // A guided flow stands in the thread (createFlows): its scroll is the thread's.
+      showStep: showStep,
+      sticks: function () { return chatStickToBottom; },
+      reading: function () { chatStickToBottom = false; },
+      follow: function (body) { bindChatScrollTracking(body); observeChatContent(body); if (chatStickToBottom) pinToBottom(body); },
       // "+ New conversation" — arms `freshIntent` so the *first* message of
       // this flow is sent with force_new_conversation:true AND so no layer
       // (history bootstrap, polling, reconnect replay) can re-adopt the
@@ -6340,12 +7079,24 @@
       // The call surface lives in __gs_runtime.init's closure, which cannot
       // see this one: its hang-up reaches the invitation's /end through here.
       postCallInvitationAction: postCallInvitationAction,
+      callInvitationContext: callInvitationContext,
+      /** An invitation's Join waits for its answer: a call is about to be on this page. */
+      joining: function () { return Object.keys(answering).some(function (id) { return answering[id] === 'join'; }); },
       // What runtime-ext.js builds on (renderer features), in the order its
       // create() reads them (src/test/widget/runtimeExt.test.ts).
       x: [qnaState, QNA_COLLAPSED_COUNT, loadQnaSuggestions, wireQnaChips, prechatValues,
         resolveHandoffPrechatSubtitle, wirePrechatForm],
     };
 
+  }
+
+  /** The articles the home cards name (shared/widgetHomeCards.ts `homeCardSlugs`), once each. */
+  function homeCardSlugs(cards) {
+    var out = [];
+    (Array.isArray(cards) ? cards : []).forEach(function (c) {
+      if (c && c.type === 'article' && c.slug && out.indexOf(c.slug) < 0) out.push(c.slug);
+    });
+    return out;
   }
 
   // ════════════════════════════════════════════════════════════════════
@@ -6357,6 +7108,7 @@
     var kbStore = deps.kbStore;
     var onSwitchToChat = deps.onSwitchToChat || function () {};
     var helpShown = deps.helpShown || function () { return true; };
+    var say = deps.say || function () {};
 
     // Per-instance ephemeral state (not persisted).
     var rootEl = null;          // current tab body element
@@ -6378,8 +7130,17 @@
     // fetch. Callbacks queue and all fire once the single in-flight load
     // resolves.
     var kbEnsurePending = null; // array of callbacks, or null when idle
+    // Reading the list again is the visitor's doing (Help or the panel
+    // opened, a tab pressed: again()), never a render's: a failed read stays
+    // failed until then, and home reads a list older than the TTL only then.
+    var askedAgain = false;
+    var notice = '';            // an article that did not open: its text's key, above the list
+    var unread = '';            // that article's slug, while it may be asked for again
+    var retrying = false;       // "Retry" was pressed: its answer is on its way
+    var shown = {};             // the view-model last drawn
+    var caret = null;           // the search field's caret, while a repaint replaces the field
 
-    function isRtl() { return (ctx.locale || 'en').toLowerCase().split('-')[0] === 'fa'; }
+    function isRtl() { return widgetDir(ctx) === 'rtl'; }
 
     function publicArticleUrl(slug) {
       // Articles are served by the same public host as the site that mounted
@@ -6390,15 +7151,31 @@
       return origin + '/help/' + encodeURIComponent(ctx.locale || 'en') + '/a/' + encodeURIComponent(slug);
     }
 
-    function ensure(cb) {
+    var KB_TTL_MS = 60 * 1000;
+    function fresh() {
       var s = kbStore.get();
-      var TTL_MS = 60 * 1000;
-      var fresh = s.loaded && s.loadedAt && (Date.now() - s.loadedAt) < TTL_MS;
-      if (fresh) return cb && cb();
+      return !!(s.loaded && !s.error && s.loadedAt && Date.now() - s.loadedAt < KB_TTL_MS);
+    }
+    function again() {
+      dropNotice();
+      if (!fresh()) askedAgain = true;
+    }
+    /** Is there a list to read (or on its way)? */
+    function due() {
+      var s = kbStore.get();
+      return !!kbEnsurePending || (askedAgain ? !fresh() : !s.loaded && !s.error);
+    }
+    // What was read stays; the visitor is told only when there is nothing.
+    function loadFailed() {
+      kbStore.set({ error: true });
+    }
+    function ensure(cb) {
+      if (!kbEnsurePending && (fresh() || (kbStore.get().error && !askedAgain))) return cb && cb();
       // A load is already in flight — queue this callback instead of
       // starting a second, redundant fetch (see kbEnsurePending above).
       if (kbEnsurePending) { kbEnsurePending.push(cb); return; }
       kbEnsurePending = [cb];
+      askedAgain = false;
       function resolveAll() {
         var queued = kbEnsurePending || [];
         kbEnsurePending = null;
@@ -6407,26 +7184,34 @@
       ModuleLoader.loadFor(ctx, 'kb', 'runtime-kb.js', function () {
         var mod = ModuleLoader.modules.kb;
         if (mod && mod.loadCategories) {
+          var lang = ctx.locale;
           mod.loadCategories({
             apiBase: ctx.apiBase,
             workspaceId: ctx.workspaceId,
             sessionToken: ctx.sessionToken,
             locale: ctx.locale,
+            // The home cards' articles, with the list: their live titles.
+            featured: homeCardSlugs(ctx.config.homeCards),
             onResult: function (r) {
+              if (!r.ok) { loadFailed(); resolveAll(); return; }
               var arts = r.articles || [];
               var cats = r.categories || [];
               Util.log('[Widget KB] loaded articles', { count: arts.length, categories: cats.length, locale: ctx.locale });
               // `total` (every published article; older servers send none)
               // and the categories' own lists start over with each load.
               kbStore.set({
-                loaded: true, loadedAt: Date.now(), categories: cats, articles: arts,
+                loaded: true, loadedAt: Date.now(), error: false, categories: cats, articles: arts,
                 total: typeof r.total === 'number' ? r.total : arts.length, catArticles: {},
+                featured: r.featured || kbStore.get().featured,
               });
+              catFailed = {};
+              // (The visitor chose another language meanwhile: this list is read again in it.)
+              if (lang !== ctx.locale) { kbStore.set({ loadedAt: 0 }); askedAgain = true; }
               resolveAll();
             },
           });
         } else {
-          kbStore.set({ loaded: true, loadedAt: Date.now(), categories: [], articles: [] });
+          loadFailed();
           resolveAll();
         }
       });
@@ -6448,6 +7233,7 @@
     var KB_CAT_MAX = 500;
     var morePending = false;
     var catPending = {};
+    var catFailed = {};         // a category whose own articles did not all come
     function readPage(params, done) {
       ModuleLoader.loadFor(ctx, 'kb', 'runtime-kb.js', function () {
         var mod = ModuleLoader.modules.kb;
@@ -6494,13 +7280,14 @@
     /**
      * Reads category `id`'s own articles (when it holds more than the first
      * page brought) into kbStore.catArticles[id], then calls `done(true)`;
-     * `done(false)` when nothing was read.
+     * `done(false)` when nothing was read. A read that failed is marked
+     * (`catFailed`), and asked again when the category is opened again.
      */
     function loadCategory(id, done) {
       var s = kbStore.get();
       var cat = (s.categories || []).filter(function (c) { return String(c.id) === String(id); })[0];
       var have = (s.articles || []).filter(function (a) { return a && String(a.category_id) === String(id); }).length;
-      if (!cat || catPending[id] || (s.catArticles || {})[id] || !(Number(cat.article_count) > have)) { done && done(false); return; }
+      if (!cat || catPending[id] || ((s.catArticles || {})[id] && !catFailed[id]) || !(Number(cat.article_count) > have)) { done && done(false); return; }
       catPending[id] = true;
       var got = [];
       (function next(offset) {
@@ -6508,7 +7295,9 @@
           if (r && r.ok) got = bySlug(got, r.articles);
           if (r && r.ok && r.nextOffset != null && got.length < KB_CAT_MAX) { next(r.nextOffset); return; }
           catPending[id] = false;
-          if (!got.length) { done && done(false); return; }
+          catFailed[id] = !(r && r.ok);
+          // (An answer without an article, for a category that shows none: it is empty now.)
+          if (!got.length && (catFailed[id] || have)) { done && done(false); return; }
           var map = Object.assign({}, kbStore.get().catArticles || {});
           map[id] = got;
           kbStore.set({ catArticles: map });
@@ -6528,9 +7317,84 @@
         if (el.scrollHeight - el.scrollTop - el.clientHeight < 240) loadMore();
       }, { capture: true, passive: true });
     }
+    /**
+     * An open category that shows no article although the server counts some:
+     * on its way ('loading', and asked for if nobody did), or 'failed'. ''
+     * for any other view, and for a category that really is empty.
+     */
+    function categoryGap(vm) {
+      var c = vm.state === 'category' && vm.category;
+      if (!c || (vm.articles || []).length || !(c.count > 0) || (kbStore.get().catArticles || {})[c.id]) return '';
+      return catFailed[c.id] && !catPending[c.id] ? 'failed' : 'loading';
+    }
+    /** The view as it is drawn; such a category gets the list's loading rows, or what went wrong, in the list's place. */
+    function drawView() {
+      var vm = buildVm();
+      rootEl.innerHTML = Presentation && Presentation.kbHtml ? Presentation.kbHtml(vm) : '';
+      var gap = categoryGap(vm);
+      var list = gap && kbScroller();
+      if (!list) return;
+      list.innerHTML = gap === 'loading' ? Presentation.kbLoadingHtml(vm)
+        : Presentation.kbEmptyHtml({ state: 'list', emptyText: t(failedText(vm.hideChatCta)), hideChatCta: vm.hideChatCta });
+      if (gap === 'loading' && !catPending[vm.category.id]) readOpenCategory(vm.category.id);
+    }
+    function readOpenCategory(id) {
+      loadCategory(id, function () {
+        // (Never inside the paint that asked: a missing module answers at once.)
+        setTimeout(function () { if (view === 'category' && (shown.category || {}).id === id) settle(); }, 0);
+      });
+    }
+    /**
+     * "Retry" under a list, category or article that could not be read: it
+     * asks once more for exactly that. The button stays, busy, until the
+     * answer is in; then the focus goes to what came, or to the button again.
+     */
+    function placeRetry() {
+      if (!failedNow()) { retrying = false; return; }
+      // Under the words that say so, wherever the template draws them.
+      var words = view === 'category' ? t(failedText(shown.hideChatCta)) : shown.emptyText;
+      var line = Array.prototype.filter.call(rootEl.querySelectorAll('p'), function (p) { return p.textContent.trim() === words; })[0];
+      if (!line || rootEl.querySelector('[data-kb-retry]')) return;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('data-kb-retry', '');
+      btn.style.cssText = 'display:block;margin:0 auto 12px;padding:8px 18px;min-height:40px;border:1px solid currentColor;border-radius:9999px;background:none;color:inherit;font:inherit;font-size:13px;font-weight:500;cursor:pointer';
+      btn.textContent = t('retry');
+      if (retrying) busy(btn);
+      btn.addEventListener('click', function () {
+        if (retrying) return;
+        retrying = true;
+        busy(btn);
+        if (view === 'category') { readOpenCategory(shown.category.id); return; }
+        if (unread) { openArticle(unread); return; }
+        again();
+        ensure(settle);
+      });
+      line.insertAdjacentElement('afterend', btn);
+    }
+    function busy(btn) { btn.setAttribute('aria-busy', 'true'); btn.style.opacity = '.55'; }
+    /** What "Retry" would ask for again: nothing while there is something to read. */
+    function failedNow() {
+      if (view === 'results' || view === 'searching' || view === 'article') return false;
+      if (view === 'category') return categoryGap(shown) === 'failed';
+      return !hasList() && !!(notice ? unread : kbStore.get().error);
+    }
+    /** The answer a retry waited for is in: painted, said, and the focus kept in the view. */
+    function settle() {
+      var asked = retrying;
+      retrying = false;
+      paint();
+      if (!asked || !rootEl || !helpShown()) return;
+      var btn = rootEl.querySelector('[data-kb-retry]');
+      if (btn) say(btn.previousElementSibling.textContent);
+      var list = kbScroller();
+      var to = btn || (list && list.querySelector('button')) || rootEl.querySelector('[data-view-back]');
+      if (to) { try { to.focus({ preventScroll: true }); } catch (_) {} }
+    }
+    function kbScroller() { return rootEl && rootEl.querySelector('.wy-scroll, .kb-scroll, .wy-kb-scroll'); }
     // A repaint replaces the view's scroller: the place in a long list stays.
     function keptScroll() {
-      var el = rootEl && rootEl.querySelector('.wy-scroll, .kb-scroll, .wy-kb-scroll');
+      var el = kbScroller();
       return el && el.scrollTop ? { cls: el.className, top: el.scrollTop } : null;
     }
 
@@ -6540,6 +7404,7 @@
     function paint() {
       if (!rootEl || !helpShown()) return;
       var keep = view === 'list' ? keptScroll() : null;
+      keepCaret();
       if (articleLoading) {
         var skel = '';
         try {
@@ -6548,15 +7413,57 @@
         } catch (_) { skel = ''; }
         if (skel) { rootEl.innerHTML = skel; return; }
       }
-      rootEl.innerHTML = Presentation && Presentation.kbHtml ? Presentation.kbHtml(buildVm()) : '';
+      drawView();
       if (keep && view === 'list') {
-        var el = rootEl.querySelector('.wy-scroll, .kb-scroll, .wy-kb-scroll');
+        var el = kbScroller();
         if (el && el.className === keep.cls) el.scrollTop = keep.top;
       }
+      paintNotice();
       bindEvents();
       bindPaging();
       ext('kbPaint');
+      putCaret();
     }
+    // The plain search field (`.kb-search`; runtime-ext.js keeps its own) is
+    // redrawn with the view: the visitor typing in it stays in it.
+    function focusedIn(sel) {
+      var root = rootEl.getRootNode && rootEl.getRootNode();
+      var at = root && root.activeElement;
+      return at && rootEl.contains(at) && at.matches(sel) ? at : null;
+    }
+    function keepCaret() {
+      var el = focusedIn('.kb-search');
+      if (el) caret = el.selectionStart != null ? el.selectionStart : currentQuery.length;
+    }
+    function putCaret() {
+      if (caret == null) return;
+      var el = rootEl.querySelector('.kb-search');
+      // Not drawn meanwhile (an article): the visitor went on to something else.
+      if (el && !focusedIn('*')) { try { el.focus({ preventScroll: true }); } catch (_) {} restoreCaret(el, caret); }
+      caret = null;
+    }
+    // An article that did not open says so above the list it leaves the
+    // visitor in (with no list, in its empty state: buildVm).
+    function paintNotice() {
+      var list = notice && view !== 'article' && hasList() && kbScroller();
+      if (!list) return;
+      var el = document.createElement('p');
+      el.setAttribute('data-kb-notice', '');
+      el.setAttribute('role', 'status');
+      el.style.cssText = 'margin:0 0 10px;padding:9px 12px;border-radius:10px;background:rgba(127,127,127,.12);font-size:13px;line-height:1.7';
+      el.textContent = t(notice);
+      list.insertBefore(el, list.firstChild);
+    }
+    function dropNotice() {
+      notice = unread = '';
+      var el = rootEl && rootEl.querySelector('[data-kb-notice]');
+      if (el) el.parentNode.removeChild(el);
+    }
+    function hasList() {
+      var s = kbStore.get();
+      return !!((s.articles || []).length || (s.categories || []).length);
+    }
+    function failedText(noChat) { return noChat ? 'kbLoadErrorNoChat' : 'kbLoadError'; }
 
     function buildVm() {
       var s = kbStore.get();
@@ -6601,7 +7508,12 @@
         }),
       };
       if (noChat) vm.hideChatCta = true;
+      // A read that failed never reads as "nothing here" (the renderers draw
+      // `emptyText` where they say that).
+      if (view === 'results') { if (s.searchError && !vm.results.length) vm.emptyText = t('kbSearchError'); }
+      else if (!hasList() && (notice || s.error)) vm.emptyText = t(notice || failedText(noChat));
       ext('kbVm', vm);
+      shown = vm;
       return vm;
     }
 
@@ -6695,27 +7607,42 @@
     function bindEvents(scope) {
       if (!rootEl) return;
       scope = scope || rootEl;
+      placeRetry();
       var input = !ext('kbBind', scope) && scope === rootEl && rootEl.querySelector('.kb-search');
       if (input) {
-        input.addEventListener('input', function (e) {
-          currentQuery = e.target.value || '';
+        var typed = function (e) {
+          currentQuery = input.value || '';
           if (searchDebounce) clearTimeout(searchDebounce);
+          // A word still being composed is not searched, nor its field redrawn.
+          if (e && e.isComposing) return;
           if (!currentQuery.trim()) {
             cancelSearch();
             view = 'list';
             paint();
-            try { input.focus(); restoreCaret(rootEl.querySelector('.kb-search'), currentQuery.length); } catch (_) {}
             return;
           }
           searchDebounce = setTimeout(runSearch, 220);
-        });
+        };
+        input.addEventListener('input', typed);
+        input.addEventListener('compositionend', function () { typed(); });
         input.addEventListener('keydown', function (e) {
-          if (e.key === 'Escape') {
-            currentQuery = '';
-            cancelSearch();
-            view = 'list';
-            paint();
+          if (e.isComposing || e.keyCode === 229) return;
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            currentQuery = input.value || '';
+            if (currentQuery.trim()) runSearch();
+            return;
           }
+          // Escape empties a filled field first; an empty one lets the
+          // panel's own Escape close the widget.
+          if (e.key !== 'Escape' || !currentQuery) return;
+          e.preventDefault();
+          e.stopPropagation();
+          currentQuery = '';
+          input.value = '';
+          cancelSearch();
+          view = 'list';
+          paint();
         });
       }
 
@@ -6790,13 +7717,20 @@
       cancelSearch();
       var q = currentQuery.trim();
       if (!q) { view = 'list'; paint(); return; }
+      // An article opened meanwhile stays open; back shows the results.
+      function show(patch) {
+        kbStore.set(patch);
+        if (currentArticle || articleLoading) return;
+        view = 'results';
+        paint();
+      }
+      dropNotice();
       view = 'searching'; paint();
       try { searchAbort = new AbortController(); } catch (_) { searchAbort = null; }
       ModuleLoader.loadFor(ctx, 'kb', 'runtime-kb.js', function () {
         var mod = ModuleLoader.modules.kb;
         if (!mod || !mod.searchArticles) {
-          kbStore.set({ searchResults: [] });
-          view = 'results'; paint();
+          if (currentQuery.trim() === q) show({ searchResults: [], searchError: true });
           return;
         }
         mod.searchArticles({
@@ -6810,14 +7744,7 @@
           onResult: function (r) {
             // Ignore if user has cleared / changed query meanwhile.
             if (currentQuery.trim() !== q) return;
-            kbStore.set({ searchResults: r.results || [] });
-            view = 'results';
-            paint();
-            // Keep focus + caret in the input.
-            try {
-              var input = rootEl && rootEl.querySelector('.kb-search');
-              if (input) { input.focus(); restoreCaret(input, currentQuery.length); }
-            } catch (_) {}
+            show({ searchResults: r.results || [], searchError: !r.ok });
           },
         });
       });
@@ -6826,6 +7753,8 @@
     function openArticle(slug) {
       if (!slug) return;
       ext('kbOpen');
+      dropNotice();
+      retrying = false;
       pendingSlug = slug;
       // Article bodies are fetched on demand — show the article skeleton
       // immediately so the surface never sits on the previous list.
@@ -6833,7 +7762,9 @@
       paint();
       ModuleLoader.loadFor(ctx, 'kb', 'runtime-kb.js', function () {
         var mod = ModuleLoader.modules.kb;
-        if (!mod || !mod.loadArticle) return;
+        if (pendingSlug !== slug) return;
+        if (!mod || !mod.loadArticle) { articleFailed(slug, false); return; }
+        var lang = ctx.locale;
         mod.loadArticle({
           apiBase: ctx.apiBase,
           workspaceId: ctx.workspaceId,
@@ -6843,17 +7774,56 @@
           // `meta=1` (its author) only for a renderer that draws it.
           meta: ext('kbMeta'),
           onResult: function (r) {
-            if (pendingSlug !== slug) return;
+            if (pendingSlug !== slug || lang !== ctx.locale) return;
+            if (!r.ok || !r.article) { articleFailed(slug, r.ok || r.status === 404); return; }
             articleLoading = false;
-            if (r.ok && r.article) {
-              currentArticle = r.article;
-              view = 'article';
-            }
+            currentArticle = r.article;
+            view = 'article';
             paint();
           },
         });
       });
     }
+
+    /**
+     * The article did not open: the visitor is back in the list they came
+     * from, told why. One that is `gone` (taken back since the list was
+     * read) leaves the search's answers, and the list is read again.
+     */
+    function articleFailed(slug, gone) {
+      articleLoading = false;
+      pendingSlug = null;
+      currentArticle = null;
+      if (view === 'article') view = currentQuery.trim() ? 'results' : 'list';
+      notice = gone ? 'kbArticleGone' : failedText(!!(deps.noChat && deps.noChat()));
+      unread = gone ? '' : slug;
+      if (gone) {
+        var s = kbStore.get();
+        kbStore.set({
+          searchResults: (s.searchResults || []).filter(function (a) { return a.slug !== slug; }),
+          loadedAt: 0,
+        });
+        askedAgain = true;
+      }
+      // The list itself still on its way: it is drawn when it is in.
+      var first = !kbStore.get().loaded && !!kbEnsurePending;
+      if (gone) ensure(function () { paint(); });
+      if (!first) paint();
+    }
+
+    // The search's outcome, for a screen reader: the focus stays in the field
+    // while the list under it changes. (A renderer whose results are a live
+    // region themselves, or a notice above them, has said it.)
+    var foundLast = null;
+    kbStore.subscribe(function (s) {
+      if (s.searchResults === foundLast) return;
+      foundLast = s.searchResults;
+      setTimeout(function () {
+        if (s.searchResults !== foundLast || view !== 'results' || !rootEl || !helpShown() || rootEl.querySelector('[role="status"]')) return;
+        var n = (foundLast || []).length;
+        say(n ? t('kbFound').replace('{n}', localNumber(ctx, n)) : t(s.searchError ? 'kbSearchError' : 'kbZeroResults'));
+      }, 0);
+    });
 
     function render(body) {
       rootEl = body;
@@ -6864,6 +7834,16 @@
 
     return {
       ensure: ensure,
+      due: due,
+      again: again,
+      /** The visitor's language changed: the list, the results and the article that is open are read in it. */
+      reread: function () {
+        kbStore.set({ loadedAt: 0 });
+        again();
+        var slug = articleLoading ? pendingSlug : currentArticle && currentArticle.slug;
+        if (currentQuery.trim() && view !== 'category') runSearch();
+        openArticle(slug);
+      },
       render: render,
       openArticle: openArticle,
       /**
@@ -6887,7 +7867,7 @@
       // What runtime-ext.js builds on (renderer features).
       x: {
         get view() { return view; }, set view(v) { view = v; },
-        get query() { return currentQuery; }, set query(v) { currentQuery = v; },
+        get query() { return currentQuery; }, set query(v) { currentQuery = v; dropNotice(); },
         get article() { return currentArticle; }, set article(v) { currentArticle = v; },
         get loading() { return articleLoading; },
         paint: paint, vm: buildVm, bind: bindEvents, loadCategory: loadCategory,
@@ -6984,6 +7964,11 @@
     // Mount the active presentation template BEFORE anything renders.
     // A missing renderer is fatal: Core has no markup of its own.
     Presentation = resolvePresentation(ctx, function (key) { return I18n.t(ctx.locale, key); });
+    // The visitor may choose the language: the instance can be changed under
+    // the surfaces (pickLanguage below). Otherwise it is the renderer's own.
+    var langOptions = config.language && Array.isArray(config.language.options) && config.modules && config.modules.lang ? config.language.options : null;
+    var langSwitch = Presentation && langOptions && switchable(Presentation);
+    if (langSwitch) Presentation = langSwitch.face;
     if (!Presentation) {
       Util.warn('FATAL: no presentation template registered');
       return { isOpen: function(){ return false; }, open: function(){ return false; }, close: function(){ return false; }, toggle: function(){ return false; }, setUnread: function(){} };
@@ -7326,6 +8311,7 @@
         minimized: false,
         switchingCamera: false,
       });
+      calls.begin(opts.invitationId, opts.share);
     }
 
     // Pass A — best-effort tell the server the visitor's call is over. We
@@ -7545,11 +8531,13 @@
         host.hidden = true;
         host.classList.remove('is-mini');
         host.innerHTML = '';
+        calls.sync();
         return;
       }
       host.hidden = false;
       host.classList.toggle('is-mini', !!cs.minimized);
       renderCallSurface(host, cs);
+      calls.sync();
     }
 
     function renderCallSurface(container, s) {
@@ -7660,6 +8648,7 @@
             setCallMinimized(!callSurfaceStore.get().minimized);
             return;
           }
+          if (target.closest('[data-gs-share] button')) return; // a shown screen's own (runtime-share.js)
           var btn = target.closest('[data-call-action]');
           // On the card, anywhere that is not a control takes the visitor
           // back into the call — a 168px target beats a 22px one.
@@ -7815,6 +8804,7 @@
           var h = callHost();
           var surf = h && h.querySelector && h.querySelector('[data-call-surface]');
           if (surf) updateCallSurfaceLive(surf, s);
+          calls.watch();
         }
       } catch (_) {}
     }, 1000);
@@ -7991,6 +8981,19 @@
       }
     }
 
+    // The call center's calls in the chat and a screen shown in one (`config.calls`): Core's part for them, below.
+    var calls = ctx.calls = silent('begin sync watch busy run place', {
+      // An invitation pressed before the part is in: what this browser can do is waited for, 3 s in all.
+      ready: function () {
+        return calls.due && config.calls && config.calls.share ? new Promise(function (done) {
+          setTimeout(done, 3000, null);
+          calls.later(function () { Promise.resolve(calls.due ? null : calls.ready()).then(done); });
+        }) : null;
+      },
+      offers: function () { return {}; },
+      warm: function () { if (calls.due) calls.later(function () { if (!calls.due) calls.warm(); }); },
+    });
+
     // ─── Phase 8H — Department resolver + state (additive) ────────────
     // Optional, lightweight department layer. Default behavior (general
     // mode / no departments configured) is identical to pre-8H.
@@ -8015,6 +9018,8 @@
         if (!raw) return null;
         var p = JSON.parse(raw);
         if (!p || typeof p !== 'object') return null;
+        // Names of a page that spoke another language are asked for again.
+        Object.keys(p.modes || {}).forEach(function (k) { if (p.modes[k].lang && p.modes[k].lang !== ctx.locale) delete p.modes[k]; });
         return p;
       } catch (_) { return null; }
     }
@@ -8060,14 +9065,19 @@
         departmentStore.set({ modes: modes0 });
         return Promise.resolve(fallback);
       }
-      var url = ctx.apiBase + '/api/widget/departments/visible?channel=' + encodeURIComponent(ch);
+      var lang = ctx.locale;
+      // (The visitor chose another language meanwhile: that answer counts, not this one.)
+      function later() { var now = departmentStore.get(); return now._inflight[ch] || now.modes[ch]; }
+      var url = ctx.apiBase + '/api/widget/departments/visible?channel=' + encodeURIComponent(ch) + '&locale=' + encodeURIComponent(lang || '');
       var p = ctx.fetchWith(url, { method: 'GET' })
         .then(function (r) {
           if (!r.ok) throw new Error('dept_http_' + r.status);
           return r.json();
         })
         .then(function (j) {
+          if (lang !== ctx.locale) return later();
           var resolution = {
+            lang: lang,
             mode: (j && j.mode) || 'general',
             visible_departments: (j && j.visible_departments) || [],
             default_department_id: (j && j.default_department_id) || null,
@@ -8092,6 +9102,7 @@
         .catch(function (err) {
           // Network/server error → what was read before stays; without it,
           // general mode for now, `failed`: asked again (the chat's gate).
+          if (lang !== ctx.locale) return later();
           var ns2 = departmentStore.get();
           var inflight2 = Object.assign({}, ns2._inflight); delete inflight2[ch];
           var had = ns2.modes && ns2.modes[ch];
@@ -8287,7 +9298,17 @@
       // to come back to: a reload would reopen it as the current, writable one.
       var past = isPastChat();
       var tab = shellStore.get().activeTab;
-      __viewSaveHint(past && tab === 'chat' ? 'list' : tab, past ? null : chatStore.get().conversationId);
+      var cid = past ? null : chatStore.get().conversationId;
+      // Until this page has decided where the visitor is (their list of
+      // conversations, who they are: __runBootHistory), they are where the
+      // last one left them, unless they moved: a page left before that, on a
+      // slow line, costs nobody their place.
+      if (!(__resume && __resume.ran) && !cid && !chatStore.get().freshIntent && tab === (__resumeConversationId ? 'chat' : 'home')) {
+        if (!__hadViewHint) return;
+        tab = __viewHint.tab;
+        cid = __viewHint.conversationId;
+      }
+      __viewSaveHint(past && tab === 'chat' ? 'list' : tab, cid);
     }
     shellStore.subscribe(__persistViewHint);
     chatStore.subscribe(__persistViewHint);
@@ -8301,6 +9322,8 @@
     var CHARS_LEFT_SHOW = 500;
 
     // ─── Smart Engagement interaction bridge state ──────────────────────
+    var flows = null; // the guided flows (createFlows)
+    var tickets = null; // the visitor's tickets (createTickets)
     var smartInteractionListeners = [];
     var visitorRepliedFlag = false;
     var visitorTypingFlag = false;
@@ -8328,7 +9351,8 @@
         // One conversation: the thread on screen (never a past one), or a
         // current one that is live or holds an unseen reply; a visitor with
         // only history (nothing adopted any more) is not in a conversation.
-        conversationActive: oneChat() ? !!cst.conversationId && !isPastChat() || activeNow() : !!cst.conversationId,
+        // A guided flow under way is one too, and so are their tickets on screen.
+        conversationActive: !!(flows && flows.run()) || view === 'tickets' || (oneChat() ? !!cst.conversationId && !isPastChat() || activeNow() : !!cst.conversationId),
         visitorTyping: !!visitorTypingFlag,
         callActive: cs.phase !== 'idle',
         prechatOpen: prechatOpenNow,
@@ -8362,6 +9386,7 @@
       status: 'idle',        // 'idle'|'selected'|'uploading'|'ready'|'error'
       progress: 0,           // 0..100
       error: '',
+      why: null,             // says `error` in the widget's language (failAttachment)
       attachmentId: null,    // server-issued, used in /message payload
       // A voice note is previewed INSIDE the composer pill (play / delete /
       // send) instead of as a file chip above it, so it has to be
@@ -8391,7 +9416,23 @@
       total: 0,
       catArticles: {},
       searchResults: [],
+      // The last read of the list (or of a search) did not come.
+      error: false,
+      searchError: false,
+      // The home cards' articles that are published now: { slug, title, excerpt }.
+      featured: [],
     });
+    /** What home and Help draw of it: a list read again unchanged repaints nothing. */
+    function kbDrawn() {
+      var s = kbStore.get();
+      return JSON.stringify([s.articles, s.categories, s.error, s.featured, kbNone()]);
+    }
+    // Help with nothing published is not offered (home's section, t1's menu:
+    // `kb-none` on the panel); known only from a list that was read.
+    function kbNone() {
+      var s = kbStore.get();
+      return !!(s.loaded && !s.error && !s.total && !(s.articles || []).length);
+    }
     // notifyStore — Phase 4
     //   perConversation: { [cid]: count }   (per-conversation unread)
     //   totalUnread:    aggregated count for the launcher badge
@@ -8475,12 +9516,19 @@
         chatTeam: function (p) { try { setChatTeam(p); } catch (_) {} },
         // A message of the visitor's opened this conversation: the read
         // marker covers the lines already on screen (markSeenSoon below).
-        threadStarted: function (cid) { markSeenSoon(cid, 1000); },
+        threadStarted: function (cid) {
+          markSeenSoon(cid, 1000);
+          ctx.tabs.tell({ v: 1, t: 'changed', cid: String(cid) });
+        },
         // The thread's rows that no live frame brought (loadThread).
         threadMissed: function (rows) { countIncoming(rows); },
         // A plain thread on screen (not a pre-chat, a form or another view):
         // the rating's answers repaint it, and nothing else.
         chatInView: function () { return readInView(); },
+        // The call widget's call on this page, and a screen shown in this one.
+        elsewhere: function () { return calls.busy(); },
+        inviteShown: function () { calls.warm(); },
+        shareReady: function () { return calls.ready(); },
         threadShown: function () {
           var st = deriveChatTabState().name;
           var sh = shellStore.get();
@@ -8493,7 +9541,8 @@
       t: t,
       kbStore: kbStore,
       helpShown: function () { return shellStore.get().activeTab === 'help'; },
-      noChat: function () { return !!noChatToOffer(); },
+      say: say,
+      noChat: function () { return !chatEnabled || !!noChatToOffer(); },
       onSwitchToChat: function () {
         if (!chatEnabled) return;
         // One conversation: help's "chat with us" is that one (or a fresh thread).
@@ -8547,10 +9596,6 @@
     // a chat/home header title (design §2).
     var headerTitle = brandName;
 
-    // Operator team — surfaced in the header as a stacked avatar row, the
-    // way Intercom / Crisp / Drift do. Replaces the single workspace-logo
-    // badge that used to sit there.
-    var teamMembers = Array.isArray(config.teamMembers) ? config.teamMembers.slice(0, 4) : [];
 
     var existingPanel = shadowRoot.querySelector ? shadowRoot.querySelector('.panel') : null;
     if (existingPanel && existingPanel.parentNode) existingPanel.parentNode.removeChild(existingPanel);
@@ -8565,17 +9610,18 @@
     })();
     panel.className = 'panel ' + posClass + (__animOn ? ' anim-on' : '');
     // Apply RTL to the entire panel when the resolved widget locale is RTL
-    // (currently only fa). Without this, the body, tabs, composer and
-    // attachments stay LTR even though the strings are Persian.
-    if ((ctx.locale || 'en').toLowerCase().split('-')[0] === 'fa') {
-      panel.setAttribute('dir', 'rtl');
-      panel.classList.add('panel-rtl');
-    } else {
-      panel.setAttribute('dir', 'ltr');
-    }
+    // (fa, and ar, ur and he by their packs). Without this, the body, tabs,
+    // composer and attachments stay LTR even though the strings are Persian.
     // The widget's language, whatever the host page's is (WCAG 3.1.2): a
     // Persian widget on an English-themed site is read with a Persian voice.
-    panel.setAttribute('lang', String(ctx.locale || 'en').split('-')[0]);
+    // (A pack's whole id: `zh-Hans` picks the glyphs too.)
+    function dressPanel() {
+      var dir = widgetDir(ctx);
+      panel.setAttribute('dir', dir);
+      panel.classList.toggle('panel-rtl', dir === 'rtl');
+      panel.setAttribute('lang', packOf(ctx.locale) ? ctx.locale : String(ctx.locale || 'en').split('-')[0]);
+    }
+    dressPanel();
     // The accent the shell wears (the loader puts the workspace's colour
     // there, or its kit's in place of the uncustomised one: loader.js
     // applyConfigToShell) as a readable accent with its ink
@@ -8621,6 +9667,11 @@
     };
     panel.innerHTML = Presentation.shellHtml(shellVm);
     shellDiv.appendChild(panel);
+    // The elements a language switch says anew where they stand.
+    var langShell = langSwitch && everyIn(panel);
+    // The same markup, untouched, in the language last spoken (never with the
+    // template's extras: they come after it is made).
+    var langMade = langSwitch && { shell: everyIn(treeOf(Presentation.shellHtml(shellVm))), frame: everyIn(treeOf(Presentation.chatFrameHtml ? Presentation.chatFrameHtml(shellVm) : '')) };
 
     // SINGLE-VIEW ARCHITECTURE: the chat surface is a full view like every
     // other one. It is built ONCE (so every composer/transport binding below
@@ -8635,6 +9686,7 @@
       chatFrame = __frameWrap.firstElementChild;
       if (chatFrame) chatMessagesHost = chatFrame.querySelector('[data-chat-messages]');
     }
+    var langFrame = langSwitch && chatFrame ? [chatFrame].concat(everyIn(chatFrame)) : [];
     function chatQ(sel) {
       var el = chatFrame ? chatFrame.querySelector(sel) : null;
       return el || panel.querySelector(sel);
@@ -8683,7 +9735,7 @@
       jumpBtn.classList.toggle('has-new', away && jumpUnseen > 0);
       if (jumpLabelEl) {
         jumpLabelEl.textContent = (away && jumpUnseen > 0)
-          ? (jumpUnseen > 99 ? '99+' : String(jumpUnseen))
+          ? (jumpUnseen > 99 ? localNumber(99) + '+' : localNumber(jumpUnseen))
           : '';
       }
       jumpBtn.setAttribute(
@@ -8719,6 +9771,11 @@
         setTimeout(syncJumpButton, 260);
         setTimeout(syncJumpButton, 600);
       });
+    }
+    /** Says `text` through that region, the same words twice in a row too. */
+    function say(text) {
+      srAnnouncer.textContent = '';
+      setTimeout(function () { srAnnouncer.textContent = text; }, 60);
     }
     function announceIncoming(senderName, text) {
       if (!text) return;
@@ -9070,6 +10127,10 @@
       if (attBar) attBar.style.width = pct + '%';
       if (attRetryBtn) attRetryBtn.hidden = !(s.status === 'error' && !!s.file);
     }
+    /** The pending attachment failed: `why()` says it, again once another language is spoken. */
+    function failAttachment(why, more) {
+      attachmentStore.set(Object.assign({ status: 'error', error: why(), why: why }, more));
+    }
     if (attRemoveBtn) {
       attRemoveBtn.addEventListener('click', function () {
         resetAttachment();
@@ -9091,8 +10152,7 @@
       return localNumber(u && v < 10 ? Math.round(v * 10) / 10 : Math.round(v)) + ' ' + t(['sizeB', 'sizeKB', 'sizeMB'][u]);
     }
     function numberLocale() {
-      var l = String(ctx.locale || 'en').toLowerCase().split('-')[0];
-      return l === 'fa' ? 'fa-IR' : l === 'tr' ? 'tr-TR' : 'en-US';
+      return languageOf(ctx.locale).intl;
     }
     function localNumber(n) {
       try {
@@ -9116,7 +10176,7 @@
         var name = sub === 'jpeg' ? 'JPG' : sub === 'plain' ? 'TXT' : sub.replace(/^x-|^vnd\./, '').split(/[.+]/)[0].toUpperCase();
         if (name && names.indexOf(name) < 0) names.push(name);
       });
-      return names.length ? String(t('typeNotAllowedList')).split('{types}').join(names.join(/^fa/i.test(ctx.locale || '') ? '، ' : ', ')) : t('typeNotAllowed');
+      return names.length ? String(t('typeNotAllowedList')).split('{types}').join(names.join(listSeparator(ctx.locale))) : t('typeNotAllowed');
     }
     attachmentStore.subscribe(renderAttachmentPreview);
     renderAttachmentPreview();
@@ -9132,9 +10192,11 @@
 
     // What has the focus in the panel without the visitor having put it
     // there: Core's own park below, or what was focused when it opened (a
-    // panel closed with the launcher hidden keeps it). ext('autofocus')
-    // takes no such control for the visitor's.
+    // panel closed with the launcher hidden keeps it). visitorIsIn() takes
+    // no such control for the visitor's.
     var coreFocused = null;
+    /** The visitor was in a flow, a ticket or a form before the opening panel gave its focus: it stays there (so does one in the chat's menu or its question, runtime-menu.js). */
+    function inFlow() { var at = shadowRoot && shadowRoot.activeElement; return !!at && !!at.closest('[data-gs-flow], [data-gs-ticket], [data-gs-form], .gs-ctl'); }
     /** Parks focus on the panel's first real control, or the panel itself. */
     function focusFirstInPanel() {
       var candidates = panel.querySelectorAll(
@@ -9150,6 +10212,10 @@
       }
       try { panel.focus(); } catch (_) {}
     }
+    /** The visitor went to something in the panel meanwhile (a field, a card's button): Core's late focus leaves them there. */
+    function visitorIsIn() { var at = shadowRoot && shadowRoot.activeElement; return !!at && at !== coreFocused && at !== panel && panel.contains(at); }
+    // Opened without the visitor asking: the focus stays where they have it.
+    var openedQuietly = false;
 
     // The single close path used by the header chevron AND by Escape. It
     // routes through the launcher so the loader's open/closed bookkeeping
@@ -9233,6 +10299,13 @@
       else panel.removeAttribute('aria-modal');
     }
     try { window.addEventListener('resize', syncPanelModal); } catch (_) { /* no window */ }
+    // A key of an input method (Japanese, Chinese, Korean) is no key of ours:
+    // Enter ends a word, Escape gives it up, the arrows go through its list.
+    // Kept from every handler of the panel, the modules' too. (Safari marks
+    // the Enter that ends a word by its code only.)
+    panel.addEventListener('keydown', function (e) {
+      if (e.isComposing || e.keyCode === 229) e.stopImmediatePropagation();
+    }, true);
     // Tab and Shift+Tab go round the panel's own controls.
     panel.addEventListener('keydown', function (e) {
       if (e.key !== 'Tab' || !panelIsFullScreen()) return;
@@ -9321,57 +10394,29 @@
       // against attachCfg.allowedMimes, which only ever lists file types.
       var isVoiceNote = Object.prototype.hasOwnProperty.call(AUDIO_EXT_BY_MIME, file.type);
       if (!isVoiceNote && allowed.indexOf(file.type) < 0) {
-        setFile({ status: 'error', error: typesAllowedText(allowed) });
+        setFile();
+        failAttachment(function () { return typesAllowedText(allowed); });
         return;
       }
       if (file.size > maxBytes) {
-        setFile({ status: 'error', error: tooLargeText(maxBytes) });
+        setFile();
+        failAttachment(function () { return tooLargeText(maxBytes); });
         return;
       }
       setFile({ file: file, status: 'uploading', progress: 10, error: '' });
-      // Use ctx.apiBase (canonical) — ctx.config.apiBase can be undefined
-      // when bootstrap stamped only _apiBase. Token-aware wrapper handles
-      // 401/403 refresh transparently for both /init and /upload.
-      //
-      // An empty apiBase is a VALID value: it means "same origin", which is
-      // what a first-party embed gets. `||` treated it as missing and fell
-      // through to an undefined config value, so every upload on a
-      // same-origin embed was POSTed to `/undefined/api/widget/...`.
-      var apiBase = (ctx.apiBase != null ? ctx.apiBase : ctx.config.apiBase) || '';
-      var jsonHeaders = { 'Content-Type': 'application/json' };
-      ctx.fetchWith(apiBase + '/api/widget/attachments/init', {
-        method: 'POST', headers: jsonHeaders,
-        body: JSON.stringify({ file_name: file.name, mime_type: file.type, size_bytes: file.size, conversation_id: chatStore.get().conversationId || null }),
-      }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, data: j }; }); })
-        .then(function (resp) {
-          if (up !== uploadSeq) return null;
-          if (!resp.ok || !resp.data || !resp.data.attachment_id) throw new Error(localizeUploadError(resp.data && resp.data.error));
-          attachmentStore.set({ attachmentId: resp.data.attachment_id, progress: 40 });
-          return new Promise(function (resolve, reject) {
-            var reader = new FileReader();
-            reader.onload = function () {
-              if (up !== uploadSeq) { resolve(null); return; }
-              var b64 = String(reader.result || '').split(',')[1] || '';
-              ctx.fetchWith(apiBase + '/api/widget/attachments/' + resp.data.attachment_id + '/upload', {
-                method: 'POST', headers: jsonHeaders, body: JSON.stringify({ data: b64 }),
-              }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, data: j }; }); }).then(resolve).catch(reject);
-            };
-            reader.onerror = function () { reject(new Error('read_failed')); };
-            reader.readAsDataURL(file);
-          });
-        })
-        .then(function (resp) {
-          if (up !== uploadSeq) return;
-          if (!resp.ok) throw new Error(localizeUploadError(resp.data && resp.data.error));
-          attachmentStore.set({ status: 'ready', progress: 100, error: '' });
+      // Removed, sent or replaced meanwhile: its answer changes nothing.
+      uploadFile(ctx, file, chatStore.get().conversationId, function () { return up === uploadSeq; }, function (id) {
+        attachmentStore.set({ attachmentId: id, progress: 40 });
+      })
+        .then(function (id) {
+          if (id && up === uploadSeq) attachmentStore.set({ status: 'ready', progress: 100, error: '' });
         })
         .catch(function (err) {
           if (up !== uploadSeq) return;
-          // read_failed (FileReader) and any network-level rejection never
-          // carry a localized message — fall back to the generic string.
-          var msg = (err && err.message) || '';
-          var isKnownLocalized = msg && msg !== 'read_failed';
-          attachmentStore.set({ status: 'error', progress: 0, error: isKnownLocalized ? msg : (t('uploadFailed') || 'Upload failed') });
+          // The server's own reasons have words; read_failed (FileReader) and a
+          // connection that broke are the generic ones.
+          var reason = (err && err.message) || '';
+          failAttachment(function () { return localizeUploadError(reason); }, { progress: 0 });
         });
     }
     if (attachBtn && attachInput) {
@@ -9552,7 +10597,7 @@
     /** No recording: the device goes and the composer says why (never over a file picked meanwhile). */
     function micFailed(key) {
       stopMicStream();
-      if (attachmentStore.get().status === 'idle') attachmentStore.set({ status: 'error', error: t(key) });
+      if (attachmentStore.get().status === 'idle') failAttachment(function () { return t(key); });
     }
     function startRecording() {
       if (recordingActive || recordPending || !micBtn || isPastChat()) return;
@@ -9839,6 +10884,13 @@
       presenceLabel.textContent = s.label || '';
     }
     function paintPresence() { renderPresence(ctx.headerPresence()); }
+    /** Nothing known about the team: the stylesheets show no "online" dot (`data-avail`). */
+    function markAvail() {
+      if ((ctx.config.availability || {}).unknown) panel.setAttribute('data-avail', 'unknown');
+      else panel.removeAttribute('data-avail');
+    }
+    presenceStore.subscribe(markAvail);
+    markAvail();
     presenceStore.subscribe(paintPresence);
     chatStore.subscribe(paintPresence);
     paintPresence();
@@ -9995,11 +11047,6 @@
     }
     // What is left of the limit, in the locale's digits, once it is near;
     // reaching it is said to a screen reader once.
-    var charsLeftNf = null;
-    try {
-      var nfBase = String(ctx.locale || 'en').toLowerCase().split('-')[0];
-      charsLeftNf = new Intl.NumberFormat(nfBase === 'fa' ? 'fa-IR' : nfBase === 'tr' ? 'tr-TR' : 'en-US');
-    } catch (_) { charsLeftNf = null; }
     var inputWrapEl = chatQ('[data-input-wrap]');
     var charsLimitSaid = false;
     function syncCharsLeft() {
@@ -10011,7 +11058,7 @@
         return;
       }
       var label = Math.max(0, left);
-      try { if (charsLeftNf) label = charsLeftNf.format(label); } catch (_) {}
+      try { label = new Intl.NumberFormat(numberLocale()).format(label); } catch (_) {}
       inputWrapEl.setAttribute('data-chars-left', String(label));
       if (left <= 0 && !charsLimitSaid) {
         charsLimitSaid = true;
@@ -10048,6 +11095,17 @@
       msgInput.addEventListener('input', function () {
         syncDraftFromInput(); maybeEmitTyping(); syncComposerDraftState(); autosizeComposer();
       });
+      // Measured again once it has a width (it is filled while the panel is
+      // still closed), and when that changes: its hint may take two lines.
+      if (typeof ResizeObserver === 'function') {
+        var composerWidth = 0;
+        new ResizeObserver(function () {
+          var width = msgInput.clientWidth;
+          if (width === composerWidth) return;
+          composerWidth = width;
+          if (width) autosizeComposer();
+        }).observe(msgInput);
+      }
     }
 
     // Migrate pending draft → real conversationId the moment one is assigned.
@@ -10070,13 +11128,19 @@
     });
 
     // ─── Send handler ───
-    function trySend() {
+    /**
+     * The composer's send; or, with `words` (ctx.startWith), those alone
+     * through the same gates: what the visitor typed, attached or quoted and
+     * has not sent stays where it is. True once they are on their way.
+     */
+    function trySend(words) {
       if (!msgInput || isPastChat()) return;
-      var text = msgInput.value.trim();
+      var own = typeof words !== 'string'; // (a click hands its event)
+      var text = own ? msgInput.value.trim() : words;
       var att = attachmentStore.get();
-      var hasReadyAttach = att.status === 'ready' && att.attachmentId;
+      var hasReadyAttach = own && att.status === 'ready' && att.attachmentId;
       if (!text && !hasReadyAttach) return;
-      if (att.status === 'uploading') return; // wait for upload to finish
+      if (own && att.status === 'uploading') return; // wait for upload to finish
       if (!identityStore.get().loaded) return;
       // No connection check: without one the message waits on its bubble
       // and goes by itself once connected (chatUI.sendMessage, flushQueued).
@@ -10089,13 +11153,27 @@
       // exactly the "I can type but nothing sends" bug report.
       var sendState = deriveChatTabState();
       if (sendState.name === ENTRY_FLOW_STATE.PRECHAT_FOR_HUMAN || sendState.name === ENTRY_FLOW_STATE.HANDOFF_PRECHAT) {
+        // (A guided flow makes room for the form, and comes back after it.)
+        flows.ask();
         renderBody();
         return;
       }
-      msgInput.value = '';
-      try { syncComposerDraftState(); } catch (_) {}
-      try { autosizeComposer(); } catch (_) {}
-      setDraftFor(currentDraftKey(), '');
+      // Written in a guided flow with nobody there: the leave-a-message form, with these words.
+      if (sendState.name === ENTRY_FLOW_STATE.OFFLINE_CONTACT && flows.shows() && text) {
+        if (own) {
+          msgInput.value = '';
+          try { syncComposerDraftState(); autosizeComposer(); } catch (_) {}
+          setDraftFor(currentDraftKey(), '');
+        }
+        flows.away(text);
+        return;
+      }
+      if (own) {
+        msgInput.value = '';
+        try { syncComposerDraftState(); } catch (_) {}
+        try { autosizeComposer(); } catch (_) {}
+        setDraftFor(currentDraftKey(), '');
+      }
       if (transport.hasCapability && transport.hasCapability('supportsTyping')) {
         transport.sendTyping({ conversationId: chatStore.get().conversationId });
       }
@@ -10121,7 +11199,7 @@
       // history) without depending on that column being read back.
       var outText = text;
       var replyToId = null;
-      if (pendingQuote && pendingQuote.text) {
+      if (own && pendingQuote && pendingQuote.text) {
         var qLine = String(pendingQuote.text).replace(/\s*\n+\s*/g, ' ').trim();
         if (pendingQuote.author) qLine = pendingQuote.author + ': ' + qLine;
         // The quote never pushes the message past the server's limit: it is
@@ -10137,6 +11215,7 @@
       try {
         if (sendState.aiOwnsThread) showAiThinking();
       } catch (_) {}
+      return true;
     }
     if (sendBtn) sendBtn.addEventListener('click', trySend);
     if (msgInput) msgInput.addEventListener('keydown', function (e) {
@@ -10205,7 +11284,7 @@
           // config ever set it — so every skeleton painted LTR and then
           // flipped when the real, locale-derived view arrived. Derive it the
           // same way every real render does.
-          rtl: (ctx.locale || 'en').toLowerCase().split('-')[0] === 'fa',
+          rtl: widgetDir(ctx) === 'rtl',
           fields: prechatFieldCount(),
           chatEnabled: chatEnabled,
           composer: composerSkeletonCaps(),
@@ -10253,7 +11332,7 @@
     var deptRetrying = false;
     function formTyped() {
       return !!body && Array.prototype.some.call(
-        body.querySelectorAll('[data-fb], [data-prechat]'), function (el) { return el.value !== (el.defaultValue || ''); });
+        body.querySelectorAll('[data-fb], [data-prechat]'), function (el) { return el.value !== (el.defaultValue || ''); }) || !!body && chatUI.forms.typed(body);
     }
     function visitorWriting() { return !!(msgInput && msgInput.value.trim()) || formTyped(); }
     /** The chat already has a thread (a new tab of an open conversation: its department was given with its first message). */
@@ -10359,7 +11438,22 @@
 
     // Re-render body when department state changes (mode resolves, or user
     // selects). Only redraw if currently visible to avoid wasted paints.
+    /**
+     * A chat header drawn once (`default`): its lines, online and away, say
+     * what they would say now: the chosen department's own reply time, when
+     * the team is back, the neutral words.
+     */
+    function renewHeadLines() {
+      var said = chatFrame && Presentation.chatFrameHtml ? chatFrame.querySelectorAll('.wy-head-sub') : [];
+      if (!said.length) return;
+      var now = treeOf(Presentation.chatFrameHtml(shellVm)).querySelectorAll('.wy-head-sub');
+      if (now.length === said.length) Array.prototype.forEach.call(said, function (el, i) {
+        if (el.textContent !== now[i].textContent) el.textContent = now[i].textContent;
+      });
+    }
+    presenceStore.subscribe(renewHeadLines);
     departmentStore.subscribe(function () {
+      renewHeadLines();
       if (shellStore.get().isOpen && !deptRetrying) renderBody();
     });
 
@@ -10409,7 +11503,6 @@
         Util.log('[Widget AI Agent] intro suppressed (AI not visitor-facing)', source || 'auto');
         return;
       }
-      if (ext('noIntro')) return;
       // A conversation the visitor opens with their own words (goCurrent's
       // `noIntro`) is not greeted ahead of them.
       if (introHold || noIntroEpoch === ConvEpoch.get()) return;
@@ -10605,6 +11698,7 @@
     function switchTab(key) {
       // One conversation: a past one read in the chat goes when the visitor does.
       if (key !== 'chat' && pastInStore()) dropPast();
+      if (key === 'home' || key === 'help') kbUI.again();
       syncViewChrome(key);
       if (shellStore.get().activeTab === key) { renderBody(); return; }
       shellStore.set({ activeTab: key });
@@ -10664,8 +11758,7 @@
         if (!calendar) return 'fa-IR';
         return ctx.config && ctx.config.calendar === 'gregorian' ? 'fa-IR-u-ca-gregory' : 'fa-IR-u-ca-persian';
       }
-      if (l === 'tr') return 'tr-TR';
-      return 'en-US';
+      return languageOf(ctx.locale).intl;
     }
 
     /**
@@ -10718,6 +11811,7 @@
       return t(key) || '';
     }
 
+    var convRows = [];  // the list as the server last sent it (a language switch words it again)
     function mapConversationVm(c) {
       var preview = c.preview || '';
       // Which way the line reads: by its first letter where someone wrote it,
@@ -10849,6 +11943,8 @@
           }
           var rows = data && data.conversations ? data.conversations : [];
           noteConvMeta(rows);
+          convRows = rows;
+          rows.forEach(function (c) { if (c && tickets) tickets.told(c.id, c.status); });
           conversationsStore.set({
             loaded: true,
             loading: false,
@@ -10932,6 +12028,7 @@
               return c.id === conversationId ? Object.assign({}, c, { unreadCount: 0 }) : c;
             }),
           });
+          ctx.tabs.tell({ v: 1, t: 'read', cid: String(conversationId), at: shownAt });
         }).catch(function () {});
       } catch (_) {}
     }
@@ -11117,6 +12214,8 @@
     // the renderer's `pastBarHtml`. Nothing offers a second, parallel
     // conversation. The mode is the renderer's (it draws the past bar),
     // never a feature flag: a renderer without one keeps the old model.
+    // A ticket that was closed is never the current one: it is read-only at
+    // once, and goes on in a follow-up (createTickets).
     function oneChat() { return !!Presentation && typeof Presentation.pastBarHtml === 'function'; }
     var CHAT_GRACE_MS = 30 * 60000;
     var pastCid = null;
@@ -11176,11 +12275,11 @@
     }
     function currentConversation() {
       var cid = ownCid();
-      if (cid && String(cid) !== String(pastCid) && !convItem(cid)) {
+      if (cid && String(cid) !== String(pastCid) && !convItem(cid) && !closedTicket(cid)) {
         var last = pastInStore() ? chatUI.parked() : (chatStore.get().messages || []).filter(function (m) { return m.body; }).pop();
         return { id: cid, status: 'open', preview: last ? String(last.body) : '', unreadCount: 0, timeLabel: '' };
       }
-      var items = convItems();
+      var items = convItems().filter(function (c) { return !closedTicket(c.id); });
       return items.filter(liveConv)[0] ||
         items.filter(function (c) { return !liveConv(c) && repliesOf(c) > 0; })[0] ||
         items.filter(graceConv)[0] || null;
@@ -11199,9 +12298,13 @@
     function pastUnread() {
       return pastConversations().reduce(function (n, c) { return n + repliesOf(c); }, 0);
     }
-    function isPastChat() {
+    function closedTicket(cid) { return !!tickets && tickets.closed(cid); }
+    /** The thread on screen was opened from history. */
+    function fromHistory() {
       return oneChat() && pastCid != null && String(chatStore.get().conversationId) === String(pastCid);
     }
+    /** It is read, not written in. */
+    function isPastChat() { return fromHistory() || oneChat() && closedTicket(chatStore.get().conversationId); }
     /**
      * A live conversation, or an ended one with an unseen answer: the loader's
      * `gs_active`. A resolved one quiet for longer than the inactivity close
@@ -11270,6 +12373,8 @@
         else if (!chatStore.get().conversationId && chatUI.isForcingNewConversation()) switchTab('chat');
         else { leavePastStore(); startNewConversation(); chatUI.unpark(null, true, repaintChat); }
       } finally { introHold = false; }
+      // From a closed ticket: what was typed for it stays with it.
+      if (tab === 'chat') restoreDraftToInput();
       if (opts.noIntro) noIntroEpoch = ConvEpoch.get();
       if (!opts.then) return;
       // Whichever path loads that thread's history (this one, its adoption, a
@@ -11352,9 +12457,9 @@
       past: isPastChat,
       pastCount: function () { return pastConversations().length; },
       pastUnread: pastUnread,
-      back: function () { return isPastChat() ? 'list' : chatFrom; },
+      back: function () { return fromHistory() ? 'list' : chatFrom; },
       // A past thread's day (its row's time label), for its header.
-      when: function () { var c = isPastChat() && convItem(pastCid); return c ? c.timeLabel || '' : ''; },
+      when: function () { var c = isPastChat() && convItem(chatStore.get().conversationId); return c ? c.timeLabel || '' : ''; },
     };
 
     // Generic navigation is PANEL-LEVEL event delegation: any view the
@@ -11388,6 +12493,9 @@
         if (back) {
           try { ev.preventDefault(); } catch (_) {}
           var backTarget = back.getAttribute('data-view-back') || 'home';
+          // From an article a guided flow opened, back to its step; from a
+          // ticket's thread, back to the tickets.
+          if (flows.returns() || tickets.returns()) return;
           // P1 — generic in-view back. A view can ask for a real step back
           // ("back") instead of naming a tab; the owning sub-UI decides what
           // that means (article -> results/list). If nothing can step back,
@@ -11403,7 +12511,7 @@
           // a past thread to the history, the history to where it was
           // opened from (the current conversation when that was the chat).
           var atTab = oneChat() && shellStore.get().activeTab;
-          if (atTab === 'chat') { if (isPastChat()) openHistory(listFrom); else switchTab(chatFrom); return; }
+          if (atTab === 'chat') { if (fromHistory()) openHistory(listFrom); else switchTab(chatFrom); return; }
           if (atTab === 'list') { if (listFrom === 'chat') goCurrent(); else switchTab(listFrom); return; }
           switchTab(backTarget);
           return;
@@ -11457,7 +12565,7 @@
       if (!body) return;
       var cs = conversationsStore.get();
       var listVm = {
-        rtl: (ctx.locale || 'en').toLowerCase().split('-')[0] === 'fa',
+        rtl: widgetDir(ctx) === 'rtl',
         loading: cs.loading && !cs.loaded,
         conversations: cs.items,
         error: !!cs.error,
@@ -11503,27 +12611,37 @@
     // Same contract as renderConversationList() above: pure render of
     // current store state, never itself a loadConversations() call site.
     function renderHome() {
-      // A renderer feature may hold a repaint back (a field mid-composition).
-      if (!body || ext('hold')) return;
+      // A card's video that plays holds a repaint back until it stops; a
+      // renderer feature may too (a field mid-composition).
+      if (!body) return;
+      if (home.hold()) return;
+      if (ext('hold')) return;
+      // The open list of languages is not taken from under the visitor.
+      if (lang.hold()) return;
+      var langFocus = lang.focused();
       var pState = presenceStore.get();
       var kbState = kbStore.get() || {};
       var convState = conversationsStore.get() || {};
       var homeVm = {
-        rtl: (ctx.locale || 'en').toLowerCase().split('-')[0] === 'fa',
+        rtl: widgetDir(ctx) === 'rtl',
         isOnline: pState.status === 'online' && pState.liveChatEnabled !== false,
-        teamMembers: teamMembers,
+        // Read anew each time: a change of language brings the team in it.
+        teamMembers: Array.isArray(config.teamMembers) ? config.teamMembers.slice(0, 4) : [],
         categories: kbState.categories || [],
         articles: kbState.articles || [],
         conversations: convState.items || [],
         conversationsError: !!convState.error,
         headerTitle: headerTitle,
-        kbEnabled: kbEnabled,
+        kbEnabled: !!kbEnabled && !kbNone(),
         chatEnabled: chatEnabled,
         primaryColor: ctx.primaryColor,
         welcomeMessage: welcomeMessage,
         showTeamAvatars: config.showTeamAvatars !== false,
         smartSurface: smartSurface,
       };
+      // Help's list did not come: home keeps the way into it (`default` draws
+      // its section from the articles), where it can be asked for again.
+      if (homeVm.kbEnabled && kbState.error && !homeVm.articles.length) homeVm.kbFailed = true;
       // One conversation: home shows the current one (or none), how many are
       // history and the answers unseen there.
       if (oneChat()) {
@@ -11536,10 +12654,36 @@
       // home says it as its welcome; t1 and t2 draw `notice`).
       var notice = chatEnabled && noChatToOffer();
       if (notice) { homeVm.chatEnabled = false; homeVm.welcomeMessage = notice; homeVm.notice = ownText(notice, ctx.locale); }
+      var back = chatUI.forms.hold(body);
       body.innerHTML = Presentation.homeHtml(homeVm);
       bindViewHooks(body);
-      Array.prototype.forEach.call(body.querySelectorAll('[data-home-action="chat"]'), function (ctaBtn) {
+      bindHomeDoors(body);
+      var retryBtn = body.querySelector('[data-home-action="conversations-retry"]');
+      if (retryBtn) {
+        retryBtn.addEventListener('click', function () { retryConversationsLoad(); });
+      }
+
+      var seeAll = body.querySelector('[data-home-action="help"]');
+      if (seeAll) seeAll.addEventListener('click', function () { switchTab('help'); });
+      Array.prototype.forEach.call(body.querySelectorAll('[data-home-cat]'), function (el) {
+        el.addEventListener('click', function () { switchTab('help'); });
+      });
+      bindSmartSurface(body.querySelector('.smart-home-card'), smartSurface);
+      homeChat = !!homeVm.chatEnabled;
+      ctx.markTopics();
+      placeHomeEnd();
+      if (langFocus) lang.focus();
+      back();
+    }
+
+    /** Home's ways into the chat and into an article, wherever `root` draws them. */
+    function bindHomeDoors(root) {
+      Array.prototype.forEach.call(root.querySelectorAll('[data-home-action="chat"]'), function (ctaBtn) {
         ctaBtn.addEventListener('click', function () {
+          // A contact card may start a guided flow (runtime-home.js).
+          if (!flows.start(ctaBtn.getAttribute('data-home-flow'), chat)) chat();
+        });
+        function chat() {
           // The CTA does what it says. Beside any earlier thread every
           // template labels it as a new one ("New conversation", "Send a
           // new message", "Start chat" under a finished thread): it starts
@@ -11551,27 +12695,369 @@
           if (hasThread) { startNewConversation(); return; }
           chatStore.set({ conversationId: chatStore.get().conversationId });
           switchTab('chat');
-        });
+        }
       });
-      var retryBtn = body.querySelector('[data-home-action="conversations-retry"]');
-      if (retryBtn) {
-        retryBtn.addEventListener('click', function () { retryConversationsLoad(); });
-      }
-
-      var seeAll = body.querySelector('[data-home-action="help"]');
-      if (seeAll) seeAll.addEventListener('click', function () { switchTab('help'); });
-      Array.prototype.forEach.call(body.querySelectorAll('[data-home-article]'), function (el) {
+      Array.prototype.forEach.call(root.querySelectorAll('[data-home-article]'), function (el) {
         el.addEventListener('click', function () {
           var slug = el.getAttribute('data-home-article');
           switchTab('help');
           if (slug && kbUI.openArticle) kbUI.openArticle(slug);
         });
       });
-      Array.prototype.forEach.call(body.querySelectorAll('[data-home-cat]'), function (el) {
-        el.addEventListener('click', function () { switchTab('help'); });
-      });
-      bindSmartSurface(body.querySelector('.smart-home-card'), smartSurface);
     }
+
+    // ─── Core's parts (`corePart`): each only where /config has its option ───
+    // What changes under them is read, and a few of it written, here; all
+    // else is handed to a part's create() by its own name.
+    var homeChat = false;    // home's last paint offered the chat
+    // (Not a pre-chat form being filled in: a part has nothing there but the
+    // workspace's fields, which are put into it as it stands.)
+    ctx.repaint = function () {
+      var field = body && body.querySelector('[data-prechat]');
+      if (shellStore.get().isOpen && !(field && !field.closest('.wy-skeleton'))) renderBody();
+    };
+    var core = {
+      get smartSurface() { return smartSurface; },
+      get pendingQuote() { return pendingQuote; },
+      get recordingActive() { return recordingActive; },
+      get recordPending() { return recordPending; },
+      get convRows() { return convRows; },
+      get convMeta() { return convMeta; },
+      get readTo() { return readTo; },
+      get readOwed() { return readOwed; },
+      get listedAt() { return listedAt; },
+      get instance() { return instance; },
+      get homeChat() { return homeChat; },
+      get chatFrom() { return chatFrom; },
+      get ENTRY_FLOW_STATE() { return ENTRY_FLOW_STATE; },
+      get pastCid() { return pastCid; },
+      set pastCid(cid) { pastCid = cid; },
+      get ownPlaceholder() { return ownPlaceholder; },
+      set ownPlaceholder(text) { ownPlaceholder = text; },
+      set welcomeMessage(text) { welcomeMessage = text; },
+      set noIntroEpoch(epoch) { noIntroEpoch = epoch; },
+      set paintedSkeleton(on) { __paintedSkeleton = on; },
+    };
+
+    // The home cards (`config.homeCards`, shared/widgetHomeCards.ts), the last
+    // child of home's scroller but for the two below: runtime-part-home.js.
+    var home = silent('place hold stop left', {});
+    // The visitor's language (`config.language`, docs/visitor-widget/P2A.md
+    // §7): the selector at the end of home, and `ctx.language` for whatever
+    // else offers it (null while there is nothing to choose): runtime-part-lang.js.
+    var lang = silent('place hold listOpen focused focus', { at: function () { return null; } });
+    ctx.language = null;
+    corePart(ctx, 'home', '1f01', function () { return Array.isArray(config.homeCards) && config.homeCards.length; }, home, function (mod) {
+      return mod.create(
+        ModuleLoader, ownText, ctx, config, shadowRoot, t, kbEnabled, body, core, lang, shellStore, kbStore, renderHome,
+        bindHomeDoors, placeHomeEnd
+      );
+    });
+    corePart(ctx, 'lang', '5a5e', function () { return langSwitch; }, lang, function (mod) {
+      return mod.create(
+        Util, ModuleLoader, I18n, ext, ownText, resolvePresentation, treeOf, everyIn, Presentation, ctx, config, shell,
+        shadowRoot, t, say, panel, body, langOptions, langSwitch, langShell, langMade, langFrame, shellVm, brandName, msgInput,
+        typingLabel, emojiPickerEl, replyPreviewAuthorEl, core, home, shellStore, attachmentStore, conversationsStore,
+        callSurfaceStore, departmentStore, chatUI, kbUI, notify, presence, renderBody, renderHome, switchTab, dressPanel,
+        applyComposerState, syncAttachButton, syncJumpButton, renderAttachmentPreview, renewHeadLines, callHost, renderCallHost,
+        resolveDepartmentMode, mapConversationVm
+      );
+    });
+    /** What stands at the end of home: the cards, the way to the visitor's tickets, then the language selector. */
+    function placeHomeEnd() {
+      home.place();
+      tickets.home();
+      lang.place();
+    }
+
+    // ─── Topics (`templateOptions.topics`), in every template ───
+    /**
+     * A conversation the visitor opens with their own words: the current one,
+     * else a fresh thread, the text sent through the one send path (identity,
+     * connection and pre-chat gates included; a gate keeps it as the
+     * composer's draft), and no AI greeting for that thread, which would
+     * otherwise land ahead of the question it is answering. Away (the
+     * leave-a-message form owns the tab), the text pre-fills that form.
+     * Only these words go: a text, a file or a quote the visitor has in the
+     * composer and has not sent is still there afterwards, unsent. A new
+     * conversation goes to `departmentId`, when one is given (a topic's).
+     */
+    var waiting = '';
+    ctx.startWith = function (text, departmentId) {
+      text = String(text || '').trim();
+      if (!text || !chatEnabled) return;
+      function go() {
+        try { ctx.__handoffRequested = false; } catch (_) {}
+        noIntroEpoch = ConvEpoch.get();
+        giveDepartment(departmentId);
+        var away = deriveChatTabState().name === ENTRY_FLOW_STATE.OFFLINE_CONTACT;
+        if (away) { ctx.__quotaDraft = text; switchTab('chat'); return; }
+        switchTab('chat');
+        if (!trySend(text)) {
+          // A gate keeps them: they wait in the composer, in the place of the
+          // last ones that did and above what was being typed there.
+          var typed = getDraftFor(currentDraftKey());
+          if (waiting && (typed + '\n').indexOf(waiting + '\n') === 0) typed = typed.slice(waiting.length + 1);
+          waiting = text;
+          setDraftFor(currentDraftKey(), typed ? text + '\n' + typed : text);
+        }
+        // Through the draft's own path (send button, height), not a bare value.
+        restoreDraftToInput();
+      }
+      // It picks the thread (it may wait for the list: the last words pressed
+      // meanwhile are the ones sent), greets none, then this.
+      if (oneChat()) { goCurrent({ noIntro: true, then: go }); return; }
+      startNewConversation();
+      go();
+    };
+    /** The workspace's topics that open a page. */
+    function pageTopics() {
+      var list = (config.templateOptions || {}).topics;
+      return (Array.isArray(list) ? list : []).filter(function (x) { return x && x.url; });
+    }
+    /**
+     * A chip that opens a page says so, to the eye and to a screen reader,
+     * where its template does not (t2, and t1's empty thread).
+     */
+    ctx.markTopics = function () {
+      var pages = pageTopics();
+      if (!pages.length) return;
+      Array.prototype.forEach.call(panel.querySelectorAll('[data-topic]'), function (el) {
+        if (el.querySelector('.sr-only') || !pages.some(function (x) { return String(x.label).trim() === el.getAttribute('data-topic').trim(); })) return;
+        el.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 16 16 8M9.5 8H16v6.5"/></svg>' +
+          '<span class="sr-only"> ' + Util.escapeHtml(t('newTab')) + '</span>');
+      });
+    };
+    /**
+     * What a topic does ("book a time" or any other), the one place that says
+     * so: `{ url }` opens a page, `{ callback: true }` asks the call widget
+     * of this page for a callback (from `departmentId`, when one is given),
+     * `{ departmentId }` starts a conversation with that department,
+     * `{ flowId }` starts a guided flow, `{}` a conversation with whoever
+     * takes it.
+     */
+    ctx.bookingAction = function (topic) {
+      if (topic && !topic.url && topic.callback && calls.offers().callback) {
+        return topic.departmentId ? { callback: true, departmentId: topic.departmentId } : { callback: true };
+      }
+      return topic && topic.url ? { url: topic.url } : topic && topic.flowId ? { flowId: topic.flowId } : topic && topic.departmentId ? { departmentId: topic.departmentId } : {};
+    };
+    /**
+     * The department a topic names, for a conversation not begun yet: one the
+     * visitor could have chosen (a list not read yet is the server's to check:
+     * it drops an id that is none), in the place of the one another topic
+     * named. A running thread stays where it is; one with only the AI's own
+     * greeting in it, drawn before anything exists, is not running.
+     */
+    function giveDepartment(id) {
+      var now = chatStore.get();
+      if (now.conversationId || (now.messages || []).some(function (m) { return !(m && m.introLocal); })) return;
+      var s = departmentStore.get();
+      var chat = (s.modes || {}).chat;
+      if (id && chat && !chat.failed && !(chat.visible_departments || []).some(function (d) { return d && d.id === id; })) id = null;
+      if (id) { if (id !== s.selectedId) deptSelect(id, 'topic'); }
+      else if (s.selectedFromCh === 'topic') departmentStore.set({ selectedId: null, selectedFromCh: null });
+    }
+    /** A topic pressed: its page (one with an address), else its words sent: in the thread as an answer, from home as a new conversation. */
+    ctx.openTopic = function (label) {
+      label = String(label || '').trim();
+      if (!label) return;
+      var list = (config.templateOptions || {}).topics;
+      var topic = (Array.isArray(list) ? list : []).filter(function (x) { return x && String(x.label).trim() === label; })[0];
+      var todo = ctx.bookingAction(topic);
+      if (todo.url) { window.open(todo.url, '_blank', 'noopener,noreferrer'); return; }
+      if (todo.callback) { calls.run('callback', todo.departmentId); return; }
+      // (Drawn while a callback was to be had, which is over: the conversation's own words.)
+      if (topic && topic.chatLabel) label = topic.chatLabel;
+      var inChat = shellStore.get().activeTab === 'chat';
+      function send() {
+        if (!inChat) { ctx.startWith(label, todo.departmentId); return; }
+        giveDepartment(todo.departmentId);
+        chatUI.sendMessage(label, renderBody);
+        // Topics also show in a human-only thread, where a "thinking" row would
+        // wait for an AI that never answers.
+        try { if (deriveChatTabState().aiOwnsThread) showAiThinking(); } catch (_) {}
+      }
+      if (!flows.start(todo.flowId, send)) send();
+    };
+    panel.addEventListener('click', function (ev) {
+      var el = ev.target && ev.target.closest && ev.target.closest('[data-topic]');
+      if (!el || !panel.contains(el)) return;
+      try { ev.preventDefault(); } catch (_) {}
+      ctx.openTopic(el.getAttribute('data-topic'));
+    });
+
+    // The call center's calls in the chat, and a screen shown in a call
+    // (`config.calls`, docs/visitor-widget/P7.md §7): runtime-part-calls.js.
+    // Without it a call is what it always was, and nothing offers one.
+    corePart(ctx, 'calls', 'd04c', function () { return config.calls; }, calls, function (mod) {
+      return mod.create(
+        Util, lazyPart, ctx, config, shell, shellDiv, body, chatFrame, chatMessagesHost, chatQ, core,
+        shellStore, callSurfaceStore, chatUI, renderBody, isPastChat, callHost, setCallMinimized, focusFirstInPanel,
+        closePanelFromWithin
+      );
+    });
+
+    // The guided flows (`config.flows`, docs/visitor-widget/P3B.md §5.2):
+    // runtime-part-flows.js. For one asked for while it is on its way the chat
+    // opens at once, and it starts there then: the last one asked for, unless
+    // the visitor went elsewhere meanwhile. Where it does not come, `otherwise`
+    // is the way of who asked.
+    var flowAsked = null, flowSeen = {};
+    shellStore.subscribe(function (s) {
+      if ((flowSeen.tab === 'chat' && s.activeTab !== 'chat') || (flowSeen.open && !s.isOpen)) flowAsked = null;
+      flowSeen = { tab: s.activeTab, open: s.isOpen };
+    });
+    /** The outline of `view` in the panel, whatever it showed before. */
+    function outline(view) {
+      __paintedSkeleton = true;
+      body.innerHTML = skeletonFor(view);
+    }
+    flows = ctx.flows = silent('shows leaves asks failed department turn ask away closed over hold returns', {
+      run: function () { return null; },
+      start: function (id, otherwise) {
+        if (!id || !chatEnabled || !flows.due || (config.flows.ids || []).indexOf(id) < 0) return false;
+        var mine = flowAsked = {}, left = 2, s = shellStore.get();
+        // Once the file is over and the chat it stands in is there.
+        function go() {
+          if (--left || flowAsked !== mine) return;
+          flowAsked = null;
+          if (flows.start(id)) return;
+          noIntroEpoch = -1;
+          otherwise();
+        }
+        flowSeen = { tab: s.activeTab, open: s.isOpen };
+        flows.later(go);
+        if (s.activeTab === 'chat' && !isPastChat()) { go(); renderBody(); }
+        else if (oneChat()) goCurrent({ noIntro: true, then: go });
+        else { startNewConversation(); go(); }
+        return true;
+      },
+      /** One is about to start in a chat with nothing in it yet. */
+      waits: function () { return !!flowAsked && !(chatStore.get().messages || []).length; },
+      resume: function (inChat) { if (flows.due) flows.later(function () { flows.resume(inChat); }); },
+    });
+    corePart(ctx, 'flows', '520c', function () { return config.flows; }, flows, function (mod) {
+      return mod.create(
+        Util, lazyPart, ConvEpoch, ctx, config, shadowRoot, t, say, chatEnabled, body, chatMessagesHost, core, shellStore,
+        identityStore, chatStore, presenceStore, transport, identity, chatUI, kbUI, renderBody, switchTab, goCurrent, oneChat,
+        isPastChat, startNewConversation, giveDepartment, contextualNeedsPrechat, clearSmartSurface,
+        notifySmartInteractionChange, currentDraftKey, getDraftFor, setDraftFor, restoreDraftToInput
+      );
+    });
+
+    // A visitor's tickets (`config.tickets`, docs/visitor-widget/P5.md §7.2):
+    // runtime-part-tickets.js. What a history says of them meanwhile is kept,
+    // and a form that is to be a ticket's waits.
+    function forTickets(name) {
+      return function (a, b) { if (tickets.due) tickets.later(function () { tickets[name](a, b); }); };
+    }
+    tickets = ctx.tickets = silent('ended again home beside stand returns', {
+      word: function () { return ''; },
+      closed: function () { return false; },
+      page: function () { if (tickets.due) renderLoading('home'); else switchTab('home'); },
+      open: forTickets('open'),
+      list: forTickets('list'),
+      loaded: forTickets('loaded'),
+      told: forTickets('told'),
+      prefers: function () { return !!tickets.due && config.tickets.mode === 'prefer'; },
+      away: function () {
+        if (!tickets.prefers()) return false;
+        outline('prechat');
+        return true;
+      },
+    });
+    corePart(ctx, 'tickets', 'bcfa', function () { return config.tickets; }, tickets, function (mod) {
+      return mod.create(
+        Util, lazyPart, offlineMessageOf, Presentation, ctx, config, shadowRoot, t, chatEnabled, body, chatFrame, inputBar,
+        msgInput, core, lang, flows, shellStore, chatStore, presenceStore, transport, identity, chatUI, renderBody, repaintChat,
+        skeletonFor, switchTab, goCurrent, openConversation, loadConversations, threadWaits, isPastChat, deriveChatTabState,
+        contextualNeedsPrechat, currentDraftKey, getDraftFor, setDraftFor, restoreDraftToInput, localeTag, isCoarsePointer
+      );
+    });
+
+    // The visitor's own choice from an earlier visit, before anything rings (a
+    // template with a menu of its own reads it in runtime-late.js).
+    if ((config.controls || {}).menu && !(Presentation.features || {}).chatMenu) {
+      try { if (window.localStorage.getItem('gs:sound:' + ctx.workspaceId) === '0') uiPrefsStore.set({ soundEnabled: false }); } catch (_) {}
+    }
+    // The chat's menu and the visitor's other tabs (`config.controls`,
+    // docs/visitor-widget/P6.md §6, §7): runtime-part-controls.js, which gives
+    // `ctx.controls`, `ctx.tabs` and the menu's items (`ctx.menuNow`). A
+    // rating's own look is waited for; without it, every tab is by itself.
+    ctx.tabs = silent('wake here language tell seen quiet callElsewhere there', {
+      chime: function (id, play) { play(); },
+      ring: function (id, play) { play(); },
+    });
+    ctx.controls = silent('wake ui close', {
+      language: function () { controls.language(); },
+      scale: function () { return controls.due && (config.controls || {}).rating ? false : null; },
+    });
+    var controls = corePart(ctx, 'controls', 'bfaf', function () { return config.controls || config.tickets || (config.calls && (Presentation.features || {}).chatMenu); }, silent('threadEnded', {}), function (mod) {
+      return mod.create(
+        Util, lazyPart, plainAsset, systemRowText, Presentation, ctx, config, shell, t, say, panel, chatQ, msgInput, core,
+        shellStore, chatStore, conversationsStore, identityStore, attachmentStore, uiPrefsStore, callSurfaceStore, notifyStore,
+        chatUI, notify, renderBody, loadConversations, isPastChat, ownCid, convItems, convItem, liveConv, metaOf, localeTag,
+        DRAFT_PENDING_KEY, setDraftFor, syncDraftFromInput, restoreDraftToInput, setPendingQuote, resetAttachment,
+        finishRecording, hideThinkingIndicator
+      );
+    });
+
+    // ─── The place in the queue (`modules.queue`: the option `queuePlace` of
+    // a template without features; the others have it in runtime-late.js) ───
+    var queue = null;
+    var queueAsked = false;
+    function queueRow(s) {
+      var mod = ModuleLoader.modules.queue;
+      var msgs = s.messages || [];
+      var i = mod && s.conversationId ? mod.queuedRow(msgs) : -1;
+      return i < 0 ? null : { at: i, cid: String(s.conversationId), row: msgs[i].__id || i, away: (msgs[i].metadata || {}).reason === 'nobody_online' };
+    }
+    /** `view.queue` for the thread's queued line, null without a place to show. */
+    ctx.queueView = function (s) {
+      var r = queue && queueRow(s);
+      var place = r && queue.get(r.cid, r.row);
+      return place ? { at: r.at, position: place.position, waitMinutes: place.waitMinutes, away: r.away } : null;
+    };
+    function syncQueue() {
+      if (queue) { queue.sync(); return; }
+      if (queueAsked || !(config.modules && config.modules.queue)) return;
+      if (!(chatStore.get().messages || []).some(function (m) { return m && m.metadata && m.metadata.kind === 'routing_in_queue'; })) return;
+      queueAsked = true;
+      ModuleLoader.loadFor(ctx, 'queue', 'runtime-queue.js', function (mod) {
+        if (!mod || typeof mod.create !== 'function') return;
+        var shown = function () { return readInView() && deriveChatTabState().name !== ENTRY_FLOW_STATE.HANDOFF_PRECHAT; };
+        queue = mod.create({
+          wanted: function () { return shown() ? queueRow(chatStore.get()) : null; },
+          ask: function (cid, cb) {
+            ctx.fetchWith(ctx.apiBase + '/api/widget/queue?workspace_id=' + encodeURIComponent(ctx.workspaceId) +
+              '&conversation_id=' + encodeURIComponent(cid), { method: 'GET' }).then(function (r) {
+              return r.json().catch(function () { return {}; }).then(function (j) { cb(r.status, j); });
+            }).catch(function () { cb(0, {}); });
+          },
+          onChange: function () { if (shown()) renderBody(); },
+        });
+        queue.sync();
+      });
+    }
+    // Another conversation asks at once, not when this one's turn comes.
+    ConvEpoch.onChange(function () { if (queue) queue.stop(); });
+    document.addEventListener('visibilitychange', syncQueue);
+
+    // The panel opened: Help's list is asked for again (one that failed, or
+    // is no longer fresh), and home gets its cards; closed, a video stops.
+    var kbSawOpen = false;
+    shellStore.subscribe(function (s) {
+      var opened = s.isOpen && !kbSawOpen;
+      kbSawOpen = !!s.isOpen;
+      if (!s.isOpen) home.stop();
+      syncQueue();
+      if (!opened || (s.activeTab !== 'home' && s.activeTab !== 'help')) return;
+      kbUI.again();
+      if (kbEnabled && kbUI.due()) renderBody();
+      else if (s.activeTab === 'home') placeHomeEnd();
+    });
+    kbStore.subscribe(function () { panel.classList.toggle('kb-none', !!kbEnabled && kbNone()); });
 
 
     // Canonical entry-flow state names (spec §21). Internal naming only —
@@ -11661,12 +13147,16 @@
       // Nobody (human or AI) answers a new thread and messages are taken: the
       // leave-a-message form at once, which asks for the details itself; a
       // pre-chat, which speaks of an operator, never comes before it.
+      // A guided flow that ended with nobody there ends in that form too.
+      if (flows && flows.leaves()) {
+        return { name: ENTRY_FLOW_STATE.OFFLINE_CONTACT, aiActiveNow: aiActiveNow, hasMsgs: hasMsgs, aiOwnsThread: aiOwnsThread };
+      }
       var asks = identity.shouldRequirePrechat(flow) && !ext('skip');
       var isOfflineFallbackMode = (pNow.status === 'offline' || pNow.status === 'unavailable')
         && (pNow.offlineMode === 'contact_fallback' || pNow.offlineMode === 'capture_message');
-      // With no details to ask for, a renderer feature may take the message
-      // in the thread instead (ext 'away').
-      if (isOfflineFallbackMode && !hasMsgs && !aiActiveNow && (asks || !ext('away'))) {
+      // With no details, no fields of the workspace's own and no ticket to ask
+      // for, a renderer feature may take the message in the thread instead (ext 'away').
+      if (isOfflineFallbackMode && !hasMsgs && !aiActiveNow && (asks || (ctx.config.forms || {}).offline || (tickets && tickets.prefers()) || !ext('away'))) {
         return { name: ENTRY_FLOW_STATE.OFFLINE_CONTACT, aiActiveNow: aiActiveNow, hasMsgs: hasMsgs, aiOwnsThread: aiOwnsThread };
       }
       if (asks) {
@@ -11716,8 +13206,14 @@
      */
     function renderBody() {
       __paintedSkeleton = false;
+      var flowBack = flows && flows.hold();
       renderBodyInner();
+      if (flowBack) flowBack();
+      if (tickets) tickets.stand();
+      calls.place();
       ext('body');
+      ctx.markTopics();
+      syncQueue();
       stopUnseenRecording();
       // Every repaint can change the scroll geometry (a new bubble, a lazy
       // image finishing, a view swap), so the pill is re-evaluated after
@@ -11754,6 +13250,8 @@
       } catch (_) {}
       var tab = shellStore.get().activeTab;
       syncViewChrome(tab);
+      // Another view: home's video stops, and home paints anew on the way back.
+      if (tab !== 'home') home.left();
       // A renderer with features paints its skeleton until runtime-ext.js is
       // in (or its short wait is over): one paint with them, not a flip.
       if (extWait) { extHeld = true; renderLoading(); return; }
@@ -11792,9 +13290,10 @@
         renderHome();
         refreshListSoon('home');
 
-        if (kbEnabled && !kbStore.get().loaded) {
+        if (kbEnabled && kbUI.due()) {
+          var homeKb = kbDrawn();
           kbUI.ensure(function () {
-            if (shellStore.get().activeTab === 'home') renderHome();
+            if (shellStore.get().activeTab === 'home' && kbDrawn() !== homeKb) renderHome();
           });
         }
         return;
@@ -11814,6 +13313,11 @@
         }
         renderConversationList();
         refreshListSoon('list');
+        return;
+      }
+      if (tab === 'tickets') {
+        if (inputBar) inputBar.style.display = 'none';
+        tickets.page();
         return;
       }
 
@@ -11852,10 +13356,23 @@
         // The current one, first shown: it stays current a while after it ends.
         holdShown();
 
+        if (flows.waits()) { outline('chat'); return; }
+        // A guided flow under way has the tab: its steps stand in the thread
+        // (flows.hold puts them there), with the composer under it. A form
+        // it needs first, or ends in, is drawn as anywhere else, below.
+        if (flows.turn()) {
+          var flowState = deriveChatTabState().name;
+          ext('lock', ENTRY_FLOW_STATE.ACTIVE_THREAD);
+          // (Where only the offline message is offered, nothing can be written.)
+          if (inputBar) inputBar.style.display = flowState === ENTRY_FLOW_STATE.OFFLINE_NOTICE ? 'none' : 'flex';
+          chatUI.renderChat(mountChatFrame() || body);
+          return;
+        }
+
         // Phase 8H — department gate (chat). Multi mode shows a lightweight
         // selector BEFORE pre-chat. Single mode auto-binds in resolver.
         // General mode is a no-op. Resolved-once-per-session via store.
-        if (renderDepartmentGateIfNeeded('chat')) return;
+        if (!flows.shows() && renderDepartmentGateIfNeeded('chat')) return;
 
         // Entry-flow state (spec §21) — ONE deterministic decision point
         // instead of scattered/contradictory booleans. Every branch below
@@ -11911,15 +13428,23 @@
           // The owner's offline message alone, as the empty thread's welcome
           // bubble (which every template draws), with no composer.
           if (inputBar) inputBar.style.display = 'none';
+          // (No topic either: there is nobody to send one to.)
           var ownWelcome = config.welcomeMessage;
+          var ownTopics = (config.templateOptions || {}).topics;
           config.welcomeMessage = offlineMessageOf(config) || t('offlineNotice');
-          try { chatUI.renderChat(mountChatFrame() || body); } finally { config.welcomeMessage = ownWelcome; }
+          if (ownTopics) config.templateOptions.topics = [];
+          try { chatUI.renderChat(mountChatFrame() || body); } finally {
+            config.welcomeMessage = ownWelcome;
+            if (ownTopics) config.templateOptions.topics = ownTopics;
+          }
           return;
         }
 
         if (state.name === ENTRY_FLOW_STATE.OFFLINE_CONTACT) {
           // Contact-fallback form owns the input area — hide the chat composer.
           if (inputBar) inputBar.style.display = 'none';
+          // (A workspace that prefers tickets has their form here.)
+          if (tickets.away()) return;
           chatUI.renderContactFallback(body, identity, ctx.locale, presenceStore.get(), function () {
             renderBody();
           });
@@ -11962,12 +13487,22 @@
         if (inputBar) inputBar.style.display = 'none';
         // Knowledge Base cold entry: articles are fetched lazily, so paint the
         // KB skeleton first and swap it for the real list when it resolves.
-        if (!(kbStore.get() || {}).loaded) renderLoading('articles');
-        kbUI.ensure(function () {
-          if (shellStore.get().activeTab !== 'help') return;
+        // A list read before is shown at once, and read again behind it.
+        var drawn = '';
+        var listed = false;
+        var drawHelp = function () {
+          var now = kbDrawn();
+          listed = true;
+          // Nothing new, or an article being read: the visitor's place stays.
+          if (drawn && (drawn === now || kbUI.x.article || kbUI.x.loading)) return;
+          drawn = now;
           kbUI.render(body);
           markUsableContent('articles');
-        });
+        };
+        kbUI.ensure(function () { if (shellStore.get().activeTab === 'help') drawHelp(); });
+        if (listed) return;
+        if (kbStore.get().loaded) drawHelp();
+        else renderLoading('articles');
       }
 
     }
@@ -12031,13 +13566,20 @@
         var freshAiMsg = chatUI.getLastMergedAiMessage && chatUI.getLastMergedAiMessage();
         if (freshAiMsg) chatUI.startTypewriter(freshAiMsg);
       }
+      // (Only a /poll answer says how its conversation stands.)
+      if (incoming.length) tickets.told(incoming[0].conversation_id, payload.status);
+      if (changed) tickets.again();
       if (changed && shellStore.get().activeTab === 'chat') renderBody();
       if (allIncoming.length) countIncoming(allIncoming);
+      // A row under the closed line (a call invitation): the conversation may be live again, which its status says.
+      if (changed && ctx.config.controls && ctx.config.controls.end && !closedRow(chatStore.get().messages.slice(-1)[0]) && controls.threadEnded(chatStore.get())) loadConversations();
     });
 
     // Per conversation, the newest message in the thread list's last unread
     // count of it (syncUnreadFromList), until the visitor has read it.
     var listedAt = {};
+    // Per conversation, the newest line the visitor has read in another tab.
+    var readTo = {};
     /** Steps 2 to 4 above, for a frame's rows and for those a reload brought instead of one (threadMissed). */
     function countIncoming(allIncoming) {
       var ns = notifyStore.get();
@@ -12086,12 +13628,13 @@
         var cid = m.conversation_id || m.conversationId || activeCid || '__default__';
         // Active conversation visible to the user → no unread bump.
         var isActiveVisible = panelOpen && activeTab === 'chat' && cid === activeCid && !pageHidden;
-        if (cid !== '__default__') readOwed[cid] = 1;
+        if (cid !== '__default__' && (isActiveVisible || !(Date.parse(m.time) <= readTo[cid]))) readOwed[cid] = 1;
         // Every new line of the thread on screen counts on its "jump to
         // latest" pill, which moves only while the visitor is scrolled away
         // from it; another conversation's never does.
         if (cid === (activeCid || '__default__')) { try { noteUnseenForJump(); } catch (_) {} }
         if (isActiveVisible) { lastVisible = m; continue; }
+        if (Date.parse(m.time) <= readTo[cid]) continue; // (read where the chat is, before it came here)
         // Read on the visitor's return to the page (the visibilitychange below).
         if (pageHidden && panelOpen && activeTab === 'chat' && cid === activeCid) unreadWhileHiddenCid = cid;
         // (The thread list, read again before this row came, may have counted it.)
@@ -12125,15 +13668,21 @@
           var rmMeta = rm.metadata || (rm.message && rm.message.metadata) || null;
           if (rmSender !== 'system' || !rmMeta || rmMeta.kind !== 'call_invitation') continue;
           if (invitationStatus(rmMeta) === 'pending') {
-            if (notify.playRingtone) notify.playRingtone();
+            if (notify.playRingtone) notify.playRingtone(rmMeta.invitation_id);
           } else if (notify.stopRingtone) {
-            notify.stopRingtone();
+            notify.stopRingtone('invitation_' + rmMeta.status, false, rmMeta.invitation_id);
           }
         }
       } catch (_) { /* never break on audio */ }
 
       // Read where it landed: the marker follows (a burst is one request).
-      if (lastVisible) markSeenSoon(activeCid, 1000);
+      if (lastVisible) {
+        markSeenSoon(activeCid, 1000);
+        // (Their other tabs hear of it at once; the server's marker may wait.)
+        ctx.tabs.tell({ v: 1, t: 'read', cid: String(activeCid), at: Date.parse(lastVisible.time) || 0 });
+        // In front of the visitor (a window behind another one is not): no other tab of theirs rings for it.
+        if (document.hasFocus()) ctx.tabs.seen(lastVisible.id);
+      }
       if (closedHeard && !lastVisible && !(newCount > 0)) announceIncoming('', systemRowText(t, ctx.locale, 'conversation_closed', closedHeard.metadata));
 
       if (!(newCount > 0 && lastIncoming) && lastVisible) {
@@ -12180,14 +13729,15 @@
           lastText,
         );
         // Toast only when the user can't see the message (panel closed or KB tab).
-        var canToast = !panelOpen || (activeTab !== 'chat');
+        // Nor beside the chat's own window, which has it.
+        var canToast = (!panelOpen || activeTab !== 'chat') && !ctx.tabs.there();
         // Silent only for a system row Core cannot write: an attachment
         // with no caption has no text either, and still toasts.
         if (canToast && (lastText || !lastIsSystem)) {
           var lastFile = lastIncoming.attachment;
           notify.showToast(lastSenderName || (ctx.config.brandName || ''), lastText || (lastFile ? attachmentPreviewText(lastFile.kind) : ''), lastIsSystem || !lastText);
         }
-        notify.playBeep();
+        ctx.tabs.chime(lastIncoming.id, notify.playBeep);
         // ─── Operator-initiated outreach: auto-open the panel ───
         // When the visitor receives an agent message but has never sent one
         // themselves, treat it as proactive outreach (operator clicked
@@ -12200,7 +13750,8 @@
         //     bootstrapHistory or polling's onConversation callback)
         // After the visitor replies once, this branch never fires again on
         // the same conversation (subsequent agent messages only buzz/toast).
-        if (!panelOpen) {
+        // Nor where the chat stands in a window of its own.
+        if (!panelOpen && !ctx.tabs.there()) {
           var msgsNow = chatStore.get().messages || [];
           var hasVisitorMsg = false;
           for (var vm = 0; vm < msgsNow.length; vm++) {
@@ -12367,6 +13918,8 @@
     // Nobody answers a chat that ended, until the visitor writes again.
     transport.on('ended', function (p) {
       if (p.conversation_id && String(p.conversation_id) === String(chatStore.get().conversationId)) setAiThinking(false);
+      tickets.told(p.conversation_id, 'closed');
+      tickets.again();
     });
     function hideThinkingIndicator() {
       if (typingHideTimer) { clearTimeout(typingHideTimer); typingHideTimer = null; }
@@ -12451,8 +14004,11 @@
         return __resumeTargetIsLive() ? __resume.target : null;
       }
       // A hint that named some other surface is the visitor's own decision
-      // to be out of the chat — never overrule it.
-      if (__hadViewHint) return null;
+      // to be out of the chat — never overrule it. (The chat without a
+      // conversation is none: a page left before its first message was
+      // answered never heard which live one that message made.)
+      var unheard = __viewHint.tab === 'chat' && oneChat();
+      if (__hadViewHint && !unheard) return null;
       var st = conversationsStore.get() || {};
       // Volunteering a surface the visitor did not ask for needs positive
       // proof, so an unverifiable list means "stay on home" here — unlike
@@ -12463,7 +14019,7 @@
         var status = String(c.status || '');
         return status === 'open' || status === 'pending';
       })[0];
-      return live ? String(live.id) : null;
+      return live && (!unheard || liveConv(live)) ? String(live.id) : null;
     }
 
     function __runBootHistory() {
@@ -12491,6 +14047,7 @@
         openConversation(target, { markRead: panelOnScreen });
         if (!panelOnScreen) __pendingReadCid = target;
         restoreDraftToInput();
+        flows.resume(true);
         return;
       }
 
@@ -12502,6 +14059,7 @@
       } else {
         renderBody();
       }
+      flows.resume(__viewHint.tab === 'chat');
 
       // One conversation: the server's latest thread (/identity/history) is
       // never adopted. A fresh thread is armed (its first message goes with
@@ -12538,7 +14096,7 @@
         // Only into an open panel: a runtime booted silently (a reply on the
         // way, a Smart Engagement rule) never takes the host page's focus.
         if (msgInput) setTimeout(function () {
-          if (shellStore.get().isOpen && transportStore.get().connectionState === 'online' && !ext('autofocus', coreFocused)) msgInput.focus();
+          if (shellStore.get().isOpen && !openedQuietly && transportStore.get().connectionState === 'online' && !inFlow() && !visitorIsIn()) { coreFocused = msgInput; msgInput.focus(); }
         }, 200);
       }
     });
@@ -12581,7 +14139,7 @@
       for (var ck in per) if (Object.prototype.hasOwnProperty.call(per, ck)) total += per[ck];
       if (total !== ns.totalUnread) notifyStore.set({ perConversation: per, totalUnread: total });
       if (viewing && activeCid && readOwed[activeCid]) markSeenSoon(null, 0);
-      if (!newest || sh.isOpen) return;
+      if (!newest || sh.isOpen || ctx.tabs.there()) return;
       // One preview per reply, whatever page the visitor goes on to.
       var mark = newest.id + '|' + (newest.lastMessageAt || '');
       var seen = '';
@@ -12734,6 +14292,7 @@
         // engine would have set. This goes through the real store, so the
         // real renderCallSurface + real CSS do the work.
         callSurface: function (patch) { callSurfaceStore.set(patch); },
+        get language() { return ctx.language; },
       } : undefined,
       refreshIdentity: function () { identity.fetchMe(function () { renderBody(); }); },
       /** Single source of truth for panel visibility. */
@@ -12758,7 +14317,8 @@
         // Restore preserved draft on reopen (in-memory only)
         if (shellStore.get().activeTab === 'chat') restoreDraftToInput();
         coreFocused = shadowRoot && shadowRoot.activeElement;
-        if (quiet === true) return true;
+        openedQuietly = quiet === true;
+        if (openedQuietly) return true;
         // Focus has to LAND somewhere inside the panel, otherwise a keyboard
         // visitor is still on the launcher (or worse, on the host page) with
         // no way to reach the widget, and Escape has nothing to close.
@@ -12767,7 +14327,9 @@
         // a phone, focusing a textarea summons the on-screen keyboard, which
         // eats half the panel before the visitor has decided to type.
         setTimeout(function () {
-          if (!shellStore.get().isOpen || ext('autofocus', coreFocused)) return;
+          // (Nor from the language selector the visitor went to meanwhile: with its list open, that closes it.)
+          var onLang = lang.focused();
+          if (!shellStore.get().isOpen || lang.listOpen() || onLang || inFlow() || visitorIsIn()) return;
           var wantsComposer = msgInput
             && !msgInput.disabled
             && !isCoarsePointer()
@@ -12826,6 +14388,11 @@
         if (articleSlug && kbUI && kbUI.openArticle) {
           try { kbUI.openArticle(articleSlug); } catch (_) {}
         }
+      },
+      /** A guided flow (a smart rule's action); one that cannot be started is the way into the chat. */
+      startFlow: function (id) {
+        var chat = this.setTab.bind(this, 'chat');
+        if (!flows.start(id, chat)) chat();
       },
       /**
        * Smart Engagement — render a panel-bound proactive surface.

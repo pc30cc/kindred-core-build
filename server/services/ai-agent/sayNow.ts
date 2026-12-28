@@ -46,6 +46,10 @@ import { AiBillingError } from '../ai-billing/errors.js';
 import { detectLimitErrorReason } from './limitHandoff.js';
 import { finalizeRun, logRun } from './logs.js';
 import { plainAnswer } from './plainAnswer.js';
+import { checkedAnswer, type AnswerCheckReport } from './answerCheck.js';
+import { messageLanguage } from './messageLanguage.js';
+import { replyLanguageName } from './prompt.js';
+import { checkAnswerFacts } from '../../../shared/answerFacts.js';
 
 // Matched against already-fetched rows in JS, so this never reaches SQL.
 // Transcript labelling was already correct because 'contact' is a real label;
@@ -164,10 +168,11 @@ async function writeAndDeliver(
   if (!aiHasTheChat(hold)) return NOT_AI_MANAGED;
 
   const sb = getServiceClient(config);
+  const settings = await getOrCreateSettings(config, input.workspaceId);
   // ── Context: recent turns, so the rewrite reads as part of the thread ──
   const { data: msgs, error: msgsError } = await sb
     .from('conversation_messages')
-    .select('id,sender_type,body,created_at')
+    .select(settings.multilingual_answers === true ? 'id,sender_type,body,created_at,metadata' : 'id,sender_type,body,created_at')
     .eq('conversation_id', input.conversationId)
     .order('created_at', { ascending: false })
     .limit(12);
@@ -177,13 +182,12 @@ async function writeAndDeliver(
   if (msgsError) {
     return { ok: false, reason: 'context_read_failed', detail: msgsError.message, httpStatus: 500 };
   }
-  type MessageRow = { id?: string | null; sender_type?: unknown; body?: unknown };
-  const ordered = ((msgs || []) as MessageRow[]).slice().reverse();
+  type MessageRow = { id?: string | null; sender_type?: unknown; body?: unknown; metadata?: { ui_language?: string | null } | null };
+  const ordered = ((msgs || []) as unknown as MessageRow[]).slice().reverse();
   const fromVisitor = (m: MessageRow) => VISITOR_SENDER_TYPES.includes(String(m.sender_type || '').toLowerCase());
   const transcript = renderTranscript(ordered, (m) => (fromVisitor(m) ? 'Visitor' : 'Assistant'));
   const lastVisitor = [...ordered].reverse().find(fromVisitor);
 
-  const settings = await getOrCreateSettings(config, input.workspaceId);
   // The message goes to the VISITOR, so its language stays inside the
   // visitors' languages, as the agent's own replies do
   // (engine/contextStage.ts): allowed_locales ∩ the platform's region lock
@@ -191,19 +195,30 @@ async function writeAndDeliver(
   const platformAllowed = await getPlatformAllowedLocales(config).catch(() => [] as string[]);
   const allowed = visitorAllowList(settings.allowed_locales, platformAllowed);
   const requested = baseLocale(input.locale);
+  const visitorWords = ordered.filter(fromVisitor).map((m) => String(m.body || ''));
+  // Answers in every visitor language: the visitor's own, by the turn's rule.
+  // What only a model can tell is asked inside the run below.
+  const language = await messageLanguage(config, {
+    workspaceId: input.workspaceId, settings, conversationId: input.conversationId,
+    texts: visitorWords.some((t) => t.trim()) ? visitorWords : [dictation],
+    uiLanguage: lastVisitor?.metadata?.ui_language ?? requested,
+  });
   // instructions.reply_language 'workspace_default': the workspace's default
   // language when it is allowed; otherwise the visitor's rule below.
-  // WebYar: a workspace whose own language is not Persian writes in it.
-  const pinnedLocale = await workspaceLocaleBeyondRegion(config, input.workspaceId)
-    || await workspaceDefaultReplyLocale(config, input.workspaceId, settings, allowed);
+  const pinnedLocale = language ? language.pinned : await workspaceDefaultReplyLocale(config, input.workspaceId, settings, allowed);
+  const decided = language?.decide() ?? null;
+  // WebYar: a workspace whose own language is not Persian writes in it, unless
+  // the answer's language was found in what the visitor wrote (above).
+  const ownLocale = decided ? null : await workspaceLocaleBeyondRegion(config, input.workspaceId);
   let responseLocale: string;
-  if (pinnedLocale) responseLocale = pinnedLocale;
+  if (ownLocale) responseLocale = ownLocale;
+  else if (pinnedLocale) responseLocale = pinnedLocale;
+  else if (decided) responseLocale = decided.language;
   else if (allowed.length === 1) responseLocale = allowed[0];
   else {
-    const visitorTexts = ordered.filter(fromVisitor).map((m) => String(m.body || ''));
     // Nothing written yet (attachments only): the dictation's own language.
     const visitor = await visitorReplyLocale(
-      config, input.workspaceId, visitorTexts.some((t) => t.trim()) ? visitorTexts : [dictation], allowed, input.conversationId,
+      config, input.workspaceId, visitorWords.some((t) => t.trim()) ? visitorWords : [dictation], allowed, input.conversationId,
     );
     const hinted = !visitor.sure && requested && (allowed.length === 0 || allowed.includes(requested));
     responseLocale = hinted ? requested : visitor.locale;
@@ -211,12 +226,12 @@ async function writeAndDeliver(
 
   const attribution: SayNowAttribution = input.attribution === 'assistant' ? 'assistant' : 'specialist';
 
-  const systemPrompt = [
+  const systemPromptIn = (locale: string) => [
     'You are the customer-support assistant of this business, writing DIRECTLY to the visitor in a live chat.',
     'A human support operator has just dictated what the visitor must be told. Your job is to deliver that message.',
     '',
     'RULES:',
-    `- MANDATORY OUTPUT LANGUAGE: ${languageDisplayName(responseLocale)} (${responseLocale}). Write the entire message in it, with no translation and no mixed languages.`,
+    `- MANDATORY OUTPUT LANGUAGE: ${language ? replyLanguageName(locale) : languageDisplayName(locale)} (${locale}). Write the entire message in it, with no translation and no mixed languages.`,
     '- Rewrite the operator dictation into a natural, polished chat message: correct grammar, clear structure, warm and professional tone.',
     '- Preserve EVERY fact, number, date, name, condition and decision from the dictation exactly. Never add facts, promises, prices, or timelines that are not in it.',
     '- If the dictation is a rough note or shorthand, turn it into a complete message, but do not answer anything it does not cover.',
@@ -290,15 +305,43 @@ async function writeAndDeliver(
   let text = '';
   let provider: string | null = null;
   let model: string | null = null;
+  let answerCheck: AnswerCheckReport | null = null;
   try {
-    const result = await executeAICompletion(config, {
+    if (language?.needed && !decided?.sure && !pinnedLocale) {
+      const understood = await language.understand({ ctx: runCtx, aiConfig: aiCfg });
+      responseLocale = language.decide(understood)?.language ?? responseLocale;
+    }
+    const systemPrompt = systemPromptIn(responseLocale);
+    const write = (correction = '', requestId?: string) => executeAICompletion(config, {
       workspaceId: input.workspaceId,
-      prompt: userPrompt,
+      prompt: correction ? `${userPrompt}\n\n${correction}` : userPrompt,
       systemPrompt,
       maxTokens: 500,
-      temperature: 0.35,
+      temperature: correction ? 0.2 : 0.35,
+      ...(requestId ? { requestId } : {}),
     }, runCtx ?? undefined);
+    let result = await write();
     text = plainAnswer(String(result.text || '')).trim();
+    if (language && text) {
+      // The operator's dictation is the source; nothing is said that is in neither it nor the conversation.
+      const first = result;
+      const checked = await checkedAnswer({
+        text, locale: responseLocale, question: dictation, sources: [dictation, transcript, input.operatorName ?? ''],
+        mayRegenerate: true,
+        regenerate: async (correction) => {
+          result = await write(correction, `${runCtx?.runId ?? nonce}:facts`);
+          return { text: plainAnswer(String(result.text || '')).trim() };
+        },
+      });
+      if (!checked.second) result = first;
+      answerCheck = checked.check;
+      // Nothing true was left, or a value the operator dictated went with the wrong one: not sent half.
+      if (checked.text === null
+        || (checked.check.dropped && checkAnswerFacts(dictation, { sources: [checked.text], question: '' }).missing.length)) {
+        throw new Error('answer_not_confirmed');
+      }
+      text = checked.text;
+    }
     provider = result.provider ?? null;
     model = result.model ?? null;
   } catch (caught) {
@@ -350,6 +393,7 @@ async function writeAndDeliver(
       operator_name: input.operatorName || null,
       attribution,
       locale: responseLocale,
+      ...(answerCheck ? { answer_check: answerCheck } : {}),
     },
   }).catch(() => null);
   if (!mayDeliver) {

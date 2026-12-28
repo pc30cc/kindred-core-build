@@ -6,6 +6,7 @@
  * enough to support a new country.
  */
 import type { Edition } from '../../../shared/edition.js';
+import { asciiNumber } from '../../../shared/asciiDigits.js';
 
 /**
  * Country table — adding an entry is enough to support a new country.
@@ -42,20 +43,9 @@ export function countryOfE164(e164: string | null | undefined): SupportedCountry
   return known ?? null;
 }
 
-const PERSIAN_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
-const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
-
-/** Converts Persian/Arabic-Indic digits to ASCII and strips separators. */
+/** Converts Persian, Arabic-Indic, Devanagari and full-width digits to ASCII, and the full-width signs between them (shared/asciiDigits.ts). */
 export function toAsciiDigits(input: string): string {
-  let out = '';
-  for (const ch of String(input ?? '')) {
-    const p = PERSIAN_DIGITS.indexOf(ch);
-    if (p >= 0) { out += String(p); continue; }
-    const a = ARABIC_DIGITS.indexOf(ch);
-    if (a >= 0) { out += String(a); continue; }
-    out += ch;
-  }
-  return out;
+  return asciiNumber(String(input ?? ''));
 }
 
 export type NormalizeResult =

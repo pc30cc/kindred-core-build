@@ -28,7 +28,7 @@ export const SMART_PRESENTATIONS = [
   'launcher_nudge', 'open_widget', 'home_card', 'chat_message', 'announcement',
 ] as const;
 export const SMART_ACTIONS = [
-  'none', 'open_chat', 'open_home', 'open_kb', 'open_article', 'open_url',
+  'none', 'open_chat', 'open_home', 'open_kb', 'open_article', 'open_url', 'start_flow',
 ] as const;
 export const SMART_TRIGGERS = [
   'page_load', 'time_on_page', 'scroll_depth', 'inactivity', 'exit_intent',
@@ -113,6 +113,8 @@ export const presentationSchema = z.object({
   action: z.enum(SMART_ACTIONS),
   article_slug: z.string().max(200).nullable().optional(),
   url: z.string().max(2000).nullable().optional(),
+  /** `start_flow`: a guided flow (shared/widgetFlows.ts). */
+  flow_id: z.string().uuid().nullable().optional(),
   open_in_new_tab: z.boolean().optional().default(true),
   dismissible: z.boolean().optional().default(true),
 }).superRefine((value, ctx) => {
@@ -121,6 +123,9 @@ export const presentationSchema = z.object({
   }
   if (value.action === 'open_article' && !value.article_slug) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['article_slug'], message: 'required' });
+  }
+  if (value.action === 'start_flow' && !value.flow_id) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['flow_id'], message: 'required' });
   }
 });
 
@@ -333,6 +338,7 @@ export function toPublicSmartRule(row: PublicRuleSource): SmartRule {
       mode: presentation.mode,
       action: presentation.action || 'none',
       article_slug: presentation.article_slug || null,
+      ...(presentation.action === 'start_flow' ? { flow_id: presentation.flow_id || null } : {}),
       url: isSafeSmartUrl(presentation.url) ? presentation.url : null,
       open_in_new_tab: presentation.open_in_new_tab !== false,
       dismissible: presentation.dismissible !== false,

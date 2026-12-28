@@ -26,6 +26,18 @@ export interface EmailTemplateCatalogItem {
   /** False for a mail this edition never sends (the saved card's, in the Iranian edition). */
   sentInEdition: boolean;
   descriptionKey: string;
+  /** Only for the visitor's reply e-mail: the visitor languages it is kept in beside the platform's own. */
+  visitorLocales?: EmailTemplateVisitorLocale[];
+}
+
+export interface EmailTemplateVisitorLocale {
+  /** The row's `locale` (shared/visitorLanguages.ts). */
+  id: string;
+  name: string;
+  dir: 'ltr' | 'rtl';
+  published: boolean;
+  /** Who read the words it came with; null for English, Persian and Turkish. */
+  review: 'machine' | 'native' | null;
 }
 
 export interface EmailTemplateCatalog {
@@ -33,6 +45,8 @@ export interface EmailTemplateCatalog {
   /** The languages this platform offers, and the one a mail falls back to when its own row is missing. */
   locales: { offered: string[]; fallback: string };
   templates: EmailTemplateCatalogItem[];
+  /** Whether visitors are mailed in their widget's language (Widget settings → Visitor languages). */
+  visitorMail?: { ready: boolean; enabled: boolean };
 }
 
 export interface PlatformEmailTemplate {

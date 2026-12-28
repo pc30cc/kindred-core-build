@@ -6,9 +6,11 @@ import {
   MessageSquare, UserPlus, UserMinus, CheckCircle2, RefreshCw,
   AlertCircle, Hash, Paperclip, Bot, FileText, Star, User,
   Trash2, Flag, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneCall, Voicemail,
-  Timer, AlertTriangle, Send, Video, Ban, Mail,
+  Timer, AlertTriangle, Send, Video, Ban, Mail, Ticket,
 } from 'lucide-react';
 import type { TimelineEvent } from '@/hooks/useConversationTimeline';
+import { isolateBidi } from '@/lib/bidi';
+import { TICKET_REFERENCE } from '../../../shared/visitorTickets';
 
 export type Tone = 'neutral' | 'success' | 'warning' | 'info' | 'ai' | 'danger';
 
@@ -50,6 +52,7 @@ export function getTimelineMeta(type: string): TimelineMeta {
     case 'call_ended':          return { Icon: PhoneOff,       tone: 'neutral' };
     case 'conversation_started': return { Icon: Send,          tone: 'info' };
     case 'captured_offline':    return { Icon: Timer,          tone: 'warning' };
+    case 'ticket_created':      return { Icon: Ticket,         tone: 'info' };
     case 'escalation_requested': return { Icon: AlertTriangle, tone: 'warning' };
     case 'department_assigned': return { Icon: UserPlus,       tone: 'info' };
     case 'rated':               return { Icon: Star,           tone: 'success' };
@@ -152,6 +155,9 @@ interface TimelinePayload {
   subject?: string;
   /** The inactivity close's window, in hours. */
   idle_hours?: number;
+  /** A visitor's ticket, and the closed one it goes on from. */
+  reference?: string;
+  follow_up_of?: string | { reference?: string } | null;
   status?: string;
   from?: string;
   to?: string;
@@ -243,6 +249,20 @@ export function describeEvent(
         primary: L('capturedOffline', 'Message received while offline'),
         secondary: codeLabel(t, 'availability', p?.availability_reason),
       };
+    case 'ticket_created': {
+      // Named by its reference; by anything else it is only said that it goes on from one.
+      const reference = (value: unknown) => (typeof value === 'string' && TICKET_REFERENCE.test(value) ? isolateBidi(value) : undefined);
+      const earlier = reference(typeof p?.follow_up_of === 'object' ? p.follow_up_of?.reference : p?.follow_up_of);
+      return {
+        primary: L('ticketCreated', 'Visitor opened a ticket'),
+        secondary: joinParts(
+          reference(p?.reference),
+          codeLabel(t, 'ticketSource', p?.source),
+          earlier ? L('ticketFollowUp', 'Follow-up of {{reference}}').replace('{{reference}}', earlier)
+            : p?.follow_up_of ? L('ticketFollowUpOfClosed', 'Follow-up of a closed ticket') : undefined,
+        ),
+      };
+    }
     case 'rated': {
       const score = Number(p?.score);
       const comment = typeof p?.comment === 'string' ? p.comment.trim() : '';

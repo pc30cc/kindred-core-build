@@ -1,0 +1,90 @@
+{
+  "purpose": "The authorization of the storefront cart (docs/visitor-widget/P4.md 5.2). Read by src/test/commerce/cartAuthorization.test.ts, plugins/webyar-opencart/tests/unit/run.php and the WooCommerce tests.",
+  "secret": "vector-installation-secret-0123456789abcdef",
+  "prefix": "shop-cart/1\n",
+  "clock_skew_seconds": 120,
+  "valid": [
+    {
+      "name": "opencart store 0",
+      "payload": {
+        "v": 1,
+        "iid": "11111111-2222-4333-8444-555555555555",
+        "cid": "66666666-7777-4888-8999-aaaaaaaaaaaa",
+        "st": "0",
+        "org": "https://shop.example",
+        "pid": "42",
+        "iat": 1767225600,
+        "exp": 1767225720,
+        "n": "00112233445566778899aabbccddeeff"
+      },
+      "authorization": "eyJ2IjoxLCJpaWQiOiIxMTExMTExMS0yMjIyLTQzMzMtODQ0NC01NTU1NTU1NTU1NTUiLCJjaWQiOiI2NjY2NjY2Ni03Nzc3LTQ4ODgtODk5OS1hYWFhYWFhYWFhYWEiLCJzdCI6IjAiLCJvcmciOiJodHRwczovL3Nob3AuZXhhbXBsZSIsInBpZCI6IjQyIiwiaWF0IjoxNzY3MjI1NjAwLCJleHAiOjE3NjcyMjU3MjAsIm4iOiIwMDExMjIzMzQ0NTU2Njc3ODg5OWFhYmJjY2RkZWVmZiJ9.uDOx7VWvoNvUFEGRGK7B-hyj67l0-i7ABEQLOi2xBDE"
+    },
+    {
+      "name": "woocommerce, port and long id",
+      "payload": {
+        "v": 1,
+        "iid": "11111111-2222-4333-8444-555555555555",
+        "cid": "66666666-7777-4888-8999-aaaaaaaaaaaa",
+        "st": "",
+        "org": "https://xn--mgba3gch31f.example:8443",
+        "pid": "9007199254740993",
+        "iat": 1767225600,
+        "exp": 1767225720,
+        "n": "ffeeddccbbaa99887766554433221100"
+      },
+      "authorization": "eyJ2IjoxLCJpaWQiOiIxMTExMTExMS0yMjIyLTQzMzMtODQ0NC01NTU1NTU1NTU1NTUiLCJjaWQiOiI2NjY2NjY2Ni03Nzc3LTQ4ODgtODk5OS1hYWFhYWFhYWFhYWEiLCJzdCI6IiIsIm9yZyI6Imh0dHBzOi8veG4tLW1nYmEzZ2NoMzFmLmV4YW1wbGU6ODQ0MyIsInBpZCI6IjkwMDcxOTkyNTQ3NDA5OTMiLCJpYXQiOjE3NjcyMjU2MDAsImV4cCI6MTc2NzIyNTcyMCwibiI6ImZmZWVkZGNjYmJhYTk5ODg3NzY2NTU0NDMzMjIxMTAwIn0.8JrN4S0nzlUResmf5EOKSOOGTyFRBsSdkTYQ7IQKuGA"
+    }
+  ],
+  "clock": [
+    {
+      "now": 1767225479,
+      "accepted": false
+    },
+    {
+      "now": 1767225480,
+      "accepted": true
+    },
+    {
+      "now": 1767225600,
+      "accepted": true
+    },
+    {
+      "now": 1767225840,
+      "accepted": true
+    },
+    {
+      "now": 1767225841,
+      "accepted": false
+    }
+  ],
+  "invalid": [
+    {
+      "name": "signature altered",
+      "authorization": "eyJ2IjoxLCJpaWQiOiIxMTExMTExMS0yMjIyLTQzMzMtODQ0NC01NTU1NTU1NTU1NTUiLCJjaWQiOiI2NjY2NjY2Ni03Nzc3LTQ4ODgtODk5OS1hYWFhYWFhYWFhYWEiLCJzdCI6IjAiLCJvcmciOiJodHRwczovL3Nob3AuZXhhbXBsZSIsInBpZCI6IjQyIiwiaWF0IjoxNzY3MjI1NjAwLCJleHAiOjE3NjcyMjU3MjAsIm4iOiIwMDExMjIzMzQ0NTU2Njc3ODg5OWFhYmJjY2RkZWVmZiJ9.ADOx7VWvoNvUFEGRGK7B-hyj67l0-i7ABEQLOi2xBDE"
+    },
+    {
+      "name": "another product under the same signature",
+      "authorization": "eyJ2IjoxLCJpaWQiOiIxMTExMTExMS0yMjIyLTQzMzMtODQ0NC01NTU1NTU1NTU1NTUiLCJjaWQiOiI2NjY2NjY2Ni03Nzc3LTQ4ODgtODk5OS1hYWFhYWFhYWFhYWEiLCJzdCI6IjAiLCJvcmciOiJodHRwczovL3Nob3AuZXhhbXBsZSIsInBpZCI6IjQzIiwiaWF0IjoxNzY3MjI1NjAwLCJleHAiOjE3NjcyMjU3MjAsIm4iOiIwMDExMjIzMzQ0NTU2Njc3ODg5OWFhYmJjY2RkZWVmZiJ9.uDOx7VWvoNvUFEGRGK7B-hyj67l0-i7ABEQLOi2xBDE"
+    },
+    {
+      "name": "signed with another secret",
+      "authorization": "eyJ2IjoxLCJpaWQiOiIxMTExMTExMS0yMjIyLTQzMzMtODQ0NC01NTU1NTU1NTU1NTUiLCJjaWQiOiI2NjY2NjY2Ni03Nzc3LTQ4ODgtODk5OS1hYWFhYWFhYWFhYWEiLCJzdCI6IjAiLCJvcmciOiJodHRwczovL3Nob3AuZXhhbXBsZSIsInBpZCI6IjQyIiwiaWF0IjoxNzY3MjI1NjAwLCJleHAiOjE3NjcyMjU3MjAsIm4iOiIwMDExMjIzMzQ0NTU2Njc3ODg5OWFhYmJjY2RkZWVmZiJ9.KiqoUMLXz3jnfHgeuJtXmPLiQuopCsS1pWrV_fP1AHY"
+    },
+    {
+      "name": "signed without the prefix",
+      "authorization": "eyJ2IjoxLCJpaWQiOiIxMTExMTExMS0yMjIyLTQzMzMtODQ0NC01NTU1NTU1NTU1NTUiLCJjaWQiOiI2NjY2NjY2Ni03Nzc3LTQ4ODgtODk5OS1hYWFhYWFhYWFhYWEiLCJzdCI6IjAiLCJvcmciOiJodHRwczovL3Nob3AuZXhhbXBsZSIsInBpZCI6IjQyIiwiaWF0IjoxNzY3MjI1NjAwLCJleHAiOjE3NjcyMjU3MjAsIm4iOiIwMDExMjIzMzQ0NTU2Njc3ODg5OWFhYmJjY2RkZWVmZiJ9.yHEjy5eU4W-hyB-o-9w70bCU3D8mY6FWVBIXYfGMeHE"
+    },
+    {
+      "name": "no signature",
+      "authorization": "eyJ2IjoxLCJpaWQiOiIxMTExMTExMS0yMjIyLTQzMzMtODQ0NC01NTU1NTU1NTU1NTUiLCJjaWQiOiI2NjY2NjY2Ni03Nzc3LTQ4ODgtODk5OS1hYWFhYWFhYWFhYWEiLCJzdCI6IjAiLCJvcmciOiJodHRwczovL3Nob3AuZXhhbXBsZSIsInBpZCI6IjQyIiwiaWF0IjoxNzY3MjI1NjAwLCJleHAiOjE3NjcyMjU3MjAsIm4iOiIwMDExMjIzMzQ0NTU2Njc3ODg5OWFhYmJjY2RkZWVmZiJ9"
+    },
+    {
+      "name": "empty",
+      "authorization": ""
+    },
+    {
+      "name": "three parts",
+      "authorization": "eyJ2IjoxLCJpaWQiOiIxMTExMTExMS0yMjIyLTQzMzMtODQ0NC01NTU1NTU1NTU1NTUiLCJjaWQiOiI2NjY2NjY2Ni03Nzc3LTQ4ODgtODk5OS1hYWFhYWFhYWFhYWEiLCJzdCI6IjAiLCJvcmciOiJodHRwczovL3Nob3AuZXhhbXBsZSIsInBpZCI6IjQyIiwiaWF0IjoxNzY3MjI1NjAwLCJleHAiOjE3NjcyMjU3MjAsIm4iOiIwMDExMjIzMzQ0NTU2Njc3ODg5OWFhYmJjY2RkZWVmZiJ9.uDOx7VWvoNvUFEGRGK7B-hyj67l0-i7ABEQLOi2xBDE.x"
+    }
+  ]
+}

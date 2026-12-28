@@ -34,7 +34,8 @@ vi.mock('@/i18n', () => ({
   useTranslation: () => ({ t: (k: string, v?: Record<string, string>) => (v ? `${k} ${JSON.stringify(v)}` : k), locale: 'en' }),
 }));
 vi.mock('@/lib/brand', () => ({ useBrandTokens: () => ({ brand: 'RESPOK' }) }));
-const kit = { ships: false };
+// Hoisted: the server modules imported above read the flag while they load.
+const kit = vi.hoisted(() => ({ ships: false }));
 vi.mock('../../../shared/buildBrand', () => ({
   get SHIPS_IRAN_KIT() { return kit.ships; },
 }));

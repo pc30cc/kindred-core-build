@@ -28,7 +28,8 @@ export type SmartActionType =
   | 'open_home'
   | 'open_kb'
   | 'open_article'
-  | 'open_url';
+  | 'open_url'
+  | 'start_flow';
 
 export type SmartTriggerType =
   | 'page_load'
@@ -100,6 +101,8 @@ export interface SmartPresentationConfig {
   action: SmartActionType;
   /** knowledge-base article slug for `open_article` */
   article_slug?: string | null;
+  /** a live guided flow for `start_flow` */
+  flow_id?: string | null;
   /** absolute https/http url for `open_url` */
   url?: string | null;
   open_in_new_tab?: boolean;

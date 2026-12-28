@@ -22,7 +22,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { Slider } from '@/components/ui/slider';
-import { WIDGET_TABS } from '@/lib/widgetTabs';
+import { CONTROLS_PLAN_KEYS, PANEL_CONTROL_PARTS, SHOP_PLAN_KEYS, WIDGET_TABS } from '@/lib/widgetTabs';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Copy, Check, Code, ExternalLink, Globe, Info, Palette, Settings, Shield, Eye, MessageSquare, Link2, Clock, Sparkles, Plus, Paperclip, Mic, Smile, Lock, Mail } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
@@ -32,32 +32,73 @@ import { PlanReadOnlySection } from '@/components/app/widget/PlanReadOnlySection
 import { WidgetSaveStatus } from '@/components/app/widget/WidgetSaveStatus';
 import { useWidgetSettingsDraft } from '@/hooks/useWidgetSettingsDraft';
 import { cn } from '@/lib/utils';
-import { askFirst } from '@/features/unsaved/unsavedChanges';
+import { askFirst, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 import { PhoneVerificationGate } from '@/features/phone-verification/PhoneVerificationGate';
 import { EmbedCodeReady } from '@/components/app/widget/EmbedCodeReady';
 import { CopyField } from '@/features/plugins/ui';
 import { WORDPRESS_CHAT_ZIP } from '@/components/plugins/pluginDownloads';
 import { WidgetLoadFailed } from '@/components/app/widget/WidgetLoadFailed';
 import { PrechatSection } from '@/components/app/widget/PrechatSection';
+import { WidgetFormsSection } from '@/features/widgetForms/WidgetFormsSection';
 import { WidgetLivePreview, FAB_ICONS, type PreviewView } from '@/components/app/widget/WidgetLivePreview';
 import { TemplateChoiceCard } from '@/components/app/widget/TemplateChoiceCard';
 import { LauncherStylePicker } from '@/components/app/widget/LauncherStylePicker';
+import { HomeCardsEditor } from '@/components/app/widget/HomeCardsEditor';
+import { LockedWidgetFeatures } from '@/components/app/widget/LockedWidgetFeatures';
+import { useKeysOnSale } from '@/hooks/useKeysOnSale';
+import { homeCardsProblem } from '@/components/app/widget/homeCardsDraft';
+import { BookingLinkSetting } from '@/components/app/widget/BookingLinkSetting';
+import { ReplyEstimateSetting } from '@/components/app/widget/ReplyEstimateSetting';
+import { drawableTemplateOptions, templateOptionsSavable } from '@/components/app/widget/topicDraft';
+import { useStarterExamples } from '@/components/app/widget/useStarterExamples';
+import { useWidgetReplyEstimate } from '@/hooks/useWidgetFirstImpression';
 import { effectiveWorkspaceTemplate, templateCardVisible, useWorkspaceWidgetCatalog } from '@/hooks/useWidgetCatalog';
-import { useKBArticles, useKBCategories } from '@/hooks/useKnowledgeBase';
+import { isKBArticleLocked, useKBArticles, useKBCategories } from '@/hooks/useKnowledgeBase';
 import { useWorkspaceMembers } from '@/hooks/useWorkspaceMembers';
 import { useTeamPresence } from '@/hooks/useTeamPresence';
 import { useWidgetPrechatSettings } from '@/hooks/useWidgetIdentity';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
+import { useWorkspaceVisitorLanguages } from '@/hooks/useVisitorLanguages';
+import { WidgetLanguageSetting } from '@/components/app/widget/WidgetLanguageSetting';
+import { isPackLanguage, widgetVisitorLanguage } from '../../../shared/visitorLanguages';
+import {
+  VISITOR_MAIL_LANGUAGES_KEY,
+  WIDGET_BOOKING_KEY,
+  WIDGET_HELP_SEARCH_KEY,
+  VISITOR_FLOWS_KEY,
+  WIDGET_QUEUE_PLACE_KEY,
+  WIDGET_QUICK_TOPICS_KEY,
+  WIDGET_REPLY_ESTIMATE_KEY,
+  WIDGET_TICKETS_KEY,
+  WIDGET_VISITOR_LANGUAGES_KEY,
+  templateHasWithoutKey,
+  type TemplateOptionsPlan,
+  type VisitorWidgetPlanKey,
+} from '../../../shared/visitorWidgetPlanKeys';
+import { SHOP_SWITCHES, type ShopParts } from '../../../shared/widgetShop';
 import { useEdition } from '@/hooks/useEdition';
 import { widgetTextDefault, widgetTextValue } from '../../../shared/widgetTextDefaults';
 import { WIDGET_COLOR_PATTERN, widgetBrandColor, widgetOwnColor } from '../../../shared/widgetColor';
 import { useLauncherKit } from '@/components/app/widget/launcherKit';
 import { settingsErrorMessage } from '@/lib/settingsErrors';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { WidgetFlowsSection } from '@/features/widgetFlows/WidgetFlowsSection';
+import type { FlowOffer } from '@/features/widgetFlows/flowOffer';
+import { WidgetShopSection } from '@/features/widgetShop/WidgetShopSection';
+import { WidgetTicketsSection } from '@/features/widgetTickets/WidgetTicketsSection';
+import { usePreviewTickets } from '@/features/widgetTickets/usePreviewTickets';
+import { useCoupons } from '@/features/widgetShop/useCoupons';
+import { WidgetCallsCard } from '@/features/widgetCalls/WidgetCallsCard';
+import { useWidgetFlows } from '@/hooks/useWidgetFlows';
+import { ChatControlsSection } from '@/features/chatControls/ChatControlsSection';
+import { CONTROL_SWITCHES } from '../../../shared/widgetControls';
 import { SmartRulesTab } from '@/components/app/widget/smart/SmartRulesTab';
+import { TranslateLink } from '@/features/contentTranslation/TranslateLink';
 import { SkeletonForm, Skeleton } from '@/components/common/Skeletons';
 import type { WidgetSettings } from '@/types/models';
-import { chatTemplateOptionKeys } from '../../../shared/chatTemplateCatalog';
+import { chatTemplateOptionKeys, topicAction, type ChatTemplateOptions } from '../../../shared/chatTemplateCatalog';
+import { bookingDestination, parseBookingUrl } from '../../../shared/widgetBooking';
+import { WIDGET_HOME_CARDS_KEY, type PanelHomeCard } from '../../../shared/widgetHomeCards';
 import { launcherChoiceFields, type LauncherStyleChoice } from '../../../shared/launcherStyles';
 import { previewTeam } from '@/components/app/widget/previewTeam';
 
@@ -105,6 +146,10 @@ function normalizeDomainInput(input: string): string {
 function isValidDomain(d: string): boolean {
   return /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+(?:[a-z]{2,}|xn--[a-z0-9-]+)$/.test(d);
 }
+
+/** For useKeysOnSale: whether some plan on sale has the guided flows, or tickets. */
+const FLOWS_ONLY = [VISITOR_FLOWS_KEY] as const;
+const TICKETS_ONLY = [WIDGET_TICKETS_KEY] as const;
 
 const WIDGET_TAB_IDS: ReadonlySet<string> = new Set(WIDGET_TABS.map((tab) => tab.v));
 
@@ -167,8 +212,14 @@ function WidgetPageContent() {
   const [tab, showTab] = useState<string>(() => (askedTab && WIDGET_TAB_IDS.has(askedTab) ? askedTab : 'appearance'));
   const shownTab = useRef(tab);
   shownTab.current = tab;
-  // A smart action being written lives in its tab: asked before it is left.
-  const setTab = useCallback((next: string) => { if (next !== shownTab.current) askFirst(() => showTab(next)); }, []);
+  // A smart action or a guided flow being written lives in its tab: asked before it is left.
+  // What waits in the Appearance tab (examples, a card not finished) stays in
+  // the page's draft: only leaving the page asks for it.
+  const setTab = useCallback((next: string) => {
+    if (next === shownTab.current) return;
+    if (shownTab.current === 'smart' || shownTab.current === 'flows' || shownTab.current === 'shop') askFirst(() => showTab(next));
+    else showTab(next);
+  }, []);
   useEffect(() => {
     if (askedTab && WIDGET_TAB_IDS.has(askedTab)) setTab(askedTab);
   }, [askedTab, locationKey, setTab]);
@@ -182,9 +233,10 @@ function WidgetPageContent() {
    * refused save says why and puts the field back on the stored value;
    * leaving the page sends what is still waiting (useWidgetSettingsDraft).
    */
+  const settingsDraft = useWidgetSettingsDraft(workspace?.id, widget);
   const {
     live, draft, setDraft, setField: setDraftField, setFields, saveNow, cancelField, status: saveStatus, errorMessage: saveError,
-  } = useWidgetSettingsDraft(workspace?.id, widget);
+  } = settingsDraft;
   const setField = (field: WidgetField, value: unknown, delay = 500) => setDraftField(field, value, delay);
 
   /** Launcher (FAB) image upload — goes through the workspace storage provider. */
@@ -246,20 +298,18 @@ function WidgetPageContent() {
    * workspace has ever picked a locale.
    */
   const regionLocales = allowedLocales.length ? allowedLocales : ['en'];
+  const visitorLanguages = useWorkspaceVisitorLanguages(workspace?.id);
+  // A pack's language without the plan's visitor languages waits: automatic.
+  const widgetLanguageAuto = !live?.widget_language || live.widget_language === 'auto'
+    || (isPackLanguage(live.widget_language) && !visitorLanguages?.on);
   // The language the widget speaks: one chosen (widget_language), else
   // `locale` ('auto', or no value — the column's default — follows the
   // visitor's browser among the platform's languages, then `locale`).
-  const widgetLanguageAuto = !live?.widget_language || live.widget_language === 'auto';
   const chosenLanguage = !widgetLanguageAuto && regionLocales.includes(String(live?.widget_language)) ? String(live?.widget_language) : null;
   const effectiveLocale = chosenLanguage
     ?? (live?.locale && regionLocales.includes(live.locale) ? live.locale : regionLocales[0]);
   // "Automatic" is a choice only where there are languages to choose from.
   const offerAutoLanguage = canSwitchLanguage && regionLocales.length > 1;
-  // What visitors read while the welcome field is empty, and whether the AI
-  // agent greets instead (GET …/welcome, the rule /config uses).
-  const { data: welcomeInfo } = useWidgetWelcome(workspace?.id, effectiveLocale);
-  // Whether visitors find the team online now: the preview's home follows it.
-  const { data: availabilityNow } = useWidgetAvailabilityNow(workspace?.id, effectiveLocale);
   /** Plan truth for widget behaviours. Unknown key => allowed (server decides). */
   const capAllowed = (key: string): boolean => {
     if (!effectiveEnts) return true;
@@ -267,6 +317,30 @@ function WidgetPageContent() {
     const f = bag.features?.[key] ?? bag.modules?.[key];
     return f ? f.value !== false : true;
   };
+  /**
+   * A switch of the visitor-widget work (shared/visitorWidgetPlanKeys.ts): off
+   * unless the plan says so. A plan that could not be read says nothing: the
+   * server decides then (503, "try again"), as for the keys above.
+   */
+  const planGives = (key: VisitorWidgetPlanKey): boolean =>
+    !effectiveEnts || (effectiveEnts as EntitlementBag).features?.[key]?.value === true;
+  // Once the Super Admin has set visitor languages up they are the widget's
+  // choices instead, and the preview speaks the one a visitor would read
+  // (widgetVisitorLanguage, the server's own rule). `effectiveLocale` stays
+  // the language of the AI, the e-mails and the articles.
+  const visitorUi = visitorLanguages?.on
+    ? widgetVisitorLanguage({
+      policy: { enabled: visitorLanguages.offered.map((l) => l.id), fallback: visitorLanguages.fallback },
+      // Without the plan's appearance the stored choice waits: automatic, among all of them.
+      workspace: capAllowed('widget_appearance') ? live ?? {} : { locale: live?.locale },
+    })
+    : null;
+  const shownLanguage = visitorUi?.id ?? effectiveLocale;
+  // What visitors read while the welcome field is empty, and whether the AI
+  // agent greets instead (GET …/welcome, the rule /config uses).
+  const { data: welcomeInfo } = useWidgetWelcome(workspace?.id, shownLanguage);
+  // Whether visitors find the team online now: the preview's home follows it.
+  const { data: availabilityNow } = useWidgetAvailabilityNow(workspace?.id, effectiveLocale);
   const maxDomains = (() => {
     const l = (effectiveEnts as EntitlementBag | undefined)?.limits?.max_widget_domains?.value;
     return typeof l === 'number' ? l : -1;
@@ -293,16 +367,109 @@ function WidgetPageContent() {
    * catalog does not offer.
    */
   const appearanceAllowed = capAllowed('widget_appearance');
+  const quickTopicsPlanned = planGives(WIDGET_QUICK_TOPICS_KEY);
+  const bookingPlanned = planGives(WIDGET_BOOKING_KEY);
+  const queuePlacePlanned = planGives(WIDGET_QUEUE_PLACE_KEY);
+  const flowsPlanned = planGives(VISITOR_FLOWS_KEY);
+  // What can start a flow gets them (topics, contact cards, smart actions); nothing before migration 462b.
+  const { data: flowsRead } = useWidgetFlows(workspace?.id);
+  const flowOffer = useMemo<FlowOffer | undefined>(
+    () => (flowsRead?.available === true ? { flows: flowsRead.flows, planned: flowsPlanned } : undefined),
+    [flowsRead, flowsPlanned],
+  );
+  // Without the plan the tab is there for what is stored, and where another plan on sale has it.
+  const flowsOnSale = useKeysOnSale(FLOWS_ONLY).length > 0;
+  const flowsTabShown = flowsPlanned || flowsOnSale || !!flowsRead?.flows.length || tab === 'flows';
+  // Tickets: the same rule, with the stored mode (none before migration 464).
+  const ticketsPlanned = planGives(WIDGET_TICKETS_KEY);
+  const ticketsOnSale = useKeysOnSale(TICKETS_ONLY).length > 0;
+  const ticketsTabShown = ticketsPlanned || ticketsOnSale || (widget?.ticket_mode ?? 'off') !== 'off' || tab === 'tickets';
+  const previewTickets = usePreviewTickets(workspace?.id, live, { tickets: ticketsPlanned, attachments: capAllowed('widget_attachments') }, shownLanguage);
+  // Shopping in the chat: the same rule, with what is stored of it (nothing before migration 463).
+  const shopPlanned: ShopParts = {
+    products: planGives(SHOP_SWITCHES.products.planKey), cart: planGives(SHOP_SWITCHES.cart.planKey), coupons: planGives(SHOP_SWITCHES.coupons.planKey),
+  };
+  const shopTabPlanned = shopPlanned.products || shopPlanned.cart || shopPlanned.coupons;
+  const shopOnSale = useKeysOnSale(SHOP_PLAN_KEYS).length > 0;
+  const { data: couponsRead } = useCoupons(workspace?.id, { enabled: typeof widget?.shop_coupons_enabled === 'boolean' });
+  const shopTabShown = shopTabPlanned || shopOnSale || tab === 'shop' || !!couponsRead?.coupons.length
+    || Object.values(SHOP_SWITCHES).some(({ column }) => widget?.[column] === true);
+  // Chat tools: the same rule, with what is stored of them (nothing before migration 465).
+  const toolsPlanned = CONTROLS_PLAN_KEYS.some(planGives);
+  const toolsOnSale = useKeysOnSale(CONTROLS_PLAN_KEYS).length > 0;
+  const toolsTabShown = toolsPlanned || toolsOnSale || tab === 'tools' || (widget?.rating_style ?? 'auto') !== 'auto'
+    || PANEL_CONTROL_PARTS.some((part) => widget?.[CONTROL_SWITCHES[part].column] === true);
+  const optionsPlan = useMemo<TemplateOptionsPlan>(
+    () => ({ quickTopics: quickTopicsPlanned, booking: bookingPlanned, queuePlace: queuePlacePlanned, flows: flowsPlanned }),
+    [quickTopicsPlanned, bookingPlanned, queuePlacePlanned, flowsPlanned],
+  );
   const previewTemplate = useMemo(
     () => effectiveWorkspaceTemplate(
       templateView,
       edition,
       live?.widget_template_id,
-      live?.widget_template_options,
+      drawableTemplateOptions(live?.widget_template_options),
       appearanceAllowed,
+      optionsPlan,
     ),
-    [templateView, edition, live?.widget_template_id, live?.widget_template_options, appearanceAllowed],
+    [templateView, edition, live?.widget_template_id, live?.widget_template_options, appearanceAllowed, optionsPlan],
   );
+
+  /**
+   * The template's options: saved like every field, but a page address that is
+   * not one yet, and the examples of the platform's own workspace, stay in
+   * the draft (the preview shows them) until they may be saved.
+   */
+  const examples = useStarterExamples(settingsDraft, { edition, locale: effectiveLocale, templateId: previewTemplate.id });
+  const optionsSavable = templateOptionsSavable(live?.widget_template_options);
+  const changeTemplateOptions = (next: ChatTemplateOptions) =>
+    setFields({ widget_template_options: next } as Partial<WidgetSettings>, { delay: 600, draftOnly: examples.pending || !templateOptionsSavable(next) });
+
+  /**
+   * "Book a time" (shared/widgetBooking.ts): this workspace's link, else, in
+   * the platform's own workspace, the brand's. The field needs the column of
+   * migration 461c; an address not finished yet stays in the draft.
+   */
+  const booking = templateView?.booking ?? null;
+  const bookingUrl = bookingPlanned && booking
+    ? bookingDestination({ workspaceUrl: live?.booking_url, brandUrl: booking.brandUrl, platformWorkspace: booking.brandUrl !== null })
+    : null;
+  const changeBookingUrl = (next: string | null) =>
+    setFields({ booking_url: next } as Partial<WidgetSettings>, { delay: 600, draftOnly: !parseBookingUrl(next).ok });
+  const bookingWaits = 'booking_url' in draft && !parseBookingUrl(draft.booking_url).ok
+    && !!previewTemplate.options.topics?.some((topic) => topicAction(topic) === 'booking');
+
+  /**
+   * The home screen's cards (migration 460: without its column there is no
+   * editor). They reach the server only as a whole, valid list. A plan that
+   * was read and lacks them keeps the editor only for what is stored.
+   */
+  const homeCards = useMemo<PanelHomeCard[]>(() => (Array.isArray(live?.home_cards) ? live.home_cards : []), [live?.home_cards]);
+  const homeCardsAllowed = planGives(WIDGET_HOME_CARDS_KEY);
+  const homeCardsShown = Array.isArray(widget?.home_cards) && (homeCardsAllowed || homeCards.length > 0);
+  const homeCardsWait = homeCardsAllowed && 'home_cards' in draft && !!homeCardsProblem(homeCards, workspace?.id ?? '');
+  const changeHomeCards = (next: PanelHomeCard[]) =>
+    setFields({ home_cards: next } as Partial<WidgetSettings>, { delay: 600, draftOnly: !!homeCardsProblem(next, workspace?.id ?? '') });
+  useUnsavedChanges(examples.pending || !optionsSavable || homeCardsWait || bookingWaits);
+
+  // The measured reply time (migration 460), said while the owner wrote none.
+  const estimateReady = typeof widget?.reply_time_estimate_enabled === 'boolean';
+  const estimateAllowed = planGives(WIDGET_REPLY_ESTIMATE_KEY);
+  const { data: replyEstimate, isError: replyEstimateFailed } = useWidgetReplyEstimate(workspace?.id, estimateReady && estimateAllowed);
+
+  // What this page would have on another plan (LockedWidgetFeatures): only
+  // what the platform is ready for and this template does not do by itself.
+  // The forms have a card of their own.
+  const lockedFeatures = ([
+    ['widget_home_cards', Array.isArray(widget?.home_cards)],
+    [WIDGET_QUICK_TOPICS_KEY, !!templateView?.ready],
+    [WIDGET_BOOKING_KEY, booking?.ready === true],
+    [WIDGET_HELP_SEARCH_KEY, true],
+    [WIDGET_REPLY_ESTIMATE_KEY, estimateReady],
+    [WIDGET_QUEUE_PLACE_KEY, !!templateView?.ready],
+    [WIDGET_VISITOR_LANGUAGES_KEY, visitorLanguages?.locked === true],
+    [VISITOR_MAIL_LANGUAGES_KEY, visitorLanguages?.mail_locked === true],
+  ] as const).filter(([key, ready]) => ready && !planGives(key) && !templateHasWithoutKey(previewTemplate.id, key)).map(([key]) => key);
 
   /**
    * A template pick: saved at once; the preview follows the draft. Through
@@ -348,7 +515,7 @@ function WidgetPageContent() {
         // brand's: shared/widgetColor.ts).
         primary_color: (appearanceAllowed ? widgetOwnColor(live?.primary_color) : null) ?? widgetOwnColor(branding?.primary_color),
         locale: effectiveLocale,
-        widget_language: effectiveLocale,
+        widget_language: shownLanguage,
       };
       // The preview must show exactly what the plan lets production render.
       for (const [column, def] of Object.entries(APPEARANCE_CAPABILITY)) {
@@ -358,6 +525,10 @@ function WidgetPageContent() {
       // The launcher image is a launcher style (widget_launcher_icon).
       if (!capAllowed('widget_launcher_icon')) base.fab_image_url = null;
       if (!capAllowed('widget_workspace_logo')) base.show_logo = false;
+      if (!homeCardsAllowed) base.home_cards = [];
+      base.help_search = planGives(WIDGET_HELP_SEARCH_KEY);
+      // Where "book a time" goes, decided once (above).
+      base.booking_url = bookingUrl;
       // Every preview (this page's and the smart studio's) renders the
       // template visitors would wear.
       base.widget_template_id = previewTemplate.id;
@@ -365,7 +536,7 @@ function WidgetPageContent() {
       return base;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [live, branding, effectiveLocale, effectiveEnts, previewTemplate],
+    [live, branding, effectiveLocale, shownLanguage, effectiveEnts, previewTemplate, bookingUrl],
   );
 
   /**
@@ -402,8 +573,8 @@ function WidgetPageContent() {
   // the names visitors read in the widget's language, online as visitors see
   // them (previewTeam.ts). Every preview of the page draws it.
   const previewTeamMembers = useMemo(
-    () => previewTeam(workspaceMembers, teamPresence?.presence, effectiveLocale),
-    [workspaceMembers, teamPresence, effectiveLocale],
+    () => previewTeam(workspaceMembers, teamPresence?.presence, shownLanguage),
+    [workspaceMembers, teamPresence, shownLanguage],
   );
 
   /**
@@ -412,7 +583,14 @@ function WidgetPageContent() {
    * option, kept with the workspace's other options).
    */
   const chooseLauncher = (choice: LauncherStyleChoice) => {
-    for (const [field, value] of launcherChoiceFields(choice, live?.widget_template_options)) setField(field, value, 0);
+    const waiting = examples.pending || !optionsSavable;
+    for (const [field, value] of launcherChoiceFields(choice, live?.widget_template_options)) {
+      if (field !== 'widget_template_options' || !waiting) { setField(field, value, 0); continue; }
+      // The options wait (examples, an address being typed): the logo joins
+      // them in the draft and is saved with the stored ones.
+      setFields({ widget_template_options: value } as Partial<WidgetSettings>, { draftOnly: true });
+      void saveNow({ widget_template_options: { ...(widget?.widget_template_options ?? {}), logoDirection: value.logoDirection } } as Partial<WidgetSettings>);
+    }
   };
 
   const LOCALE_LABELS: Record<string, string> = { en: 'English', fa: 'فارسی', tr: 'Türkçe' };
@@ -430,11 +608,20 @@ function WidgetPageContent() {
   const { data: kbCategoriesData } = useKBCategories(workspace?.id, effectiveLocale);
   // Fallback: workspaces that authored content in another locale still get a
   // realistic preview instead of an empty Help tab.
-  const { data: kbArticlesAny } = useKBArticles(workspace?.id, undefined, 'published');
+  const { data: kbArticlesAny, isError: kbArticlesFailed } = useKBArticles(workspace?.id, undefined, 'published');
   const { data: kbCategoriesAny } = useKBCategories(workspace?.id, undefined);
+  // What visitors may open: every published article the plan does not lock, in any language.
+  const openArticles = useMemo(() => kbArticlesAny?.filter((a) => !isKBArticleLocked(a)), [kbArticlesAny]);
+  const homeCardArticles = useMemo(() => openArticles?.map((a) => ({ slug: a.slug, title: a.title })), [openArticles]);
+  const previewCardArticles = useMemo(() => {
+    const slugs = new Set(homeCards.map((c) => (c.type === 'article' ? c.slug : '')).filter(Boolean));
+    return (openArticles ?? []).filter((a) => slugs.has(a.slug)).map((a) => ({ slug: a.slug, title: a.title, excerpt: a.excerpt, content: a.content }));
+  }, [openArticles, homeCards]);
+  // Help lists every language's articles: this one's first. Eight are enough
+  // for its search field to show as it does live (from the seventh).
   const previewKbArticles = useMemo(
-    () => ((kbArticlesData?.length ? kbArticlesData : kbArticlesAny) || [])
-      .slice(0, 6)
+    () => [...(kbArticlesData ?? []), ...(kbArticlesAny ?? []).filter((a) => !kbArticlesData?.some((b) => b.slug === a.slug && b.title === a.title))]
+      .slice(0, 8)
       .map((a) => ({ title: a.title, excerpt: a.excerpt, content: a.content })),
     [kbArticlesData, kbArticlesAny],
   );
@@ -566,11 +753,26 @@ function WidgetPageContent() {
     availability: 'widget_business_hours',
     domains: 'widget_domain_allowlist',
     install: null,
+    // Each its own key, off unless the plan says so (planGives).
+    flows: VISITOR_FLOWS_KEY,
+    tickets: WIDGET_TICKETS_KEY,
+    // Three keys (SHOP_SWITCHES): its section says what each lacks.
+    shop: null,
+    // One key for each part (CONTROLS_PLAN_KEYS), said by its section too.
+    tools: null,
   };
   const tabAllowed = (v: string): boolean => {
+    if (v === 'flows') return flowsPlanned;
+    if (v === 'tickets') return ticketsPlanned;
+    if (v === 'shop') return shopTabPlanned;
+    if (v === 'tools') return toolsPlanned;
     const cap = TAB_CAPABILITY[v];
     return !cap || capAllowed(cap);
   };
+  // A lock says that another plan has it: none on a tab whose keys no plan on sale has.
+  const tabLocked = (v: string): boolean => !tabAllowed(v) && (v !== 'flows' || flowsOnSale) && (v !== 'shop' || shopOnSale)
+    && (v !== 'tickets' || ticketsOnSale) && (v !== 'tools' || toolsOnSale);
+  const ownPreview = tab === 'smart' || tab === 'flows' || tab === 'tickets';
   /** A tab's content, read-only with the upgrade notice when the plan does not include it. */
   const planTab = (v: string, children: ReactNode) => (
     <PlanReadOnlySection featureKey={TAB_CAPABILITY[v] || v} allowed={tabAllowed(v)}>
@@ -608,6 +810,7 @@ function WidgetPageContent() {
             <div className="min-w-0">
               <h1 className="truncate text-lg font-bold leading-tight sm:text-xl">{t('widgetPage.title')}</h1>
               <p className="mt-0.5 truncate text-xs text-muted-foreground">{t('widgetPage.subtitle')}</p>
+              <TranslateLink className="mt-1.5 text-xs" />
             </div>
             <div className="flex shrink-0 items-center gap-3">
             <WidgetSaveStatus status={saveStatus} errorMessage={saveError} />
@@ -630,7 +833,7 @@ function WidgetPageContent() {
           </div>
 
           <TabsList className="mt-4 flex h-auto w-full flex-wrap items-center justify-start gap-1 rounded-3xl border border-border/70 bg-secondary/40 p-1 sm:rounded-full">
-            {WIDGET_TABS.map(({ v, icon: Icon }) => (
+            {WIDGET_TABS.filter(({ v }) => (v !== 'flows' || flowsTabShown) && (v !== 'tickets' || ticketsTabShown) && (v !== 'shop' || shopTabShown) && (v !== 'tools' || toolsTabShown)).map(({ v, icon: Icon }) => (
               <TabsTrigger
                 key={v}
                 value={v}
@@ -643,7 +846,7 @@ function WidgetPageContent() {
               >
                 <Icon className="h-4 w-4 shrink-0" />
                 <span>{t(`widgetPage.tabs.${v}` as Parameters<typeof t>[0])}</span>
-                {!tabAllowed(v) && (
+                {tabLocked(v) && (
                   <Lock className="h-3 w-3 shrink-0 opacity-70" aria-label={t('plan.locked.upgradeHint')} />
                 )}
               </TabsTrigger>
@@ -652,11 +855,12 @@ function WidgetPageContent() {
 
         </div>
 
-        {/* The smart tab owns its own scenario studio, so the generic preview
-            sidebar steps aside and the builder takes the full width. */}
+        {/* The smart tab owns its own scenario studio, a flow's editor and the
+            ticket form their own preview, so the generic preview sidebar steps
+            aside and they take the full width. */}
         <div className={cn(
           'grid grid-cols-1 gap-6',
-          tab !== 'smart' && 'xl:grid-cols-[minmax(0,1fr)_500px]',
+          !ownPreview && 'xl:grid-cols-[minmax(0,1fr)_500px]',
         )}>
           {/* Main config area */}
           <div className="space-y-6">
@@ -673,10 +877,38 @@ function WidgetPageContent() {
                   draftId={live?.widget_template_id}
                   draftOptions={live?.widget_template_options}
                   planAllows={appearanceAllowed}
+                  plan={optionsPlan}
                   onChoose={chooseTemplate}
-                  onOptionsChange={(next) => setField('widget_template_options', next, 600)}
+                  onOptionsChange={changeTemplateOptions}
+                  optionsUnsaved={!optionsSavable}
+                  visitorLocale={effectiveLocale}
+                  translations={{ topics: <TranslateLink kind="topic" />, askExamples: <TranslateLink kind="ask_example" /> }}
+                  booking={booking && { url: bookingUrl, departments: booking.departments }}
+                  bookingField={booking?.ready && (
+                    <BookingLinkSetting value={live?.booking_url} brandUrl={booking.brandUrl} onChange={changeBookingUrl} />
+                  )}
+                  flows={flowOffer}
+                  examples={templateView.starterExamples
+                    ? { pending: examples.pending, onFill: examples.fill, onSave: examples.save, onUndo: examples.undo } : null}
                 />
               )}
+              {homeCardsShown && workspace?.id && (
+                <HomeCardsEditor
+                  workspaceId={workspace.id}
+                  cards={homeCards}
+                  saved={widget.home_cards}
+                  allowed={homeCardsAllowed}
+                  locales={[effectiveLocale, ...regionLocales]}
+                  articles={homeCardArticles}
+                  articlesFailed={kbArticlesFailed}
+                  kbEnabled={live?.kb_enabled !== false && capAllowed('knowledge_base')}
+                  chatEnabled={live?.chat_enabled !== false}
+                  flows={flowOffer}
+                  onChange={changeHomeCards}
+                  translations={<TranslateLink kind="home_card" />}
+                />
+              )}
+              <LockedWidgetFeatures keys={lockedFeatures} />
               <Card className="card-elevated">
                 <CardHeader className="pb-3">
                   <CardTitle className="flex items-center gap-2 text-base">
@@ -754,6 +986,17 @@ function WidgetPageContent() {
                     ) : (
                       <p className="text-[11px] text-primary">{t('plan.locked.upgradeHint')}</p>
                     )}
+                    {capAllowed('widget_reply_time_text') && live?.reply_time_text && <TranslateLink kind="widget_text" field="reply_time" />}
+                    {estimateReady && (estimateAllowed || live?.reply_time_estimate_enabled === true) && (
+                      <ReplyEstimateSetting
+                        enabled={live?.reply_time_estimate_enabled === true}
+                        allowed={estimateAllowed}
+                        ownText={capAllowed('widget_reply_time_text') ? live?.reply_time_text : null}
+                        estimate={replyEstimate}
+                        failed={replyEstimateFailed}
+                        onChange={(on) => setField('reply_time_estimate_enabled', on, 0)}
+                      />
+                    )}
                   </div>
 
                   {/* 3 — Welcome message: the owner's own, else (empty) what the
@@ -773,7 +1016,7 @@ function WidgetPageContent() {
                       onChange={e => setField('welcome_message', e.target.value.trim() ? e.target.value : null)}
                       maxLength={2000}
                       rows={3}
-                      placeholder={welcomeInfo?.default_text || widgetTextDefault('welcome', effectiveLocale)}
+                      placeholder={welcomeInfo?.default_text || widgetTextDefault('welcome', shownLanguage)}
                     />
                     {capAllowed('widget_welcome_message') ? (
                       <p className="text-[11px] text-muted-foreground">{t('widgetPage.appearance.welcomeHint')}</p>
@@ -784,6 +1027,7 @@ function WidgetPageContent() {
                       && draft.welcome_message.trim() !== '' && !widgetTextValue(draft.welcome_message, 'welcome') && (
                       <p data-welcome-seed-note className="text-[11px] text-muted-foreground">{t('widgetPage.appearance.welcomeSeedHint')}</p>
                     )}
+                    {capAllowed('widget_welcome_message') && widgetTextValue(live?.welcome_message, 'welcome') && <TranslateLink kind="widget_text" field="welcome" />}
                     {welcomeInfo?.ai_greeting && (
                       <p data-welcome-ai-note className="flex items-start gap-1.5 rounded-md border border-border/70 bg-muted/40 px-2.5 py-2 text-[11px] text-muted-foreground">
                         <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -881,6 +1125,16 @@ function WidgetPageContent() {
                         </SelectContent>
                       </Select>
                     </div>
+                    {visitorUi && visitorLanguages ? (
+                      <WidgetLanguageSetting
+                        settings={live}
+                        languages={visitorLanguages}
+                        regionLocales={regionLocales}
+                        current={shownLanguage}
+                        disabled={!appearanceAllowed}
+                        onChange={(patch) => setFields(patch, { delay: 0 })}
+                      />
+                    ) : (
                     <div className="space-y-2">
                       <Label className="text-xs font-medium">{t('widgetPage.appearance.language')}</Label>
                       {/* The widget's language (widget_language): automatic (the
@@ -909,6 +1163,7 @@ function WidgetPageContent() {
                         </p>
                       )}
                     </div>
+                    )}
                   </div>
 
                   {/* 6 — Launcher bubble text (beside the floating button) */}
@@ -928,6 +1183,7 @@ function WidgetPageContent() {
                     ) : (
                       <p className="text-[11px] text-primary">{t('plan.locked.upgradeHint')}</p>
                     )}
+                    {capAllowed('widget_launcher_label') && live?.fab_label && <TranslateLink kind="widget_text" field="launcher_label" />}
                   </div>
 
                   {/* 7 — Launcher style, size + icon */}
@@ -1074,6 +1330,7 @@ function WidgetPageContent() {
                     {!capAllowed('widget_composer_placeholder') && (
                       <p className="text-[11px] text-primary">{t('plan.locked.upgradeHint')}</p>
                     )}
+                    {capAllowed('widget_composer_placeholder') && live?.placeholder_text && <TranslateLink kind="widget_text" field="placeholder" />}
                   </div>
 
                 </CardContent>
@@ -1289,6 +1546,9 @@ function WidgetPageContent() {
                   />
                 </CardContent>
               </Card>
+              {/* Calls from the chat, and a screen in a call: plan keys of
+                  their own, so not in the card of this tab's plan either. */}
+              {widget && <WidgetCallsCard key={workspace?.id} workspaceId={workspace?.id} settings={widget} onSave={saveNow} className="mt-4" />}
               {/* The inactivity close is never plan-gated (the server takes it
                   on every plan): on a plan without this tab it stays
                   editable here, outside the read-only copy above. */}
@@ -1316,6 +1576,7 @@ function WidgetPageContent() {
                 locales={regionLocales}
                 localeLabels={LOCALE_LABELS}
                 kbArticles={((kbArticlesData?.length ? kbArticlesData : kbArticlesAny) || []).map((a) => ({ title: a.title, slug: a.slug }))}
+                flows={flowOffer}
                 previewSettings={previewSettings}
                 brandName={workspace?.name || t('widgetPage.preview.brandFallback')}
                 teamMembers={previewTeamMembers}
@@ -1324,6 +1585,37 @@ function WidgetPageContent() {
                 studioKbCategories={previewKbCategories}
               />,
               )}
+            </TabsContent>
+
+            {/* ─── Guided flows ─── */}
+            <TabsContent value="flows">
+              <WidgetFlowsSection
+                key={workspace?.id} workspaceId={workspace?.id} language={shownLanguage}
+                languages={visitorLanguages?.on ? visitorLanguages.offered.map((l) => l.id) : regionLocales}
+              />
+            </TabsContent>
+
+            {/* ─── Tickets ─── */}
+            <TabsContent value="tickets">
+              {widget && (
+                <WidgetTicketsSection
+                  key={workspace?.id} workspaceId={workspace?.id} settings={live} planned={ticketsPlanned} language={shownLanguage}
+                  onChange={(patch, delay) => setFields(patch, { delay })}
+                />
+              )}
+            </TabsContent>
+
+            {/* ─── Shopping in the chat ─── */}
+            <TabsContent value="shop">
+              {widget && <WidgetShopSection key={workspace?.id} workspaceId={workspace?.id} settings={widget} planned={shopPlanned} includes={capAllowed} onSave={saveNow} />}
+            </TabsContent>
+
+            {/* ─── Chat tools ─── */}
+            <TabsContent value="tools">
+              <ChatControlsSection
+                key={workspace?.id} settings={live} gives={planGives} includes={capAllowed} template={previewTemplate}
+                languages={!!visitorUi?.options.length} onChange={(patch) => setFields(patch, { delay: 300 })}
+              />
             </TabsContent>
 
             {/* ─── Availability ─── */}
@@ -1335,14 +1627,17 @@ function WidgetPageContent() {
                     settings={live}
                     onChange={(patch, opts) => setFields(patch, opts)}
                     saving={saveStatus === 'saving'}
+                    translations={<TranslateLink kind="widget_text" field="offline" />}
                   />
                 ),
               )}
             </TabsContent>
 
             {/* ─── Pre-chat ─── */}
-            <TabsContent value="prechat">
+            <TabsContent value="prechat" className="space-y-4">
               {planTab('prechat', <PrechatSection workspaceId={workspace?.id} />)}
+              {/* Not in the tab's plan: its own (advanced_forms) decides, and the leave-a-message form is everybody's. */}
+              <WidgetFormsSection key={workspace?.id} workspaceId={workspace?.id} language={shownLanguage} />
             </TabsContent>
 
             {/* ─── Domains ─── */}
@@ -1513,7 +1808,7 @@ function WidgetPageContent() {
         </div>
 
         {/* Live Preview — full-size, reflects every edit instantly */}
-        <div className={cn('hidden', tab !== 'smart' && 'xl:block')}>
+        <div className={cn('hidden', !ownPreview && 'xl:block')}>
           <div className="sticky top-6 space-y-2">
             <div className="flex items-center justify-between">
               <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
@@ -1557,6 +1852,12 @@ function WidgetPageContent() {
                 aiGreets={welcomeInfo?.ai_greeting === true}
                 defaultWelcome={welcomeInfo?.default_text ?? null}
                 hiddenNote={t('widgetPage.preview.hiddenNote')}
+                workspaceId={workspace?.id}
+                cardArticles={previewCardArticles}
+                tickets={previewTickets}
+                kbTotal={openArticles ? openArticles.length : null}
+                aiAnswers={welcomeInfo?.ai_answers === true}
+                replyMinutes={estimateAllowed && live?.reply_time_estimate_enabled && (live.reply_time_text ?? null) === null ? replyEstimate?.minutes ?? null : null}
               />
             </div>
             <p className="text-[11px] text-muted-foreground">{t('widgetPage.preview.liveHint')}</p>

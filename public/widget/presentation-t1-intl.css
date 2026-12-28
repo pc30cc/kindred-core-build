@@ -30,6 +30,7 @@
 /* ─── Type ─────────────────────────────────────────────────────────── */
 .panel { color: #16142B; font-family: 'IRANSansWY', 'FigtreeWY', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
 .panel[dir='ltr'], .smart-nudge[dir='ltr'] { font-family: 'FigtreeWY', 'IRANSansWY', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+.shell { --wy-latin: 'FigtreeWY'; }
 .panel[dir='ltr'] { line-height: 1.5; }
 .wy-view[dir='ltr'] .hx-hi { font-size: 16.5px; line-height: 1.4; }
 .wy-view[dir='ltr'] .hx-q { margin-top: 4px; font-size: 25px; line-height: 1.2; letter-spacing: -.015em; }

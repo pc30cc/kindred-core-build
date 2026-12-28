@@ -164,6 +164,7 @@ export const pluginsShellFa: typeof pluginsShellEn = {
     requirements: 'پیش از شروع',
     steps: 'مرحله‌به‌مرحله',
     check: 'از کجا بفهمید درست کار می‌کند',
+    shopInChat: 'خرید در گفتگو',
     hideChat: 'پنهان کردن گفتگو در سایت',
     update: 'به‌روزرسانی',
     turnOff: 'وقتی خاموشش می‌کنید',

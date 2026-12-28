@@ -37,6 +37,12 @@
   }
   window.__gs_loaded = true;
 
+  // The chat in a window of its own: runtime-window.js wrote this page and
+  // says so before this file runs. There is no launcher then, no tracking and
+  // no store link of its own; the panel is open at once and fills the window
+  // (docs/visitor-widget/P6.md §7.4). Everywhere else this is null.
+  var ALONE = window.__gs_window && window.__gs_window.v === 1 ? window.__gs_window : null;
+
   var LOADER_VERSION = "2026-08-06-smart-engagement-v1";
   var ELEMENT_TAG = "gs-widget";
 
@@ -371,6 +377,9 @@
   var _loaderScript = getLoaderScript();
   function attr(name) { return _loaderScript && _loaderScript.getAttribute(name); }
 
+  // The page as it was when its store wrote the product into this tag.
+  var _page = location.pathname + location.search;
+
   if (attr("data-debug") === "true") DEBUG = true;
 
   function getWorkspaceId() {
@@ -446,6 +455,8 @@
     });
   }
   function bindCommerceIdentity(apiBase, workspaceId, token, lazyAssertion) {
+    // (This page carries no store's mark: that would read as "signed out".)
+    if (ALONE) return;
     if (!lazyAssertion) _commerceSession = { apiBase: apiBase, workspaceId: workspaceId, token: token };
     if (_commerceBound) return;   // defence in depth; bootstrap() is not re-entered today
     var assertion = lazyAssertion || attr("data-commerce-assertion");
@@ -867,7 +878,7 @@
   // given back.
   var resumePresence = null;
   function tracks() {
-    return consent != null ? consent : !(navigator.globalPrivacyControl || (configData.privacy || {}).consent);
+    return !ALONE && (consent != null ? consent : !(navigator.globalPrivacyControl || (configData.privacy || {}).consent));
   }
   function setConsent(v) {
     consent = v === true || v === "granted";
@@ -930,7 +941,7 @@
     shadowRoot.appendChild(style);
 
     var shellDiv = document.createElement("div");
-    shellDiv.className = "shell pos-bottom-right";
+    shellDiv.className = "shell pos-bottom-right" + (ALONE ? " gs-window no-anim" : "");
     shellContentEl = shellDiv;
     // Do NOT set a brand color here — that would cause a blue-flash before
     // the workspace's real color arrives via /config. The launcher itself
@@ -1010,12 +1021,15 @@
       configFailed: "Sohbet ayarları yüklenemedi.",
     },
   };
-  /** The widget's language ('fa', 'en', 'tr'), whatever the host page's is. */
+  /** The widget's language ('fa', 'en', 'pt-BR'), whatever the host page's is. */
   function widgetLang() {
+    // (`config.language`: the Super Admin's visitor languages are set up.)
+    if (configData && configData.language) return configData.language.id;
     return String((configData && configData.locale) || document.documentElement.lang || navigator.language || "en").toLowerCase().split("-")[0];
   }
   function lt(key) {
-    var dict = LOADER_STRINGS[widgetLang()] || LOADER_STRINGS.en;
+    // A language not written above brings its own words with /config.
+    var dict = ((configData || {}).language || {}).loader || LOADER_STRINGS[widgetLang()] || LOADER_STRINGS.en;
     return dict[key] || LOADER_STRINGS.en[key] || key;
   }
 
@@ -1036,7 +1050,43 @@
     launcherEl.setAttribute("aria-expanded", isOpen ? "true" : "false");
   }
 
+  function launcherDir(config) { return (config.language ? config.language.dir === "rtl" : /^fa/.test(config.locale)) ? "rtl" : "ltr"; }
+  // The language the visitor picked on this site (runtime.js writes it once
+  // the widget speaks it): sent with the bootstrap, so the next page's first
+  // paint is in it. It goes when the server answers another one.
+  function langKey() { return "gs:lang:" + WORKSPACE_ID; }
+  function pickedLang() { try { return window.localStorage.getItem(langKey()) || ""; } catch (_) { return ""; } }
+  function settlePickedLang() {
+    var language = configData.language;
+    if (language && language.options && pickedLang() && pickedLang() !== language.id) try { window.localStorage.removeItem(langKey()); } catch (_) {}
+  }
+  /** The visitor changed the widget's language in the page (configData says it already). */
+  function onLanguage() {
+    var shellDiv = shadowRoot && shadowRoot.querySelector(".shell");
+    if (shellDiv) shellDiv.lang = widgetLang();
+    syncFontVar();
+    if (launcherEl && launcherEl.dir) launcherEl.dir = launcherDir(configData);
+    // Its own text, inside it or on the card beside it.
+    var label = String((configData.fab || {}).label || "").trim();
+    if (launcherEl && launcherEl.hasAttribute("data-fx")) launcherEl.setAttribute("data-fx", label);
+    var title = label && fabLabelEl && fabLabelEl.querySelector(".label-title");
+    if (title) title.textContent = label;
+    syncLauncherLabel();
+    // The count on it, in the digits of the new language.
+    var badge = launcherEl && launcherEl.querySelector(".badge");
+    if (badge) badge.textContent = badgeText(lastUnreadCount);
+  }
+
   function showShellError(message) {
+    if (ALONE) {
+      // The page that opened it hears of it and closes it; with that page
+      // left meanwhile, the window says so itself.
+      ALONE.state = "failed";
+      injectPresentationFonts(ALONE.fonts);
+      document.body.style.cssText = "margin:0;padding:40px 24px;text-align:center;color:#1c2024;font:15px/1.8 var(" + fontVar() + ",system-ui)";
+      document.body.textContent = ALONE.stale || message;
+      return;
+    }
     if (!errorToastEl) return;
     errorToastEl.textContent = message;
     errorToastEl.classList.add("visible");
@@ -1183,7 +1233,7 @@
     if (fxUrl) {
       launcherEl.className += " fx fx-" + fab.icon + " fx-" + fab.shape + (away ? " fx-off" : "");
       launcherEl.setAttribute("data-fx", fab.label || "");
-      launcherEl.dir = /^fa/.test(config.locale) ? "rtl" : "ltr";
+      launcherEl.dir = launcherDir(config);
       if (!shadowRoot.querySelector("link[data-gs-fab]")) {
         var fxLink = document.createElement("link");
         var fxEl = launcherEl;
@@ -1613,11 +1663,16 @@
         window.sessionStorage.removeItem(bindingKey(WORKSPACE_ID));
         document.cookie = "gs_active=; path=/; max-age=0; SameSite=Lax";
         window.localStorage.removeItem(vcKey(WORKSPACE_ID));
+        // Nor what the person before them had typed into a form of the workspace's.
+        Object.keys(window.sessionStorage).forEach(function (key) {
+          if (key.indexOf("gs:form:" + WORKSPACE_ID + ":") === 0) window.sessionStorage.removeItem(key);
+        });
       } catch (_) {}
     } else {
       try { window.__gs_token.vc = window.localStorage.getItem(vcKey(WORKSPACE_ID)) || ""; } catch (_) {}
       if (vcNow()) bootstrapPayload.visitor_credential = vcNow();
     }
+    if (pickedLang()) bootstrapPayload.ui_language = pickedLang().slice(0, 35);
     requestBootstrap(apiBase, bootstrapPayload)
       .then(function (data) {
         if (data.disabled) {
@@ -1634,7 +1689,7 @@
         // there is no in-flight conversation context yet.
         try {
           var av = data && data.availability;
-          if (av && av.state === 'offline' && av.offline_mode === 'hide_widget') {
+          if (!ALONE && av && av.state === 'offline' && av.offline_mode === 'hide_widget') {
             // We can't read HttpOnly dvsid, so use a non-identity hint
             // cookie set by the runtime when a conversation is active.
             var hasActive = (document.cookie || '').indexOf('gs_active=') !== -1;
@@ -1693,7 +1748,8 @@
         // asked for exactly as before.
         var inlineConfig = data.config && typeof data.config === "object" ? data.config : null;
         var configRequest = inlineConfig ? Promise.resolve(null) : fetchWithRetry(
-          apiBase + "/api/widget/config?workspace_id=" + encodeURIComponent(WORKSPACE_ID),
+          apiBase + "/api/widget/config?workspace_id=" + encodeURIComponent(WORKSPACE_ID) +
+            (pickedLang() ? "&ui_language=" + encodeURIComponent(pickedLang()) : ""),
           {
             credentials: "include",
             headers: { "X-Widget-Token": sessionToken },
@@ -1708,14 +1764,23 @@
         });
       })
       .then(function (config) {
-        if (!config || !config.enabled) return;
+        if (!config || !config.enabled || (ALONE && !(config.controls || {}).window)) {
+          if (ALONE) showShellError("");
+          return;
+        }
         configData = config;
         configData._sessionToken = sessionToken;
         configData._apiBase = apiBase;
         configData._assetBase = assetBase;
         configData._loaderVersion = LOADER_VERSION;
+        // What the chat's own window is begun with (runtime-window.js).
+        if (_loaderScript && config.controls && config.controls.window) {
+          configData._loader = { src: _loaderScript.src, nonce: _loaderScript.nonce || "" };
+        }
         if (config.debugMode) DEBUG = true;
 
+        settlePickedLang();
+        if (ALONE) applyMobileFullScreen(true); // (before the launcher would be seen)
         applyConfigToShell(config);
         attachLauncherClick({ launcherOnly: false });
         // A conversation is going on in this browser (the runtime's
@@ -1763,6 +1828,13 @@
 
   function attachLauncherClick(opts) {
     if (!launcherEl) return;
+    if (ALONE) {
+      if (opts.launcherOnly) { showShellError(opts.errorMessage || lt("notConfigured")); return; }
+      wantRuntimeOpen = true;
+      quietOpen = !!ALONE.root; // (begun again beside the old one, which has the focus)
+      loadRuntimeAssets();
+      return;
+    }
     // Idempotent — never bind the click handler more than once even if
     // bootstrap() is somehow re-entered.
     if (launcherEl.__gsClickBound) return;
@@ -1925,6 +1997,7 @@
   var PHONE_MQ = "(max-width:640px),(max-height:500px) and (pointer:coarse)";
   var mobileLockState = null;
   function isPhoneViewport() {
+    if (ALONE) return true; // the panel fills the window as it fills a phone
     try { return window.matchMedia(PHONE_MQ).matches; } catch (_) { return false; }
   }
   function onViewportTurn() { if (isOpen) applyMobileFullScreen(true); }
@@ -2017,6 +2090,7 @@
     onLauncherClick(quiet);
   }
   function triggerClose() {
+    if (ALONE) { window.top.close(); return; }
     var inst = runtimeInstanceRef();
     var wasOpen = isOpen || !!(launcherEl && launcherEl.classList.contains("open"));
     if (runtimeLoaded && inst) {
@@ -2096,6 +2170,22 @@
     });
   }
 
+  // The stylesheet's `--gs-presentation-font`, on the shell: its `-system`
+  // form for a language read in the device's own fonts.
+  function fontVar() {
+    return "--gs-presentation-font" + (/^(ar|ur|he|hi|zh|ja|ko)\b/.test(widgetLang()) ? "-system" : "");
+  }
+  function syncFontVar() {
+    try {
+      var v = getComputedStyle(document.documentElement).getPropertyValue(fontVar());
+      if (!v || !v.trim()) return false;
+      var shell = shadowRoot && shadowRoot.querySelector(".shell");
+      if (!shell) return false;
+      shell.style.setProperty("--gs-presentation-font", v.trim());
+      return true;
+    } catch (_) { return false; }
+  }
+
   function injectPresentationFonts(url) {
     if (!url) return;
     try {
@@ -2115,17 +2205,6 @@
       // shell's `all:initial` reset makes that fragile across engines — so
       // the value is copied explicitly (still opaque: the loader never
       // learns the family name).
-      var syncFontVar = function () {
-        try {
-          var v = getComputedStyle(document.documentElement)
-            .getPropertyValue("--gs-presentation-font");
-          if (!v || !v.trim()) return false;
-          var shell = shadowRoot && shadowRoot.querySelector(".shell");
-          if (!shell) return false;
-          shell.style.setProperty("--gs-presentation-font", v.trim());
-          return true;
-        } catch (_) { return false; }
-      };
       fontsLink.addEventListener("load", syncFontVar);
       var syncTries = 0;
       (function pollFontVar() {
@@ -2198,6 +2277,8 @@
     var templateJsLoaded = false;
     var presentationPreparing = false;
     var preparation = null;
+    var partsLeft = 0;
+    var partsWait = null;
     var failed = false;
 
     // The template's own readiness (its typeface), started as soon as the
@@ -2235,6 +2316,12 @@
     function done() {
       if (failed || !cssLoaded || !jsLoaded || !templateCssLoaded || !templateSkinLoaded || !registryLoaded || !templateJsLoaded) return;
       if (presentationPreparing) return;
+      // Core's parts, 1.5 s at most once all the rest is in: without one the
+      // panel opens all the same, and runtime.js asks for it itself.
+      if (partsLeft > 0) {
+        partsWait = partsWait || setTimeout(function () { partsLeft = 0; done(); }, 1500);
+        return;
+      }
       presentationPreparing = true;
       startPreparation().then(function () {
         // An open-intent warm-up stops here until something wants the runtime.
@@ -2250,6 +2337,8 @@
         try {
           // The token in use now: the bootstrap's may have been renewed since.
           configData._sessionToken = window.__gs_token.get() || sessionToken;
+          // What the store's plugin says of this page (hints: the runtime and the server check them).
+          configData._store = { cart: attr("data-commerce-cart-url"), product: attr("data-commerce-product"), page: _page };
           var instance = window.__gs_runtime.init(configData, {
             shadowRoot: shadowRoot,
             shellEl: shellEl,
@@ -2257,6 +2346,7 @@
             setUnread: setUnreadBadge,
             setOperatorTyping: setOperatorTyping,
             onOpenState: syncOpenStateFromRuntime,
+            onLanguage: onLanguage,
           });
           window.__gs_runtime._instance = instance;
           widgetApi = {
@@ -2424,7 +2514,7 @@
     //      sees `call_runtime_url_unknown`. Setting the global here is
     //      the single source of truth.
     try {
-      var preCallJs = callRuntimeJs || runtimeJs.replace(/runtime(?:-[a-z]{2,3})?(?:[.-][A-Za-z0-9]+)?\.js(?:\?[^#]*)?(?:#.*)?$/, "runtime-call.js");
+      var preCallJs = callRuntimeJs || runtimeJs.replace(/runtime(?:-[a-z]{2,3}(?:-[a-z]+)?)?(?:[.-][A-Za-z0-9]+)?\.js(?:\?[^#]*)?(?:#.*)?$/, "runtime-call.js");
       if (preCallJs && preCallJs !== runtimeJs) {
         window.__gs_call_url = preCallJs;
       }
@@ -2435,7 +2525,7 @@
       // Self-contained (own shadow root, own SDK loader). Failure is
       // non-fatal: chat keeps working even if call module can't load.
       try {
-        var callJs = configData.callRuntimeUrl || window.__gs_call_url || runtimeJs.replace(/runtime(?:-[a-z]{2,3})?(?:[.-][A-Za-z0-9]+)?\.js(?:\?[^#]*)?(?:#.*)?$/, "runtime-call.js");
+        var callJs = configData.callRuntimeUrl || window.__gs_call_url || runtimeJs.replace(/runtime(?:-[a-z]{2,3}(?:-[a-z]+)?)?(?:[.-][A-Za-z0-9]+)?\.js(?:\?[^#]*)?(?:#.*)?$/, "runtime-call.js");
         if (callJs && callJs !== runtimeJs && !document.querySelector('script[data-gs-runtime-call]')) {
           // Phase 9 fix — expose readiness so the chat join handler can
           // await the call module BEFORE driving window.__gs_call.engine.
@@ -2477,6 +2567,21 @@
     withHashFallback(script, runtimeJs, "src", document.head, function () { fail("js"); });
     document.head.appendChild(script);
 
+    // Core's parts for what this workspace has on (runtime.js corePart):
+    // /config names each (`modules['part-…']`) with its option only. They come
+    // with the first files, so the first paint has what it asks for.
+    Object.keys(configData.modules || {}).forEach(function (name) {
+      if (name.indexOf("part-")) return;
+      var part = document.createElement("script");
+      part.src = configData.modules[name];
+      part.charset = "utf-8";
+      part.async = true;
+      part.onload = function () { partsLeft--; done(); };
+      partsLeft++;
+      withHashFallback(part, part.src, "src", document.head, part.onload);
+      document.head.appendChild(part);
+    });
+
     // Core's optional module for a renderer that builds on it: /config names
     // it (`modules.ext`) for such a template only. Fetched with the
     // template's files (after runtime.js, which init() needs first), so
@@ -2513,6 +2618,12 @@
   }
 
   // ─── Unread badge (in shadow root) ───
+  /** The count as the badge says it: the local kit's button has Persian digits in a Persian widget. */
+  function badgeText(count) {
+    var text = count > 9 ? "9+" : String(count);
+    if (LOCAL_KIT && launcherEl.classList.contains("lk-kit") && widgetLang() === "fa") return persianDigits(text);
+    return text;
+  }
   function setUnreadBadge(count) {
     if (!launcherEl) return;
     var existing = launcherEl.querySelector(".badge");
@@ -2521,12 +2632,8 @@
     if (count > 0) {
       var badge = document.createElement("span");
       badge.className = "badge";
-      badge.textContent = count > 9 ? "9+" : String(count);
-      // The local kit's button: Persian digits in a Persian widget, and one
-      // nudge when the first unread message arrives.
-      if (LOCAL_KIT && kitBadge && widgetLang() === "fa") {
-        badge.textContent = persianDigits(badge.textContent);
-      }
+      badge.textContent = badgeText(count);
+      // The local kit's button: one nudge when the first unread message arrives.
       if (LOCAL_KIT && kitBadge && !(lastUnreadCount > 0)) {
         var nudged = launcherEl;
         nudged.classList.remove("lk-kit-nudge");
@@ -2683,7 +2790,7 @@
       shellContentEl: function () { return shellContentEl; },
       visitorIsNew: function () { return visitorIsNew; },
       online: function () { return availabilityOnline; },
-      warn: warn, log: log, tracks: tracks, vh: vh, recoverPost: recoverPost, lt: lt, widgetLang: widgetLang,
+      warn: warn, log: log, tracks: tracks, consent: function () { return consent; }, vh: vh, recoverPost: recoverPost, lt: lt, widgetLang: widgetLang,
       detectBrowser: detectBrowser, detectOS: detectOS, injectPresentationFonts: injectPresentationFonts,
       onOpenIntent: onOpenIntent, isPhoneViewport: isPhoneViewport, preloadRuntimeForSmart: preloadRuntimeForSmart,
       triggerOpen: triggerOpen, onHistoryChange: onHistoryChange,
@@ -3276,6 +3383,7 @@
               current_page: currentPage(),
               page_title: currentTitle(),
               presence_lease: lease,
+              consent: consent,
             }),
           })
 

@@ -19,6 +19,8 @@ export const SMART_PUBLIC_RULE_LIMIT = 20;
 const MAX_BODY = 400;
 const MAX_TITLE = 80;
 const MAX_CTA = 40;
+/** The originals' limits, by the wire's names. */
+export const SMART_TEXT_MAX = { title: MAX_TITLE, body: MAX_BODY, cta_label: MAX_CTA } as const;
 const RISKY_ELEMENTS = ['script', 'style', 'iframe', 'object', 'embed', 'link', 'meta'];
 
 export function sanitizeSmartText(input: unknown, max = MAX_BODY): string {
@@ -59,6 +61,7 @@ interface SmartRuleSource {
     mode?: unknown;
     action?: string;
     article_slug?: string | null;
+    flow_id?: string | null;
     url?: unknown;
     open_in_new_tab?: unknown;
     dismissible?: unknown;
@@ -94,6 +97,8 @@ export function toPublicSmartRule(row: SmartRuleSource) {
       mode: presentation.mode,
       action: presentation.action || 'none',
       article_slug: presentation.article_slug || null,
+      // Only where it is one: every other rule keeps the bytes it had.
+      ...(presentation.action === 'start_flow' ? { flow_id: presentation.flow_id || null } : {}),
       url: isSafeSmartUrl(presentation.url) ? presentation.url : null,
       open_in_new_tab: presentation.open_in_new_tab !== false,
       dismissible: presentation.dismissible !== false,

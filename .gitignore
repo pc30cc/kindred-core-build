@@ -29,6 +29,9 @@ e2e/harness/.postgrest.conf
 test-results/
 dist-e2e/
 
+# Unsigned plugin packages for test stores (scripts/build-plugin-test-packages.mjs)
+.plugin-packages/
+
 # XcodeGen output — regenerate with: xcodegen generate (ios/Webyar)
 ios/Webyar/*.xcodeproj/
 ios/Webyar/Generated/

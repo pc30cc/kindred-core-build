@@ -30,7 +30,7 @@ export interface ComposerAttachment {
 /** The messages whose send failed, back in the composer. */
 interface Restored {
   /** Each one as it was sent, with its idempotency key, in the order they were sent. */
-  parts: { order: number; text: string; attachmentId: string | null; clientMessageId: string }[];
+  parts: { order: number; text: string; attachmentId: string | null; clientMessageId: string; translated: boolean }[];
 }
 
 /** What a mail has besides its text (`text` is its HTML then). */
@@ -59,7 +59,8 @@ export interface TakenDraft {
   /**
    * One idempotency key per message. A failed one sent again alone and
    * unchanged keeps its key, so it is never delivered twice; anything else is
-   * a new message.
+   * a new message. So is what the person wrote after its translation failed to
+   * go: under the translation's key the server would answer with that message.
    */
   clientMessageId: string;
   /**
@@ -130,13 +131,21 @@ function boxParts({ text, restored }: ComposerDraft): { parts: Restored['parts']
   return { parts: restored.parts, own: text.slice(back.length + 1) };
 }
 
-/** Empties the composer of a thread and hands over what stood in it. */
-export function takeComposerDraft(key: string): TakenDraft {
+/**
+ * What stands in the box is a new message from here on, also where it is one
+ * that came back: the server has a message under its key already, and says so.
+ */
+export function composerDraftIsNew(key: string): void {
+  if (composerDraft(key).restored) updateComposerDraft(key, (now) => ({ ...now, restored: null }));
+}
+
+/** Empties the composer of a thread and hands over what stood in it. `translated`: its translation is what goes out. */
+export function takeComposerDraft(key: string, translated = false): TakenDraft {
   const { text, attachment, restored } = composerDraft(key);
   const order = ++taken;
   const attachmentId = attachment.status === 'ready' ? attachment.attachmentId : null;
   const again = restored?.parts.find((p) => p.text.trim() === text.trim() && p.attachmentId === attachmentId);
-  const clientMessageId = again?.clientMessageId ?? newClientMessageId();
+  const clientMessageId = again && !(again.translated && !translated) ? again.clientMessageId : newClientMessageId();
   const session = epoch;
   updateComposerDraft(key, () => EMPTY);
 
@@ -150,7 +159,7 @@ export function takeComposerDraft(key: string): TakenDraft {
       const keepsOther = now.attachment.status !== 'idle';
       if (keepsOther && attachmentId) homeless = attachment.fileName;
       const { parts: before, own } = boxParts(now);
-      const parts = [...before, { order, text, attachmentId, clientMessageId }].sort((a, b) => a.order - b.order);
+      const parts = [...before, { order, text, attachmentId, clientMessageId, translated }].sort((a, b) => a.order - b.order);
       return {
         text: lines(...parts.map((p) => p.text), own),
         attachment: keepsOther ? now.attachment : file,

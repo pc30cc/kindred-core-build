@@ -95,6 +95,14 @@ const guide: PluginGuide = {
     'WordPress’te **{{label}}** sayfasını açın, **Show the chat widget in the store** işaretini kaldırın ve **Save** düğmesine basın.',
     'Mağaza bağlı kalır; sohbeti istediğiniz zaman yeniden gösterebilirsiniz.',
   ],
+  shopInChat: [
+    'Ürün kartları: **Widget → Alışveriş** bölümünde açın. Asistan bir ürününüzün adını andığında resmi, fiyatı ve stok durumu yanıtın altında, sayfasının bağlantısıyla gösterilir. Fiyat için eklentinin 1.3.0 veya daha yeni bir sürümü gerekir; daha eskisinde kartta fiyat olmaz.',
+    'Sepete ekleme: bunu da **Widget → Alışveriş** bölümünde açın. Sonra WordPress’te **{{label}}** sayfasını açın, **Let visitors add products to their cart from the chat** kutusunu işaretleyip **Save** düğmesine basın. Son olarak bu sayfada **Bağlantıyı kontrol et** düğmesine basın. Eklentinin 1.3.0 veya daha yeni bir sürümü gerekir.',
+    'Ziyaretçi seçenekleri belirler ve onaylar; fiyat ve stok o anda mağazanıza sorulur. Ürün, ziyaretçinin kendi sepetine girer. Asistan kendiliğinden bir şey eklemez; sipariş ve ödeme her zamanki gibi mağazanızda yapılır.',
+    'Seçeneklerinden fazlasını isteyen bir ürün, örneğin bir metin veya dosya, kendi sayfasında sipariş edilir. Kartı o sayfayı açar.',
+    'İndirim kodları: kodu önce WooCommerce’te oluşturun, sonra aynısını **Widget → Alışveriş** bölümüne yazın. Biz onu denetlemeyiz ve sepete uygulamayız: ziyaretçi kopyalar.',
+    'Bunların her biri yalnızca planınız içeriyorsa vardır.',
+  ],
   limits: [
     'Bir çalışma alanına bir WooCommerce mağazası bağlanır. Başka bir mağaza bağlarsanız öncekinin yerini alır.',
     'Asistan yalnızca okur. Sipariş vermez, iptal etmez, para iadesi yapmaz ve kupon oluşturmaz.',

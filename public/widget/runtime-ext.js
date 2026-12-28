@@ -81,8 +81,8 @@
     var shadowRoot = panel.getRootNode();
     var msgInput = chatQ('[data-msg-input]');
     var inputBar = chatQ('[data-input-bar]');
-    var chatEnabled = config.features && config.features.chat !== false;
-    var teamMembers = Array.isArray(config.teamMembers) ? config.teamMembers.slice(0, 4) : [];
+    /** The team as /config last said it (a change of language brings it anew). */
+    function team() { return Array.isArray(config.teamMembers) ? config.teamMembers.slice(0, 4) : []; }
     // The chat view's own parts (runtime.js createChatUI's `x`, same order).
     var qnaState = chatUI.x[0];
     var QNA_COLLAPSED_COUNT = chatUI.x[1];
@@ -169,7 +169,7 @@
         && (m.senderType === 'agent' || m.senderType === 'operator' || m.senderType === 'human');
     }
     function teamMemberOnline(name) {
-      return teamMembers.some(function (m) { return m && m.online && m.name === name; });
+      return team().some(function (m) { return m && m.online && m.name === name; });
     }
     function currentOperator() {
       var cs = chatStore.get();
@@ -194,7 +194,7 @@
     // else the current operator, else the first team member who is online.
     function typingPerson(p) {
       var op = p && typeof p.name == 'string' && p.name.trim() ? { name: p.name.trim().slice(0, 80), avatar: typeof p.avatar == 'string' ? p.avatar : null }
-        : currentOperator() || teamMembers.filter(function (m) { return m && m.online; })[0] || {};
+        : currentOperator() || team().filter(function (m) { return m && m.online; })[0] || {};
       return { name: op.name || '', avatar: op.avatar || null };
     }
     var operatorTyping = null;
@@ -292,9 +292,6 @@
         if (!deriveChatTabState().aiOwnsThread) return;
         showAiThinking();
       } catch (_) {}
-    }
-    function bindTopics(root) {
-      if (feat('topics')) onClick(root, '[data-topic]', function (el) { sendChip(el.getAttribute('data-topic')); });
     }
 
     // After a successful pre-chat submit the thread shows the renderer's
@@ -448,38 +445,9 @@
       var text = homeAskDraft.trim();
       if (!text) return;
       homeAskDraft = '';
-      startConversationWith(text);
+      ctx.startWith(text);
     }
-    // A conversation the visitor opens with their own words (the home ask
-    // field, a topic chip): a new thread (one conversation: the current one,
-    // else a fresh thread), the text sent through the one send path
-    // (identity, connection and pre-chat gates included; a gate keeps it as
-    // the composer draft), and no AI greeting for that thread, which would
-    // otherwise land ahead of the question it is answering. Away (the
-    // leave-a-message form owns the tab), the text pre-fills that form.
-    var introSuppressedEpoch = 0;
-    function startConversationWith(text) {
-      text = String(text || '').trim();
-      if (!text || !chatEnabled) return;
-      function go() {
-        try { ctx.__handoffRequested = false; } catch (_) {}
-        introSuppressedEpoch = ConvEpoch.get();
-        var away = deriveChatTabState().name === 'OFFLINE_CONTACT';
-        if (away) ctx.__quotaDraft = text;
-        else {
-          setDraftFor(currentDraftKey(), text);
-          // Through Core's own draft path, so a gate that keeps the text
-          // shows it as a draft (send button, height), not a bare value.
-          restoreDraftToInput();
-        }
-        switchTab('chat');
-        if (!away) trySend();
-      }
-      // Core picks the thread (it may wait for the list), greets none, then this.
-      if (ctx.convNav) { ctx.convNav.goCurrent({ noIntro: true, then: go }); return; }
-      try { if (chatUI.startNewConversation) chatUI.startNewConversation(); } catch (_) {}
-      go();
-    }
+    // The home ask field's words open a conversation (Core's ctx.startWith).
     wrap('homeHtml', function (orig, vm) {
       if (feat('visitorName')) {
         var contactName = String(((identityStore.get() || {}).contact || {}).name || '').trim();
@@ -509,7 +477,7 @@
     // the focus and caret are put back.
     var KB_SEARCH_MIN = 2;
     var KB_SEARCH_TIMEOUT = 8000;
-    var searchCache = {};
+    var searchCache = {}; // by language and query
     var searchDebounce = null;
     var searchInFlight = false;
     var searchComposing = false;
@@ -586,8 +554,8 @@
       }
       searchDebounce = setTimeout(searchNow, 300);
     }
-    function showResults(results) {
-      kbStore.set({ searchResults: results });
+    function showResults(results, ok) {
+      kbStore.set({ searchResults: results, searchError: !ok });
       // An article opened meanwhile stays open; back shows these results.
       if (kb.article || kb.loading) return;
       kb.view = 'results';
@@ -597,7 +565,9 @@
       searchDebounce = null;
       var q = kb.query.trim();
       if (q.length < KB_SEARCH_MIN) return;
-      if (Object.prototype.hasOwnProperty.call(searchCache, q)) { showResults(searchCache[q]); return; }
+      var lang = ctx.locale;
+      var key = lang + ' ' + q;
+      if (Object.prototype.hasOwnProperty.call(searchCache, key)) { showResults(searchCache[key], true); return; }
       if (searchInFlight) return;
       searchInFlight = true;
       if (kb.view !== 'searching' && !kb.article) { kb.view = 'searching'; paintSearchState(); }
@@ -616,10 +586,10 @@
         settled = true;
         clearTimeout(guard);
         searchInFlight = false;
-        if (ok) searchCache[q] = results;
+        if (ok) searchCache[key] = results;
         var latest = kb.query.trim();
-        if (latest === q) { showResults(results); return; }
-        // The visitor kept typing: run the query they have now.
+        if (latest === q && lang === ctx.locale) { showResults(results, ok); return; }
+        // The visitor kept typing, or reads another language: run the query they have now.
         if (latest.length >= KB_SEARCH_MIN && !searchDebounce) searchNow();
       }
       ModuleLoader.loadFor(ctx, 'kb', 'runtime-kb.js', function () {
@@ -630,7 +600,7 @@
           apiBase: ctx.apiBase,
           workspaceId: ctx.workspaceId,
           sessionToken: ctx.sessionToken,
-          locale: ctx.locale,
+          locale: lang,
           query: q,
           limit: 8,
           // Word by word, ranked (the help center keeps its phrase search).
@@ -757,7 +727,11 @@
     }
     function bindPrechatSkip(root) {
       if (!feat('prechatOperator')) return;
+      // The renderer knows its own fields only: with one of the workspace's required there is no "No thanks".
+      var own = ctx.config.forms && ctx.config.forms.prechat;
+      var must = !!own && own.fields.some(function (f) { return f.required; });
       each(root, '[data-prechat-skip]', function (el) {
+        if (must) { el.parentNode.removeChild(el); return; }
         if (el.__gsSkip) return;
         el.__gsSkip = true;
         el.addEventListener('click', function (ev) {
@@ -853,7 +827,7 @@
     // canonical-name fallback) is refused by its id and version, and then
     // neither is used and their features stay off. If the renderer was
     // asked for a surface before they were in, Core repaints once.
-    var LATE_V = 3;
+    var LATE_V = 4;
     var registry = window.__gs_presentation_registry;
     var desc = registry && typeof registry.resolve === 'function' ? registry.resolve(config.templateId) : null;
     var lateFile = typeof P.extend === 'function' && desc && desc.extras;
@@ -873,7 +847,7 @@
       renderBody: renderBody, renderHome: renderHome, switchTab: switchTab, deriveChatTabState: deriveChatTabState,
       trySend: trySend, applyComposerState: applyComposerState, syncAttachButton: syncAttachButton, showPrechatSummary: showPrechatSummary,
       feat: feat, each: each, onClick: onClick, wrap: wrap, currentOperator: currentOperator,
-      startConversationWith: startConversationWith, loadLatePack: loadLatePack, paintChatHeader: repaintChatHeader,
+      startConversationWith: ctx.startWith, loadLatePack: loadLatePack, paintChatHeader: repaintChatHeader,
       /** Registers `fn` on hook `name` (one runtime.js runs); false for any other name. */
       on: function (name, fn) {
         var table = lateHooks || lateTaking;
@@ -994,6 +968,16 @@
       var tab = key != null && tabsFor(key)[0];
       if (tab) { try { tab.focus({ preventScroll: true }); } catch (_) {} }
     });
+    // On a touch screen the line tapped shows its actions (`.is-on`): not every
+    // browser leaves a tapped element hovered. A link or button in the bubble
+    // does its own work.
+    panel.addEventListener('click', function (ev) {
+      var target = ev.target;
+      if (!target.closest || !window.matchMedia || !window.matchMedia('(hover: none)').matches || target.closest('.msg-actions')) return;
+      each(panel, '.msg-line.is-on', function (el) { el.classList.remove('is-on'); });
+      var line = !target.closest('a, button, input, textarea, audio, video') && target.closest('.msg-line');
+      if (line) line.classList.add('is-on');
+    });
     // A thread whose history starts loading has no assigned operator until
     // that history says so.
     var historyWasLoading = !!chatStore.get().historyLoading;
@@ -1069,20 +1053,8 @@
           });
         }
         if (feat('homeAsk') || feat('kbSearch')) bindHomeFields(homeKeep);
-        // A topic (the track-order row is one) starts one conversation: a
-        // second press on the home it left behind does nothing.
-        if (feat('topics')) onClick(root, '[data-topic]', function (el) { if (el.isConnected) startConversationWith(el.getAttribute('data-topic')); });
       },
       conv: mapConversation,
-      noIntro: function () { return introSuppressedEpoch === ConvEpoch.get(); },
-
-      // Core's late composer focus (after the identity answer, after an
-      // open) leaves a control of the panel the visitor is already on; not
-      // `core`, the one Core focused itself (or found focused at the open).
-      autofocus: function (core) {
-        var a = shadowRoot.activeElement;
-        return !!a && a !== core && a !== msgInput && a !== panel && panel.contains(a);
-      },
 
       // ── the thread ──
       chip: function (question) {
@@ -1093,11 +1065,9 @@
       empty: function (root) {
         if (!emptyVmGiven) return;
         wireQnaChips(root);
-        bindTopics(root);
         wirePrechatSummary(root);
       },
       wired: function (root) {
-        bindTopics(root);
         if (feat('operatorTyping')) {
           // Once on screen a typing row does not replay its entrance.
           var row = root.querySelector('.typing-row');
@@ -1125,6 +1095,8 @@
         return on;
       },
       locked: function () { return composerLocked; },
+      // Another language is spoken from now on (`a`: the composer's text in it).
+      language: repaintChatHeader,
       // The renderer's "your details" card takes the form's place.
       prechat: showPrechatSummary,
 
@@ -1159,6 +1131,8 @@
           });
           (s.categories || []).forEach(function (c, i) {
             var row = vm.categories[i];
+            // (Its words follow the visitor's language.)
+            if (currentCategory && c.id === currentCategory.id) { currentCategory.name = c.name; currentCategory.description = c.description || ''; }
             row.id = c.id;
             row.icon = c.icon || null;
             row.count = countByCat[c.id] = c.article_count != null ? +c.article_count || 0 : countByCat[c.id] || 0;

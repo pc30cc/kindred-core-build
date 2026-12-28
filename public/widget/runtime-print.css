@@ -1,0 +1,33 @@
+/*
+ * The printed conversation (runtime-print.js): the only stylesheet of its own
+ * document, beside the widget's fonts. Black on white, for paper: nothing
+ * here needs a background, which browsers leave out of a print.
+ */
+@page { margin: 16mm 14mm; }
+/* Chromium writes the page's address and the day into the margins above and
+   below, whichever document is printed. There the sheet has none, so nothing
+   is written, and the text keeps the distance itself, on every sheet. */
+@supports (box-decoration-break: clone) and (-webkit-app-region: none) {
+  @page { margin: 0 14mm; }
+  .gs-doc body { padding: 16mm 0; box-decoration-break: clone; }
+}
+/* The faces as the widget has them (presentation-default.css): Persian is
+   IRANSans only, and what IRANSans has a part of is in the device's own. */
+.gs-doc { color: #111; background: #fff; font: 11pt/1.7 'InterWY', 'IRANSansWY', system-ui, sans-serif; }
+.gs-doc[lang='fa'] { font-family: 'IRANSansWY', Tahoma, sans-serif; }
+.gs-doc:is(:lang(ar), :lang(ur), :lang(he), :lang(hi), :lang(zh), :lang(ja), :lang(ko)) { font-family: 'InterWY', system-ui, sans-serif; }
+.gs-doc :is(body, h1, h2, p) { margin: 0; }
+.gs-doc-head { margin-bottom: 14pt; padding-bottom: 9pt; border-bottom: 1px solid #aaa; }
+.gs-doc h1 { font-size: 16pt; line-height: 1.5; }
+.gs-doc h2 { margin: 16pt 0 8pt; font-size: 10pt; break-after: avoid; }
+.gs-doc :is(time, .gs-doc-head p, .gs-doc-line, .gs-doc-file) { color: #444; font-size: 9.5pt; }
+.gs-doc .gs-doc-older { color: #111; }
+/* Who wrote is told by the bar too: solid the visitor, light the team. */
+.gs-doc-row { margin-bottom: 11pt; padding-inline-start: 9pt; border-inline-start: 2px solid #bbb; break-inside: avoid; }
+.gs-doc-row[data-who='visitor'] { border-inline-start-color: #111; }
+/* More than twelve lines: it may go on on the next sheet, never by a line or two. */
+.gs-doc-long { break-inside: auto; }
+.gs-doc-who { break-after: avoid; }
+.gs-doc .gs-doc-line { margin-bottom: 11pt; break-inside: avoid; }
+/* Each paragraph reads by its own first letter and stays on the document's side, as in the chat. */
+.gs-doc-text { white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; orphans: 3; widows: 3; text-align: -webkit-match-parent; text-align: match-parent; }

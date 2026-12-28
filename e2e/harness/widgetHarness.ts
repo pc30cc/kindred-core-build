@@ -47,8 +47,10 @@ export function resolveChromium(): string | undefined {
   for (const root of ['/opt/ms-playwright', '/opt/pw-browsers']) {
     if (!existsSync(root)) continue;
     for (const dir of readdirSync(root).filter((d) => d.startsWith('chromium-')).sort().reverse()) {
-      const candidate = path.join(root, dir, 'chrome-linux', 'chrome');
-      if (existsSync(candidate)) return candidate;
+      for (const sub of ['chrome-linux', 'chrome-linux64']) {
+        const candidate = path.join(root, dir, sub, 'chrome');
+        if (existsSync(candidate)) return candidate;
+      }
     }
   }
   return undefined;

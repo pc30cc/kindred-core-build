@@ -98,6 +98,12 @@ describe('the ranked search of the whole shop (migration 378b)', () => {
     expect(rows.map((r) => r.sku)).toEqual(['B']);
   });
 
+  it.each(['ヘッドホン ２００', 'हेडफ़ोन २००', 'headphones 200'])('a model number is asked for in Latin, Japanese and Hindi digits, however it was typed: %s', async (text) => {
+    rankedRows = [];
+    await searchIndexedProducts(CONFIG, CONN, { text });
+    expect((captured.rpc!.args as { p_words: string[] }).p_words).toEqual(expect.arrayContaining(['200', '２００', '२००']));
+  });
+
   it('is not asked when there is no text to rank by', async () => {
     candidateRows = [product('A', 'هدفون')];
     await searchIndexedProducts(CONFIG, CONN, { limit: 5 });

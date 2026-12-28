@@ -56,6 +56,11 @@ export interface AIRequest {
    * deadline and one more attempt (docs/operations/AI_MODELS.md).
    */
   latencyClass?: 'interactive' | 'background';
+  /**
+   * A tighter failover budget for this one call (Core only; never sent to the
+   * runtime): each value lowers the route's own and never raises it.
+   */
+  budget?: { deadlineMs: number; maxAttempts: number };
   /** Force JSON object response (OpenAI/compatible: response_format json_object). */
   jsonMode?: boolean;
   /** Optional OpenAI-compatible function tools for structured output. */

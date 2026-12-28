@@ -10,6 +10,9 @@
 
 .ccw-presentation-default { --font: 'InterWY', 'IRANSansWY', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
 .ccw-presentation-default[dir="rtl"] { --font: 'IRANSansWY', 'InterWY', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+/* The Latin face, then the device's own: IRANSans has only part of the Arabic
+   script, so a sentence in one of these would be drawn half in it. */
+.ccw-presentation-default.ccw-root:is(:lang(ar), :lang(ur), :lang(he), :lang(hi), :lang(zh), :lang(ja), :lang(ko)) { --font: 'InterWY', system-ui, 'Segoe UI', Tahoma, 'Noto Sans', 'Noto Sans Arabic', sans-serif; }
 
 /* The credit's mark (the Iran region's footer lockup, drawn inline). */
 .pw .wm { width: 11px; height: 15px; color: var(--ink-2); }

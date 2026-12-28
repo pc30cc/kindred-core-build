@@ -19,6 +19,8 @@ import {
   baseSettings, enText, resetStore, serverCopy, store, type Patch,
 } from './helpers/personaPage';
 
+// Its own test: src/test/contentTranslation/translateLink.test.tsx.
+vi.mock('@/features/contentTranslation/TranslateLink', () => ({ TranslateLink: () => null }));
 vi.mock('@/i18n', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/i18n')>();
   const { enText: t } = await import('./helpers/personaPage');
@@ -38,6 +40,8 @@ vi.mock('@/hooks/usePlatformRegion', async () => {
 });
 // The AI model card has its own tests (aiModelChoiceCard.test.tsx) and its own query.
 vi.mock('@/pages/app/ai-agent/persona/ModelChoiceSection', () => ({ ModelChoiceSection: () => null }));
+// So has the card of the answer languages (answerLanguagesCard.test.tsx).
+vi.mock('@/pages/app/ai-agent/persona/AnswerLanguagesSection', () => ({ AnswerLanguagesSection: () => null }));
 vi.mock('@/hooks/useWorkspaceAlerts', () => ({ useAiCreditUsedUp: () => false }));
 vi.mock('@/hooks/useAiAgent', async () => {
   const React = await import('react');
@@ -151,13 +155,22 @@ describe('allowed languages', () => {
     expect(await save()).toEqual({ allowed_locales: [] });
   });
 
-  it('a listed code the platform does not offer is kept when the owner narrows the list', async () => {
+  it('a listed language the platform does not offer now is kept when the owner narrows the list', async () => {
+    resetStore(baseSettings({ allowed_locales: ['tr'] }));
+    store.locales = ['fa', 'en'];
+    await renderPage();
+    openGroup('languages');
+    fireEvent.click(checkbox('English'));
+    expect(await save()).toEqual({ allowed_locales: ['fa', 'tr'] });
+  });
+
+  it('a stored code that is no language of the list goes with the next change: the server would refuse the whole save', async () => {
     resetStore(baseSettings({ allowed_locales: ['fa', 'ar'] }));
     store.locales = ['fa', 'en', 'tr'];
     await renderPage();
     openGroup('languages');
     fireEvent.click(checkbox('English'));
-    expect(await save()).toEqual({ allowed_locales: ['fa', 'en', 'ar'] });
+    expect(await save()).toEqual({ allowed_locales: ['fa', 'en'] });
   });
 
   it('an unrelated edit never resends allowed_locales', async () => {

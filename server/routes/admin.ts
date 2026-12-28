@@ -50,6 +50,8 @@ import { adminMacosAppRouter } from './adminMacosApp.js';
 import { adminNotificationsRouter } from './adminNotifications.js';
 import { adminNotificationEmailRouter } from './adminNotificationEmail.js';
 import { adminWidgetCatalogRouter } from './adminWidgetCatalog.js';
+import { adminVisitorLanguagesRouter } from './adminVisitorLanguages.js';
+import { adminWidgetBookingRouter } from './adminWidgetBooking.js';
 import { adminAiModelsRouter } from './adminAiModels.js';
 import { normalizePhoneForEdition } from '../services/phoneVerification/phone.js';
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
@@ -187,6 +189,10 @@ adminRouter.use('/notification-email', adminNotificationEmailRouter);
 // Chat widget template catalog of the running edition: enabled templates,
 // display names, order, option defaults, the default (super admin only)
 adminRouter.use('/widget-catalog', adminWidgetCatalogRouter);
+// The languages visitors may read the widgets in, per edition (super admin only)
+adminRouter.use('/visitor-languages', adminVisitorLanguagesRouter);
+// The page the platform's own widget opens for "book a time", per edition (super admin only)
+adminRouter.use('/widget-booking', adminWidgetBookingRouter);
 
 // Phase 3 — observability (super admin only)
 adminRouter.use('/metrics', adminMetricsRouter);

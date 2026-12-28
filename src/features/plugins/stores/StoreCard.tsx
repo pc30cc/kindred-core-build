@@ -7,6 +7,9 @@ import { runsPreviousBuild } from '@/components/plugins/pluginDownloads';
 import { Panel, SectionHeading, StatusChip } from '@/features/calls/callCenterUi';
 import { useTranslation } from '@/i18n';
 import { formatDateTime } from '@/lib/date';
+import { usePlanAccess } from '@/hooks/useEntitlements';
+import { CART_SINCE, cartState, hasCards } from '@/features/widgetShop/cartStores';
+import { shopWords } from '@/features/widgetShop/words';
 import type { PluginBlockReason } from '../../../../shared/plugins/state';
 import { PluginSwitch } from '../PluginSwitch';
 import { FactList, type Fact } from '../ui';
@@ -14,6 +17,7 @@ import type { StoreConnection, StoreFeatures, StoreProvider } from './api';
 import { StoreActions } from './StoreActions';
 import { StoreNotices } from './StoreNotices';
 import { StorePermissions } from './StorePermissions';
+import { WIDGET_CART_KEY } from '../../../../shared/visitorWidgetPlanKeys';
 import { copiesProducts, healthLook, isCopyDue, lastCheckOf, needsUpdate, storeName } from './storeState';
 
 export function StoreCard({ workspaceId, provider, store, oneOfSeveral, features, stopped, blockedReason, packagePath, refresh }: {
@@ -62,7 +66,7 @@ export function StoreCard({ workspaceId, provider, store, oneOfSeveral, features
         </div>
       )}
       <StoreNotices provider={provider} store={store} off={off} packagePath={packagePath} />
-      <StoreFacts provider={provider} store={store} off={off} />
+      <StoreFacts workspaceId={workspaceId} provider={provider} store={store} off={off} />
       <StoreActions
         workspaceId={workspaceId}
         provider={provider}
@@ -77,10 +81,13 @@ export function StoreCard({ workspaceId, provider, store, oneOfSeveral, features
   );
 }
 
-function StoreFacts({ provider, store, off }: { provider: StoreProvider; store: StoreConnection; off: boolean }) {
+function StoreFacts({ workspaceId, provider, store, off }: { workspaceId: string; provider: StoreProvider; store: StoreConnection; off: boolean }) {
   const { t, locale } = useTranslation();
   const version = (label: string, value: string | null | undefined): Fact | false => !!value && { label, value, code: true };
   const checkedAt = lastCheckOf(store);
+  // What the visitors' cart still needs of the store (Widget → Shopping), where the plan has it.
+  const cartPlanned = usePlanAccess(workspaceId).feature(WIDGET_CART_KEY);
+  const w = shopWords(t, locale);
 
   const lastCopy = () => {
     const { sync } = store;
@@ -118,6 +125,10 @@ function StoreFacts({ provider, store, off }: { provider: StoreProvider; store: 
         copiesProducts(provider) && store.sync !== undefined && !(off && isCopyDue(store)) && {
           label: t('plugins.stores.facts.lastCopy'),
           value: lastCopy(),
+        },
+        !off && cartPlanned && hasCards(provider) && {
+          label: w('stores.fact.label'),
+          value: w(`stores.fact.${cartState(store)}`, { version: CART_SINCE[provider] }),
         },
       ]}
     />

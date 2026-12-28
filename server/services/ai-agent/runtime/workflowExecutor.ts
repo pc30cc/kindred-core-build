@@ -26,14 +26,14 @@ import {
   type StepCapability,
   type WorkflowHostCapabilities,
 } from './workflowRuntime.js';
-import { pickStepMessage, type NormalizedWorkflowStep } from './workflowSteps.js';
+import { pickStepMessage, workflowTexts, type NormalizedWorkflowStep, type WorkflowText } from './workflowSteps.js';
+import { automaticMessage } from './automationTexts.js';
 import { insertAiMessage, deriveAgentDisplay } from '../responder.js';
 import { commitNeedsHuman, routeAfterHandoff, type HandoffCommit } from '../handoffState.js';
 import { readConversationHold } from '../conversationHold.js';
-import { pickHandoffAckMessage } from './templates.js';
+import { handoffAckMessage } from './templates.js';
 import { addConversationTag } from './conversationTags.js';
 import { patchConversationMetadata } from '../../conversationMetadata.js';
-import { textMatchesLocale } from '../../platformRegion.js';
 
 export interface WorkflowExecutorContext {
   config: ServerConfig;
@@ -102,12 +102,17 @@ async function executeSendMessage(
   workflow: { id: string; name: string },
   step: NormalizedWorkflowStep,
   isQuestion: boolean,
+  evalCtx: RuntimeEvaluationContext,
+  text: WorkflowText | undefined,
 ): Promise<{ messageId: string | null; stopAi: boolean; reason: string }> {
-  const body = pickStepMessage(step.payload, ctx.responseLanguage, ctx.inputLanguage || undefined);
-  if (!body) return { messageId: null, stopAi: false, reason: 'empty_message' };
-  // A text in one language only is not sent to a visitor who reads another,
-  // the rule a trigger's message follows (triggerRuntime.ts).
-  if (!textMatchesLocale(body, ctx.responseLanguage)) return { messageId: null, stopAi: false, reason: 'language_mismatch' };
+  // The rule a trigger's message follows (automationTexts.ts).
+  const said = automaticMessage(
+    { ...evalCtx, responseLanguage: ctx.responseLanguage },
+    { kind: 'ai_workflow', itemId: workflow.id, field: text?.field ?? '', original: text?.original ?? null },
+    pickStepMessage(step.payload, ctx.responseLanguage, ctx.inputLanguage || undefined),
+  );
+  if ('reason' in said) return { messageId: null, stopAi: false, reason: said.reason };
+  const { body } = said;
   const display = deriveAgentDisplay(ctx.settings);
   // ask_question defaults stopAi=true; send_message defaults stopAi=false.
   const continueAi = step.payload.continue_ai === true ? true
@@ -151,7 +156,7 @@ async function executeHandoff(
   if (commit.held) return { messageId: null, outcome: commit.held === 'person' ? 'human_takeover' : 'already_done' };
   if (!commit.ok) return { messageId: null, outcome: 'handoff_commit_failed' };
   const display = deriveAgentDisplay(ctx.settings);
-  const ack = pickHandoffAckMessage(ctx.settings, ctx.responseLanguage);
+  const ack = await handoffAckMessage(ctx.config, ctx.settings, ctx.responseLanguage);
   const inserted = await insertAiMessage(ctx.config, {
     workspaceId: ctx.workspaceId,
     conversationId: ctx.conversationId,
@@ -270,6 +275,7 @@ export async function executeMatchedWorkflows(
 
   for (const match of matchResult.matches) {
     const wf = { id: match.workflow.id, name: match.workflow.name };
+    const texts = workflowTexts(match.workflow.steps_json);
     let executedAny = false;
 
     for (const step of match.normalizedSteps) {
@@ -299,7 +305,7 @@ export async function executeMatchedWorkflows(
       }
       try {
         if (step.actionType === 'send_message' || step.actionType === 'ask_question') {
-          const r = await executeSendMessage(ctx, wf, step, step.actionType === 'ask_question');
+          const r = await executeSendMessage(ctx, wf, step, step.actionType === 'ask_question', evalCtx, texts.find((t) => t.stepIndex === step.stepIndex));
           if (r.messageId) out.insertedMessageIds.push(r.messageId);
           base.messageId = r.messageId;
           base.reason = r.reason;

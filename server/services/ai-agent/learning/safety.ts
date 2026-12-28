@@ -5,6 +5,7 @@
  * become candidates. Pure functions, no IO.
  */
 
+import { asciiDigits } from '../../../../shared/asciiDigits.js';
 import { carriesCredential } from '../../../lib/credentialShapes.js';
 
 const TOO_SHORT_MIN_CHARS = 12;
@@ -27,9 +28,9 @@ const SENSITIVE_VALUES = [
   /\b\d{4}[\s\u200c-]?\d{4}[\s\u200c-]?\d{4}[\s\u200c-]?\d{4}\b/,   // credit-card-like
 ];
 
-/** A card number or a key itself, in Latin, Persian or Arabic digits. */
+/** A card number or a key itself, in the digits of any keyboard. */
 function carriesSensitiveValue(text: string): boolean {
-  const latin = text.replace(/[۰-۹٠-٩]/g, (d) => String(d.charCodeAt(0) & 15));
+  const latin = asciiDigits(text);
   return SENSITIVE_VALUES.some((p) => p.test(latin)) || carriesCredential(latin);
 }
 

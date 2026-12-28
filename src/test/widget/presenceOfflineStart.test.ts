@@ -350,7 +350,7 @@ describe('a template whose chat header shows the presence line (t1), away at loa
 });
 
 describe('V-17: the team\'s state is read again while the visitor has the panel open', () => {
-  it('every few minutes the server is asked (GET /api/widget/availability); its answer moves the widget from the form to the chat, and the header\'s line with it', async () => {
+  it('once a minute the server is asked (GET /api/widget/availability); its answer moves the widget from the form to the chat, and the header\'s line with it', async () => {
     const start = new Date(2026, 9, 19, 8, 58);
     vi.useFakeTimers({ toFake: ['Date'], now: start });
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
@@ -370,13 +370,13 @@ describe('V-17: the team\'s state is read again while the visitor has the panel 
       },
     });
     expect(drewForm(h)).toBe(true);
-    // A minute on: not yet (the page's own answer is fresh).
-    vi.setSystemTime(new Date(start.getTime() + 60_000));
+    // Half a minute on: not yet (the page's own answer is fresh).
+    vi.setSystemTime(new Date(start.getTime() + 30_000));
     recheck!();
     await flush(10);
     expect(asked).toEqual([]);
-    // Three minutes on, the team opened at 9:00.
-    vi.setSystemTime(new Date(start.getTime() + 3 * 60_000 + 1000));
+    // A minute on, the team opened.
+    vi.setSystemTime(new Date(start.getTime() + 60_000));
     recheck!();
     await flush(20);
     expect(asked).toHaveLength(1);
@@ -387,11 +387,11 @@ describe('V-17: the team\'s state is read again while the visitor has the panel 
     expect(h.q('[data-fb="message"]')).toBeNull();
     expect(inputBar(h).style.display).not.toBe('none');
     // The chat header carries both reply-time lines; its stylesheet shows the
-    // away one while the header's presence says offline (no "replies in a
-    // few minutes" over an away team any more).
+    // away one while the header's presence says offline. No time was measured:
+    // the online word, and no promise.
     const env = h.env().t as (k: string) => string;
     expect(Array.from(h.shadow.querySelectorAll('.wy-head-chat .wy-head-sub')).map((e) => [e.className, e.textContent]))
-      .toEqual([['wy-head-sub', env('homeReplyFast')], ['wy-head-sub wy-sub-off', env('homeReplySlow')]]);
+      .toEqual([['wy-head-sub', env('availOnline')], ['wy-head-sub wy-sub-off', env('homeReplySlow')]]);
   });
 
   it('a form being filled in is never repainted away under the visitor', async () => {

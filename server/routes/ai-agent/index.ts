@@ -35,6 +35,8 @@ import { automationRouter } from './automation.js';
 import { internalQaRouter } from './internalQa.js';
 import { humanGuidanceRouter } from './humanGuidance.js';
 import { modelChoiceRouter } from './modelChoice.js';
+import { answerLanguagesRouter } from './answerLanguages.js';
+import { translationRouter } from './translation.js';
 
 export const aiAgentRouter: Router = express.Router();
 
@@ -115,5 +117,9 @@ aiAgentRouter.use(automationRouter);
 aiAgentRouter.use(internalQaRouter);
 // The workspace's own AI model (plan key ai_model_choice).
 aiAgentRouter.use(modelChoiceRouter);
+// The languages the AI answers visitors in (plan key ai_multilingual_answers).
+aiAgentRouter.use(answerLanguagesRouter);
+// Two-way translation of a website conversation (plan key ai_message_translation).
+aiAgentRouter.use(translationRouter);
 // vNext — private operator → AI guidance for a single conversation.
 aiAgentRouter.use(humanGuidanceRouter);

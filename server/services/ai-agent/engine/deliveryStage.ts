@@ -174,6 +174,8 @@ export async function runDeliveryStage(
       // Only this insert (the auto reply) carries the order card; handoff,
       // intro, limit and suggestion messages never do.
       orderCard: generation.orderCard ?? null,
+      // Nor do they carry a product or a coupon to draw.
+      shop: generation.shop ?? null,
     });
     if (!inserted.id) {
       const failFinal = await finalizeRun(config, runId, {

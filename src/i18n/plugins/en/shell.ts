@@ -163,6 +163,7 @@ export const pluginsShellEn = {
     requirements: 'Before you start',
     steps: 'Step by step',
     check: 'How to know it works',
+    shopInChat: 'Shopping in the chat',
     hideChat: 'Hide the chat on your site',
     update: 'Updating',
     turnOff: 'When you switch it off',

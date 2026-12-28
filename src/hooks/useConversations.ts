@@ -2,8 +2,10 @@ import { useCallback, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { keepPreviousForSame } from '@/lib/keepPreviousForSame';
 import type { Conversation, ConversationMessage } from '@/types/models';
+import type { TranslationView } from '../../shared/messageTranslation';
 import type { MissingFile } from '../../shared/channels/missingFile';
 import type { DeliveryFailureReason } from '../../shared/channels/deliveryFailure';
+import type { ConversationTicket } from '../../shared/visitorTickets';
 import { composerDraftsEpoch } from '@/lib/composerDrafts';
 import { conversationsApi, type InboxUnread, type PostSendAction } from '@/lib/conversations-api';
 import { dedupeById } from '@/realtime/dedupe';
@@ -82,6 +84,8 @@ export type InboxListRow = Conversation & {
     delivery_failure?: DeliveryFailureReason | null;
   } | null;
   unread_count?: number;
+  /** The visitor's ticket this conversation is; absent for every other one, and on a locked row. */
+  ticket?: ConversationTicket | null;
   visitor_os?: string | null;
   visitor_device?: string | null;
   visitor_country_code?: string | null;
@@ -370,6 +374,8 @@ export type ConversationMessageWithAttachment = ConversationMessage & {
   reactions?: MessageReaction[];
   /** A visitor's message this operator may react to (the visitor sees reactions). */
   can_react?: boolean;
+  /** In a translated conversation: a visitor's message in the reader's language, or what an operator wrote of a translated reply. */
+  translation?: TranslationView | null;
 };
 
 
@@ -379,6 +385,8 @@ type ThreadMessage = ConversationMessageWithAttachment & { id: string; created_a
 export const threadOlderKey = (conversationId: string | undefined) => ['messages-older', conversationId] as const;
 /** Whether the conversation's channel is disconnected, as the thread's last read said. */
 const threadChannelOffKey = (conversationId: string | undefined) => ['messages-channel-off', conversationId] as const;
+/** Whether translation is on in it (null: the server could not read that), as the thread's last read said. */
+const threadTranslatedKey = (conversationId: string | undefined) => ['messages-translated', conversationId] as const;
 
 const sameCursor = (a: ThreadCursor | null | undefined, b: ThreadCursor | null | undefined) =>
   (a?.before ?? null) === (b?.before ?? null) && (a?.before_id ?? null) === (b?.before_id ?? null);
@@ -421,6 +429,7 @@ export function useConversationMessages(conversationId: string | undefined) {
       );
       qc.setQueryData(threadOlderKey(conversationId), merged.older);
       qc.setQueryData(threadChannelOffKey(conversationId), page.channel_disconnected === true);
+      qc.setQueryData(threadTranslatedKey(conversationId), page.translation_on === undefined ? false : page.translation_on);
       return merged.rows as ConversationMessageWithAttachment[];
     },
     select: (rows) => dedupeById(rows as ThreadMessage[]),
@@ -436,6 +445,12 @@ export function useConversationMessages(conversationId: string | undefined) {
   const { data: channelOff } = useQuery<boolean>({
     queryKey: threadChannelOffKey(conversationId),
     queryFn: () => qc.getQueryData<boolean>(threadChannelOffKey(conversationId)) ?? false,
+    enabled: false,
+    staleTime: Infinity,
+  });
+  const { data: translated } = useQuery<boolean | null>({
+    queryKey: threadTranslatedKey(conversationId),
+    queryFn: () => qc.getQueryData<boolean | null>(threadTranslatedKey(conversationId)) ?? false,
     enabled: false,
     staleTime: Infinity,
   });
@@ -482,7 +497,7 @@ export function useConversationMessages(conversationId: string | undefined) {
       setLoadingFor((now) => (now === cid ? null : now));
     }
   }, [qc, conversationId]);
-  return { ...query, channelOff: !!channelOff, hasOlder: !!older, loadingOlder: !!conversationId && loadingFor === conversationId, loadOlder };
+  return { ...query, channelOff: !!channelOff, translated, hasOlder: !!older, loadingOlder: !!conversationId && loadingFor === conversationId, loadOlder };
 }
 
 /**
@@ -540,6 +555,12 @@ export interface ReplyToSend {
   postSendAction?: PostSendAction;
   /** The server sends a message once per key: the same key only for the same message again. */
   clientMessageId: string;
+  /** `body` is this translation of what the operator wrote (useThreadTranslation). */
+  translationId?: string;
+  /** One of the workspace's chat forms, in place of `body` and a file. */
+  formId?: string;
+  /** One of the workspace's discount codes, likewise. */
+  couponId?: string;
   /** It was refused, or its answer never came. */
   onFailed: (error: unknown) => void;
 }
@@ -567,7 +588,7 @@ const lastReply = new Map<string, Promise<unknown>>();
 export function useSendMessage() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ workspaceId, conversationId, body, attachmentId, postSendAction, clientMessageId }: ReplyToSend) => {
+    mutationFn: ({ workspaceId, conversationId, body, attachmentId, postSendAction, clientMessageId, translationId, formId, couponId }: ReplyToSend) => {
       const session = composerDraftsEpoch();
       const send = async () => {
         // Signed out while it waited its turn: it is nobody else's to send.
@@ -575,10 +596,10 @@ export function useSendMessage() {
         return conversationsApi.sendMessage({
           workspace_id: workspaceId,
           conversation_id: conversationId,
-          body,
-          attachment_id: attachmentId ?? null,
+          ...(formId ? { form_id: formId } : couponId ? { coupon_id: couponId } : { body, attachment_id: attachmentId ?? null }),
           post_send_action: postSendAction ?? 'none',
           client_message_id: clientMessageId,
+          ...(translationId ? { translation: { id: translationId } } : {}),
           metadata: { source: 'inbox' },
         });
       };

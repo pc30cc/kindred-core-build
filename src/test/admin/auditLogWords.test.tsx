@@ -63,13 +63,14 @@ describe('every name the platform writes has words', () => {
     'platform_call_center.update', 'map_geo.settings.update', 'map_geo.maxmind.update_requested', 'push.dispatch_log.purge',
     'admin.ai_billing.price_published', 'admin.ai_billing.exchange_rate_changed', 'admin.ai_billing.multiplier_changed', 'admin.ai_billing.mode_changed',
     'admin.ai_model.price_published', 'admin.ai_model.suggestions_imported', 'admin.ai_provider.imported', 'admin.ai_provider.key_removed',
-    'admin.ai_legacy_key.removed', 'admin.ai_profile.measured', 'admin.ai_profile.public_prices', 'ai.model_choice.update',
+    'admin.ai_legacy_key.removed', 'admin.ai_profile.measured', 'admin.ai_profile.public_prices', 'ai.model_choice.update', 'ai_answer_languages_updated',
     'billing.admin_adjust', 'billing.card_transfer_approved', 'widget_settings.debug_mode_changed', 'call_recording.legal_hold.enable',
+    'admin.visitor_languages.changed', 'admin.visitor_mail_languages.changed',
   ];
   const TABLES = [
-    'platform_branding', 'app_runtime_config', 'ai_platform_providers', 'ai_billing', 'billing_gateway', 'billing_plan', 'billing_account',
+    'ai_agent_settings', 'platform_branding', 'app_runtime_config', 'ai_platform_providers', 'ai_billing', 'billing_gateway', 'billing_plan', 'billing_account',
     'billing_card_transfer', 'email_suppressions', 'platform_ai_agent_settings', 'platform_call_center_settings', 'push_dispatch_log',
-    'widget_edition_settings', 'workspace_ai_model_choice', 'workspace_subscription', 'user_phone_verification', 'call_recording',
+    'visitor_languages', 'widget_edition_settings', 'workspace_ai_model_choice', 'workspace_subscription', 'user_phone_verification', 'call_recording',
   ];
   it.each([['Persian', fa], ['Turkish', tr]])('%s', (_name, dict) => {
     state.dict = dict;

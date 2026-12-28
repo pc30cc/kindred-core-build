@@ -200,6 +200,9 @@ const AI_INTERNAL_METADATA_KEYS: readonly string[] = [
   'answer_strategy', 'decision_type', 'limit_handoff', 'limit_reason',
 ];
 
+/** The server's own bookkeeping of a changed form answer (widget/forms/threadAnswers.ts). */
+const FORM_INTERNAL_METADATA_KEYS: readonly string[] = ['edit_hash'];
+
 /**
  * Metadata keys that hold the NAME the visitor's sentence shows (a join's
  * `agent_name`, a transfer's `to_name`, a call invitation's
@@ -217,7 +220,8 @@ function notAVisitorName(key: string, value: unknown): boolean {
 
 /**
  * A message's metadata as the visitor gets it: without
- * OPERATOR_ID_METADATA_KEYS and AI_INTERNAL_METADATA_KEYS, and without a name
+ * OPERATOR_ID_METADATA_KEYS, AI_INTERNAL_METADATA_KEYS and
+ * FORM_INTERNAL_METADATA_KEYS, and without a name
  * key that holds no name (above). The same object when nothing goes (so such a
  * row answers exactly as it always did), else a shallow copy, keys in their
  * order.
@@ -226,7 +230,7 @@ export function visitorMessageMetadata<T>(metadata: T): T {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return metadata;
   const meta = metadata as Record<string, unknown>;
   const drop = (key: string) => OPERATOR_ID_METADATA_KEYS.includes(key) || AI_INTERNAL_METADATA_KEYS.includes(key)
-    || notAVisitorName(key, meta[key]);
+    || FORM_INTERNAL_METADATA_KEYS.includes(key) || notAVisitorName(key, meta[key]);
   if (!Object.keys(meta).some(drop)) return metadata;
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(meta)) {
@@ -305,6 +309,10 @@ export type OperatorEventKind =
   // names. The native apps tolerate a kind they do not know: iOS re-reads its
   // lists, Windows wakes its poll.
   | 'conversation_seen'
+  // A conversation's translation settings changed (services/translation/
+  // settings.ts; TRANSLATION_SETTINGS_EVENT): the open threads read them
+  // again. Operators only, ids only.
+  | 'translation_settings_changed'
   // A call on a conversation ended (services/calls/endSession.ts): its
   // session id, who ended it and how long it lasted; the widget reads it too
   // (WIDGET_EVENT_FIELDS).

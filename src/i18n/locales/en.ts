@@ -1,5 +1,17 @@
 import { widgetBridgeEn } from '../widgetBridge';
 import { widgetCatalogEn } from '../widgetCatalog';
+import { homeCardsEn, replyEstimateEn } from '../widgetHome';
+import { visitorLanguagesEn } from '../visitorLanguages';
+import { messageTranslationEn } from '../messageTranslation';
+import { contentTranslationEn } from '../contentTranslation';
+import { chatControlsEn } from '../chatControls';
+import { widgetFormsEn } from '../widgetForms';
+import { widgetFlowsEn } from '../widgetFlows';
+import { widgetShopEn } from '../widgetShop';
+import { widgetTicketsEn } from '../widgetTickets';
+import { contentTranslationHelpEn } from '../contentTranslationHelp';
+import { callScreenShareEn } from '../callScreenShare';
+import { aiAnswerLanguagesEn } from '../aiAnswerLanguages';
 import { adminAiModelsEn } from '../adminAiModels';
 import { adminCallsEn } from '../adminPages/calls';
 import { adminWidgetsEn } from '../adminPages/widgets';
@@ -21,6 +33,18 @@ import { commerceAuthorizeEn, pluginsEn } from '../plugins/en';
 const en = {
   widgetBridge: widgetBridgeEn,
   widgetCatalog: widgetCatalogEn,
+  homeCards: homeCardsEn,
+  replyEstimate: replyEstimateEn,
+  visitorLanguages: visitorLanguagesEn,
+  messageTranslation: messageTranslationEn,
+  contentTranslation: contentTranslationEn,
+  chatControls: chatControlsEn,
+  widgetForms: widgetFormsEn,
+  widgetFlows: widgetFlowsEn,
+  widgetShop: widgetShopEn,
+  widgetTickets: widgetTicketsEn,
+  contentTranslationHelp: contentTranslationHelpEn,
+  ...callScreenShareEn,
   adminAiModels: adminAiModelsEn,
   adminPages: {
     calls: adminCallsEn,
@@ -530,6 +554,32 @@ const en = {
         ai_operator_assist: 'AI operator assist',
         ai_advanced_tools: 'AI advanced tools',
         ai_model_choice: 'Choose the AI model',
+        ai_message_translation: 'AI message translation',
+        ai_multilingual_answers: 'AI answers in your visitors\' languages',
+        content_translation: 'Your widget and help center in several languages',
+        advanced_forms: 'Your own fields in the chat forms, and forms sent into a chat',
+        visitor_flows: 'Step-by-step conversation flows with choices, cards and forms',
+        widget_product_cards: 'Product cards from your store in the chat',
+        widget_cart: 'Add to cart without leaving the chat',
+        widget_coupons: 'Your discount codes in the chat',
+        widget_tickets: 'Tickets visitors open and follow in the widget',
+        widget_home_cards: 'Cards on the widget\'s home screen',
+        widget_quick_topics: 'Quick topics in the widget',
+        widget_booking_page: 'A "Book a time" button in the widget',
+        widget_help_search: 'Search in the widget\'s help',
+        widget_reply_estimate: 'Estimated reply time in the widget',
+        widget_queue_place: 'Place in the queue for waiting visitors',
+        widget_visitor_languages: 'The widget in your visitors\' languages',
+        visitor_mail_languages: 'Reply emails in the visitor\'s language',
+        widget_chat_menu: 'A menu in the chat with sounds and previous conversations',
+        widget_chat_window: 'The chat in a separate window',
+        widget_end_chat: 'Visitors can end the chat themselves',
+        widget_chat_export: 'Print the chat or save it as a PDF',
+        widget_rating_styles: 'Stars, faces or numbers for the rating',
+        widget_transcript_email: 'The chat transcript by email',
+        widget_rating_reminder: 'A rating reminder by email',
+        widget_call_actions: 'Calls and callback requests from the chat',
+        call_screen_share: 'Screen sharing in calls with visitors',
         knowledge_base: 'Knowledge base', help_center: 'Help center',
         call_center: 'Call center', call_recording: 'Call recording', call_queue: 'Call queue', voice_video: 'Voice & video calls',
         team_calls: 'Calls with colleagues in the panel and the phone apps',
@@ -1101,6 +1151,8 @@ const en = {
     resolvedConversations: 'Resolved or closed',
     autoClosedConversations: 'Closed automatically',
     autoClosedHint: 'Conversations (any channel) the system closed after hours without messages while they were open or waiting for the visitor. Not counted as resolved.',
+    visitorClosedConversations: 'Ended by the visitor',
+    visitorClosedHint: 'Conversations the visitor ended while they were open or waiting for the visitor. Not counted as resolved.',
     avgResponse: 'Needs reply',
     systemHealthy: 'All systems operational',
     modules: 'Your modules',
@@ -1142,6 +1194,8 @@ const en = {
       errNoVisitor: 'No visitor message in this conversation yet.',
       errRateLimited: 'Too many AI Assist requests. Please wait a moment and try again.',
       errNoCredit: 'The workspace\'s AI credit is used up. The owner can add credit on the Billing page.',
+      errNoPrice: 'This AI model has no price yet, so it cannot be used. Please tell support.',
+      errInProgress: 'The same request is already on its way. Wait a moment and try again.',
       errGeneric: 'Could not generate a suggestion: {{msg}}',
       noKnowledge: 'No knowledge source used',
       notes: {
@@ -1151,6 +1205,7 @@ const en = {
         ai_provider_not_configured: 'AI provider is not configured',
         retrieval_failed: 'Knowledge search failed',
         low_confidence: 'Low confidence draft',
+        unconfirmed_facts_removed: 'A detail that is in none of your sources was left out of the draft',
         generic: 'A minor issue occurred while drafting',
       },
       sources: 'Sources:',
@@ -1349,6 +1404,7 @@ const en = {
     closed: 'Closed',
     closedBox: 'Closed',
     closedAuto: 'Automatic',
+    closedVisitor: 'Ended by the visitor',
     markAwaitingReply: 'Wait for the visitor',
     markAwaitingReplyHint: 'Set this conversation aside until the visitor replies. It returns to Open automatically.',
     awaitingReplyActiveHint: 'Waiting on the visitor. Returns to Open automatically when they reply.',
@@ -1496,6 +1552,14 @@ const en = {
     'timeline.waitingSoFar': '{{seconds}}s so far',
     'timeline.conversationStarted': 'Operator started the conversation',
     'timeline.capturedOffline': 'Message received while offline',
+    'timeline.ticketCreated': 'Visitor opened a ticket',
+    'timeline.ticketFollowUp': 'Follow-up of {{reference}}',
+    'timeline.ticketFollowUpOfClosed': 'Follow-up of a closed ticket',
+    'timeline.ticketSource.chat': 'From the chat',
+    'timeline.ticketSource.home': 'From the widget’s home screen',
+    'timeline.ticketSource.list': 'From their ticket list',
+    'timeline.ticketSource.offline': 'While the team was away',
+    'timeline.ticketSource.flow': 'From a guided flow',
     'timeline.escalationRequested': 'Visitor asked for a human operator',
     'timeline.departmentAssigned': 'Department assigned',
     'timeline.rated': 'Visitor rated the conversation',
@@ -1559,6 +1623,7 @@ const en = {
     'timeline.reason.failed': 'Connection failed',
     'timeline.reason.inactivity': 'Automatically, no messages',
     'timeline.reason.inactivityHours': 'Automatically, after {{hours}} h without messages',
+    'timeline.reason.visitor': 'Ended by the visitor',
     'timeline.reason.customer_replied_after_inactivity_close': 'Visitor wrote as it closed automatically',
     'timeline.availability.within_hours': 'Within working hours',
     'timeline.availability.outside_hours': 'Outside working hours',
@@ -1740,6 +1805,7 @@ const en = {
     'system.closedBy': '{name} closed the conversation',
     'system.closed': 'The conversation was closed',
     'system.closedInactive': 'Closed automatically after a quiet period',
+    'system.closedByVisitor': 'The visitor ended the chat',
     'system.erased': "Deleted at the visitor's request",
     'system.noAgentAvailable': "Nobody from our team is online right now. Your message is saved and we'll reply here as soon as someone is back.",
     'system.inQueue': 'The visitor is waiting in the support queue',
@@ -2540,12 +2606,14 @@ const en = {
       assigned: 'Conversations assigned',
       resolved: 'Conversations resolved',
       autoClosed: 'Closed automatically',
+      visitorClosed: 'Ended by the visitor',
       lastSeen: 'Last activity',
       date: 'Date',
     },
     satisfactionValue: '{{avg}} ({{n}})',
     satisfactionHint: 'The average rating visitors gave after a conversation (1 to 5) and the number of ratings in this period',
     autoClosedHint: 'Conversations of this operator the system closed after hours without messages, while they were open or waiting for the visitor. Not counted as resolved.',
+    visitorClosedHint: 'Conversations of this operator the visitor ended while they were open or waiting for the visitor. Not counted as resolved.',
     aiSatisfaction: 'Satisfaction with the AI agent',
     aiSatisfactionHint: 'The average rating visitors gave (1 to 5) to conversations only the AI answered, and the number of ratings in this period. Not counted in any operator’s satisfaction.',
     col: {
@@ -2556,6 +2624,7 @@ const en = {
       conversations: 'Resolved / assigned',
       satisfaction: 'Satisfaction',
       autoClosed: 'Closed automatically',
+      visitorClosed: 'Ended by the visitor',
     },
   },
   mobileSettings: {
@@ -3938,6 +4007,8 @@ const en = {
       operator_say_now: 'Operator message sent through the AI',
       ai_agent_topic_guard: 'Off-topic guard',
       brand_radar_ai_visibility: 'Brand Radar AI visibility',
+      message_translation: 'Translating a conversation (Inbox)',
+      content_translation: 'Translating your own texts (AI Translate)',
     },
 
     status: 'Status',
@@ -4022,6 +4093,8 @@ const en = {
       recording_stopped: 'Recording stopped',
       recording_failed: 'Recording failed',
       operator_note_added: 'Note added',
+      screen_share_started: 'Screen sharing started',
+      screen_share_stopped: 'Screen sharing ended',
     },
     console: {
       phase: {
@@ -7283,7 +7356,7 @@ const en = {
             global: { title: 'Global — English only', description: 'English-only platform with no language switcher and US Dollar currency.', currency: 'US Dollar (USD)' },
           },
         },
-        languages: { title: 'Active languages', description: 'The languages the dashboard can be shown in. Then choose the default language and the language switcher under General: with the switcher hidden, everyone sees the default language only.', descriptionMulti: 'The platform\'s languages: the dashboard (its sign-in pages and Super Admin included) and what visitors and customers read (the chat widget, AI replies, Telegram, e-mails, the knowledge base). To limit only the dashboard, set General → Language switcher to Hidden and choose its default language: the dashboard then shows that language only, while visitors keep every language enabled here.', descriptionPinned: 'The country / region mode pins one language for the dashboard and for visitors and customers alike.', iranNote: 'The brand, Toman and the Iranian gateways stay as they are whatever language the dashboard is in. These are the dashboard\'s languages (its sign-in pages and Super Admin included); what visitors and customers read (the chat widget, AI replies, Telegram, e-mails, the knowledge base) stays Persian.', textOnly: 'branding text only', locked: 'Language selection is locked to {{languages}} by the country / region mode. Switch to multi-region to edit languages.' },
+        languages: { title: 'Active languages', description: 'The languages the dashboard can be shown in. Then choose the default language and the language switcher under General: with the switcher hidden, everyone sees the default language only.', descriptionMulti: 'The platform\'s languages: the dashboard (its sign-in pages and Super Admin included) and what visitors and customers read (the chat widget, AI replies, Telegram, e-mails, the knowledge base). To limit only the dashboard, set General → Language switcher to Hidden and choose its default language: the dashboard then shows that language only, while visitors keep every language enabled here.', descriptionPinned: 'The country / region mode pins one language for the dashboard and for visitors and customers alike.', iranNote: 'The brand, Toman and the Iranian gateways stay as they are whatever language the dashboard is in. These are the dashboard\'s languages (its sign-in pages and Super Admin included); what visitors and customers read (the chat widget, AI replies, Telegram, e-mails, the knowledge base) stays Persian.', locked: 'Language selection is locked to {{languages}} by the country / region mode. Switch to multi-region to edit languages.' },
         localized: {
           title: 'Localized branding', description: 'Platform text and SEO metadata for every active language.', saved: '{{locale}} branding saved', saveLocale: 'Save {{locale}}', placeholder: 'Enter {{field}}',
           fields: {
@@ -7300,13 +7373,14 @@ const en = {
       emailTemplates: {
         edition: { iran: 'You are editing the email templates of the Iranian edition. The international edition keeps its own.', international: 'You are editing the email templates of the international edition. The Iranian edition keeps its own.' },
         filterCategory: 'Filter by category', allCategories: 'All categories', categories: { auth: 'Authentication', transactional: 'Transactional', notification: 'Notifications', billing: 'Billing' },
-        slugs: { card_transfer_waiting: 'Card-to-card requests waiting (platform admins)', billing_transfer_rejected: 'Card-to-card transfer refused', visitor_reply_notice: 'Reply to a visitor’s message (to the visitor)', ai_model_alert: 'AI model alert (platform admins)', verification_code: 'Verification code', email_test: 'Test email', offline_message_received: 'Offline message received', offline_messages_summary: 'Offline messages — summary', subscription_activated: 'Plan activated', wallet_deposit_received: 'Wallet topped up', ai_credit_purchased: 'AI credit purchased', trial_ending_soon: 'Trial ending soon', trial_expired: 'Trial ended', email_verify: 'Email verification', password_reset: 'Password reset', magic_link: 'Magic-link login', welcome: 'Welcome email', invite_member: 'Team invitation', invite_otp: 'Invitation verification code', payment_success: 'Payment successful', payment_failed: 'Payment failed', subscription_renewed: 'Subscription renewed', subscription_cancelled: 'Subscription cancelled', new_conversation: 'New conversation', task_assigned: 'Task assigned', account_expiry: 'Account expiry warning', system_alert: 'System alert', invoice_issued: 'Invoice issued', invoice_reminder: 'Payment reminder', invoice_due: 'Invoice due', invoice_past_due: 'Invoice past due', wallet_autopay_insufficient: 'Wallet balance insufficient', payment_received: 'Payment received', subscription_restored: 'Subscription restored', subscription_free_fallback: 'Moved to free plan', billing_renewal_reminder: 'Renewal reminder', billing_renewed: 'Plan renewed', billing_expired: 'Plan ended', billing_plan_changed: 'Plan changed', billing_change_scheduled: 'Plan change scheduled', billing_payment_receipt: 'Payment receipt', billing_plan_activated: 'Plan activated', billing_trial_ending: 'Trial ending soon', billing_trial_ended: 'Trial ended', operator_unread_digest: 'Operator — conversations waiting', operator_conversation_transcript: 'Operator — conversation transcript', operator_invoice_paid: 'Operator — payment received', operator_weekly_summary: 'Operator — weekly summary', operator_product_update: 'Operator — product announcement', billing_card_renewed: 'Plan renewed with card', billing_card_payment_failed: 'Card payment failed', billing_card_removed: 'Card removed', billing_locked_data_deletion: 'Locked data deletion notice', billing_ai_pack_purchased: 'AI credit added', visitor_conversation_transcript: 'Visitor — conversation transcript' },
+        slugs: { card_transfer_waiting: 'Card-to-card requests waiting (platform admins)', billing_transfer_rejected: 'Card-to-card transfer refused', visitor_reply_notice: 'Reply to a visitor’s message (to the visitor)', visitor_rating_reminder: 'Rating reminder (to the visitor)', ai_model_alert: 'AI model alert (platform admins)', verification_code: 'Verification code', email_test: 'Test email', offline_message_received: 'Offline message received', offline_messages_summary: 'Offline messages — summary', subscription_activated: 'Plan activated', wallet_deposit_received: 'Wallet topped up', ai_credit_purchased: 'AI credit purchased', trial_ending_soon: 'Trial ending soon', trial_expired: 'Trial ended', email_verify: 'Email verification', password_reset: 'Password reset', magic_link: 'Magic-link login', welcome: 'Welcome email', invite_member: 'Team invitation', invite_otp: 'Invitation verification code', payment_success: 'Payment successful', payment_failed: 'Payment failed', subscription_renewed: 'Subscription renewed', subscription_cancelled: 'Subscription cancelled', new_conversation: 'New conversation', task_assigned: 'Task assigned', account_expiry: 'Account expiry warning', system_alert: 'System alert', invoice_issued: 'Invoice issued', invoice_reminder: 'Payment reminder', invoice_due: 'Invoice due', invoice_past_due: 'Invoice past due', wallet_autopay_insufficient: 'Wallet balance insufficient', payment_received: 'Payment received', subscription_restored: 'Subscription restored', subscription_free_fallback: 'Moved to free plan', billing_renewal_reminder: 'Renewal reminder', billing_renewed: 'Plan renewed', billing_expired: 'Plan ended', billing_plan_changed: 'Plan changed', billing_change_scheduled: 'Plan change scheduled', billing_payment_receipt: 'Payment receipt', billing_plan_activated: 'Plan activated', billing_trial_ending: 'Trial ending soon', billing_trial_ended: 'Trial ended', operator_unread_digest: 'Operator — conversations waiting', operator_conversation_transcript: 'Operator — conversation transcript', operator_invoice_paid: 'Operator — payment received', operator_weekly_summary: 'Operator — weekly summary', operator_product_update: 'Operator — product announcement', billing_card_renewed: 'Plan renewed with card', billing_card_payment_failed: 'Card payment failed', billing_card_removed: 'Card removed', billing_locked_data_deletion: 'Locked data deletion notice', billing_ai_pack_purchased: 'AI credit added', visitor_conversation_transcript: 'Visitor — conversation transcript' },
         availableVariables: 'Available variables', subject: 'Subject', subjectPlaceholder: 'Email subject line…', htmlBody: 'HTML body', preview: 'Preview', previewTitle: 'Email template preview', plainTextBody: 'Plain-text body (optional)', plainTextPlaceholder: 'Plain-text fallback…', delete: 'Delete', duplicate: 'Duplicate to locale', update: 'Update template', create: 'Create template',
         toasts: { loadFailed: 'Failed to load templates', required: 'Subject and HTML body are required', updated: 'Template updated', created: 'Template created', updateFailed: 'Failed to update template', createFailed: 'Failed to create template', deleted: 'Template deleted', deleteFailed: 'Failed to delete template', allLocales: 'The template already exists for every active locale', duplicated: 'Duplicated to {{locale}}', duplicateFailed: 'Failed to duplicate template', copied: 'Copied {{variable}}', inUse: 'The platform sends this mail: its template can be changed, not deleted or switched off.', contentRefused: 'Not saved. {{problems}}' },
         groups: { legacy: 'No longer sent', notSentHere: 'Not sent in this edition' },
-        descriptions: { card_transfer_waiting: 'Tells every platform admin that card-to-card requests wait for review, at most once an hour.', billing_transfer_rejected: 'Tells the person who sent the transfer that it was not approved, with the reason.', visitor_reply_notice: 'Tells a visitor who left the site that their chat message has a reply, with a link to the site.', ai_model_alert: 'Tells every platform admin that an AI model stopped answering, a provider rejected the key or ran out of quota, and what to do.', email_verify: 'The link a new account opens to confirm its email address.', verification_code: 'The one-time code for signing up by email, and for a shop’s customer looking up an order.', password_reset: 'The link to choose a new password, from the reset form or sent by a Super Admin.', invite_member: 'An invitation to join a workspace’s team, with its link.', invite_otp: 'The one-time code a person invited to a team enters to join it.', email_test: 'The test a Super Admin sends from Providers → Email to check that mail goes out.', visitor_conversation_transcript: 'The chat transcript a visitor asks for from the chat window.', operator_unread_digest: 'A summary of the conversations still waiting for an operator’s answer.', operator_conversation_transcript: 'The transcript of a conversation an operator handled, once it is resolved.', operator_invoice_paid: 'Tells a workspace’s owner and admins that a payment was received.', operator_weekly_summary: 'A workspace’s week in numbers: conversations, resolved ones and messages.', operator_product_update: 'A Super Admin’s announcement to every team member.', offline_message_received: 'Tells a workspace’s owner and admins that a visitor left a message while the team was away.', offline_messages_summary: 'How many more offline messages came in the next minutes, sent once at the end.', billing_renewal_reminder: 'A reminder a few days before the plan renews.', billing_renewed: 'The plan was renewed from the balance.', billing_expired: 'The plan ended without a renewal.', billing_plan_changed: 'The plan was renewed into a different plan.', billing_change_scheduled: 'A plan change was scheduled for the end of the period.', billing_payment_receipt: 'The receipt of a payment.', billing_plan_activated: 'A plan was bought or upgraded.', billing_trial_ending: 'The trial ends in a few days.', billing_trial_ended: 'The trial has ended.', billing_card_renewed: 'The plan was renewed with the saved card.', billing_card_payment_failed: 'The saved card could not pay for a renewal.', billing_card_removed: 'The saved card was removed, so the plan no longer renews by itself.', billing_locked_data_deletion: 'Data locked over the plan’s limits will be deleted on a date; sent 30 and 7 days before.', billing_ai_pack_purchased: 'An AI credit pack was bought.', magic_link: 'A sign-in link from an earlier version.', welcome: 'A welcome mail from an earlier version.', new_conversation: 'A new-conversation notice from an earlier version; operators now get the summary of waiting conversations.', task_assigned: 'A task notice from an earlier version.', account_expiry: 'An account expiry warning from an earlier version; the billing mails took its place.', system_alert: 'A system alert from an earlier version.', billingV2: 'A mail of the old billing (invoices and wallet), which today’s billing mails replaced.' },
+        descriptions: { card_transfer_waiting: 'Tells every platform admin that card-to-card requests wait for review, at most once an hour.', billing_transfer_rejected: 'Tells the person who sent the transfer that it was not approved, with the reason.', visitor_reply_notice: 'Tells a visitor who left the site that their chat message has a reply, with a link to the site.', visitor_rating_reminder: 'Asks a visitor once, a day later, to rate a chat the AI solved. Nothing of the chat is in it.', ai_model_alert: 'Tells every platform admin that an AI model stopped answering, a provider rejected the key or ran out of quota, and what to do.', email_verify: 'The link a new account opens to confirm its email address.', verification_code: 'The one-time code for signing up by email, and for a shop’s customer looking up an order.', password_reset: 'The link to choose a new password, from the reset form or sent by a Super Admin.', invite_member: 'An invitation to join a workspace’s team, with its link.', invite_otp: 'The one-time code a person invited to a team enters to join it.', email_test: 'The test a Super Admin sends from Providers → Email to check that mail goes out.', visitor_conversation_transcript: 'The chat transcript a visitor asks for from the chat window.', operator_unread_digest: 'A summary of the conversations still waiting for an operator’s answer.', operator_conversation_transcript: 'The transcript of a conversation an operator handled, once it is resolved.', operator_invoice_paid: 'Tells a workspace’s owner and admins that a payment was received.', operator_weekly_summary: 'A workspace’s week in numbers: conversations, resolved ones and messages.', operator_product_update: 'A Super Admin’s announcement to every team member.', offline_message_received: 'Tells a workspace’s owner and admins that a visitor left a message while the team was away.', offline_messages_summary: 'How many more offline messages came in the next minutes, sent once at the end.', billing_renewal_reminder: 'A reminder a few days before the plan renews.', billing_renewed: 'The plan was renewed from the balance.', billing_expired: 'The plan ended without a renewal.', billing_plan_changed: 'The plan was renewed into a different plan.', billing_change_scheduled: 'A plan change was scheduled for the end of the period.', billing_payment_receipt: 'The receipt of a payment.', billing_plan_activated: 'A plan was bought or upgraded.', billing_trial_ending: 'The trial ends in a few days.', billing_trial_ended: 'The trial has ended.', billing_card_renewed: 'The plan was renewed with the saved card.', billing_card_payment_failed: 'The saved card could not pay for a renewal.', billing_card_removed: 'The saved card was removed, so the plan no longer renews by itself.', billing_locked_data_deletion: 'Data locked over the plan’s limits will be deleted on a date; sent 30 and 7 days before.', billing_ai_pack_purchased: 'An AI credit pack was bought.', magic_link: 'A sign-in link from an earlier version.', welcome: 'A welcome mail from an earlier version.', new_conversation: 'A new-conversation notice from an earlier version; operators now get the summary of waiting conversations.', task_assigned: 'A task notice from an earlier version.', account_expiry: 'An account expiry warning from an earlier version; the billing mails took its place.', system_alert: 'A system alert from an earlier version.', billingV2: 'A mail of the old billing (invoices and wallet), which today’s billing mails replaced.' },
         locales: { label: 'Language', noRow: 'No template' },
         notices: { legacy: 'Nothing sends this mail any more. Its rows are kept as they were and can be read here; nothing fills its placeholders but the brand, the year and the support address.', notSentInEdition: 'This edition never sends this mail. Its rows are kept and shown here, but nobody receives them.', fallback: 'This edition writes its mail in {{languages}}. This row goes out only when the {{primary}} one is missing or switched off.', neverSent: 'This edition never sends mail in this language. The row is kept and shown here, but nobody receives it.', readOnly: 'You can read this row here. Only the languages the platform offers can be edited (Settings → Languages).', inactive: 'This row is switched off, so the mail goes out from another language’s row. Saving switches it back on.', missing: 'There is no template in this language yet.', alwaysOn: 'The platform sends this mail, so its template is always on: you can change its text, but not switch it off or delete it.', unknown: 'The platform does not know this template, and nothing sends it.' },
+        visitorLocale: { more: 'More languages', label: 'More visitor languages', option: '{{language}} (not published)', review: 'A machine translation that no native speaker has read. Read it, or have it read, before visitors get it.', notPublished: 'Visitors do not get the mail in this language: it is not published (Widget settings → Visitor languages).', switchedOff: 'Visitors do not get the mail in this language yet: “Mail visitors in their widget’s language” is off (Widget settings → Visitor languages).', live: 'Visitors who read the widget in this language get this mail.' },
         previewPanel: { sampleNote: 'Filled with sample values, in this edition’s look, as the mail is sent. Nothing is sent from here.', email: 'Email', text: 'Plain text', desktop: 'Desktop', mobile: 'Phone', light: 'Light', dark: 'Dark', loading: 'Making the preview…', failed: 'The preview could not be made. Check the HTML and try again.', empty: 'Write the HTML body to see the preview.' },
         problems: { title: 'Check before saving', hint: 'A mail with these may be cut, changed or put in spam:', forbidden_element: 'It has a <{{element}}> element, which a mail may not carry. Remove it to save.', event_handler: 'An element has a script attribute (on…). Remove it to save.', hidden_element: 'Something other than the preview line is hidden. Spam filters distrust hidden text. Show or remove it to save.', background_url: 'It uses a background image. Many mail apps drop it, and spam filters distrust it. Remove it to save.', too_many_images: 'It has more than two images.', image_without_size_or_alt: 'An image has no width, height or alt text.', foreign_link: 'A link points outside the platform’s own addresses, or mails an address other than support.', foreign_image: 'An image loads from outside the platform’s own addresses. Remove it to save.', script_link: 'A link runs a script. Remove it to save.', bad_link: 'A link is not a full web address (https://…).', too_large: 'The content is too long. Gmail cuts a long mail short, its footer with it.', missing_variable: 'The mail is useless without {{variable}}. Put it in the text to save.', unknown_variable: '{{variable}} is not a variable of this mail: the reader sees it as typed.', unknown: 'Something in the content needs a look ({{code}}).' },
         test: { send: 'Send me a test', sending: 'Sending…', sent: 'Test sent to {{email}}.', hint: 'Sent to your own address, with sample values.', failed: 'The test could not be sent ({{code}}).', limit: 'Too many tests for now. Try again in a few minutes.', noAddress: 'Your account has no verified email address to send the test to.' },
@@ -7524,7 +7598,7 @@ const en = {
       title: "Plan management", overview: { subtitle: "Each plan's prices, capabilities and limits, and the workspaces subscribed to it.", plans: "Plans", plansHint: "{{active}} active · {{hidden}} hidden", paid: "Paid plans", paidHint: "{{count}} free", subscriptions: "Subscriptions", subscriptionsHint: "{{trialing}} on trial · {{pastDue}} past due", top: "Most subscribed", topHint: "{{count}} subscriptions", topHint_one: "{{count}} subscription", onPlan: "Subscriptions", capabilities: "Capabilities", noPrice: "No price set", details: "All capabilities and limits", hideDetails: "Hide details", noLimits: "No limits set", names: "Names", search: "Search workspace or plan", allStatuses: "All statuses", count: "{{count}} subscriptions", count_one: "{{count}} subscription", noMatch: "No subscription matches the search", deactivate: "Deactivate plan" }, capabilitiesLoaded: "Registry-driven · {{count}} capabilities loaded", createPlan: "Create plan", createNewPlan: "Create new plan", editPlan: "Edit", empty: "No plans yet", active: "Active", inactive: "Inactive", free: "Free", hidden: "Hidden", trialDays: "{{count}}-day trial", legacyCount: "{{count}} legacy keys", legacyCount_one: "{{count}} legacy key", noDescription: "No description", monthly: "Monthly", yearly: "Yearly", monthShort: "mo", yearShort: "yr", capabilitySummary: "Capabilities ({{enabled}}/{{total}}) · {{modules}} modules · {{channels}} channels · {{features}} features", workspace: "Workspace", plan: "Plan", subscription: "Subscription", status: "Status", provider: "Provider", periodEnd: "Period end", actions: "Actions", noSubscriptions: "No subscriptions", revoke: "Revoke", selectWorkspace: "Select workspace", selectPlan: "Select plan", registryLoadFailed: "Failed to load capability registry", confirmDeactivate: "Deactivate this plan?", confirmRevoke: "Revoke this workspace subscription?", modules: "Modules", channels: "Channels", features: "Features", limits: "Limits", unlimited: "Unlimited", reload: "Reload", cancel: "Cancel", update: "Update", set: "Set",
       tabs: { plans: "Plans ({{count}})", subscriptions: "Subscriptions ({{count}})", assign: "Assign", console: "Workspace console", diagnostics: "Diagnostics" }, badges: { noOverride: "No override", internal: "Internal", locked: "Locked" }, sources: { override: "Override", plan: "Plan", default: "Default", registry: "Registry" }, statuses: { none: "None", active: "Active", trialing: "Trial", canceled: "Canceled", cancelled: "Canceled", past_due: "Past due", expired: "Expired", inactive: "Inactive", free_fallback: "Fell back to Free", paused: "Paused", pending: "Pending" },
       messages: { created: "Plan created", updated: "Plan updated", deactivated: "Plan deactivated", assigned: "Plan assigned", revoked: "Subscription revoked", actionFailed: "The action failed. Please try again." }, validation: { title: "Validation", nameSlugRequired: "Name and slug are required", slugTaken: "Another plan already has this slug", invalidPrice: "Some prices are not valid amounts", errors: "{{count}} validation errors", errors_one: "{{count}} validation error", unknownKeys: "{{count}} unknown keys will be preserved when saving", issues: { unknown_entitlement: "Not in the capability registry — kept as is when saving.", entitlement_not_boolean: "Must be on or off (true/false).", limit_in_entitlements: "This is a limit; it belongs under Limits, not under the on/off entitlements.", unknown_limit: "Not in the capability registry — kept as is when saving.", credit_not_unlimited: "This is an amount of credit: 0 or more, never unlimited (-1).", limit_not_number: "Must be a number (-1 means unlimited).", not_a_limit: "This key is not a limit in the registry." } },
-      form: { creditUsd: "Typed and shown in US dollars, at the exchange rate published on {{date}}.", creditNoRate: "No exchange rate is published, so this amount is in Iranian Rial (IRR), the unit it is stored in. Publish a rate under Finance & Auditing, AI.", creditNotUnlimited: "An amount of credit: 0 or more, never unlimited.", planName: "Plan name", slug: "Slug", description: "Description", sortOrder: "Sort order", trialDays: "Trial days", freePlan: "Free plan", hidden: "Hidden from users", modulesHint: "Top-level modules included in this plan, sourced from the capability registry.", channelsHint: "Messaging channels available to workspaces on this plan.", featuresHint: "Boolean features grouped by domain.", limitsHintBefore: "Numeric limits. Use", limitsHintAfter: "for unlimited.", pricingHintIntl: "Prices per currency. The site charges in its region's currency: US dollars in Multi Region and Global (for every language), Turkish lira on a Turkish-only site.", priceUnitHintIntl: "Enter prices as customers read them, in whole units with cents allowed (29 or 29.99). They are saved in the units checkout charges (cents, kuruş).", pricingHint: "Prices per currency; the payment gateway is selected automatically for each locale.", priceUnitHint: "Enter prices as customers read them: dollars, euros and lira in whole units with cents allowed (29 or 29.99), Iranian prices in Toman. They are converted to the units checkout charges automatically.", priceInvalid: "Enter a valid amount, e.g. 29 or 29.99", translationsHint: "Localized plan names and descriptions.", localizedName: "Plan name in {{locale}}", localizedDescription: "Description in {{locale}}", legacyHint: "These keys exist on this plan but not in the current capability registry. They are preserved when saving and can be reviewed in Diagnostics.", legacyEntitlements: "Legacy entitlements", legacyLimits: "Legacy limits", updatePlan: "Update plan", createPlan: "Create plan", sections: { general: "General", modules: "Modules ({{count}})", channels: "Channels ({{count}})", features: "Features ({{count}})", limits: "Limits ({{count}})", pricing: "Pricing", translations: "Translations", legacy: "⚠ Legacy" } },
+      form: { creditUsd: "Typed and shown in US dollars, at the exchange rate published on {{date}}.", creditNoRate: "No exchange rate is published, so this amount is in Iranian Rial (IRR), the unit it is stored in. Publish a rate under Finance & Auditing, AI.", creditNotUnlimited: "An amount of credit: 0 or more, never unlimited.", planName: "Plan name", slug: "Slug", description: "Description", sortOrder: "Sort order", trialDays: "Trial days", freePlan: "Free plan", hidden: "Hidden from users", modulesHint: "Top-level modules included in this plan, sourced from the capability registry.", channelsHint: "Messaging channels available to workspaces on this plan.", widgetWorkHint: "Everything new in the widget and the chat, off until you turn it on for this plan. While one is off, the plan's workspaces and their visitors have what they had before; what a workspace saved is kept.", featuresHint: "Boolean features grouped by domain.", limitsHintBefore: "Numeric limits. Use", limitsHintAfter: "for unlimited.", pricingHintIntl: "Prices per currency. The site charges in its region's currency: US dollars in Multi Region and Global (for every language), Turkish lira on a Turkish-only site.", priceUnitHintIntl: "Enter prices as customers read them, in whole units with cents allowed (29 or 29.99). They are saved in the units checkout charges (cents, kuruş).", pricingHint: "Prices per currency; the payment gateway is selected automatically for each locale.", priceUnitHint: "Enter prices as customers read them: dollars, euros and lira in whole units with cents allowed (29 or 29.99), Iranian prices in Toman. They are converted to the units checkout charges automatically.", priceInvalid: "Enter a valid amount, e.g. 29 or 29.99", translationsHint: "Localized plan names and descriptions.", localizedName: "Plan name in {{locale}}", localizedDescription: "Description in {{locale}}", legacyHint: "These keys exist on this plan but not in the current capability registry. They are preserved when saving and can be reviewed in Diagnostics.", legacyEntitlements: "Legacy entitlements", legacyLimits: "Legacy limits", updatePlan: "Update plan", createPlan: "Create plan", sections: { general: "General", modules: "Modules ({{count}})", channels: "Channels ({{count}})", features: "Features ({{count}})", limits: "Limits ({{count}})", pricing: "Pricing", translations: "Translations", legacy: "⚠ Legacy" } },
       console: { title: "Workspace effective entitlements", description: "Select a workspace to inspect its resolved plan, overrides and usage. Source badges identify where each value comes from; clear an override to inherit the plan or registry default.", selectHint: "Select a workspace above to view its effective entitlements.", overrideApplied: "Override applied", overrideFailed: "Override failed", overrideIdMissing: "Override ID not found; reload and try again", overridesLoadFailed: "Could not load this workspace’s overrides; reload to clear one", confirmClear: "Remove this override? The workspace will inherit from its plan or the registry default.", overrideCleared: "Override removed; inheriting from plan", clearFailed: "Failed to clear override", enterLimit: "Enter a value; use -1 for unlimited", invalidLimit: "Value must be -1 or a non-negative integer", limitApplied: "Limit override applied", limitCleared: "Limit override removed; inheriting from plan", forcedOn: "Override active — forced on", forcedOff: "Override active — forced off", overrideActive: "Override active", note: "Note", forceOffTitle: "Force this capability off for this workspace", forceOnTitle: "Force this capability on for this workspace", forceOff: "Force off", forceOn: "Force on", clearTitle: "Remove override and inherit from plan or registry", clear: "Clear", renews: "Renews", limitHintBefore: "Use", limitHintAfter: "for unlimited. Values set here override this workspace's plan; clearing restores inheritance.", effective: "Effective", setLimitTitle: "Set a workspace override for this limit", usageSnapshot: "Usage snapshot" },
       diagnostics: { title: "Entitlement diagnostics", description: "Drift between stored plan JSON and the capability registry.", registry: "Registry", plansChecked: "Plans checked", unknownKeys: "Unknown database keys", missingKeys: "Unused registry keys", invalidLimits: "Invalid limits", unknownTitle: "Unknown database keys (legacy or drift)", noUnknown: "None; all stored keys match the registry.", unusedTitle: "Registry keys not used by any plan", allUsed: "Every registry key appears in at least one plan.", invalidTitle: "Invalid limit values" },
       assign: { title: "Assign plan to workspace", description: "Assign a plan manually without payment.", button: "Assign", interval: "Billing period", endsOn: "End date (optional)", running: "Running now: {{plan}}, until {{end}}.", runningOpen: "Running now: {{plan}}, with no end date.", noneRunning: "No plan is running in this workspace.", changed: "The workspace's plan changed after this page was opened. Check it again.", unknown: "The workspace's running plan could not be read.", newEnd: "The new period ends on {{end}}.", endPassed: "Choose an end date in the future.", confirmTitle: "Replace the running plan?", confirmNew: "It would be on {{plan}} until {{end}}.", confirmEarlier: "That is earlier than the running period ends.", confirmPaid: "The running period was paid for, and what is left of it is not returned to the balance." },
@@ -8873,6 +8947,7 @@ const en = {
     },
   },
   aiAgent: {
+    answerLanguages: aiAnswerLanguagesEn,
     loadFailed: 'This could not be loaded.',
     persona: {
       title: 'Personality & behavior',
@@ -9331,6 +9406,7 @@ const en = {
         providerModel: 'Provider / model',
         sources: 'Retrieved sources',
       },
+      understoodAs: 'Message language: {{language}}',
       analysis: {
         title: 'Dry-run input',
         message: 'Visitor message',
@@ -10617,6 +10693,7 @@ const en = {
       refresh: 'Refresh',
       viewAnalytics: 'View analytics',
       empty: 'No activity yet.',
+      notSentForLanguage: 'Automatic message not sent, because its text is not in the visitor’s language: {{names}}',
       filter: { all: 'All', answered: 'Answered', suggested: 'Suggested', handoff: 'Handoff', no_answer: 'No answer', needs_review: 'Needs review' },
       describe: {
         suggested: 'AI suggested reply to operator',
@@ -12299,6 +12376,10 @@ const en = {
       appearance: 'Appearance',
       behavior: 'Behavior',
       smart: 'Smart actions',
+      flows: 'Guided flows',
+      tickets: 'Tickets',
+      shop: 'Shopping',
+      tools: 'Chat tools',
       prechat: 'Pre-chat',
       availability: 'Availability',
       domains: 'Domains',
@@ -12308,6 +12389,10 @@ const en = {
       appearance: 'Template, colors and texts',
       behavior: 'Modules and privacy',
       smart: 'Automatic widget actions',
+      flows: 'Step-by-step paths for visitors',
+      tickets: 'Requests with a subject and a reference',
+      shop: 'Product cards, cart and discount codes',
+      tools: 'Menu, separate window, end of the chat and PDF',
       prechat: 'Fields asked before chat',
       availability: 'Working hours and presence',
       domains: 'Where the widget may load',
@@ -12321,6 +12406,7 @@ const en = {
       errorNetwork: 'No connection to the server, so the change was not saved. Check your connection and try again.',
       errorSession: 'Your session has ended. Sign in again; the change was not saved.',
       errorPlan: 'Your plan does not include this setting, so it was not saved.',
+      errorPlanUnread: 'Your plan could not be read, so the change was not saved. Try again in a moment.',
       errorInvalid: 'A value was not accepted (too long or not valid), so it was not saved.',
       errorInvalidField: '"{{field}}" was not accepted (too long or not valid), so it was not saved.',
       errorForbidden: 'You do not have permission to change this setting.',
@@ -12334,6 +12420,7 @@ const en = {
     locked: {
       title: '{{feature}} is not included in your plan',
       body: 'You can see the settings of this section, but you cannot change them. Upgrade your plan to edit them.',
+      moreTitle: 'Not in your plan yet',
     },
     smart: {
       title: 'Smart widget actions',
@@ -12411,7 +12498,7 @@ const en = {
         action: 'Button action',
         actions: {
           none: 'No button', open_chat: 'Open chat', open_home: 'Open home',
-          open_kb: 'Open help center', open_article: 'Open a help article', open_url: 'Open a link',
+          open_kb: 'Open help center', open_article: 'Open a help article', open_url: 'Open a link', start_flow: 'Start a guided flow',
         },
         url: 'Link URL',
         urlInvalid: 'Enter a valid http(s) link.',
@@ -12645,7 +12732,7 @@ const en = {
       colorInvalid: 'Enter a color as # and six digits or letters, e.g. #1A2B3C. It is saved once complete.',
       languageAuto: 'Automatic (the visitor\'s language)',
       languageAutoHint: 'Visitors get their browser\'s language when the platform offers it, otherwise {{language}}.',
-      replyTimeDefault: 'Typically replies in a few minutes',
+      replyTimeDefault: 'Visitors see whether your team is online',
       fabLabelPlaceholder: 'e.g. Your personal assistant',
       fabLabelPlaceholderIntl: 'e.g. Your personal assistant',
       colorsSection: 'Colors',

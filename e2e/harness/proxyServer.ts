@@ -20,7 +20,7 @@ const ROOT = path.resolve(__dirname, '../..');
 // VITE_API_BASE_URL="" so every /api/* call stays on this proxy's origin.
 const DIST = path.join(ROOT, 'dist-e2e');
 const PORT = Number(process.env.E2E_PROXY_PORT || 8080);
-const EXPRESS_PORT = Number(process.env.E2E_EXPRESS_PORT || 34122);
+const EXPRESS_PORT = Number(process.env.E2E_EXPRESS_PORT || 24122);
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -46,7 +46,9 @@ function serveStatic(req: http.IncomingMessage, res: http.ServerResponse) {
     filePath = path.join(DIST, 'index.html');
   }
   const ext = path.extname(filePath);
-  res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+  // Widget files are readable from anywhere (nginx.conf.template): the panel's previews are frames without an origin.
+  const open = urlPath.startsWith('/widget/') ? { 'Access-Control-Allow-Origin': '*' } : {};
+  res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', ...open });
   createReadStream(filePath).pipe(res);
 }
 

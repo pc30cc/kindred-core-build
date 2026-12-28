@@ -29,8 +29,9 @@ final class ProductReader {
 	/**
 	 * May this product be told to a visitor? Only what the shop itself shows
 	 * everyone: published, listed in the catalogue and open without a
-	 * password; for a variation, an enabled one of such a product. Everything
-	 * that leaves the shop about a product asks this first.
+	 * password, and not kept to members by a plugin of the shop's; for a
+	 * variation, an enabled one of such a product. Everything that leaves the
+	 * shop about a product asks this first.
 	 */
 	public static function is_public( \WC_Product $product ): bool {
 		if ( 'publish' !== $product->get_status() ) {
@@ -40,7 +41,62 @@ final class ProductReader {
 			$parent = wc_get_product( $product->get_parent_id() );
 			return $parent instanceof \WC_Product && ! $parent->is_type( 'variation' ) && self::is_public( $parent );
 		}
-		return 'hidden' !== $product->get_catalog_visibility() && '' === (string) $product->get_post_password();
+		return 'hidden' !== $product->get_catalog_visibility() && '' === (string) $product->get_post_password()
+			&& self::as_guest( static function () use ( $product ) { return (bool) apply_filters( 'woocommerce_product_is_visible', true, $product->get_id() ); }, true );
+	}
+
+	/**
+	 * Does the shop show a price of it to whoever asks? Shops hide it with a
+	 * text of their own ("Log in to see prices", "Call 021…"), so a digit is
+	 * not enough: it has to be the amount, or money as WooCommerce writes it.
+	 */
+	public static function price_is_shown( \WC_Product $product ): bool {
+		if ( '' === (string) $product->get_price() ) {
+			return false;
+		}
+		$html  = (string) $product->get_price_html();
+		$plain = static function ( string $text ): string {
+			return trim( (string) preg_replace( '/\s+/u', ' ', html_entity_decode( wp_strip_all_tags( $text ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
+		};
+		return false !== strpos( $html, 'woocommerce-Price-amount' )
+			|| ( '' !== $html && false !== strpos( $plain( $html ), $plain( wc_price( wc_get_price_to_display( $product ) ) ) ) );
+	}
+
+	/** It (or the product it is a variation of) has a price, and the shop keeps it from a visitor who is not signed in: then no amount of it leaves the shop. */
+	public static function is_price_hidden( \WC_Product $product ): bool {
+		$parent = $product->is_type( 'variation' ) ? wc_get_product( $product->get_parent_id() ) : null;
+		return self::is_own_price_hidden( $product ) || ( $parent instanceof \WC_Product && self::is_own_price_hidden( $parent ) );
+	}
+
+	private static function is_own_price_hidden( \WC_Product $product ): bool {
+		return '' !== (string) $product->get_price()
+			&& ! self::as_guest( static function () use ( $product ) { return self::price_is_shown( $product ); }, false );
+	}
+
+	/**
+	 * What the shop's own rules say to a visitor who is not signed in: this
+	 * runs inside an administrator's save and a customer's checkout as well.
+	 *
+	 * @param mixed $otherwise where another plugin's rule breaks without a person: never at the cost of that save
+	 * @return mixed
+	 */
+	private static function as_guest( callable $read, $otherwise ) {
+		$shopper = WC()->customer;
+		$user    = get_current_user_id();
+		try {
+			WC()->customer = new \WC_Customer();
+			if ( $user ) {
+				wp_set_current_user( 0 );
+			}
+			return $read();
+		} catch ( \Throwable $e ) {
+			return $otherwise;
+		} finally {
+			if ( $user ) {
+				wp_set_current_user( $user );
+			}
+			WC()->customer = $shopper;
+		}
 	}
 
 	/**
@@ -68,6 +124,10 @@ final class ProductReader {
 
 	public static function to_canonical( \WC_Product $product ): array {
 		$currency = get_woocommerce_currency();
+		$hidden   = self::is_price_hidden( $product );
+		$price    = static function ( $stored ) use ( $product, $currency, $hidden ): ?array {
+			return $hidden ? null : self::money( self::display_price( $product, $stored ), $currency );
+		};
 
 		$data = array(
 			'externalId'        => (string) $product->get_id(),
@@ -78,9 +138,12 @@ final class ProductReader {
 			'canonicalUrl'      => get_permalink( $product->get_id() ) ?: null,
 			'imageUrl'          => self::image_url( $product ),
 			'currency'          => $currency,
-			'regularPrice'      => self::money( self::display_price( $product, $product->get_regular_price() ), $currency ),
-			'salePrice'         => $product->is_on_sale() ? self::money( self::display_price( $product, $product->get_sale_price() ), $currency ) : null,
-			'effectivePrice'    => self::money( self::display_price( $product, $product->get_price() ), $currency ),
+			'regularPrice'      => $price( $product->get_regular_price() ),
+			'salePrice'         => $product->is_on_sale() ? $price( $product->get_sale_price() ) : null,
+			'effectivePrice'    => $price( $product->get_price() ),
+			// Always said, so that Web Yar can tell a shop that hides nothing from a build that could not know.
+			'priceHidden'       => $hidden,
+			'priceRange'        => null,
 			'stockState'        => self::stock_state( $product ),
 			'stockQuantity'     => $product->managing_stock() ? $product->get_stock_quantity() : null,
 			'categories'        => self::taxonomy_terms( $product->get_id(), 'product_cat' ),
@@ -93,12 +156,13 @@ final class ProductReader {
 		);
 
 		if ( $product->is_type( 'variable' ) && $product instanceof \WC_Product_Variable ) {
+			$data['priceRange'] = $hidden ? null : self::price_range( $product, $currency );
 			$variation_ids = $product->get_children();
 			foreach ( array_slice( $variation_ids, 0, self::MAX_VARIANTS ) as $variation_id ) {
 				$variation = wc_get_product( $variation_id );
 				// A variation switched off in the product is not for sale.
 				if ( $variation instanceof \WC_Product_Variation && 'publish' === $variation->get_status() ) {
-					$data['variants'][] = self::variant_to_canonical( $variation, $currency );
+					$data['variants'][] = self::variant_to_canonical( $variation, $currency, $hidden );
 				}
 			}
 		}
@@ -113,8 +177,68 @@ final class ProductReader {
 		return apply_filters( 'webyar_commerce_product_payload', $data, $product );
 	}
 
-	public static function variant_to_canonical( \WC_Product_Variation $variation, ?string $currency = null ): array {
+	/**
+	 * The same with the product's name and page in that language, where a
+	 * multilingual plugin has it: such a plugin keeps each translation as a
+	 * product of its own, and WPML's public hook (Polylang answers it too) says
+	 * which. The id, the prices and the stock stay the asked product's.
+	 *
+	 * @param array  $data     to_canonical() of it
+	 * @param string $language e.g. 'de', 'pt-BR'
+	 */
+	public static function in_language( array $data, \WC_Product $product, string $language ): array {
+		$language = strtolower( $language );
+		if ( ! preg_match( '/^[a-z]{2,3}(-[a-z0-9]{2,8}){0,3}$/', $language ) || ! has_filter( 'wpml_object_id' ) ) {
+			return $data;
+		}
+		// `pt-br` is WPML's name of it, `pt` may be the shop's own.
+		foreach ( array_unique( array( $language, explode( '-', $language )[0] ) ) as $code ) {
+			$id = (int) apply_filters( 'wpml_object_id', $product->get_id(), 'product', false, $code );
+			if ( $id === $product->get_id() ) {
+				break; // it is in that language itself
+			}
+			$translation = $id ? wc_get_product( $id ) : null;
+			if ( $translation instanceof \WC_Product && self::is_public( $translation ) ) {
+				$page          = (string) get_permalink( $id );
+				$data['title'] = wp_strip_all_tags( $translation->get_name() );
+				// A language on a domain of its own is another site to Web Yar.
+				if ( '' !== $page && wp_parse_url( $page, PHP_URL_HOST ) === wp_parse_url( (string) $data['canonicalUrl'], PHP_URL_HOST ) ) {
+					$data['canonicalUrl'] = $page;
+				}
+				break;
+			}
+		}
+		return $data;
+	}
+
+	/**
+	 * The lowest and the highest price of ALL its variations, as the shop's own
+	 * range says them, with the regular price of the lowest: `variants` lists
+	 * only the first ones.
+	 *
+	 * @return array{min:array,max:array,regular:?array}|null
+	 */
+	private static function price_range( \WC_Product_Variable $product, string $currency ): ?array {
+		$all    = self::in_own_country( static function () use ( $product ) { return $product->get_variation_prices( true ); }, array() );
+		$prices = array_filter( (array) ( $all['price'] ?? array() ), 'is_numeric' );
+		if ( ! $prices ) {
+			return null;
+		}
+		asort( $prices, SORT_NUMERIC );
+		$money   = static function ( $amount ) use ( $currency ): ?array {
+			return is_numeric( $amount ) ? self::money( wc_format_decimal( $amount, wc_get_price_decimals(), true ), $currency ) : null;
+		};
+		$regular = $all['regular_price'][ array_key_first( $prices ) ] ?? null;
+		return array( 'min' => $money( reset( $prices ) ), 'max' => $money( end( $prices ) ), 'regular' => $money( $regular ) );
+	}
+
+	/** @param bool|null $hidden the product's own answer to is_price_hidden(), where it was asked already */
+	public static function variant_to_canonical( \WC_Product_Variation $variation, ?string $currency = null, ?bool $hidden = null ): array {
 		$currency = $currency ?: get_woocommerce_currency();
+		$hidden   = null === $hidden ? self::is_price_hidden( $variation ) : $hidden || self::is_own_price_hidden( $variation );
+		$price    = static function ( $stored ) use ( $variation, $currency, $hidden ): ?array {
+			return $hidden ? null : self::money( self::display_price( $variation, $stored ), $currency );
+		};
 		$attributes = array();
 		foreach ( $variation->get_variation_attributes( false ) as $attr_name => $value ) {
 			$clean = preg_replace( '/^attribute_/', '', $attr_name );
@@ -127,9 +251,10 @@ final class ProductReader {
 			'externalId'     => (string) $variation->get_id(),
 			'sku'            => $variation->get_sku() ?: null,
 			'attributes'     => $attributes,
-			'regularPrice'   => self::money( self::display_price( $variation, $variation->get_regular_price() ), $currency ),
-			'salePrice'      => $variation->is_on_sale() ? self::money( self::display_price( $variation, $variation->get_sale_price() ), $currency ) : null,
-			'effectivePrice' => self::money( self::display_price( $variation, $variation->get_price() ), $currency ),
+			'regularPrice'   => $price( $variation->get_regular_price() ),
+			'salePrice'      => $variation->is_on_sale() ? $price( $variation->get_sale_price() ) : null,
+			'effectivePrice' => $price( $variation->get_price() ),
+			'priceHidden'    => $hidden,
 			'stockState'     => self::stock_state( $variation ),
 			'stockQuantity'  => $variation->managing_stock() ? $variation->get_stock_quantity() : null,
 			'imageUrl'       => self::image_url( $variation ),
@@ -150,16 +275,24 @@ final class ProductReader {
 		if ( '' === $stored || null === $stored || ! $product->is_taxable() ) {
 			return $stored;
 		}
+		return self::in_own_country( static function () use ( $product, $stored ) {
+			return wc_format_decimal( wc_get_price_to_display( $product, array( 'price' => $stored ) ), wc_get_price_decimals(), true );
+		}, $stored );
+	}
+
+	/**
+	 * @param mixed $otherwise where another plugin's tax rule needs a shopper:
+	 *                         never at the cost of the save or the checkout this runs in
+	 * @return mixed
+	 */
+	private static function in_own_country( callable $read, $otherwise ) {
 		$shopper        = WC()->customer;
 		WC()->customer = null;
 		add_filter( 'woocommerce_get_tax_location', array( __CLASS__, 'locate_in_own_country' ) );
 		try {
-			$shown = wc_get_price_to_display( $product, array( 'price' => $stored ) );
-			return wc_format_decimal( $shown, wc_get_price_decimals(), true );
+			return $read();
 		} catch ( \Throwable $e ) {
-			// Another plugin's tax rule that needs a shopper: never at the cost
-			// of the save or the checkout this runs in.
-			return $stored;
+			return $otherwise;
 		} finally {
 			remove_filter( 'woocommerce_get_tax_location', array( __CLASS__, 'locate_in_own_country' ) );
 			WC()->customer = $shopper;
@@ -216,6 +349,11 @@ final class ProductReader {
 			// Another plugin's tax rule that needs a product of the shop: never
 			// at the cost of the export.
 			return;
+		}
+		// A plugin that writes prices its own way may hide them from guests: once
+		// it is there, or once this build first knows of it, every price is said anew.
+		if ( has_filter( 'woocommerce_get_price_html' ) ) {
+			$shown[] = 'written by a plugin';
 		}
 		$shown = implode( '|', $shown );
 		$known = get_option( self::TAXES_SHOWN_OPTION, null );

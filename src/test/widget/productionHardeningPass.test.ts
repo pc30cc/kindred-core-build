@@ -31,6 +31,8 @@ const presentation = read('public/widget/presentation-default.js');
 const presentationCss = read('public/widget/presentation-default.css');
 const callWidgetLoader = read('public/call-widget/l.js');
 const widgetRoute = read('server/routes/widget.ts');
+// Finding or opening the conversation, shared with the guided flows.
+const openConversation = read('server/services/widget/openConversation.ts');
 const widgetIdentityRoute = read('server/routes/widgetIdentity.ts');
 const widgetAttachmentsSvc = read('server/routes/widgetAttachments.ts');
 const publishSvc = read('server/services/realtime/publish.ts');
@@ -70,8 +72,8 @@ describe('production console silence — debug gating', () => {
   });
 
   it('call-widget/l.js gates its warnings (previously unconditional, including a raw bootstrap response body dump)', () => {
-    expect(callWidgetLoader).toContain('function isDebug() {');
-    expect(callWidgetLoader).toMatch(/function dwarn\(\) \{\s*if \(!isDebug\(\)\) return;/);
+    // The same gate in one line, over the loader's own guarded storage read.
+    expect(callWidgetLoader).toMatch(/function dwarn\(\) \{\s*if \(window\.__gs_debug !== true && stored\('gs:debug'\) !== '1'\) return;/);
     expect(callWidgetLoader).not.toMatch(/^\s*console\.warn\(/m);
   });
 });
@@ -379,10 +381,12 @@ describe('reply-to-message — every read path resolves the structured relation 
 
 describe('fresh-conversation lost-response retry — creation-idempotency fix', () => {
   it('reuses the EXISTING p_match_thread_key mechanism (already proven for channel-bridge conversations) rather than inventing a new one', () => {
-    expect(widgetRoute).toContain('const widgetThreadKey = clientMessageId ? `widget_cmid:${clientMessageId}` : null;');
-    expect(widgetRoute).toContain('p_match_thread_key: widgetThreadKey,');
+    // One written in a guided flow opens under its run's key, which a retry brings again.
+    expect(widgetRoute).toMatch(/threadKey: await flowThreadKey\([^\n]+data\.flow_run\)\s+\?\? \(clientMessageId \? `widget_cmid:\$\{clientMessageId\}` : null\),/);
+    expect(openConversation).toContain('const widgetThreadKey = input.threadKey;');
+    expect(openConversation).toContain('p_match_thread_key: widgetThreadKey,');
     // The key rides on every creation; a greeted one also carries the AI's state (ai_intro).
-    expect(widgetRoute).toContain('...(widgetThreadKey ? { channel_thread_key: widgetThreadKey } : {}),');
+    expect(openConversation).toContain('...(widgetThreadKey ? { channel_thread_key: widgetThreadKey } : {}),');
   });
 
   it('the namespaced key can never collide with a real external channel thread key', () => {
@@ -399,6 +403,6 @@ describe('fresh-conversation lost-response retry — creation-idempotency fix', 
   });
 
   it('the lock key is the signed visitor (then client_message_id), so retries of the same compose, and two first messages of one visitor, serialize instead of racing', () => {
-    expect(widgetRoute).toMatch(/const lockKey = \(signedVisitorId \? `visitor:\$\{signedVisitorId\}` : null\)\s*\|\| clientMessageId \|\|/);
+    expect(openConversation).toMatch(/const lockKey = \(signedVisitorId \? `visitor:\$\{signedVisitorId\}` : null\)\s*\|\| clientMessageId \|\|/);
   });
 });

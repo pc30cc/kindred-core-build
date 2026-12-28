@@ -64,6 +64,25 @@ interface Platform {
 	 */
 	public function quantityDiscounts(int $productId): array;
 
+	/**
+	 * A product's options as this version's own product model lists them, for
+	 * the language in force.
+	 *
+	 * @return array<int,array<string,mixed>>
+	 */
+	public function productOptions(int $productId): array;
+
+	/** Is it (also) sold as a subscription (4.1.x) or a recurring payment (3.0.x)? */
+	public function soldByPlan(int $productId): bool;
+
+	/**
+	 * How this version's own pages show the cart's change: a piece of a page
+	 * loaded into the header (shared/widgetShop.ts, CartRefresh).
+	 *
+	 * @return array{kind:string,url:string,from:string,into:string}
+	 */
+	public function cartRefresh(): array;
+
 	/** Storefront link through OpenCart's own URL builder (SEO rewrite included). */
 	public function link(string $route, array $args = []): string;
 

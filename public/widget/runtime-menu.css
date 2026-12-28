@@ -1,0 +1,123 @@
+/*
+ * The chat's menu in a template without one of its own, the question before
+ * an end or a mail, and the rating's scale (runtime-menu.js), in every
+ * template: the colours and corners are the template's own properties,
+ * whichever set it has. Requested only while /config has `controls`.
+ */
+.gs-ctl {
+  --gc-ink: var(--ink, var(--wy-text, #1f2937));
+  --gc-soft: var(--ink-3, var(--wy-muted, #5b6472));
+  --gc-line: var(--line, var(--wy-border, #e5e7eb));
+  --gc-bg: var(--wy-card, #fff);
+  --gc-a: var(--a, var(--wy-accent, #2563eb));
+  --gc-on: var(--on-a, var(--wy-on-accent, var(--gs-on-primary, #fff)));
+  --gc-bad: var(--bad, #c62a30);
+  --gc-tint: rgb(127 127 127 / .12);
+}
+.gs-ctl [hidden] { display: none !important; }
+.gs-ctl [aria-disabled='true'] { cursor: default; }
+
+/* ─── The ⋯ beside the panel's close, and its list ─── */
+.gs-menu { position: relative; flex: none; align-self: flex-start; margin-block-start: -4px; margin-inline-end: -10px; }
+.gs-menu-btn {
+  display: grid;
+  place-items: center;
+  inline-size: 40px;
+  block-size: 40px;
+  border: 1px solid var(--gc-line);
+  border-radius: 12px;
+  background: var(--gc-bg);
+  color: var(--gc-soft);
+  box-shadow: 0 1px 3px rgb(16 24 40 / .08);
+}
+.gs-menu-btn:hover, .gs-menu-btn[aria-expanded='true'] { background: var(--wy-hover-2, #f0f0f3); color: var(--gc-ink); }
+.gs-menu-btn:focus-visible { border-radius: 12px; outline-color: var(--gc-a); }
+.gs-menu-frame {
+  position: absolute;
+  z-index: 22;
+  inset-block-start: calc(100% + 6px);
+  inset-inline-end: -38px;
+  inline-size: max-content;
+  min-inline-size: 200px;
+  padding: 6px;
+  border: 1px solid var(--gc-line);
+  border-radius: 16px;
+  background: var(--gc-bg);
+  box-shadow: 0 14px 32px -14px rgb(15 18 23 / .34);
+}
+.gs-menu-list { overflow-y: auto; overscroll-behavior: contain; }
+.gs-menu-list button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  min-block-size: 40px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--gc-ink);
+  text-align: start;
+}
+.gs-menu-list button:hover { background: var(--gc-tint); }
+.gs-menu-list button:focus-visible { border-radius: 10px; outline-color: var(--gc-a); outline-offset: -2px; background: var(--gc-tint); }
+.gs-menu-list button[aria-disabled='true'] { color: var(--gc-soft); }
+.gs-menu-list svg { flex: none; color: var(--gc-soft); }
+.gs-menu-list span { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+.gs-sw { position: relative; flex: none; inline-size: 30px; block-size: 18px; border-radius: 99px; background: var(--wy-border-strong, #c1c2c5); }
+.gs-sw::after { content: ''; position: absolute; inset-block-start: 2px; inset-inline-start: 2px; inline-size: 14px; block-size: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(15 18 23 / .25); }
+[aria-checked='true'] > .gs-sw { background: var(--gc-a); }
+[aria-checked='true'] > .gs-sw::after { inset-inline-start: 14px; }
+
+/* ─── What the parts put into a menu, in every template's own: longer lines, inside a 320 px screen too ─── */
+[data-chat-menu] { max-inline-size: min(272px, 100vw - 66px); }
+[data-chat-menu-action] small { display: block; font-size: 12px; line-height: 1.5; color: var(--ink-3, var(--wy-muted, #5b6472)); overflow-wrap: anywhere; }
+[data-chat-menu-action][data-danger]:not([aria-disabled='true']),
+[data-chat-menu-action][data-danger]:not([aria-disabled='true']) svg { color: var(--bad, #c62a30); }
+.gs-mobile-open [data-chat-menu-action] { min-block-size: 44px; }
+
+/* ─── A question over the thread, under the panel's own close (z-index 20), which leaves it unanswered ─── */
+/* It scrolls, not the sheet, which has the round corners (the menu's frame says why). */
+.gs-over { position: absolute; z-index: 19; inset: 0; display: grid; align-items: end; padding: 12px; overflow-y: auto; background: rgb(15 18 23 / .4); color: var(--gc-ink); }
+@media (prefers-reduced-motion: no-preference) {
+  .shell:not(.no-anim) .gs-over { animation: gs-over .16s ease-out; }
+  .gs-sw, .gs-rate button { transition: background-color .15s, color .15s; }
+  .gs-sw::after { transition: inset-inline-start .15s; }
+}
+@keyframes gs-over { from { opacity: 0; } }
+/* Focused by the widget itself: no ring around the whole of it. */
+.gs-sheet:focus, [data-chat-messages]:focus { outline: 0; }
+.gs-sheet { padding: 20px 16px 16px; border-radius: 20px; background: var(--gc-bg); font-size: 13.5px; line-height: 1.7; text-align: center; box-shadow: 0 18px 44px -18px rgb(15 18 23 / .5); }
+.gs-sheet h3 { margin-block-end: 6px; font-size: 16px; font-weight: 700; line-height: 1.5; }
+.gs-sheet p { color: var(--gc-soft); overflow-wrap: anywhere; }
+.gs-sheet b { color: var(--gc-ink); unicode-bidi: isolate; }
+.gs-sheet [data-sheet-unsent], .gs-sheet [data-sheet-say] { font-weight: 600; color: var(--gc-ink); }
+/* Empty it stays in the tree: a screen reader hears what is put in it. */
+.gs-sheet [data-sheet-say]:not(:empty) { margin-block-start: 10px; }
+.gs-sheet-b { display: flex; gap: 8px; margin-block-start: 16px; }
+.gs-sheet-b button { flex: 1; min-inline-size: 0; min-block-size: 44px; padding: 8px 12px; border-radius: 12px; background: var(--gc-tint); font-size: 14px; font-weight: 600; line-height: 1.5; }
+.gs-sheet-b button:focus-visible { border-radius: 12px; outline-color: var(--gc-a); }
+.gs-sheet-b [data-sheet-go] { background: var(--gc-a); color: var(--gc-on); }
+.gs-sheet-b [data-danger] { background: var(--gc-bad); color: #fff; }
+.gs-sheet-b [aria-disabled='true'] { opacity: .55; }
+.gs-sheet-b [aria-busy='true'] { cursor: progress; }
+
+/* ─── One line, for what happens outside the thread ─── */
+.gs-note { position: absolute; z-index: 31; top: 72px; inset-inline: 16px; inline-size: fit-content; margin: 0 auto; padding: 9px 14px; border-radius: 12px; background: #1f2430; color: #fff; font-size: 13px; line-height: 1.6; text-align: center; overflow-wrap: anywhere; box-shadow: 0 12px 28px -12px rgb(15 18 23 / .5); pointer-events: none; }
+
+/* ─── The rating's look ─── */
+.gs-rate { display: grid; grid-template-columns: repeat(5, minmax(0, 44px)); justify-content: center; gap: 4px; margin: 10px 0; color: var(--gc-soft); }
+.gs-rate[aria-hidden] { grid-template-columns: repeat(5, 32px); }
+.gs-rate button, .gs-rate i { display: grid; place-items: center; block-size: 44px; border-radius: 12px; font-style: normal; }
+.gs-rate button:focus-visible { border-radius: 12px; outline-color: var(--gc-a); }
+.gs-rate i { block-size: 32px; }
+.gs-rate i svg { inline-size: 24px; block-size: 24px; }
+.gs-rate b { font-size: 16px; font-weight: 700; }
+.gs-rate p { display: flex; grid-column: 1 / -1; justify-content: space-between; gap: 8px; margin: 0; font-size: 12px; line-height: 1.6; color: inherit; }
+.gs-rate:not([data-rate-style='stars']) button { background: var(--gc-tint); }
+.gs-rate:not([data-rate-style='stars']) :is([aria-pressed='true'], .on) { background: var(--gc-a); color: var(--gc-on); }
+.gs-rate button:not(:disabled):hover { color: var(--gc-ink); box-shadow: inset 0 0 0 1.5px var(--gc-line); }
+[data-rate-style='stars'] :is([aria-pressed='true'], .on) { color: var(--star, var(--wy-star, #f5a524)); }
+[data-rate-style='stars'] :is([aria-pressed='true'], .on) svg { fill: currentColor; }
+[data-rate-style='stars'] button:has(~ [aria-pressed='true']) { color: var(--star, var(--wy-star, #f5a524)); }
+[data-rate-style='stars'] button:has(~ [aria-pressed='true']) svg { fill: currentColor; }

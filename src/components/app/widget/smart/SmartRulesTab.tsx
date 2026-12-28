@@ -20,7 +20,9 @@ import {
   useDeleteSmartRule, useDuplicateSmartRule, useSmartRuleStats, type SmartRuleSaveError,
 } from '@/hooks/useSmartRules';
 import { createEmptySmartRule, withoutEmptyLanguages, type SmartRuleDraft, type SmartRuleRow } from '@/lib/widget/smartRules';
+import type { FlowOffer } from '@/features/widgetFlows/flowOffer';
 import { SmartRuleEditor } from './SmartRuleEditor';
+import { TranslateLink } from '@/features/contentTranslation/TranslateLink';
 import { SmartRulePreviewStudio, type SmartRulePreviewStudioProps } from './SmartRulePreviewStudio';
 import { AiProactiveNudgeCard } from './AiProactiveNudgeCard';
 
@@ -32,6 +34,8 @@ export interface SmartRulesTabProps {
   locales: string[];
   localeLabels: Record<string, string>;
   kbArticles?: { title: string; slug?: string | null }[];
+  /** The guided flows a rule can start. */
+  flows?: FlowOffer;
   /** Real widget settings — the studio renders the production preview with them. */
   previewSettings?: SmartRulePreviewStudioProps['settings'];
   brandName?: string;
@@ -44,7 +48,7 @@ export interface SmartRulesTabProps {
 
 export function SmartRulesTab({
   workspaceId, masterEnabled, onToggleMaster, locale, locales, localeLabels,
-  kbArticles, previewSettings, brandName, teamMembers, poweredBy,
+  kbArticles, flows, previewSettings, brandName, teamMembers, poweredBy,
   studioKbArticles, studioKbCategories,
 }: SmartRulesTabProps) {
   const { t, dir } = useTranslation();
@@ -91,10 +95,12 @@ export function SmartRulesTab({
           locales={locales}
           localeLabels={localeLabels}
           kbArticles={kbArticles}
+          flows={flows}
           saving={save.isPending}
           onChange={setDraft}
           onCancel={() => { closed.current += 1; setDraft(null); }}
           onSave={(status) => runSave(() => handleSave(status))}
+          translations={draft.id ? <TranslateLink kind="smart_rule" item={draft.id} /> : null}
         />
         {/* Scenario studio — a simulator, not the generic tab preview. */}
         <div className="min-w-0">
@@ -163,7 +169,10 @@ export function SmartRulesTab({
       ) : (
         <>
           <div className="flex items-center justify-between gap-3">
-            <h3 className="text-sm font-semibold">{t('widgetPage.smart.rulesTitle')}</h3>
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold">{t('widgetPage.smart.rulesTitle')}</h3>
+              <TranslateLink kind="smart_rule" />
+            </div>
             <Button
               size="sm"
               className="gap-1.5 rounded-full"

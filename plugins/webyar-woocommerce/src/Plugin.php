@@ -4,6 +4,7 @@ namespace WebYar\WooCommerce;
 use WebYar\WooCommerce\Admin\SettingsPage;
 use WebYar\WooCommerce\Admin\ConnectionController;
 use WebYar\WooCommerce\Admin\PluginsScreen;
+use WebYar\WooCommerce\Cart\CartEndpoint;
 use WebYar\WooCommerce\Commerce\ProductReader;
 use WebYar\WooCommerce\Events\WooEventSubscriber;
 use WebYar\WooCommerce\Events\EventDelivery;
@@ -44,6 +45,7 @@ final class Plugin {
 		( new WooEventSubscriber() )->register();
 		( new EventDelivery() )->register();
 		( new WidgetLoader() )->register();
+		( new CartEndpoint() )->register();
 		( new Updater() )->register();
 	}
 }

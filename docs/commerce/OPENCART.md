@@ -102,12 +102,16 @@ the owner turns **Update automatically** off (on by default):
   uninstall still removes everything.
 - *Needs* PHP `sodium`, `zip` and `curl`, and write access to those folders;
   without them the page says so and the owner updates by hand as below.
-- *Releasing.* `npm run build:opencart-plugin-zip` builds the packages and
-  `manifest.json`; the manifest is then signed on the release host
-  (`openssl pkeyutl -sign -rawin -inkey <key> -in manifest.json | base64 -w0 >
-  manifest.json.sig`). A signed version is frozen: rebuilding keeps the signed
-  archives byte for byte. `src/test/commerce/opencartRelease.test.ts` fails CI
-  when the committed signature, archives and version disagree.
+- *Releasing.* The source may be ahead of what is published. An ordinary build
+  (`npm run build:opencart-plugin-zip`, every image build) then keeps the
+  signed packages of `public/downloads` byte for byte and says that the new
+  version waits. On the release host `WEBYAR_OPENCART_REBUILD=1` builds the new
+  one, `scripts/sign-plugin-releases.mjs` signs it, and the registry's version
+  is raised in the same commit: the exact steps are in
+  `docs/visitor-widget/P4.md` §5.6. Unsigned packages for a test store:
+  `node scripts/build-plugin-test-packages.mjs` (`.plugin-packages/`, not in
+  git). `src/test/commerce/opencartRelease.test.ts` fails CI when the committed
+  signature, archives and the server's version disagree.
 
 **Upgrade by hand** (automatic updates off, or once from 1.0.0, which cannot
 update itself).
@@ -146,7 +150,7 @@ created:
 - its event;
 - every setting row it wrote: the `module_webyar` ones and the encrypted
   credentials (`webyar_connection`);
-- its `oc_webyar_nonce` table;
+- its tables `oc_webyar_nonce` and `oc_webyar_cart_key`;
 - its key file in `DIR_STORAGE/webyar/`.
 
 It also tells Web Yar to revoke each connected store, on a best-effort basis.
@@ -545,6 +549,55 @@ sanitized; a `tracking_url` must be http(s).
   hits and misses, and breaker opens. They have no ids and write nothing to
   the database.
 
+## 9a. The cart in the chat (1.2.0)
+
+A visitor picks a product's options in the chat and puts it in their own
+OpenCart cart. Off until the owner turns on **Let visitors add products to
+their cart from the chat** in the module, and only while the store is
+connected and the assistant is on there. Web Yar learns of it at the next
+connection check (`cart.v1` in `capabilities`; also absent while the table
+below is missing). The protocol both stores speak is
+`docs/visitor-widget/P4.md` §5, its answers `shared/widgetShop.ts`.
+
+- **Where.** `core/Cart.php`, behind the catalog controller's `cart` method:
+  `POST index.php?route=extension/webyar/module/webyar.cart` (4.1.x) or
+  `extension/module/webyar/cart` (3.0.x), JSON, same origin only, never
+  cached. The page's snippet carries that address while the switch is on, and
+  on a product's page the product's id; both cost no query. OpenCart 4 sends
+  `Access-Control-Allow-Origin: *` with everything; this answer names the
+  shop's own origin instead.
+- **Who.** An authorization Web Yar signs with the store's own secret for one
+  product and two minutes (`core/CartAuthorization.php`), and this protocol's
+  CSRF token: the session, the customer and the store under the shop's local
+  key. A login, a logout or another customer ends it (`session_changed`).
+- **The price.** Asked of the shop's own cart class (`core/CartProbe.php`):
+  a throwaway cart object reads through a stand-in for the database object
+  that shows it one line more and lets nothing be written. So quantity
+  discounts over all lines, specials, customer groups, option prices and
+  another extension's change of the cart class count as they do in the cart.
+  Tax and currency are the visitor's. A quote holds 10 minutes; at `add` it is
+  asked again, and another price adds nothing (`price_changed`, with the new
+  quote).
+- **Options.** `select`, `radio`, `checkbox`, `text` and `textarea`. A product
+  with a file, date or time option, with a subscription or recurring profile,
+  or a 4.1 variant (`master_id`) is ordered on its own page
+  (`unsupported_product`). OpenCart keeps stock per value, not per
+  combination: `combinations` is `null`, and nothing is inferred.
+- **Stock.** The product and every chosen value, less what the cart holds. A
+  number is told only where the shop shows stock (*Display Stock*); *Stock
+  Checkout* on means `backorder`. Prices hidden from guests stay hidden:
+  `price_hidden`, without the price.
+- **Once.** The key of an `add` is a row of `oc_webyar_cart_key`
+  (`core/CartLedger.php`: hashes only, a day), claimed by its primary key;
+  the write runs under `GET_LOCK` for the session and counts as done when
+  OpenCart's own table holds it. A failure in between answers `busy` and
+  leaves the key taken: `state` says `pending`, after a minute `unknown`, and
+  the visitor is shown the cart. A key that `state` is asked about before any
+  `add` came with it is withdrawn: `none` is final, and an `add` that arrives
+  late with it is refused. The table comes with the installation, or
+  when the switch is turned on in a store that has an older one.
+- **Never.** No order, coupon, other line or address is touched.
+
 ## 10. Troubleshooting
 
 "Check connection" in the OpenCart admin reports what Web Yar found: it
@@ -571,8 +624,10 @@ succeeds only when the store is `connected`, else it names the state below
 
 | What | Where | Real or stand-in |
 |---|---|---|
-| 68 plugin scenarios (signature, replay, skew, forged; visibility; specials/tiers/options/stock/tax/currency; price hiding; reviews; identity lifecycle: logout, expiry, switch, disabled, cross-store; ownership tampering; custom status; tracking absent; returns; merchant toggles; multi-store) | `plugins/webyar-opencart/tests/integration/scenarios.py` | **Real** OpenCart 4.1.0.4, 4.1.0.0, 3.0.5.1, MariaDB 10.11, PHP 8.4 — all 68 pass on each |
+| 70 plugin scenarios (signature, replay, skew, forged; visibility; specials/tiers/options/stock/tax/currency; price hiding; reviews; identity lifecycle: logout, expiry, switch, disabled, cross-store; ownership tampering; custom status; tracking absent; returns; merchant toggles; multi-store) | `plugins/webyar-opencart/tests/integration/scenarios.py` | **Real** OpenCart 4.1.0.4, 4.1.0.0, 3.0.5.1, MariaDB 10.11, PHP 8.4 — all 70 pass on each |
 | Admin: form token, forged token, https rules, widget once per page / never in admin / off switch, 0 extension queries per page view, disconnect one store, credential encrypted | `admin_checks.py` | **Real** installs — 16/16 on each |
+| The chat's cart: guest and signed in, options, price, stock, replay, double click, tabs, an answer cut before and after the write, login / logout / another customer, other store, switched off in the middle. Read back from OpenCart's own cart table and cart page | `cart_checks.py` (faults are database triggers) | **Real** installs — 104 on 4.1.0.4, 103 on 4.1.0.0, 102 on 3.0.5.1 |
+| The shipped chat widget in the shop's own pages: options, the cart read back, a double click, the shop's own cart shown again, a lost answer and a reload in the middle | `e2e/shopRealStore.spec.ts`, run by `run.sh test` | **Real** installs, real Chromium; Web Yar's API stood in for, the authorization signed by the server's own code |
 | Install / upgrade / uninstall; hand upgrade keeping the package's file dates (as unzip / FTP do) must render the new page | `oc_admin.py`, `upgrade_check.sh`, `copy_over.py` | **Real** installs |
 | The settings page clicked in a real browser: every form carries the session token, Save, the autosave widget switch, Check connection, Check for updates, the disconnect confirmation | `browser_checks.mjs` (Playwright) | **Real** installs, real Chromium |
 | Self-update: Web Yar push, admin button, admin-visit fallback; refusals (foreign signature, checksum mismatch, owner switched off); files really swapped, `extension_path` updated, no leftovers, shop still works | `update_check.py` against a loopback release server with a throwaway key | **Real** installs |
@@ -582,9 +637,14 @@ succeeds only when the store is `connected`, else it names the state below
 | Connector, cache/breaker, direct stage, identity binding, pairing, intents, panel, loader | `src/test/commerce/opencart*.test.ts`, `liveGuard.test.ts`, `openCartConfigPanel.test.tsx`, `src/test/widget/commerceLazyContext.test.ts` | Unit tests with stand-ins |
 | PHP core (signing vector shared with TS, crypto, identity, widget) | `plugins/webyar-opencart/tests/unit/run.php` | Unit, no framework |
 | Signed calls against the store's own settings and version (reviews turned off in OpenCart, an OpenCart upgrade) | `plugins/webyar-opencart/tests/unit/api.php`, run by `run.php` | The real endpoint on a stand-in store database |
+| The cart's authorization (vector shared with the server), its door, keys and price probe | `plugins/webyar-opencart/tests/unit/cart.php`, run by `run.php` | Unit, stand-in database |
+| The cart's rules: a key replayed, another session's price or token, a changed price, options, stock, a hidden price, two tabs, an addition that breaks, the read-back before "added" | `plugins/webyar-opencart/tests/unit/cart-shop.php`, run by `run.php` | Unit, a shop in memory as 3.0 and as 4.1 |
 | The 3.0 and 4.1 controllers themselves (uninstall, store addresses, widget switch, page snippet) | `plugins/webyar-opencart/tests/unit/wrappers.php`, run by `run.php` | The real controllers on a stand-in shop (`opencart.php`), a loopback Web Yar |
 
-Reproduce everything above on one machine (loopback only, fictitious data):
+The unit suite runs on PHP 8.1 and 8.3 with every push that touches the
+extension (`.github/workflows/store-plugins.yml`). Reproduce everything above
+on one machine (loopback only, fictitious data; `up respok` and `test respok`
+are the same with RESPOK's package):
 
 ```
 plugins/webyar-opencart/tests/integration/run.sh up     # MariaDB + OpenCart 4.1.0.4 / 3.0.5.1 / 4.1.0.0, two stores each
@@ -609,6 +669,8 @@ plugins/webyar-opencart/tests/integration/run.sh down   # stop everything, delet
 - Guests' prices are in the store's default currency and the store's default
   tax location. A signed-in customer's currency and tax address come from
   their session.
+- The cart in the chat does not sell variants, subscriptions, or products with
+  a file, date or time option (§9a).
 - Stock per *combination* of options does not exist in OpenCart core. It is
   reported per value.
 - The public cache is per replica (§9).

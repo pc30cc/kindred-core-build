@@ -601,7 +601,8 @@ const NOT_QUEUED: QueueStatus = { position: null, wait_minutes: null };
  * ownership check read it): nulls without a query when it is plainly not
  * waiting (an operator has it, it is closed, routing never queued it), else
  * chat_queue_status(). Two integers and nothing else reach the visitor.
- * Before 276, or on any error: nulls, never a failure.
+ * Before 276 (no such function): nulls. A failed read throws: "not waiting"
+ * would make the widget stop asking, while a 500 is asked again.
  */
 export async function readQueueStatus(
   config: ServerConfig,
@@ -612,18 +613,17 @@ export async function readQueueStatus(
   if (conversation.assigned_to) return NOT_QUEUED;
   if (conversation.status !== 'open' && conversation.status !== 'pending') return NOT_QUEUED;
   if (meta.routing_outcome !== 'manual_queue' || typeof meta.queued_at !== 'string') return NOT_QUEUED;
-  try {
-    const { data, error } = await getServiceClient(config).rpc('chat_queue_status', {
-      p_workspace_id: workspaceId,
-      p_conversation_id: conversation.id,
-    });
-    if (error) return NOT_QUEUED;
-    const row = queueStatusRow(data);
-    const position = positiveInt(row?.queue_position);
-    return position ? { position, wait_minutes: positiveInt(row?.wait_minutes) } : NOT_QUEUED;
-  } catch {
-    return NOT_QUEUED;
+  const { data, error } = await getServiceClient(config).rpc('chat_queue_status', {
+    p_workspace_id: workspaceId,
+    p_conversation_id: conversation.id,
+  });
+  if (error) {
+    if (error.code === '42883' || error.code === 'PGRST202') return NOT_QUEUED;
+    throw new Error(`queue place not read: ${error.message}`);
   }
+  const row = queueStatusRow(data);
+  const position = positiveInt(row?.queue_position);
+  return position ? { position, wait_minutes: positiveInt(row?.wait_minutes) } : NOT_QUEUED;
 }
 
 /**

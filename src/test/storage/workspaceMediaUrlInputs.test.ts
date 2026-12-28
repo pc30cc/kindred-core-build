@@ -205,6 +205,7 @@ vi.mock('../../../server/services/widget/public.js', () => ({
 }));
 vi.mock('../../../server/services/widget/entitlements.js', () => ({
   resolveWidgetEntitlements: async () => ({ features: {}, maxDomains: 10 }),
+  resolveWidgetCapability: async () => false,
   guardWidgetSettingsPatch: () => ({ ok: true, denied: [] }),
 }));
 vi.mock('../../../server/middleware/featureGating.js', () => ({

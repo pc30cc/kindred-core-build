@@ -8,6 +8,9 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 const h = vi.hoisted(() => ({ articles: [] as unknown[], statuses: [] as unknown[], files: [] as unknown[], logs: null as unknown, toast: vi.fn(), ws: { id: 'ws-1' } }));
+// The widget speaks one language: nothing to translate (contentTranslationArticleTab.test.tsx).
+vi.mock('@/hooks/useContentTranslations', () => ({ useContentTranslationsOverview: () => ({ data: undefined }) }));
+vi.mock('@/hooks/useKeysOnSale', () => ({ useKeysOnSale: () => [] }));
 vi.mock('@/hooks/useWorkspace', () => ({ useCurrentWorkspace: () => h.ws, useWorkspacePath: () => (p: string) => p }));
 vi.mock('@/hooks/usePlatformRegion', () => ({ usePlatformRegion: () => ({ allowedLocales: ['en'], canSwitchLanguage: false }) }));
 vi.mock('@/hooks/use-toast', () => ({ toast: h.toast }));

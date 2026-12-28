@@ -7,7 +7,7 @@
  * the only writer of `published_version` and the `published_*` snapshot
  * columns that `loadPublicSmartRules` serves to visitors.
  */
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import { z } from 'zod';
 import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
@@ -22,6 +22,10 @@ import {
   SMART_STATUSES,
 } from '../../src/lib/widget/smartRules.js';
 import { AI_NUDGE_SETTING_RANGES, resolveEffectiveAiNudgePolicy, getWidgetAiNudgeSettings } from '../services/widget/aiNudge/policy.js';
+import { resolveWidgetEntitlements } from '../services/widget/entitlements.js';
+import { planHasFlows } from '../services/widget/flows/publicFlows.js';
+import { isFlowsTableMissing } from '../services/widget/flows/store.js';
+import { VISITOR_FLOWS_KEY } from '../../shared/visitorWidgetPlanKeys.js';
 import { accountCurrency } from '../services/billing/account/index.js';
 import { aiWalletRate } from '../services/billing/account/aiPacks.js';
 import { evaluateAiProactiveEligibility, type AiJourneyContext, type SmartEvalContext } from '../../src/lib/widget/smartEngine.js';
@@ -61,16 +65,36 @@ function listedRule(row: RuleRow): RuleRow {
 /** A rule row (the SELECT columns), loosely typed. */
 type RuleRow = Record<string, unknown> & { published_version?: unknown; priority?: unknown; schema_version?: unknown };
 
-async function loadRule(sb: ServiceClient, workspaceId: string, ruleId: string): Promise<RuleRow | null> {
+async function loadRule(sb: ServiceClient, workspaceId: string, ruleId: string, columns = SELECT): Promise<RuleRow | null> {
   if (!UUID_RE.test(ruleId)) return null;
   const { data, error } = await sb
     .from('widget_smart_rules')
-    .select(SELECT)
+    .select(columns)
     .eq('id', ruleId)
     .eq('workspace_id', workspaceId)
     .maybeSingle();
   if (error) throw error;
   return (data as unknown as RuleRow | null) ?? null;
+}
+
+/** The guided flow a rule starts; '' for one that starts none yet. Null: it is no such rule. */
+function flowOfRule(presentation: unknown): string | null {
+  const { action, flow_id: flow } = (isPlainObject(presentation) ? presentation : {}) as { action?: unknown; flow_id?: unknown };
+  return action === 'start_flow' ? (typeof flow === 'string' ? flow.toLowerCase() : '') : null;
+}
+
+/**
+ * Whether the plan lets a rule start the flow it names; else answered. One it
+ * named before (`before`) may be sent back as it is without the plan too.
+ */
+async function flowAllowed(res: Response, config: ServerConfig, workspaceId: string, presentation: unknown, before: unknown): Promise<boolean> {
+  const flow = flowOfRule(presentation);
+  if (flow === null || flow === flowOfRule(before)) return true;
+  const entitlements = await resolveWidgetEntitlements(config, workspaceId);
+  if (planHasFlows(entitlements)) return true;
+  if (entitlements.degraded) res.status(503).json({ error: 'entitlements_unavailable', retryable: true });
+  else res.status(403).json({ error: 'plan_upgrade_required', denied: [VISITOR_FLOWS_KEY] });
+  return false;
 }
 
 // POST /api/workspaces/:workspaceId/smart-rules/:ruleId/publish
@@ -81,11 +105,19 @@ workspaceSmartRulesRouter.post('/:workspaceId/smart-rules/:ruleId/publish', asyn
   try {
     const config: ServerConfig = serverConfigOf(req);
     const sb = getServiceClient(config);
-    const rule = await loadRule(sb, workspaceId, ruleId);
+    const rule = await loadRule(sb, workspaceId, ruleId, `${SELECT}, published_presentation_config`);
     if (!rule) return res.status(404).json({ error: 'not_found' });
 
     const issues = validateSmartRuleForPublish({ ...rule, status: 'active' });
     if (issues.length) return res.status(400).json({ error: 'validation_failed', issues });
+    const flow = flowOfRule(rule.presentation_config);
+    if (flow) {
+      if (!(await flowAllowed(res, config, workspaceId, rule.presentation_config, rule.published_presentation_config))) return;
+      // A paused or unpublished one may be named: until it is live the rule opens the chat.
+      const there = await sb.from('widget_flows').select('id').eq('workspace_id', workspaceId).eq('id', flow).maybeSingle();
+      if (there.error && !isFlowsTableMissing(there.error)) throw there.error;
+      if (!there.data) return res.status(404).json({ error: 'flow_not_found' });
+    }
 
     const patch: Record<string, unknown> = {
       status: 'active',
@@ -240,7 +272,9 @@ workspaceSmartRulesRouter.post('/:workspaceId/smart-rules', async (req, res) => 
   const input = readRule(ruleSchema, req.body);
   if (input.issues) return res.status(400).json({ error: 'validation_failed', issues: input.issues });
   try {
-    const sb = getServiceClient(serverConfigOf(req));
+    const config = serverConfigOf(req);
+    if (!(await flowAllowed(res, config, workspaceId, input.fields.presentation_config, null))) return;
+    const sb = getServiceClient(config);
     const { data, error } = await sb
       .from('widget_smart_rules')
       .insert({ ...input.fields, workspace_id: workspaceId })
@@ -268,6 +302,7 @@ workspaceSmartRulesRouter.patch('/:workspaceId/smart-rules/:ruleId', async (req,
     if (!rule) return res.status(404).json({ error: 'not_found' });
     // Nothing to write (`active` alone is not): the rule as it is.
     if (Object.keys(input.fields).length === 0) return res.json({ rule });
+    if (!(await flowAllowed(res, serverConfigOf(req), workspaceId, input.fields.presentation_config, rule.presentation_config))) return;
     const { data, error } = await sb
       .from('widget_smart_rules')
       .update(input.fields)

@@ -50,8 +50,8 @@ export const INACTIVITY_CLOSE_CHANNEL_RACE_GRACE_SECONDS = 600;
  */
 export const INACTIVITY_CLOSE_MAX_UNTOUCHED_DAYS = 30;
 
-/** Who closed it: the system after the quiet period, or an operator (the Inbox's PATCH). */
-export type ClosedReason = 'inactivity' | 'operator';
+/** Who closed it: the system after the quiet period, an operator (the Inbox's PATCH), or the widget's visitor ("End chat", migration 465). */
+export type ClosedReason = 'inactivity' | 'operator' | 'visitor';
 /** Which inactivity close: the timer (with the widget visitor's line when they wrote; silent on every other channel) or the hand-run backlog (always silent). */
 export type ClosedSource = 'inactivity_timer' | 'inactivity_backlog';
 /** What the conversation was when the timer closed it (reports). */
@@ -59,11 +59,12 @@ export type ClosedOutcome = 'no_visitor_message' | 'human' | 'ai_resolved' | 'ai
 
 /**
  * The conversation metadata keys a close writes:
- *   closed_reason            'inactivity' (the timer, the backlog) | 'operator' (the PATCH);
- *   closed_by                'system' | 'agent';
+ *   closed_reason            'inactivity' (the timer, the backlog) | 'operator' (the PATCH) |
+ *                            'visitor' (conversation_close_by_visitor, migration 465);
+ *   closed_by                'system' | 'agent' | 'visitor';
  *   closed_at                the close time (DB now(), YYYY-MM-DDTHH:MM:SS.mmmZ);
  *   closed_from              open, pending or resolved;
- *   closed_source            'inactivity_timer' | 'inactivity_backlog'; null for an operator's close;
+ *   closed_source            'inactivity_timer' | 'inactivity_backlog'; null for an operator's and a visitor's close;
  *   closed_idle_hours        the window that applied;
  *   closed_last_exchange_at  the last exchange the decision found;
  *   closed_outcome           ClosedOutcome;
@@ -72,7 +73,10 @@ export type ClosedOutcome = 'no_visitor_message' | 'human' | 'ai_resolved' | 'ai
  *                            before the close (the race reopen puts them back).
  * An inactivity close writes these and the two thread-end stamps
  * (routing_thread_ended_at, ai_thread_reset_at), nothing else: never
- * updated_at, never the AI's hold (ai_state, the handoff, the takeover).
+ * updated_at, never the AI's hold (ai_state, the handoff, the takeover). A
+ * visitor's close writes them too, with closed_outcome and closed_line_id;
+ * no grace ever undoes it (conversation_reopen_after_idle_close acts on
+ * 'inactivity' alone).
  */
 export const CLOSED_KEYS = [
   'closed_reason',
@@ -126,7 +130,8 @@ export function effectiveInactivityCloseHours(own: number | null | undefined, pl
   return clampHours(platform ?? INACTIVITY_CLOSE_DEFAULT_HOURS);
 }
 
-export type ConversationEnd = 'resolved' | 'closed_operator' | 'closed_inactive' | 'closed_inactive_after_resolve';
+export type ConversationEnd =
+  | 'resolved' | 'closed_operator' | 'closed_inactive' | 'closed_inactive_after_resolve' | 'closed_visitor' | 'closed_visitor_after_resolve';
 
 /**
  * How a conversation ended, for the reports:
@@ -135,6 +140,10 @@ export type ConversationEnd = 'resolved' | 'closed_operator' | 'closed_inactive'
  *   closed_inactive                the system closed it after the quiet period, from open or pending
  *                                  ("Closed automatically");
  *   closed_inactive_after_resolve  the system closed one an operator had resolved: still that
+ *                                  operator's resolve;
+ *   closed_visitor                 the visitor ended it from open or pending: nobody's resolve
+ *                                  ("Ended by the visitor");
+ *   closed_visitor_after_resolve   the visitor ended one an operator had resolved: still that
  *                                  operator's resolve;
  *   null                           it is open or pending.
  * The markers are read only while the status is `closed`.
@@ -145,6 +154,11 @@ export function conversationEndOf(status: string, metadata: unknown): Conversati
   const meta = metadata && typeof metadata === 'object' && !Array.isArray(metadata)
     ? metadata as Record<string, unknown>
     : {};
+  const resolved = meta.closed_from === 'resolved';
+  if (meta.closed_reason === 'visitor') return resolved ? 'closed_visitor_after_resolve' : 'closed_visitor';
   if (meta.closed_reason !== 'inactivity') return 'closed_operator';
-  return meta.closed_from === 'resolved' ? 'closed_inactive_after_resolve' : 'closed_inactive';
+  return resolved ? 'closed_inactive_after_resolve' : 'closed_inactive';
 }
+/** An operator resolved it before it closed by itself or by its visitor: the reports keep it as that operator's. */
+export const endedAfterResolve = (end: ConversationEnd | null): boolean =>
+  end === 'closed_inactive_after_resolve' || end === 'closed_visitor_after_resolve';

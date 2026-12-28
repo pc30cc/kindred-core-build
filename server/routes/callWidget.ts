@@ -19,11 +19,13 @@ import {
   computeEffectiveCallCenterLocales,
   callWidgetDesignSettings,
   type CallWidgetDesignSettings,
+  type PlatformCallCenterSettings,
   type WorkspaceCallCenterSettings,
 } from '../services/callCenter/settings.js';
 import { signWidgetSession, verifyWidgetSession } from '../services/callCenter/widgetSession.js';
 import { isUnansweredHandOver } from '../services/callCenter/handOvers.js';
 import { memoCallWidgetBootstrap } from '../services/callCenter/bootstrapCache.js';
+import { callContentIn, callContentLanguages, callContentTexts, type CallContentLanguages, type CallContentParts } from '../services/callCenter/widgetContent.js';
 import { loadPublicCallPresence, operatorOwnName } from '../services/callCenter/publicPresence.js';
 import { issuePresenceTicket, readPresenceTicket } from '../services/callCenter/presenceTicket.js';
 import { callWidgetOriginAllowed } from '../services/callCenter/callWidgetDomains.js';
@@ -50,6 +52,11 @@ import { publishQueueEvent } from '../services/callCenter/realtime.js';
 import { buildClientConnectInfo } from '../services/callCenter/connectInfo.js';
 import { buildTokenNetworkBundle } from '../services/calls/participantToken.js';
 import { computeRecordingCapability } from '../services/callCenter/recording.js';
+import { screenShareGate } from '../services/calls/screenShareGate.js';
+import { readShareCall, shareForToken } from '../services/calls/screenShare.js';
+import { visitorShareWords } from '../services/widget/visitorWords.js';
+import { mountScreenShare } from './callScreenShare.js';
+import { routeParam } from '../lib/routeParams.js';
 import { loadWorkspaceCallChannels } from '../services/callCenter/planChannels.js';
 import { departmentTakesChannel, routeIncomingCall } from '../services/callCenter/routing.js';
 import { createStorageUrlResolver } from '../services/storage/urlResolver.js';
@@ -78,7 +85,11 @@ import { resolveWidgetAssetBase, getLoaderAssetBase } from '../services/widget/p
 import { widgetTemplateAssetKeys, resolveWidgetTemplateId } from '../services/widget/presentationAssets.js';
 import { buildPoweredByConfig, isPoweredByAllowedForPlan } from '../services/widget/poweredBy.js';
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
-import { workspaceChatTemplate } from '../services/widget/configSnapshot.js';
+import { editionVisitorLanguagePolicy, getWidgetPlatformSnapshot, workspaceChatTemplate } from '../services/widget/configSnapshot.js';
+import { resolveWidgetCapability } from '../services/widget/entitlements.js';
+import { WIDGET_VISITOR_LANGUAGES_KEY } from '../../shared/visitorWidgetPlanKeys.js';
+import { isVisitorLanguageShipped } from '../services/widget/visitorLanguages.js';
+import { isPackLanguage, visitorLanguage } from '../../shared/visitorLanguages.js';
 import type { Edition } from '../../shared/edition.js';
 import { widgetDateHints } from '../../shared/widgetTemplates.js';
 import { callLauncherNeedsPresence, resolveCallLauncher, type CallLauncherStyle } from '../../shared/callLauncherStyles.js';
@@ -642,7 +653,31 @@ type PublicBootstrap = {
   brand: CallWidgetBrandRows | null;
   /** The launcher the bootstrap names (`presence.operators` is sent only for some). */
   launcherStyle?: CallLauncherStyle;
+  /** The languages the workspace's own texts are published in (widgetContent.ts); null or absent: none, and the body as it is. */
+  content?: CallContentLanguages | null;
+  /** A call here may show a screen (docs/visitor-widget/P7.md §5.2): the answer names the files that do (their URLs are built per request). */
+  sharesScreens?: boolean;
 };
+
+/** What of a bootstrap body the workspace wrote, in the originals' language. */
+function callContentParts(body: PublicBootstrap['body']): CallContentParts {
+  const config = body.config as { display_name: string | null; pre_call_form_schema: CallContentParts['form']; custom_texts: CallContentParts['custom_texts'] };
+  return {
+    display_name: config.display_name,
+    departments: body.departments as CallContentParts['departments'],
+    form: config.pre_call_form_schema,
+    custom_texts: config.custom_texts,
+  };
+}
+
+/** The parts in the visitor's language (`?locale=`, their pick); null where the answer is the originals'. */
+async function callContentFor(config: ServerConfig, pub: PublicBootstrap, asked: unknown): Promise<CallContentParts | null> {
+  if (!pub.content || !pub.ws) return null;
+  const texts = await callContentTexts(config, pub.ws.workspace_id, pub.content, pub.body.i18n as ReturnType<typeof callWidgetLanguages>, asked);
+  const parts = callContentParts(pub.body);
+  const said = callContentIn(texts, parts, pub.content.originals);
+  return said === parts ? null : said;
+}
 
 function loadPublicBootstrap(
   config: ServerConfig,
@@ -783,12 +818,18 @@ async function computePublicBootstrap(
   const slots = channels.callback
     ? await loadCallbackSlots(config, ws, design, edition, Date.now())
     : null;
+  const i18n = callWidgetLanguages(platform, ws, await offeredCallPacks(config, ws.workspace_id, platform, edition));
+  const content = await callContentLanguages(config, ws.workspace_id, {
+    available: i18n.available_locales, defaultLocale: ws.widget_default_locale ?? null, departments: departmentChoiceAllowed,
+  });
   return {
     ws,
     disabled: null,
+    content,
     fontName,
     brand: brand ? { ...brand, logoDirection, customLogo } : null,
     launcherStyle: launcher.style,
+    sharesScreens: (await screenShareGate(config, ws.workspace_id)) === null,
     body: {
       assets_version: CALL_WIDGET_ASSETS_VERSION,
       // Additive: the platform's edition (null when it cannot be read; the
@@ -853,14 +894,46 @@ async function computePublicBootstrap(
         eta_seconds_per_position: platform.queue_eta_seconds_per_position,
         offer_callback_after_seconds: platform.queue_offer_callback_after_seconds,
       },
-      i18n: (() => {
-        const eff = computeEffectiveCallCenterLocales(platform, ws);
-        return { default_locale: eff.default_locale, available_locales: eff.available };
-      })(),
+      i18n,
       recording,
       provider_ready,
       departments,
+      // Additive, only with a published translation: l.js then asks for the
+      // texts of the language a visitor switches to (GET /content).
+      ...(content ? { content_languages: content.languages } : {}),
     },
+  };
+}
+
+/**
+ * The visitor language packs the call widget may speak: named by the Super
+ * Admin's visitor languages and built. Read (from the chat widget's cached
+ * platform snapshot) only when the platform's own call languages name one.
+ * None for a plan without visitor languages, whatever the workspace stored.
+ */
+async function offeredCallPacks(config: ServerConfig, workspaceId: string, platform: PlatformCallCenterSettings, edition: Edition | null): Promise<string[]> {
+  if (!(platform.widget_available_locales || []).some(isPackLanguage)) return [];
+  try {
+    if (!await resolveWidgetCapability(config, workspaceId, WIDGET_VISITOR_LANGUAGES_KEY)) return [];
+    return editionVisitorLanguagePolicy(await getWidgetPlatformSnapshot(config), edition).enabled
+      .filter((id) => isPackLanguage(id) && isVisitorLanguageShipped(id));
+  } catch {
+    return [];
+  }
+}
+
+/** The bootstrap's `i18n`; `languages` (names, direction, Intl tag) only while a pack language is among them. */
+function callWidgetLanguages(platform: PlatformCallCenterSettings, ws: WorkspaceCallCenterSettings, packs: readonly string[]) {
+  const eff = computeEffectiveCallCenterLocales(platform, ws, packs);
+  return {
+    default_locale: eff.default_locale,
+    available_locales: eff.available,
+    ...(eff.available.some(isPackLanguage) ? {
+      languages: eff.available.flatMap((id) => {
+        const language = visitorLanguage(id);
+        return language ? [{ id: language.id, name: language.name, short: language.short, dir: language.dir, intl: language.intl }] : [];
+      }),
+    } : {}),
   };
 }
 
@@ -937,7 +1010,23 @@ async function loadCallbackSlots(
  * l.js names its own image's copy and uses this only as a fallback.)
  */
 function callWidgetFontStyleUrl(fontName: string | null, loaderAssetBase: string | null): string | null {
-  if (!fontName) return null;
+  return fontName ? chatBuildFileUrl(fontName, loaderAssetBase) : null;
+}
+
+/**
+ * A shown screen's script and stylesheet: one file each for both widgets, of
+ * the chat's build (docs/visitor-widget/P7.md §7.3). Named here, not in l.js,
+ * so that only a workspace whose calls may show a screen pays for the names.
+ */
+function callWidgetShareAssets(loaderAssetBase: string | null): { share_script_url: string; share_style_url: string } {
+  return {
+    share_script_url: chatBuildFileUrl(getWidgetAssetName('runtime-share.js'), loaderAssetBase),
+    share_style_url: chatBuildFileUrl(getWidgetAssetName('runtime-share.css'), loaderAssetBase),
+  };
+}
+
+/** A file of the chat widget's build that the call widget uses too. */
+function chatBuildFileUrl(name: string, loaderAssetBase: string | null): string {
   const base = resolveWidgetAssetBase({
     widgetBaseUrl: null,
     widgetLoaderBaseUrl: null,
@@ -947,7 +1036,37 @@ function callWidgetFontStyleUrl(fontName: string | null, loaderAssetBase: string
   });
   // Relative when no explicit asset base is configured — the runtime
   // resolves it against its own origin, exactly like its other assets.
-  return base ? `${base}/widget/${fontName}` : `/widget/${fontName}`;
+  return base ? `${base}/widget/${name}` : `/widget/${name}`;
+}
+
+/** The workspace a bootstrap request names, for a site that may use it; null once it was answered (404, disabled, 403). */
+async function askedBootstrap(
+  config: ServerConfig, req: ExpressRequest, res: Response,
+): Promise<{ pub: PublicBootstrap; ws: WorkspaceCallCenterSettings; origin: string | null } | null> {
+  const query = {
+    workspaceId: req.query.workspaceId ? String(req.query.workspaceId) : undefined,
+    publicKey: req.query.publicKey ? String(req.query.publicKey) : undefined,
+  };
+  if (query.publicKey ? !BOOTSTRAP_PUBLIC_KEY_RE.test(query.publicKey) : !BOOTSTRAP_UUID_RE.test(query.workspaceId || '')) {
+    res.status(404).json({ error: 'workspace_not_found' });
+    return null;
+  }
+  const pub = await loadPublicBootstrap(config, query);
+  if (!pub) {
+    res.status(404).json({ error: 'workspace_not_found' });
+    return null;
+  }
+  if (pub.disabled || !pub.ws) {
+    res.json(pub.disabled);
+    return null;
+  }
+  const ws = pub.ws;
+  const origin = getOrigin(req);
+  if (!(await callOriginAllowed(config, ws, origin))) {
+    res.status(403).json({ status: 'error', reason: 'origin_denied' });
+    return null;
+  }
+  return { pub, ws, origin };
 }
 
 callWidgetRouter.get('/bootstrap', async (req, res) => {
@@ -958,21 +1077,9 @@ callWidgetRouter.get('/bootstrap', async (req, res) => {
   res.setHeader('Surrogate-Control', 'no-store');
   res.setHeader('CDN-Cache-Control', 'no-store');
   res.setHeader('Cloudflare-CDN-Cache-Control', 'no-store');
-  const query = {
-    workspaceId: req.query.workspaceId ? String(req.query.workspaceId) : undefined,
-    publicKey: req.query.publicKey ? String(req.query.publicKey) : undefined,
-  };
-  if (query.publicKey ? !BOOTSTRAP_PUBLIC_KEY_RE.test(query.publicKey) : !BOOTSTRAP_UUID_RE.test(query.workspaceId || '')) {
-    return res.status(404).json({ error: 'workspace_not_found' });
-  }
-  const pub = await loadPublicBootstrap(config, query);
-  if (!pub) return res.status(404).json({ error: 'workspace_not_found' });
-  if (pub.disabled || !pub.ws) return res.json(pub.disabled);
-  const ws = pub.ws;
-  const origin = getOrigin(req);
-  if (!(await callOriginAllowed(config, ws, origin))) {
-    return res.status(403).json({ status: 'error', reason: 'origin_denied' });
-  }
+  const asked = await askedBootstrap(config, req, res);
+  if (!asked) return;
+  const { pub, ws, origin } = asked;
   // Without a visitor cookie this request mints a visitor (and a
   // visitor_sessions row counted against the monthly quota): per (IP,
   // workspace) cap, before any of it happens.
@@ -1063,20 +1170,52 @@ callWidgetRouter.get('/bootstrap', async (req, res) => {
   // launchers that draw them): its own 30 s memo, no query on a hit.
   const withOperators = callLauncherNeedsPresence(pub.launcherStyle);
   const presence = await loadPublicCallPresence(config, ws.workspace_id, { withOperators });
+  // The owner's texts in the visitor's language, on a copy: the memo has none.
+  const content = await callContentFor(config, pub, req.query.locale);
   res.json({
     status: 'ok',
     session,
     ...pub.body,
+    ...(content ? {
+      departments: content.departments,
+      config: {
+        ...(pub.body.config as Record<string, unknown>),
+        display_name: content.display_name, pre_call_form_schema: content.form, custom_texts: content.custom_texts,
+      },
+    } : {}),
     presence: withOperators
       ? { any_available: presence.any_available, operators: presence.operators }
       : { any_available: presence.any_available },
     ...(intlBrand ? { platform_brand: { names: intlBrand.names } } : {}),
     ...(poweredBy !== undefined ? { powered_by: poweredBy } : {}),
-    assets: { font_style_url: callWidgetFontStyleUrl(pub.fontName, loaderAssetBase), ...pub.body.assets },
+    assets: {
+      font_style_url: callWidgetFontStyleUrl(pub.fontName, loaderAssetBase),
+      ...(pub.sharesScreens ? callWidgetShareAssets(loaderAssetBase) : {}),
+      ...pub.body.assets,
+    },
     visitor: visitorBlock,
     ...visitorCredential,
     active_call: activeCall,
   });
+});
+
+/**
+ * The workspace's own texts in one of the widget's languages, whole (what has
+ * no translation is the original), for a visitor who switches in the page
+ * (public/call-widget/l.js): GET /content?<workspaceId|publicKey>&locale=.
+ * The bootstrap's gate, and nothing of the visitor.
+ */
+callWidgetRouter.get('/content', async (req, res) => {
+  const config = serverConfigOf(req);
+  res.setHeader('Cache-Control', 'no-store');
+  const asked = await askedBootstrap(config, req, res);
+  if (!asked) return;
+  const { pub } = asked;
+  const locale = typeof req.query.locale === 'string' ? visitorLanguage(req.query.locale.slice(0, 35))?.id : undefined;
+  if (!locale || !(pub.body.i18n as ReturnType<typeof callWidgetLanguages>).available_locales.includes(locale)) {
+    return res.status(400).json({ error: 'invalid_language', code: 'invalid_language' });
+  }
+  return res.json({ locale, ...(await callContentFor(config, pub, locale) ?? callContentParts(pub.body)) });
 });
 
 /** What readCallWidgetBrand read: the International edition's credit, before its logo URL. */
@@ -1740,6 +1879,7 @@ callWidgetRouter.post('/calls/:id/join-token', async (req, res) => {
     return res.status(409).json({ error: 'not_active', reason: 'call_not_active' });
   }
   const { provider } = await resolveEffectiveCallProvider(config, c.workspace_id);
+  const share = await shareForToken(config, c, { side: 'visitor' }, req.body?.screen_share);
   const tok = await provider.createParticipantToken(config, {
     callSessionId: c.id,
     providerRoomId: c.provider_room_id,
@@ -1747,6 +1887,7 @@ callWidgetRouter.post('/calls/:id/join-token', async (req, res) => {
     participantType: 'visitor',
     canPublish: true, canSubscribe: true, canPublishData: true,
     ttlSeconds: 60 * 60,
+    ...(share ? { attributes: share.attributes } : {}),
   });
   // LiveKit identity is `<participantType>:<participantId>` (see livekitProvider).
   const identity = `visitor:visitor:${c.id}`;
@@ -1763,8 +1904,26 @@ callWidgetRouter.post('/calls/:id/join-token', async (req, res) => {
     expires_at: tok.expiresAt,
     connect,
     ...relay,
+    ...(share ? { screen_share: await share.view(c) } : {}),
   });
 });
+
+// ── A screen shown in the visitor's call (callScreenShare.ts) ─────────────
+// The session is of this call only, and the site is asked again, as for the
+// join token. The answer to a GET brings the words too: the page's bootstrap
+// has only the addresses of the module that needs them.
+mountScreenShare(callWidgetRouter, '/calls/:id/screen-share', [], async (req, res) => {
+  const config = serverConfigOf(req);
+  const refuse = (status: number, error: string) => { res.status(status).json({ error }); return null; };
+  const guard = requireWidgetSession(req, config);
+  if (!guard.ok) return refuse(guard.status, guard.error);
+  const { session } = guard;
+  if (session.call_id !== routeParam(req.params.id)) return refuse(403, 'forbidden');
+  const ws = await getOrCreateWorkspaceSettings(config, session.workspace_id);
+  if (!(await callOriginAllowed(config, ws, getOrigin(req)))) return refuse(403, 'origin_denied');
+  const call = await readShareCall(config, session.call_id);
+  return call ? { config, call, who: { side: 'visitor' } } : refuse(404, 'not_found');
+}, (req) => visitorShareWords(typeof req.query.locale === 'string' ? req.query.locale : null));
 
 /**
  * The relay a call-widget visitor may use, from the builder every token route

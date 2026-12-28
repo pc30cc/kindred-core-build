@@ -5,7 +5,9 @@
  * call too.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { asciiDigits } from '../../../shared/asciiDigits.js';
 import { CALL_CENTER_ENTRY_SOURCES } from '../../../shared/callCenter/entrySources.js';
+import { callRowForClient } from '../calls/callRowView.js';
 
 export interface CallLogQuery {
   status?: string | null;
@@ -30,12 +32,6 @@ function quoted(value: string): string {
 /** Text as a LIKE pattern: its own `%`, `_` and `\` are plain characters. */
 function contains(text: string): string {
   return quoted(`%${text.replace(/[\\%_]/g, '\\$&')}%`);
-}
-
-function asciiDigits(text: string): string {
-  return text
-    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
-    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
 }
 
 /** The `or=(…)` filter of a search, or null when there is nothing to search for. */
@@ -90,5 +86,5 @@ export async function listCallLog(
   }
   const { data, error } = await q;
   if (error) throw error;
-  return (data || []) as Array<Record<string, unknown> & { id: string }>;
+  return (data || []).map((call) => callRowForClient(call)) as Array<Record<string, unknown> & { id: string }>;
 }

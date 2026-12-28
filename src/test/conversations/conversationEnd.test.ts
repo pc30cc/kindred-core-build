@@ -9,11 +9,12 @@ import {
   CLOSED_KEYS,
   conversationEndOf,
   effectiveInactivityCloseHours,
+  endedAfterResolve,
   operatorCloseMarkers,
 } from '../../../shared/inactivityClose';
 
 const STATUSES = ['open', 'pending', 'resolved', 'closed'] as const;
-const REASONS = [undefined, null, 'operator', 'inactivity', 'something_else'] as const;
+const REASONS = [undefined, null, 'operator', 'inactivity', 'visitor', 'something_else'] as const;
 const FROMS = [undefined, null, 'open', 'pending', 'resolved', 'closed'] as const;
 
 describe('conversationEndOf', () => {
@@ -26,8 +27,11 @@ describe('conversationEndOf', () => {
           const label = `${status} ${String(reason)} ${String(from)}`;
           if (status === 'open' || status === 'pending') expect(end, label).toBeNull();
           else if (status === 'resolved') expect(end, label).toBe('resolved');
+          else if (reason === 'visitor') expect(end, label).toBe(from === 'resolved' ? 'closed_visitor_after_resolve' : 'closed_visitor');
           else if (reason !== 'inactivity') expect(end, label).toBe('closed_operator');
           else expect(end, label).toBe(from === 'resolved' ? 'closed_inactive_after_resolve' : 'closed_inactive');
+          // A resolve stays its operator's, whoever closed the conversation after it.
+          expect(endedAfterResolve(end), label).toBe(status === 'closed' && from === 'resolved' && (reason === 'visitor' || reason === 'inactivity'));
         }
       }
     }

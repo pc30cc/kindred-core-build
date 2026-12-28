@@ -289,7 +289,7 @@ describe('the chat bar while the details are asked, and on the saved details', (
     title: h.q('[data-chat-header] .hn')!.textContent,
     status: h.q('[data-chat-header] .hs')?.textContent ?? null,
   });
-  const STORE = { face: 'person c1', title: 'فروشگاه نیلوفر', status: 'آنلاین · پاسخ در چند دقیقه' };
+  const STORE = { face: 'person c1', title: 'فروشگاه نیلوفر', status: 'آنلاین' };
   // The store on top, the operator answering small under it (owner, 2026-10-18).
   const MAHDI = { face: 'person c2', title: 'فروشگاه نیلوفر', status: 'مهدی' };
   const mahdi = (id: string, cid: string) =>

@@ -8,14 +8,16 @@
  * header's Take over does: it lands with the operator and stays selected.
  *
  * Also here, on the same page: the list's next page, and a reply whose file
- * was not sent (the composer keeps it).
+ * was not sent (the composer keeps it); and a form of the workspace sent
+ * from the composer (docs/visitor-widget/P3A.md §7), and a discount code
+ * likewise (P4.md §7.2).
  *
  * The list is a fake of the server's filter (server/routes/conversations.ts,
  * queue main): AI-managed rows only when the status asked for is `closed`.
  *
  * @vitest-environment jsdom
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -40,6 +42,9 @@ const db = vi.hoisted(() => ({
   sends: [] as Array<Record<string, unknown> | Error>,
   sent: [] as Array<{ body: string; attachmentId: string | null; clientMessageId: string; onFailed: (error: unknown) => void }>,
   uploads: 0,
+  messages: [] as Record<string, unknown>[],
+  /** The lists are read again only after the page has its answer, as with the real hook. */
+  listsLater: false,
 }));
 function changed() {
   db.version += 1;
@@ -120,7 +125,7 @@ vi.mock('@/hooks/useConversations', () => ({
     [version, status]);
     return { data, isLoading: false, isPlaceholderData: false, hasOlder: db.hasOlder, loadingOlder: false, loadOlder: async () => { db.pagesAsked += 1; } };
   },
-  useConversationMessages: () => ({ data: [] }),
+  useConversationMessages: () => ({ data: db.messages }),
   useSendMessage: () => ({
     isPending: false,
     mutateAsync: async (vars: (typeof db.sent)[number]) => {
@@ -142,7 +147,8 @@ vi.mock('@/hooks/useConversations', () => ({
       const row = db.rows.find((r) => r.id === vars.id)!;
       if (vars.status) row.status = vars.status;
       if (row.assigned_to) row.metadata = { ...row.metadata, ai_state: 'human_active' };
-      changed();
+      if (db.listsLater) setTimeout(changed, 0);
+      else changed();
       return row;
     },
   }),
@@ -167,6 +173,7 @@ vi.mock('@/lib/conversations-api', async (orig) => {
 });
 
 const { default: InboxPage } = await import('@/pages/app/InboxPage');
+const { clearEffectiveEntitlementsCache } = await import('@/hooks/useEntitlements');
 const { clearComposerDrafts } = await import('@/lib/composerDrafts');
 
 function row(id: string, over: Partial<Row>): Row {
@@ -216,6 +223,7 @@ afterEach(() => {
   db.sends = [];
   db.sent = [];
   db.uploads = 0;
+  db.listsLater = false;
   toastSpy.mockClear();
 });
 
@@ -338,5 +346,121 @@ describe('a reply with a file', () => {
     await openWithFile(container, 'c-1');
     fireEvent.click(send(container));
     await waitFor(() => expect(toastSpy).toHaveBeenCalledWith({ title: 'inbox.attachNotSent', variant: 'destructive' }));
+  });
+});
+
+describe('one of the workspace’s forms, from the composer', () => {
+  const form = { id: '11111111-1111-4111-8111-111111111111', placement: 'chat', name: 'Return request', enabled: true, revision: 1, document: { title: '', intro: '', fields: [{ id: 'aaaaaaaa', type: 'short_text', label: 'Order', state: 'optional' }] } };
+  const answered = { id: 's-1', form_id: form.id, form_name: 'Return request', placement: 'chat', answers: [{ field: 'aaaaaaaa', type: 'short_text', label: 'Order', value: 'A-12' }], language: 'en', revision: 1, conversation_id: 'c-1', message_id: null, created_at: '2026-10-25T09:00:00Z', updated_at: '2026-10-25T09:00:00Z' };
+  const asked: string[] = [];
+  beforeEach(() => {
+    asked.length = 0;
+    // Wide: the details stand beside the thread.
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('min-width'), media: query, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined }));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      asked.push(url);
+      const body = url.includes('/submissions') ? { submissions: [answered] }
+        : url.includes('/api/widget-forms/') ? { available: true, forms: [form] }
+          : url.includes('/effective') ? { modules: {}, channels: {}, limits: {}, features: { advanced_forms: { value: true } } } : {};
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const button = (container: HTMLElement) => container.querySelector<HTMLButtonElement>('[data-send-form]');
+  const open = async (container: HTMLElement, id: string) => {
+    fireEvent.click(container.querySelector(`[data-conv-id="${id}"]`) as HTMLElement);
+    await waitFor(() => expect(container.querySelector(`[data-conv-id="${id}"][data-state="selected"]`)).toBeTruthy());
+  };
+
+  it('reopens a closed conversation first, sends the form alone and leaves the written draft in its box; the answers stand beside', async () => {
+    db.rows = [row('c-1', { assigned_to: 'me' })];
+    db.listsLater = true;
+    const { container } = mount();
+    await open(container, 'c-1');
+    const box = container.querySelector<HTMLTextAreaElement>('[data-inbox="composer"] textarea')!;
+    fireEvent.change(box, { target: { value: 'half a sentence' } });
+    await waitFor(() => expect(button(container)).toBeTruthy());
+    await waitFor(() => expect(document.querySelector('[data-submission="s-1"]')?.textContent).toContain('A-12'));
+    fireEvent.keyDown(button(container)!, { key: 'Enter' });
+    await waitFor(() => expect(document.querySelector('[data-send-form-id]')).toBeTruthy());
+    await act(async () => { fireEvent.click(document.querySelector('[data-send-form-id]')!); });
+    await waitFor(() => expect(db.sent).toHaveLength(1));
+    expect(db.calls).toEqual(['patch c-1 open']);
+    expect(db.sent[0]).toMatchObject({ formId: form.id, conversationId: 'c-1', body: '' });
+    expect(db.sent[0].attachmentId).toBeUndefined();
+    await waitFor(() => expect(container.querySelector('[data-conv-id="c-1"][data-state="selected"]')).toBeTruthy());
+    expect(container.querySelector<HTMLTextAreaElement>('[data-inbox="composer"] textarea')?.value).toBe('half a sentence');
+  });
+
+  it('is not offered, and no answers are asked for, in a conversation of another channel', async () => {
+    db.rows = [row('c-tg', { status: 'open', assigned_to: 'me', metadata: { channel: 'telegram' } })];
+    const { container } = mount('all');
+    await open(container, 'c-tg');
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(button(container)).toBeNull();
+    expect(asked.filter((url) => url.includes('/submissions'))).toEqual([]);
+  });
+});
+
+describe('one of the workspace’s discount codes, from the composer', () => {
+  const coupon = { id: '22222222-2222-4222-8222-222222222222', title: 'Ten percent off', code: 'WELCOME', ends_at: null };
+  let planned: boolean;
+  const asked: string[] = [];
+  beforeEach(() => {
+    planned = true;
+    asked.length = 0;
+    clearEffectiveEntitlementsCache();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      asked.push(url);
+      const body = url.includes('/sendable') ? { coupons: [coupon] }
+        : url.includes('/effective') ? { modules: {}, channels: {}, limits: {}, features: { widget_coupons: { value: planned } } } : {};
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }));
+    db.messages = [{
+      id: 'm-1', conversation_id: 'c-1', sender_type: 'agent', sender_id: 'me', body: 'Discount code: Ten percent off', created_at: '2026-10-25T09:00:00Z',
+      metadata: { shop: { v: 1, coupon: { id: coupon.id } } },
+    }];
+  });
+  afterEach(() => { db.messages = []; clearEffectiveEntitlementsCache(); vi.unstubAllGlobals(); });
+  const open = async (container: HTMLElement) => {
+    fireEvent.click(container.querySelector('[data-conv-id="c-1"]') as HTMLElement);
+    await waitFor(() => expect(container.querySelector('[data-conv-id="c-1"][data-state="selected"]')).toBeTruthy());
+  };
+
+  it('goes out alone and leaves the draft; a refusal is said in its own words, and the menu is read again', async () => {
+    db.rows = [row('c-1', { status: 'open', assigned_to: 'me' })];
+    const { container } = mount('all');
+    await open(container);
+    fireEvent.change(container.querySelector<HTMLTextAreaElement>('[data-inbox="composer"] textarea')!, { target: { value: 'half a sentence' } });
+    await waitFor(() => expect(container.querySelector('[data-send-coupon]')).toBeTruthy());
+    // Under the message that had one: which card it was.
+    expect(container.querySelector('[data-inbox="bubble"] [data-shop-note]')?.textContent).toContain('widgetShop.inbox.couponNamed');
+    db.sends = [new Error('coupon_not_active')];
+    fireEvent.keyDown(container.querySelector('[data-send-coupon]')!, { key: 'Enter' });
+    await waitFor(() => expect(document.querySelector('[data-send-coupon-id]')).toBeTruthy());
+    await act(async () => { fireEvent.click(document.querySelector('[data-send-coupon-id]')!); });
+    await waitFor(() => expect(db.sent).toHaveLength(1));
+    expect(db.sent[0]).toMatchObject({ couponId: coupon.id, conversationId: 'c-1', body: '' });
+    expect(toastSpy).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'widgetShop.inbox.failed', description: 'widgetShop.errors.coupon_not_active' }));
+    await waitFor(() => expect(asked.filter((url) => url.includes('/sendable'))).toHaveLength(2));
+    expect(container.querySelector<HTMLTextAreaElement>('[data-inbox="composer"] textarea')?.value).toBe('half a sentence');
+  });
+
+  it('is neither offered nor asked for without the plan or in another channel', async () => {
+    planned = false;
+    db.rows = [row('c-1', { status: 'open', assigned_to: 'me' })];
+    let view = mount('all');
+    await open(view.container);
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(view.container.querySelector('[data-send-coupon]')).toBeNull();
+    view.unmount();
+    planned = true;
+    clearEffectiveEntitlementsCache();
+    db.rows = [row('c-1', { status: 'open', assigned_to: 'me', metadata: { channel: 'telegram' } })];
+    view = mount('all');
+    await open(view.container);
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(view.container.querySelector('[data-send-coupon]')).toBeNull();
+    expect(asked.filter((url) => url.includes('/sendable'))).toEqual([]);
   });
 });

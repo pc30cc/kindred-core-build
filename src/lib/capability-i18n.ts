@@ -91,6 +91,32 @@ const EN_LABELS: Record<string, string> = {
   widget_appearance: 'Widget Appearance Editor',
   widget_behavior: 'Widget Behaviour Settings',
   widget_prechat_form: 'Widget Pre-chat Form',
+  widget_home_cards: 'Widget Home Cards',
+  widget_quick_topics: 'Quick Topics in the Widget',
+  widget_booking_page: '"Book a Time" Button',
+  widget_help_search: 'Search in the Widget\'s Help',
+  widget_reply_estimate: 'Estimated Reply Time',
+  widget_queue_place: 'Place in the Queue',
+  advanced_forms: 'Widget Forms',
+  visitor_flows: 'Guided Conversation Flows',
+  widget_product_cards: 'Product Cards in the Chat',
+  widget_cart: 'Add to Cart from the Chat',
+  widget_coupons: 'Discount Codes in the Chat',
+  widget_tickets: 'Visitor Tickets',
+  widget_visitor_languages: 'Widget in Several Languages',
+  content_translation: 'Content in Several Languages',
+  ai_message_translation: 'AI Message Translation',
+  ai_multilingual_answers: 'AI Answers in Every Visitor Language',
+  visitor_mail_languages: 'Reply E-mail in the Visitor\'s Language',
+  widget_chat_menu: 'Chat Menu',
+  widget_chat_window: 'Chat in a Separate Window',
+  widget_end_chat: '"End Chat" Button',
+  widget_chat_export: 'Print or Save the Chat',
+  widget_rating_styles: 'Look of the Rating',
+  widget_transcript_email: 'Chat Transcript by E-mail',
+  widget_rating_reminder: 'Rating Reminder by E-mail',
+  widget_call_actions: 'Calls from the Chat',
+  call_screen_share: 'Screen Sharing in Calls',
   inbox_ai_queue: 'Inbox AI Queue Tab',
   inbox_needs_human: 'Inbox "Needs Human" Tab',
   inbox_team_chat: 'Inbox Colleagues Chat',
@@ -338,6 +364,110 @@ const FA: Record<string, CapabilityText> = {
   widget_prechat_form: {
     label: 'فرم پیش از گفتگو',
     description: 'گرفتن اطلاعات بازدیدکننده پیش از شروع گفتگو (ویجت ← فرم پیش از گفتگو).',
+  },
+  widget_home_cards: {
+    label: 'کارت‌های صفحه‌ی اول ویجت',
+    description: 'روی صفحه‌ی اول ویجت کارت می‌آید: مقاله‌ی راهنما، تصویر لینک‌دار، ویدیو و کارت تماس. فضای کاری کارت‌ها را در «ویجت ← ظاهر» می‌سازد.',
+  },
+  widget_quick_topics: {
+    label: 'دکمه‌های موضوع در ویجت',
+    description: 'بازدیدکننده با این دکمه‌ها موضوع خود را انتخاب می‌کند. هر دکمه گفتگو را شروع می‌کند، از هوش مصنوعی می‌پرسد یا یک صفحه را باز می‌کند. متن دکمه‌ها را خود فضای کاری در «ویجت ← ظاهر» می‌نویسد.',
+  },
+  widget_booking_page: {
+    label: 'دکمه‌ی رزرو وقت',
+    description: 'یکی از دکمه‌های موضوع، صفحه‌ی رزرو وقت کسب‌وکار را باز می‌کند. فقط همراه با «دکمه‌های موضوع در ویجت» کار می‌کند و فضای کاری باید لینک رزرو خودش را وارد کند.',
+  },
+  widget_help_search: {
+    label: 'جست‌وجو در راهنمای ویجت',
+    description: 'وقتی بیش از شش مقاله باشد، بالای فهرست راهنما کادر جست‌وجو می‌آید. این گزینه برای قالب «آشنا» است؛ قالب‌های دیگر همیشه کادر جست‌وجوی خودشان را دارند.',
+  },
+  widget_reply_estimate: {
+    label: 'زمان تقریبی پاسخ',
+    description: 'ویجت می‌گوید تیم معمولاً ظرف چند دقیقه جواب می‌دهد. این زمان از روی گفتگوهای اخیر همان فضای کاری حساب می‌شود. هر فضای کاری باید آن را در «ویجت ← ظاهر» هم روشن کند.',
+  },
+  widget_queue_place: {
+    label: 'نوبت در صف',
+    description: 'بازدیدکننده‌ی منتظر، نوبت خود در صف و زمان تقریبی انتظار را می‌بیند. هر فضای کاری باید آن را در «ویجت ← ظاهر» هم روشن کند. قالب «فیروزه» (در نسخه‌ی بین‌المللی «کلاسیک») نوبت را همیشه نشان می‌دهد، حتی اگر این گزینه خاموش باشد.',
+  },
+  advanced_forms: {
+    label: 'فرم‌های ویجت',
+    description: 'فضای کاری به فرم پیش از گفتگو و فرم گذاشتن پیام فیلدهای دلخواه خودش را اضافه می‌کند و اپراتور می‌تواند داخل گفتگو فرم بفرستد. فرم‌ها در «ویجت ← فرم پیش از گفتگو» ساخته می‌شوند.',
+  },
+  visitor_flows: {
+    label: 'گفتگوی مرحله‌ای',
+    description: 'فضای کاری مسیرهای مرحله‌به‌مرحله با گزینه، کارت و پیوند می‌سازد که بازدیدکننده را به پاسخ یا به دپارتمان درست می‌رسانند. مسیر با دکمه‌ی موضوع، کارت صفحه‌ی اصلی یا پیام تعامل هوشمند شروع می‌شود و هر کدام از این‌ها گزینه‌ی جداگانه‌ی خودش را لازم دارد. فرم داخل مسیر به «فرم‌های ویجت» و مرحله‌ی هوش مصنوعی به ماژول «دستیار هوش مصنوعی» هم نیاز دارد.',
+  },
+  widget_product_cards: {
+    label: 'کارت محصول در گفتگو',
+    description: 'دستیار هوشمند محصول‌های فروشگاه ووکامرس یا اوپن‌کارت فضای کاری را با عکس، قیمت و موجودی به‌شکل کارت نشان می‌دهد. به «اتصال فروشگاه» همراه با «فروشگاه — کاتالوگ محصولات» و ماژول «دستیار هوش مصنوعی» نیاز دارد. هر فضای کاری باید آن را در «ویجت ← خرید» هم روشن کند.',
+  },
+  widget_cart: {
+    label: 'افزودن به سبد از داخل گفتگو',
+    description: 'بازدیدکننده گزینه‌های محصول را انتخاب می‌کند و بدون بیرون رفتن از گفتگو آن را به سبد خرید خودش در فروشگاه اضافه می‌کند. فقط همراه با «کارت محصول در گفتگو» کار می‌کند. هر فضای کاری باید آن را در «ویجت ← خرید» و در تنظیمات افزونه‌ی فروشگاهش هم روشن کند.',
+  },
+  widget_coupons: {
+    label: 'کد تخفیف در گفتگو',
+    description: 'فضای کاری کدهای تخفیفش را در «ویجت ← خرید» می‌نویسد. اپراتور یکی را داخل گفتگو می‌فرستد و دستیار هوشمند به بازدیدکننده‌ای که تخفیف بخواهد یکی را نشان می‌دهد. بدون ماژول «دستیار هوش مصنوعی» فقط اپراتور می‌تواند بفرستد.',
+  },
+  widget_tickets: {
+    label: 'تیکت بازدیدکننده',
+    description: 'بازدیدکننده در ویجت تیکتی با موضوع و کد پیگیری ثبت می‌کند و همان‌جا پیگیرش می‌شود. هر تیکت یک گفتگو در صندوق ورودی فضای کاری است و یک گفتگو حساب می‌شود. به ماژول «گفتگو» نیاز دارد. هر فضای کاری باید آن را در «ویجت ← تیکت» هم روشن کند.',
+  },
+  widget_visitor_languages: {
+    label: 'ویجت چندزبانه',
+    description: 'بازدیدکننده ویجت چت و ویجت تماس را به زبان‌هایی می‌بیند که در «تنظیمات ویجت ← زبان‌های بازدیدکننده» منتشر کرده‌اید و می‌تواند زبان را عوض کند.',
+  },
+  content_translation: {
+    label: 'محتوای چندزبانه',
+    description: 'متن‌های خود فضای کاری و مقاله‌های راهنما به چند زبان. زبان‌های خود پلتفرم در نسخه‌ی ایران فقط فارسی و در نسخه‌ی بین‌المللی انگلیسی، فارسی و ترکی است؛ برای هر زبان دیگری «ویجت چندزبانه» هم باید روشن باشد. ترجمه با هوش مصنوعی به ماژول «دستیار هوش مصنوعی» نیاز دارد.',
+  },
+  ai_message_translation: {
+    label: 'ترجمهٔ گفتگو با هوش مصنوعی',
+    description: 'اپراتور و بازدیدکننده هر کدام گفتگو را به زبان خودشان می‌خوانند. اپراتور آن را در هر گفتگو روشن می‌کند. به ماژول «دستیار هوش مصنوعی» نیاز دارد و از اعتبار آن کم می‌کند.',
+  },
+  ai_multilingual_answers: {
+    label: 'پاسخ هوش مصنوعی به زبان بازدیدکننده',
+    description: 'دستیار هوش مصنوعی به هر زبانی که برای بازدیدکنندگان منتشر کرده‌اید جواب می‌دهد. هر فضای کاری باید آن را در تنظیمات هوش مصنوعی خودش، بخش «شخصیت و رفتار»، هم روشن کند. به ماژول «دستیار هوش مصنوعی» نیاز دارد و از اعتبار آن کم می‌کند.',
+  },
+  visitor_mail_languages: {
+    label: 'ایمیل پاسخ به زبان بازدیدکننده',
+    description: 'ایمیل «به پیام شما پاسخ داده شد» به زبان خود بازدیدکننده فرستاده می‌شود. فقط وقتی کار می‌کند که همین گزینه در «تنظیمات ویجت ← زبان‌های بازدیدکننده» هم روشن باشد.',
+  },
+  widget_chat_menu: {
+    label: 'منوی گفتگو',
+    description: 'بالای گفتگو منویی می‌آید که صدای اعلان‌ها و گفتگوهای قبلی بازدیدکننده را دارد. این گزینه برای قالب «آشنا» است؛ قالب‌های دیگر این منو را از اول دارند. وقتی «ویجت چندزبانه» روشن باشد، زبان هم در همه‌ی قالب‌ها به همین منو اضافه می‌شود. هر فضای کاری باید آن را در «ویجت ← ابزارهای گفتگو» هم روشن کند.',
+  },
+  widget_chat_window: {
+    label: 'گفتگو در پنجره‌ی جدا',
+    description: 'بازدیدکننده گفتگو را در یک پنجره‌ی کوچک و جدا باز می‌کند و کنار سایت نگه می‌دارد. هر فضای کاری باید آن را در «ویجت ← ابزارهای گفتگو» هم روشن کند.',
+  },
+  widget_end_chat: {
+    label: 'دکمه‌ی پایان گفتگو',
+    description: 'بازدیدکننده از منوی گفتگو و بعد از یک پرسش، گفتگوی خودش را تمام می‌کند و همان‌جا می‌تواند امتیاز بدهد. هر فضای کاری باید آن را در «ویجت ← ابزارهای گفتگو» هم روشن کند.',
+  },
+  widget_chat_export: {
+    label: 'چاپ یا ذخیره‌ی گفتگو',
+    description: 'بازدیدکننده گفتگوی خودش را با مرورگرش چاپ می‌کند یا به‌صورت PDF ذخیره می‌کند. یادداشت‌های تیم هیچ‌وقت در آن نمی‌آید. هر فضای کاری باید آن را در «ویجت ← ابزارهای گفتگو» هم روشن کند.',
+  },
+  widget_rating_styles: {
+    label: 'شکل امتیازدهی',
+    description: 'فضای کاری برای امتیاز بعد از گفتگو، به‌جای شکل خود قالب، ستاره، چهره یا عدد را انتخاب می‌کند. این انتخاب در «ویجت ← ابزارهای گفتگو» است.',
+  },
+  widget_transcript_email: {
+    label: 'ارسال متن گفتگو با ایمیل',
+    description: 'متن گفتگو به نشانی ایمیل تأییدشده‌ی خود بازدیدکننده فرستاده می‌شود، هر وقت خودش بخواهد. هر فضای کاری باید آن را در «ویجت ← ابزارهای گفتگو» هم روشن کند.',
+  },
+  widget_rating_reminder: {
+    label: 'ایمیل یادآوری امتیاز',
+    description: 'بازدیدکننده‌ای که هوش مصنوعی گفتگویش را حل کرده و هنوز امتیاز نداده است، یک روز بعد فقط یک ایمیل می‌گیرد. به ماژول «دستیار هوش مصنوعی» نیاز دارد. هر فضای کاری باید آن را در «ویجت ← ابزارهای گفتگو» هم روشن کند.',
+  },
+  widget_call_actions: {
+    label: 'تماس از داخل گفتگو',
+    description: 'بازدیدکننده از داخل گفتگو تماس صوتی یا تصویری می‌گیرد یا درخواست تماس می‌دهد. این کار با ویجت تماس خود فضای کاری انجام می‌شود که باید در همان صفحه نصب باشد و امکانات پلن، ساعت کاری و سایت‌های مجاز همان ویجت را دارد. به ماژول «مرکز تماس» نیاز دارد. هر فضای کاری باید آن را در «ویجت ← رفتار» هم روشن کند.',
+  },
+  call_screen_share: {
+    label: 'اشتراک صفحه در تماس',
+    description: 'بازدیدکننده و اپراتور هنگام تماس صفحه‌شان را به هم نشان می‌دهند، هم در تماس‌های گفتگو و هم در مرکز تماس. در تماسی که ضبط می‌شود اشتراک صفحه ممکن نیست. به ماژول «صوت و تصویر» نیاز دارد و فقط وقتی کار می‌کند که «اشتراک صفحه» در پنل سوپر ادمین، «مرکز تماس ← قابلیت‌ها»، روشن باشد. هر فضای کاری باید آن را در «ویجت ← رفتار» هم روشن کند.',
   },
   inbox_ai_queue: {
     label: 'تب صف هوش مصنوعی در صندوق ورودی',
@@ -800,6 +930,110 @@ const TR: Record<string, CapabilityText> = {
     label: 'Sohbet Öncesi Form',
     description: 'Sohbet başlamadan önce ziyaretçi bilgilerini toplar (Widget → Sohbet öncesi form).',
   },
+  widget_home_cards: {
+    label: 'Widget ana ekran kartları',
+    description: 'Widget ana ekranında kartlar: yardım makaleleri, bağlantılı görseller, videolar ve iletişim kartı. Çalışma alanı kartları Widget → Görünüm altında hazırlar.',
+  },
+  widget_quick_topics: {
+    label: 'Widget’ta konu düğmeleri',
+    description: 'Ziyaretçi bu düğmelerle ne hakkında konuşmak istediğini seçer. Her düğme sohbet başlatır, yapay zekâya sorar ya da bir sayfa açar. Düğmelerin metnini çalışma alanı Widget → Görünüm altında kendisi yazar.',
+  },
+  widget_booking_page: {
+    label: 'Randevu düğmesi',
+    description: 'Konu düğmelerinden biri işletmenin randevu sayfasını açar. Yalnızca “Widget’ta konu düğmeleri” ile birlikte ve çalışma alanı randevu bağlantısını girdiğinde çalışır.',
+  },
+  widget_help_search: {
+    label: 'Widget yardımında arama',
+    description: 'Altıdan fazla makale olduğunda yardım listesinin üstünde arama alanı çıkar. “Tanıdık” şablonu içindir; diğer şablonların her zaman kendi arama alanı vardır.',
+  },
+  widget_reply_estimate: {
+    label: 'Tahmini yanıt süresi',
+    description: 'Widget, ekibin genelde yaklaşık kaç dakikada yanıt verdiğini söyler. Süre, çalışma alanının son sohbetlerinden ölçülür. Her çalışma alanının bunu Widget → Görünüm altında ayrıca açması gerekir.',
+  },
+  widget_queue_place: {
+    label: 'Kuyruktaki sıra',
+    description: 'Bekleyen ziyaretçi kuyruktaki sırasını ve yaklaşık bekleme süresini görür. Her çalışma alanının bunu Widget → Görünüm altında ayrıca açması gerekir. “Turkuaz” şablonu (uluslararası sürümde “Klasik”) sırayı bu ayar kapalıyken de her zaman gösterir.',
+  },
+  advanced_forms: {
+    label: 'Widget formları',
+    description: 'Çalışma alanı, sohbet öncesi ve mesaj bırakma formlarına kendi alanlarını ekler; operatör de sohbete form gönderebilir. Formlar Widget → Sohbet öncesi altında hazırlanır.',
+  },
+  visitor_flows: {
+    label: 'Adım adım sohbet akışları',
+    description: 'Çalışma alanı, ziyaretçiyi bir yanıta veya doğru departmana götüren seçenekli, kartlı ve bağlantılı adımlar hazırlar. Akışı bir konu düğmesi, bir ana sayfa kartı veya bir Akıllı Etkileşim mesajı başlatır; bunların her biri kendi ayarını gerektirir. Akış içindeki form için “Widget formları”, yapay zekâ adımı için “Yapay Zekâ Asistanı” modülü de gerekir.',
+  },
+  widget_product_cards: {
+    label: 'Sohbette ürün kartları',
+    description: 'Yapay zekâ asistanı, çalışma alanının WooCommerce veya OpenCart mağazasındaki ürünleri resmi, fiyatı ve stok durumuyla kart olarak gösterir. “Mağaza Entegrasyonları” ile “Mağaza — Ürün Kataloğu” ve “Yapay Zekâ Asistanı” modülü gerekir. Her çalışma alanı bunu Widget → Alışveriş altında da açmalıdır.',
+  },
+  widget_cart: {
+    label: 'Sohbetten sepete ekleme',
+    description: 'Ziyaretçi, ürünün seçeneklerini belirler ve sohbetten çıkmadan onu mağazadaki kendi sepetine ekler. Yalnızca “Sohbette ürün kartları” ile birlikte çalışır. Her çalışma alanı bunu Widget → Alışveriş altında ve mağazasının eklenti ayarlarında da açmalıdır.',
+  },
+  widget_coupons: {
+    label: 'Sohbette indirim kodları',
+    description: 'Çalışma alanı indirim kodlarını Widget → Alışveriş altında yazar. Operatör bir kodu sohbete gönderir; yapay zekâ asistanı da indirim isteyen ziyaretçiye bir kod gösterir. “Yapay Zekâ Asistanı” modülü yoksa kodları yalnızca operatörler gönderir.',
+  },
+  widget_tickets: {
+    label: 'Ziyaretçi talepleri',
+    description: 'Ziyaretçi, sohbet widget’ında konusu ve takip kodu olan bir talep oluşturur ve onu oradan izler. Her talep, çalışma alanının gelen kutusunda bir konuşmadır ve bir konuşma olarak sayılır. “Sohbet” modülü gerekir. Her çalışma alanı bunu Widget → Talepler altında da açmalıdır.',
+  },
+  widget_visitor_languages: {
+    label: 'Çok dilli widget',
+    description: 'Ziyaretçi, sohbet ve çağrı widget’larını “Widget ayarları → Ziyaretçi dilleri” altında yayımladığınız dillerde görür ve dili değiştirebilir.',
+  },
+  content_translation: {
+    label: 'Çok dilli içerik',
+    description: 'Çalışma alanının kendi metinleri ve yardım makaleleri birkaç dilde. Platformun kendi dilleri İran sürümünde yalnızca Farsça, uluslararası sürümde İngilizce, Farsça ve Türkçedir; başka her dil için “Çok dilli widget” de açık olmalıdır. Yapay zekâ ile çeviri, Yapay Zekâ Asistanı modülünü gerektirir.',
+  },
+  ai_message_translation: {
+    label: 'Yapay Zekâ ile Mesaj Çevirisi',
+    description: 'Operatör ve ziyaretçi sohbeti kendi dilinde okur. Operatör bunu her sohbette kendisi açar. Yapay Zekâ Asistanı modülünü gerektirir ve onun kredisini kullanır.',
+  },
+  ai_multilingual_answers: {
+    label: 'Her Ziyaretçi Dilinde YZ Yanıtı',
+    description: 'Yapay zekâ asistanı, ziyaretçiler için yayımladığınız her dilde yanıt verir. Her çalışma alanının bunu kendi yapay zekâ ayarlarında, “Kişilik ve davranış” altında ayrıca açması gerekir. Yapay Zekâ Asistanı modülünü gerektirir ve onun kredisini kullanır.',
+  },
+  visitor_mail_languages: {
+    label: 'Ziyaretçinin dilinde yanıt e-postası',
+    description: '“Mesajınıza yanıt var” e-postası ziyaretçinin kendi dilinde gönderilir. Yalnızca “Widget ayarları → Ziyaretçi dilleri” altındaki aynı ayar da açıkken çalışır.',
+  },
+  widget_chat_menu: {
+    label: 'Sohbet menüsü',
+    description: 'Sohbetin üstünde, bildirim seslerini ve ziyaretçinin önceki sohbetlerini içeren bir menü çıkar. “Tanıdık” şablonu içindir; diğer şablonlarda bu menü zaten vardır. “Çok dilli widget” açıkken dil de her şablonda bu menüye eklenir. Her çalışma alanı bunu Widget → Sohbet araçları altında da açmalıdır.',
+  },
+  widget_chat_window: {
+    label: 'Ayrı pencerede sohbet',
+    description: 'Ziyaretçi sohbeti küçük, ayrı bir pencerede açar ve sitenin yanında tutar. Her çalışma alanı bunu Widget → Sohbet araçları altında da açmalıdır.',
+  },
+  widget_end_chat: {
+    label: '“Sohbeti bitir” düğmesi',
+    description: 'Ziyaretçi, sohbet menüsünden ve bir sorudan sonra kendi sohbetini bitirir; hemen puan da verebilir. Her çalışma alanı bunu Widget → Sohbet araçları altında da açmalıdır.',
+  },
+  widget_chat_export: {
+    label: 'Sohbeti yazdırma veya kaydetme',
+    description: 'Ziyaretçi kendi sohbetini tarayıcısıyla yazdırır veya PDF olarak kaydeder. Ekibin notları hiçbir zaman içinde yer almaz. Her çalışma alanı bunu Widget → Sohbet araçları altında da açmalıdır.',
+  },
+  widget_rating_styles: {
+    label: 'Puanlamanın görünümü',
+    description: 'Çalışma alanı, sohbet sonrası puanlama için şablonun kendi görünümü yerine yıldız, yüz veya sayı seçer. Seçim Widget → Sohbet araçları altındadır.',
+  },
+  widget_transcript_email: {
+    label: 'E-posta ile sohbet dökümü',
+    description: 'Ziyaretçi istediğinde sohbetinin dökümü kendi doğrulanmış e-posta adresine gönderilir. Her çalışma alanı bunu Widget → Sohbet araçları altında da açmalıdır.',
+  },
+  widget_rating_reminder: {
+    label: 'E-posta ile puanlama hatırlatması',
+    description: 'Yapay zekânın çözdüğü bir sohbeti puanlamamış ziyaretçi bir gün sonra tek bir e-posta alır. “Yapay Zekâ Asistanı” modülü gerekir. Her çalışma alanı bunu Widget → Sohbet araçları altında da açmalıdır.',
+  },
+  widget_call_actions: {
+    label: 'Sohbetten arama',
+    description: 'Ziyaretçi sohbetin içinden sesli veya görüntülü arama başlatır ya da geri arama ister. Bunun için çalışma alanının kendi çağrı widget’ı kullanılır; aynı sayfada kurulu olmalıdır ve onun plan özellikleri, saatleri ve izinli siteleri geçerlidir. “Çağrı Merkezi” modülü gerekir. Her çalışma alanı bunu Widget → Davranış altında da açmalıdır.',
+  },
+  call_screen_share: {
+    label: 'Aramada ekran paylaşımı',
+    description: 'Ziyaretçi ve operatör arama sırasında ekranlarını birbirine gösterir; hem sohbetteki aramalarda hem de çağrı merkezinde. Kaydedilen bir aramada ekran paylaşılamaz. “Sesli ve Görüntülü” modülü gerekir ve yalnızca Süper Yönetici panelinde Çağrı Merkezi → Özellikler altındaki “Ekran paylaşımı” açıkken çalışır. Her çalışma alanı bunu Widget → Davranış altında da açmalıdır.',
+  },
   inbox_ai_queue: {
     label: 'Gelen Kutusu Yapay Zekâ Kuyruğu Sekmesi',
     description: 'Operatör gelen kutusunda, yapay zekânın yönettiği otomatik sohbetler sekmesi.',
@@ -1098,16 +1332,19 @@ const GROUPS: Record<CapabilityLocale, Record<string, string>> = {
     modules: 'Modules', channels: 'Channels', widget: 'Chat widget', ai: 'Artificial intelligence', seo: 'SEO',
     contacts: 'Contacts', calls: 'Calls', usage: 'Usage', commerce: 'Commerce', branding: 'Branding',
     inbox: 'Inbox', mobile: 'Mobile app', security: 'Security', team: 'Team', support: 'Support',
+    visitor_widget: 'New widget and chat features',
   },
   fa: {
     modules: 'ماژول‌ها', channels: 'کانال‌ها', widget: 'ویجت چت', ai: 'هوش مصنوعی', seo: 'سئو',
     contacts: 'مخاطبین', calls: 'تماس‌ها', usage: 'مصرف', commerce: 'فروشگاه', branding: 'برندینگ',
     inbox: 'صندوق ورودی', mobile: 'اپ موبایل', security: 'امنیت', team: 'تیم', support: 'پشتیبانی',
+    visitor_widget: 'امکانات جدید ویجت و گفتگو',
   },
   tr: {
     modules: 'Modüller', channels: 'Kanallar', widget: 'Sohbet widget’ı', ai: 'Yapay zekâ', seo: 'SEO',
     contacts: 'Kişiler', calls: 'Çağrılar', usage: 'Kullanım', commerce: 'Mağaza', branding: 'Marka',
     inbox: 'Gelen kutusu', mobile: 'Mobil uygulama', security: 'Güvenlik', team: 'Ekip', support: 'Destek',
+    visitor_widget: 'Yeni widget ve sohbet özellikleri',
   },
 };
 

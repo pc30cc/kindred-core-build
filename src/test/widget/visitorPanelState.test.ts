@@ -516,3 +516,37 @@ describe('V-28: a "Message inside the chat" opens the conversation it starts', (
     expect(sends(h)[0].smartRule).toBeNull();
   });
 });
+
+describe('the line tapped on a touch screen', () => {
+  const two = { c1: ['op-1', 'op-2'].map((id, i) => ({ id, role: 'agent', sender_type: 'agent', sender_name: 'سارا', text: `روز خوش ${i}`, time: iso(60_000 - i) })) };
+  const media = (touch: boolean) => {
+    (window as unknown as Dict).matchMedia = (q: string) => ({ matches: touch && q === '(hover: none)', media: q, addEventListener() {}, removeEventListener() {} });
+  };
+  const marked = (h: Harness) => Array.from(h.q('[data-chat-messages]')!.querySelectorAll('.msg-line')).map((el) => el.classList.contains('is-on'));
+
+  for (const renderer of ['t1', 't2'] as const) {
+    it(`${renderer}: is the only one marked, until another place is tapped`, async () => {
+      media(true);
+      const h = await inThread({ renderer, history: two });
+      const lines = Array.from(h.q('[data-chat-messages]')!.querySelectorAll('.msg-line'));
+      expect(lines).toHaveLength(2);
+      click(lines[0].querySelector('.msg'));
+      expect(marked(h)).toEqual([true, false]);
+      click(lines[1].querySelector('.msg'));
+      expect(marked(h)).toEqual([false, true]);
+      click(h.q('[data-chat-messages]'));
+      expect(marked(h)).toEqual([false, false]);
+    });
+  }
+
+  it('is not marked with a mouse, nor where the browser has no matchMedia', async () => {
+    media(false);
+    const h = await inThread({ renderer: 't2', history: two });
+    const bubble = h.q('[data-chat-messages] .msg-line .msg');
+    click(bubble);
+    expect(marked(h)).toEqual([false, false]);
+    delete (window as unknown as Dict).matchMedia;
+    click(bubble);
+    expect(marked(h)).toEqual([false, false]);
+  });
+});

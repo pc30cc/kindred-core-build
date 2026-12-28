@@ -1,0 +1,47 @@
+/*
+ * A guided flow (runtime-flow.js), in every template: the colours and corners
+ * are the template's own properties, whichever set it has. Requested only once
+ * a visitor starts a flow (config.flows.styleUrl).
+ */
+.gs-flow {
+  --gw-ink: var(--ink, var(--wy-text, #1f2937));
+  --gw-soft: var(--ink-3, var(--wy-muted, #5b6472));
+  --gw-line: var(--line-2, var(--wy-border, #d5dae1));
+  --gw-a: var(--a, var(--wy-accent, #2563eb));
+  --gw-r: var(--wy-radius-md, 12px);
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  text-align: start;
+  color: var(--gw-ink);
+}
+.gs-flow [hidden] { display: none !important; }
+.gs-flow p { margin: 0; overflow-wrap: anywhere; }
+.gs-flow p:empty, .gs-flow .gw-nav:empty { display: none; }
+.gs-flow .gw-list { display: grid; gap: 12px; min-width: 0; }
+.gs-flow .gw-b { display: grid; gap: 8px; min-width: 0; }
+.gs-flow .gw-t { white-space: pre-line; }
+.gs-flow .gw-chosen { font-weight: 600; }
+.gs-flow .gw-note { font-size: 12.5px; color: var(--gw-soft); }
+.gs-flow :is(.gw-row, .gw-nav) { display: flex; flex-wrap: wrap; gap: 8px; }
+.gs-flow :is(.gw-c, .gw-n) {
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 44px; min-height: 44px; max-width: 100%; margin: 0; padding: 8px 14px;
+  border: 1px solid var(--gw-a); border-radius: var(--gw-r); background: #fff; font: inherit; font-weight: 600; text-align: center; text-decoration: none;
+  overflow-wrap: anywhere; color: var(--gw-ink); cursor: pointer;
+}
+.gs-flow .gw-n { border-color: var(--gw-line); font-size: 12.5px; font-weight: 500; }
+.gs-flow [aria-disabled="true"] { opacity: .5; cursor: default; }
+.gs-flow[aria-busy="true"] :is(.gw-c, .gw-n) { cursor: progress; }
+.gs-flow :is(a, button, ul, div):focus-visible { outline: 2px solid var(--gw-a); outline-offset: 2px; }
+.gs-flow .gw-cards { display: flex; gap: 10px; margin: 0; padding: 4px; overflow-x: auto; list-style: none; scroll-snap-type: x proximity; scroll-padding-inline: 4px; }
+.gs-flow .gw-card {
+  display: grid; flex: 0 0 min(240px, 85%); align-content: start; gap: 8px; box-sizing: border-box; padding: 12px; border: 1px solid var(--gw-line); border-radius: var(--gw-r);
+  background: #fff; scroll-snap-align: start;
+}
+.gs-flow .gw-card img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: calc(var(--gw-r) - 4px); }
+.gs-flow .gw-h { overflow-wrap: anywhere; }
+/* In the thread: what was offered before the flow began waits, and the message the team reads of it is not shown twice. */
+.gs-flow-on :is([data-topic], [data-qna]), .gs-flow-said { display: none !important; }
+[data-gs-flow] { min-width: 0; margin: 12px 0; }

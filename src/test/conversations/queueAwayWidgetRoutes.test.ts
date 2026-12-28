@@ -228,6 +228,16 @@ describe('POST /offline-messages without client_message_id (the leave-a-message 
     expect(msg.metadata).toEqual({ source: 'offline_capture', visitor_id: 'visitor-1' });
   });
 
+  it('the language the widget spoke stays on the message, for what is written to them later; one nobody knows does not', async () => {
+    const kept = async (ui_language: unknown) => {
+      state.db.inserts.length = 0;
+      expect((await leave({ message: 'سلام', locale: 'de', ui_language })).status).toBe(200);
+      return state.db.inserts.find((i) => i.table === 'conversation_messages')!.row.metadata;
+    };
+    expect(await kept('de')).toMatchObject({ ui_language: 'de' });
+    expect(await kept('xx')).not.toHaveProperty('ui_language');
+  });
+
   it('without a visitor id there is none to name', async () => {
     state.visitor = null;
     expect((await leave({ message: 'سلام' })).status).toBe(200);

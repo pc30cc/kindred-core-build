@@ -165,6 +165,8 @@ export interface QnaEntry {
   answer: string;
   locale: string;
   enabled: boolean;
+  /** The guided flow it starts in the widget (migration 462c); absent before it. */
+  flow_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -182,9 +184,9 @@ export const knowledgeApi = {
     // An older server answers `items` only, its newest 500.
     return jsonFetch(`/api/ai-agent/qna?${query}`) as Promise<{ items: QnaEntry[]; total?: number; counts?: { all: number; enabled: number } }>;
   },
-  createQna: (workspaceId: string, q: { question: string; answer: string; locale?: string; enabled?: boolean }) =>
+  createQna: (workspaceId: string, q: { question: string; answer: string; locale?: string; enabled?: boolean; flow_id?: string }) =>
     jsonFetch(`/api/ai-agent/qna`, { method: 'POST', body: JSON.stringify({ workspaceId, ...q }) }),
-  updateQna: (id: string, patch: Partial<Pick<QnaEntry, 'question' | 'answer' | 'locale' | 'enabled'>>) =>
+  updateQna: (id: string, patch: Partial<Pick<QnaEntry, 'question' | 'answer' | 'locale' | 'enabled' | 'flow_id'>>) =>
     jsonFetch(`/api/ai-agent/qna/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteQna: (id: string) =>
     jsonFetch(`/api/ai-agent/qna/${id}`, { method: 'DELETE' }),

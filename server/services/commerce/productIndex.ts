@@ -8,6 +8,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import type { CommerceProduct, CommerceVariant, Money, ProductSearchFilters } from '../../../shared/commerce/types.js';
+import { kbSearchTerms } from '../knowledge-base/foldedSearch.js';
 import { kbFold } from '../knowledge-base/widgetSuggest.js';
 
 function moneyMinor(m: Money | null): number | null {
@@ -314,7 +315,7 @@ async function rankedCandidates(
   const { data, error } = await getServiceClient(config)
     .rpc('commerce_search_products', {
       p_connection_id: connectionId,
-      p_words: words,
+      p_words: kbSearchTerms(words), // a number in the digits its fold leaves too
       p_compounds: joinedPairs(words),
       p_min_price_minor: filters.minPrice ? Number(filters.minPrice.amountMinor) : null,
       p_max_price_minor: filters.maxPrice ? Number(filters.maxPrice.amountMinor) : null,

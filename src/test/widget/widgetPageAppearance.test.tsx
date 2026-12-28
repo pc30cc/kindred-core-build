@@ -6,7 +6,7 @@
  * through the page's real draft layer to a recorded PATCH.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n';
@@ -14,15 +14,20 @@ import en from '@/i18n/locales/en';
 
 const WS = { id: 'ws-1', name: 'Acme', slug: 'acme' };
 const capabilityKeys = [
+  'widget_end_chat',
   'widget_appearance', 'widget_behavior', 'widget_smart_engagement', 'widget_prechat_form', 'widget_business_hours',
   'widget_domain_allowlist', 'chat', 'knowledge_base', 'visitor_tracking', 'widget_attachments', 'widget_voice_notes',
   'widget_emoji', 'widget_raw_ip_storage', 'widget_assignment_routing', 'widget_reply_time_text', 'widget_welcome_message',
   'widget_launcher_label', 'widget_launcher_size', 'widget_launcher_icon', 'widget_composer_placeholder',
-  'widget_team_avatars', 'widget_workspace_logo', 'widget_powered_by', 'widget_powered_by_toggle',
+  'widget_team_avatars', 'widget_workspace_logo', 'widget_powered_by', 'widget_powered_by_toggle', 'visitor_flows',
+  'widget_product_cards', 'widget_cart', 'widget_coupons', 'widget_tickets',
+  'widget_call_actions', 'call_screen_share',
 ];
 const state = vi.hoisted(() => ({
   row: {} as Record<string, unknown>,
   denied: new Set<string>(),
+  /** What some plan on sale has. */
+  onSale: new Set<string>(),
   welcome: { default_text: 'Hello! How can we help you?', ai_greeting: false },
   domains: [] as Array<{ id: string; domain: string; verified: boolean; is_primary: boolean }>,
   locales: ['en'] as string[],
@@ -30,6 +35,7 @@ const state = vi.hoisted(() => ({
   previewProps: null as Record<string, unknown> | null,
   pickerProps: null as Record<string, unknown> | null,
   platform: null as Record<string, unknown> | null,
+  visitorLanguages: null as Record<string, unknown> | null,
 }));
 
 vi.mock('@/features/phone-verification/PhoneVerificationGate', () => ({ PhoneVerificationGate: ({ children }: { children: unknown }) => children }));
@@ -50,14 +56,18 @@ vi.mock('@/hooks/useWidgetSettings', async (orig) => ({
   useRemoveWidgetFabImage: () => ({ mutateAsync: vi.fn() }),
   useWidgetAvailabilityNow: () => ({ data: { state: 'offline', reason: 'no_operators_online', offline_mode: 'capture_message', business_hours_allowed: true, operators: { members: 1, available: 0 }, next_open_at: null, timezone: 'UTC', checked_at: '' } }),
 }));
+vi.mock('@/hooks/useKeysOnSale', () => ({ useKeysOnSale: (keys: readonly string[]) => keys.filter((k) => state.onSale.has(k)) }));
 vi.mock('@/hooks/useEntitlements', () => ({
+  usePlanAccess: () => ({ feature: (k: string) => !state.denied.has(k), module: () => true }),
   useWorkspaceEffectiveEntitlements: () => ({
     data: { features: Object.fromEntries(capabilityKeys.map((k) => [k, { value: !state.denied.has(k) }])), modules: {}, limits: {} },
     loading: false, error: null, reload: vi.fn(),
   }),
 }));
 vi.mock('@/features/branding/BrandingContext', () => ({ useBrandingContext: () => ({ branding: { primary_color: '#3B82F6' }, platformName: 'WebYar' }) }));
+vi.mock('@/hooks/useWidgetFlows', async (orig) => ({ ...(await orig<object>()), useWidgetFlows: () => ({ data: undefined }) }));
 vi.mock('@/hooks/useWidgetPlatformSettings', () => ({ useWidgetPlatformPublicSettings: () => ({ data: state.platform }) }));
+vi.mock('@/hooks/useVisitorLanguages', async (orig) => ({ ...(await orig<object>()), useWorkspaceVisitorLanguages: () => state.visitorLanguages }));
 vi.mock('@/hooks/useWidgetCatalog', () => ({
   useWorkspaceWidgetCatalog: () => ({ data: undefined, refetch: vi.fn() }),
   effectiveWorkspaceTemplate: (_v: unknown, _e: unknown, id: string | null) => ({ id: id || 'default', options: {} }),
@@ -98,6 +108,7 @@ beforeAll(() => {
 beforeEach(() => {
   state.row = { enabled: true, chat_enabled: true, allowed_domains: [], allow_subdomains: false, locale: 'en', primary_color: null, welcome_message: null, brand_name: null, reply_time_text: null };
   state.denied = new Set();
+  state.onSale = new Set();
   state.welcome = { default_text: 'Hello! How can we help you?', ai_greeting: false };
   state.domains = [];
   state.locales = ['en'];
@@ -105,13 +116,14 @@ beforeEach(() => {
   state.previewProps = null;
   state.pickerProps = null;
   state.platform = null;
+  state.visitorLanguages = null;
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
-function mount() {
+function mount(address = '/widget') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[address]}>
       <QueryClientProvider client={client}>
         <I18nProvider initialLocale="en" initialTranslations={en}>
           <WidgetPage />
@@ -313,6 +325,83 @@ describe('Widget page on a phone', () => {
       expect(label.className, name).not.toContain('hidden');
     }
   });
+
+  it('guided flows have no tab while neither the plan nor any plan on sale has them', () => {
+    state.denied.add('visitor_flows');
+    mount();
+    expect(screen.queryByRole('tab', { name: new RegExp(en.widgetPage.tabs.flows) })).toBeNull();
+  });
+
+  it('shopping has a tab with one of its keys, or for what is stored of it', () => {
+    const tab = () => screen.queryByRole('tab', { name: new RegExp(en.widgetPage.tabs.shop) });
+    for (const key of ['widget_product_cards', 'widget_cart', 'widget_coupons']) state.denied.add(key);
+    mount();
+    expect(tab()).toBeNull();
+    cleanup();
+    state.denied.delete('widget_coupons');
+    mount();
+    expect(tab()).not.toBeNull();
+    cleanup();
+    state.denied.add('widget_coupons');
+    state.row.shop_cards_enabled = true;
+    mount();
+    expect(tab()).not.toBeNull();
+  });
+
+  it('tickets have a tab with the plan, where another plan on sale has them, or while the workspace has them on; it is locked only where another plan has them', () => {
+    const tab = () => screen.queryByRole('tab', { name: new RegExp(en.widgetPage.tabs.tickets) });
+    const locked = () => !!within(tab()!).queryByLabelText(en.plan.locked.upgradeHint);
+    mount();
+    expect(locked()).toBe(false);
+    cleanup();
+    state.denied.add('widget_tickets');
+    state.row.ticket_mode = 'off';
+    mount();
+    expect(tab()).toBeNull();
+    cleanup();
+    state.onSale.add('widget_tickets');
+    mount();
+    expect(locked()).toBe(true);
+    cleanup();
+    state.onSale.clear();
+    state.row.ticket_mode = 'both';
+    mount();
+    expect(tab()).not.toBeNull();
+    expect(locked()).toBe(false);
+  });
+});
+
+describe('Widget → Tickets', () => {
+  it('is where the tab’s address leads, has its own preview, and saves through the page: what is typed waits, a mode does not', async () => {
+    Object.assign(state.row, { ticket_mode: 'off', ticket_form: {} });
+    const view = mount('/widget?tab=tickets');
+    expect(view.container.querySelector('[data-tickets-section="off"]')).not.toBeNull();
+    // One preview: the form's own.
+    expect(view.container.querySelector('[data-stub="preview"]')!.closest('.xl\\:block')).toBeNull();
+    expect(view.container.querySelector('[data-tickets-preview]')).not.toBeNull();
+    fireEvent.change(screen.getByLabelText(en.widgetTickets.texts.heading), { target: { value: 'Ask us' } });
+    expect(state.patches).toEqual([]);
+    await act(async () => { fireEvent.click(screen.getByRole('radio', { name: en.widgetTickets.mode.both })); });
+    expect(state.patches.flatMap((patch) => Object.keys(patch))).toContain('ticket_mode');
+    await settle();
+    expect(Object.assign({}, ...state.patches)).toEqual({ ticket_mode: 'both', ticket_form: expect.objectContaining({ title: 'Ask us' }) });
+    expect(view.container.querySelector('[data-tickets-section="both"]')).not.toBeNull();
+  });
+
+  it('the live preview has what visitors get of them, as it is being edited; nothing without the plan', async () => {
+    const previewed = () => state.previewProps!.tickets as { mode: string; form: { title: string } } | null;
+    Object.assign(state.row, { ticket_mode: 'prefer', ticket_form: { title: 'Ask us' } });
+    mount('/widget?tab=tickets');
+    expect(previewed()).toMatchObject({ mode: 'prefer', form: { title: 'Ask us' } });
+    fireEvent.change(screen.getByLabelText(en.widgetTickets.texts.heading), { target: { value: 'Tell us' } });
+    expect(previewed()).toMatchObject({ form: { title: 'Tell us' } });
+    await act(async () => { fireEvent.click(screen.getByRole('radio', { name: en.widgetTickets.mode.off })); });
+    expect(previewed()).toBeNull();
+    cleanup();
+    state.denied.add('widget_tickets');
+    mount();
+    expect(previewed()).toBeNull();
+  });
 });
 
 describe('Widget → Domains says which sites may show the widget (W-03)', () => {
@@ -393,5 +482,70 @@ describe('the “Powered by” credit follows the Super Admin’s master switch 
     fireEvent.click(toggle());
     await settle();
     expect(state.patches).toContainEqual({ show_powered_by: false });
+  });
+});
+
+describe('the language, once the platform offers visitor languages', () => {
+  const V = en.visitorLanguages.workspace;
+  const offered = [{ id: 'en', name: 'English', dir: 'ltr' }, { id: 'de', name: 'Deutsch', dir: 'ltr' }, { id: 'ar', name: 'العربية', dir: 'rtl' }];
+  const card = (view: ReturnType<typeof mount>) => view.container.querySelector<HTMLElement>('[data-widget-language]');
+  async function pick(view: ReturnType<typeof mount>, name: string) {
+    const trigger = card(view)!.querySelector<HTMLElement>('[role="combobox"]')!;
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name }));
+  }
+  const previewed = () => (state.previewProps!.settings as { widget_language: string }).widget_language;
+
+  it('without them the page keeps its own select', () => {
+    for (const none of [null, { on: false, offered: [], fallback: null }]) {
+      state.visitorLanguages = none;
+      expect(card(mount())).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('one language for everybody: saved alone when the AI and the e-mails do not have it, with `locale` when they do; the preview speaks it', async () => {
+    state.visitorLanguages = { on: true, offered, fallback: 'en' };
+    state.row.widget_language = 'auto';
+    const view = mount();
+    expect(previewed()).toBe('en');
+    await pick(view, 'العربية');
+    await settle();
+    expect(state.patches).toEqual([{ widget_language: 'ar' }]);
+    expect(previewed()).toBe('ar');
+    expect(card(view)!.querySelectorAll('[role="checkbox"]')).toHaveLength(0);
+    await pick(view, 'English');
+    await settle();
+    expect(state.patches[1]).toEqual({ widget_language: 'en', locale: 'en' });
+  });
+
+  it('Automatic: the languages to choose from; all of them is null, and the last one stays', async () => {
+    state.visitorLanguages = { on: true, offered, fallback: 'en' };
+    state.row.widget_language = 'auto';
+    const view = mount();
+    expect(screen.getAllByRole('checkbox', { checked: true }).filter((box) => card(view)!.contains(box))).toHaveLength(3);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Deutsch' }));
+    await settle();
+    expect(state.patches.at(-1)).toEqual({ widget_languages: ['en', 'ar'] });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Deutsch' }));
+    await settle();
+    expect(state.patches.at(-1)).toEqual({ widget_languages: null });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Deutsch' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'العربية' }));
+    await settle();
+    expect(state.patches.at(-1)).toEqual({ widget_languages: ['en'] });
+    expect((screen.getByRole('checkbox', { name: 'English' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(card(view)!.textContent).toContain(V.oneLeft);
+  });
+
+  it('a language taken back is said, with what visitors read meanwhile, and nothing is written', async () => {
+    state.visitorLanguages = { on: true, offered: offered.slice(0, 2), fallback: 'en' };
+    state.row.widget_language = 'ar';
+    const view = mount();
+    await settle();
+    expect(card(view)!.textContent).toContain('العربية is no longer available. Visitors read English until you choose again.');
+    expect(state.patches).toEqual([]);
+    expect(previewed()).toBe('en');
   });
 });

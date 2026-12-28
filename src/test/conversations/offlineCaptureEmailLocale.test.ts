@@ -141,6 +141,15 @@ describe('the offline-message mail is in each recipient\'s language', () => {
     });
   }
 
+  it('a German visitor (a widget language only a pack has): the message is stored in a language the AI and the e-mails have', async () => {
+    expect(await leave('de')).toBe(200);
+    await vi.waitFor(() => expect(mails()).toHaveLength(2));
+    expect(byRecipient()).toEqual({ 'sara@example.com': 'fa', 'john@example.com': 'en' });
+    const stored = JSON.stringify(state.db.tables);
+    expect(stored).toContain('Merhaba, fiyat nedir?');
+    expect(stored).not.toMatch(/"(?:locale|language|shown_locale)":"de"/);
+  });
+
   it('an owner who chose no language gets the platform\'s default, not the visitor\'s', async () => {
     state.db.tables.profiles = [
       { id: 'u-fa', email: 'sara@example.com', preferred_locale: null },

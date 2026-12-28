@@ -150,10 +150,11 @@ describe('P0-G — one canonical visitor-facing AI gate', () => {
   });
 
   it('the widget message route delegates instead of re-reading platform flags', () => {
-    // One verdict for POST /message and the away thread's append (platformAiVerdict).
-    const idx = widgetRoute.indexOf('async function platformAiVerdict');
+    // One verdict for POST /message, the away thread's append and a form's answers (platformAiVerdict).
+    const shared = read('server/services/widget/visitorMessage.ts');
+    const idx = shared.indexOf('async function platformAiVerdict');
     expect(idx).toBeGreaterThan(-1);
-    const body = widgetRoute.slice(idx, idx + 700);
+    const body = shared.slice(idx, idx + 700);
     expect(body).toMatch(/isAutoAnswerAllowedForWorkspace\(config, workspaceId\)/);
     // Fail-closed: an error must not leave the visitor talking to nobody.
     expect(body).toMatch(/catch \{\s*return \{ off: true, reason: 'auto_answer_guard_error' \}/);

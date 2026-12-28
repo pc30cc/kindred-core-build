@@ -319,6 +319,14 @@ Done 2026-10-30, with PR #375:
   attempt goes through `sendEmail`, so each is logged and each checks the
   suppression list. A permanent failure is never retried. Invitations keep
   their own outbox (the invitation worker), on the same schedule.
+- A mail whose reason can pass while it waits is looked at once more right
+  before each attempt (`registerDeliveryCheck`, `email/deliveryChecks.ts`; the
+  visitor's reply notice and the rating reminder have one, and a separate
+  `WORKER_KIND=email-outbox` loads both, as the backend does). When nobody
+  wants it any longer it is not sent: the row ends as `cancelled`,
+  `last_error_code` `withdrawn` and `last_error` `withdrawn: <reason>` (a word
+  of ours: `seen`, `opted_out`, …). A look that fails says nothing and the mail
+  goes, as a mail without one does.
 - A mail the provider took stays taken: if the row's `sent` cannot be
   written (a database hiccup at that moment), the write is retried, and if
   it still fails the row is left to its lease rather than put back in the
@@ -487,9 +495,13 @@ is held for five minutes, not cleared, when its turn comes). A queued mail that
 no provider takes is tried at 0, 1, 6, 21, 81 and 261 minutes; after the last
 one, 4 h 21 min in, it is `failed` in `email_outbox` (the next would be past
 its limit of six hours).
+One that waited is let go when its reply was read or answered meanwhile
+(`withdrawn: seen`), when its reader pressed "stop" (`opted_out`) or when the
+conversation is gone (`gone`); the next reply is a new mail.
 
 `VISITOR_EMAIL_FEATURES_ENABLED` (`shared/visitorEmail.ts`) stays off and is
-unrelated: the transcript by email and the away thread's email step.
+unrelated: the transcript by email, the away thread's email step and the rating
+reminder (next section).
 
 **Rollout.** Apply 310 by hand on WebYar before the merge (RESPOK: its
 migrator). Before it the backend notes nothing and saving the switch answers
@@ -497,6 +509,84 @@ migrator). Before it the backend notes nothing and saving the switch answers
 the deploy of its code; each works without the other, as before it. To stop it
 for one workspace use the switch; for all,
 `UPDATE widget_settings SET visitor_reply_email = false`.
+
+## The transcript and the rating reminder (built, off)
+
+Two more mails to visitors, behind the platform's switch
+`VISITOR_EMAIL_FEATURES_ENABLED` (`shared/visitorEmail.ts`, in code: no
+environment variable and no setting turns it on). It is off, by the owner's
+decision of 2026-10-21, and while it is: neither is drawn anywhere, in the
+widget, the panel or the plan editor; `POST …/transcript` answers 403 before it
+reads anything; nothing is noted for the reminder, its timer is not started and
+no mail of either is made. Contract: `docs/visitor-widget/P6.md`, §9.
+
+Once it is on, each still needs its own plan key, the workspace's own switch
+(Widget → Chat tools) and an address on the contact that is **more than a claim**:
+one the connected store says it has confirmed (`email_verified`) or the team
+entered. One the visitor only typed carries the mark `unverified_email` and is
+never mailed (`isClaimOnly`; the team's edit leaves the mark, emptying the field
+takes it away), unlike by the reply notice. The widget's own code
+(`/identity/verify/*`) would count too, but nothing delivers it yet (501): until
+something does, most visitors are offered neither. An address that pressed "stop"
+for the workspace (`visitor_email_optouts`, one list with the reply notice) or is
+suppressed is not mailed either.
+
+**The transcript** (`server/services/visitorTranscript.ts`, key
+`widget_transcript_email`, `widget_settings.transcript_email_enabled`; the t1 and
+t2 templates also have their own `transcriptEmail` option). The visitor asks for
+it, in a conversation a person answered.
+
+- `GET …/csat` gives the masked address and `confirm`, the visitor's "yes" to it:
+  signed, for that conversation, contact and address, for 15 minutes; the address
+  is not in it, and the answer is not to be stored. `POST …/transcript` sends only
+  with a `confirm` that is still true. If the contact or its address is another
+  one now, nothing is sent and the visitor is asked again (409
+  `recipient_changed`, with the new masked address).
+- The right to one mail is taken before anything is sent, for every backend at
+  once (`visitor_transcript_claim`, a row `sending` in
+  `conversation_transcript_emails`): 3 a conversation, one in 10 minutes, 100
+  attempts a workspace a day. Then everything is read once more; what changed
+  gives the row back as `failed`, which does not count for the conversation. A
+  row a crash left `sending` counts as sent.
+- It goes out within the request, not through the outbox: the visitor is waiting,
+  and hears when it failed (502).
+
+**The rating reminder** (`server/services/visitorRatingReminder.ts`, key
+`widget_rating_reminder`, `widget_settings.rating_reminder_enabled`, template
+`visitor_rating_reminder`). One mail, a day after a chat the AI alone solved
+(`closed_outcome` `ai_resolved`) ended without a rating. As the reply notice, it
+holds the workspace's name, the site and its address, and nothing of the
+conversation.
+
+- When such a chat ends (the visitor's own end or the quiet close) its closed
+  line is noted in `visitor_rating_reminders`. A day later the backend's timer
+  (every 5 minutes, one backend at a time by the lease `visitor_rating_reminder`,
+  at most 50 chats or a minute a pass) decides each: `queued`, or why nobody is
+  asked (`rated`, `reopened`, `off`, `no_email`, `unverified`, `opted_out`,
+  `suppressed`, `no_site`, `no_way_out`, `capped`, `already_asked`, `expired`,
+  `not_queued`, `not_widget`), kept in the row's `outcome`; `queued` is not yet
+  "arrived". What could not be read or queued is looked at again after five
+  minutes, until 72 hours after the end.
+- One mail a closed line (the outbox's dedupe key) and one a conversation, also
+  after it was reopened and ended again; one a day to an address, over the whole
+  platform, and 200 a day from a workspace.
+- "Stop these emails" and the mailbox's button open the reply notice's page with
+  the reminder's words, and stop both.
+
+What came of them, without an address or a text:
+
+```sql
+SELECT outcome, count(*) FROM public.visitor_rating_reminders GROUP BY 1 ORDER BY 2 DESC;
+SELECT status, count(*) FROM public.conversation_transcript_emails WHERE created_at > now() - interval '7 days' GROUP BY 1;
+```
+
+**Turning the switch on** is a release of its own, and the owner's to ask for:
+the constant in `shared/visitorEmail.ts`, after migration 465 is live. It also
+turns on the away thread's email step and puts the two keys in the plan editor;
+no plan has either key and no workspace has either switch on. Settle one thing in
+that release: no migration ever marked the addresses visitors typed before typed
+ones were marked, so such an old contact reads as one the team entered. The way
+back is the same line: the queue lets waiting reminders go (`withdrawn: off`).
 
 ## Headers and unsubscribe
 

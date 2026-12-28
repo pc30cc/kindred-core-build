@@ -24,6 +24,9 @@ await page.fill('input[name=username]', 'admin');
 await page.fill('input[name=password]', 'Admin12345!');
 await page.click('button[type=submit]');
 await page.waitForURL(/user_token=/);
+// The dashboard's own charts are still being asked for, and OpenCart 3 saves a request's whole session at its end:
+// one that ends after the settings page would take that page's form token away.
+await page.waitForLoadState('networkidle');
 const token = new URL(page.url()).searchParams.get('user_token');
 await page.goto(`${base}/admin/index.php?route=${route}&user_token=${token}`);
 await page.locator('.wy').waitFor();

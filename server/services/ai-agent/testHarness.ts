@@ -20,6 +20,7 @@ import { carriesCredential } from '../../lib/credentialShapes.js';
 import { getOrCreateSettings } from './settings.js';
 import { retrieveHybridSources, type HybridRetrievalResult, type HybridSource } from './retrievalHybrid.js';
 import { decideStrategy, type StrategyDecision } from './answerStrategy.js';
+import { resolveHumanRequestInAnyLanguage } from './humanRequest.js';
 import { classifyClarifyingReply, resolveClarificationPolicy } from './clarification.js';
 import { saysNoInformation } from './policy.js';
 import { buildSystemPrompt, buildUserPrompt } from './prompt.js';
@@ -30,6 +31,12 @@ import { loadPromptInputs } from './promptInputs.js';
 import { resolveAIConfig, executeAICompletion } from '../ai/index.js';
 import type { RetrievedSource } from './retrieval.js';
 import { plainAnswer } from './plainAnswer.js';
+import { checkedAnswer, type AnswerCheckReport } from './answerCheck.js';
+import { messageLanguage, openTestRun, textForRules, type MessageLanguage, type TestRun } from './messageLanguage.js';
+import { aiFixedLine } from './fixedLines.js';
+import { buildAiControlContract, parseAiControl } from './aiControl.js';
+import { NOT_UNDERSTOOD, type TurnUnderstanding } from '../../../shared/answerLanguage.js';
+import type { AgentSettings } from './settings.js';
 
 export interface DryRunInput {
   workspaceId: string;
@@ -87,6 +94,11 @@ export interface DryRunResult {
   provider: string | null;
   model: string | null;
   error?: string | null;
+  /** Only while the AI answers in every visitor language: how the message was read, and the check after the answer. */
+  understanding?: Pick<TurnUnderstanding, 'language' | 'source'>;
+  answer_check?: AnswerCheckReport;
+  /** The reply says it has no confirmed answer, in a language policy.ts cannot read. */
+  no_confirmed_answer?: boolean;
   runtime: {
     conversation_created: boolean;
     handoff_created: boolean;
@@ -181,11 +193,38 @@ export async function runDryRunTest(
   config: ServerConfig,
   input: DryRunInput,
 ): Promise<DryRunResult> {
+  const settings = await getOrCreateSettings(config, input.workspaceId);
+  const language = await messageLanguage(config, { workspaceId: input.workspaceId, settings, texts: [input.message], fixed: input.locale });
+  if (!language) return dryRunTurn(config, input, settings, null);
+  // The reading of the message and the answer are one run; a test without a model has none.
+  const aiConfig = input.callLLM !== false && language.needed ? await resolveAIConfig(config, input.workspaceId) : null;
+  const run = aiConfig
+    ? await openTestRun(config, { workspaceId: input.workspaceId, entryPoint: 'agent_test_harness', text: input.message, aiConfig })
+    : null;
+  let failed = true;
+  try {
+    const understood = language.needed ? await language.understand({ ctx: run?.ctx ?? null, aiConfig }) : NOT_UNDERSTOOD;
+    const result = await dryRunTurn(config, input, settings, { language, understood, run });
+    failed = result.status === 'failed';
+    return { ...result, understanding: { language: understood.language, source: understood.source } };
+  } finally {
+    await run?.close(failed ? 'test_run_failed' : null);
+  }
+}
+
+async function dryRunTurn(
+  config: ServerConfig,
+  input: DryRunInput,
+  settings: AgentSettings,
+  read: { language: MessageLanguage; understood: TurnUnderstanding; run: TestRun | null } | null,
+): Promise<DryRunResult> {
   const callLLM = input.callLLM !== false;
   const safetyNotes: string[] = [];
-  const settings = await getOrCreateSettings(config, input.workspaceId);
   // Without a language of its own a test is answered as a visitor who writes the same is.
-  const locale = input.locale || await firstMessageReplyLocale(config, input.workspaceId, settings, input.message);
+  const locale = read?.language.decide(read.understood)?.language
+    || input.locale || await firstMessageReplyLocale(config, input.workspaceId, settings, input.message);
+  const multilingual = read ? read.language.turn(locale, read.understood) : null;
+  const question = textForRules(input.message, multilingual);
 
   let hybrid: HybridRetrievalResult;
   try {
@@ -197,6 +236,7 @@ export async function runDryRunTest(
       responseLanguage: locale,
       inputLanguage: locale,
       limit: 8,
+      ...(multilingual ? { glossQueries: Object.values(multilingual.understanding.search) } : {}),
       pageContext: input.pageContext ? {
         currentPageUrl: input.pageContext.currentPageUrl ?? null,
         currentPageOrigin: input.pageContext.currentPageOrigin ?? null,
@@ -255,16 +295,24 @@ export async function runDryRunTest(
   }));
 
   const { promptOptions, topicMatched } = await loadPromptInputs(config, {
-    workspaceId: input.workspaceId, settings, message: input.message, locale,
+    workspaceId: input.workspaceId, settings, message: input.message, locale, multilingual,
   });
-  const strategy = decideStrategy({
+  const graded = decideStrategy({
     settings,
-    question: input.message,
+    question,
     sources: enginePromptSources,
     clarificationAttemptCount: 0,
     hybridUsed: hybrid.hybridUsed,
-    ...firstTurnSignals(input.message, topicMatched),
+    ...firstTurnSignals(question, topicMatched),
   });
+  // A person asked for in a language the strategy's own words do not know.
+  const asksForPerson = !!multilingual && settings.handoff_on_human_request && !graded.handoffRequired
+    && resolveHumanRequestInAnyLanguage({
+      text: input.message, configuredKeywords: settings.handoff_keywords || [], understood: multilingual.understanding,
+    }).explicit;
+  const strategy: StrategyDecision = asksForPerson
+    ? { ...graded, decisionType: 'handoff', reason: 'human_request', handoffRequired: true, handoffReason: 'explicit_human_request', requiresBusinessKnowledge: false, groundingMode: 'unverified' }
+    : graded;
 
   const action = strategyToAction(strategy.decisionType, strategy.handoffRequired);
 
@@ -279,7 +327,9 @@ export async function runDryRunTest(
     grounding_mode: strategy.groundingMode,
   };
 
-  const systemPrompt = buildSystemPrompt(settings, locale, promptOptions);
+  const systemPrompt = buildSystemPrompt(settings, locale, multilingual
+    ? { ...promptOptions, aiControlContract: buildAiControlContract({ allowGuidanceRequest: false, multilingual: true }) }
+    : promptOptions);
   // The whole strategy, as a visitor's turn passes it (engine/generationStage.ts).
   const userPrompt = buildUserPrompt(input.message, enginePromptSources, strategy, {
     conflictDetected: strategy.conflictDetected,
@@ -348,18 +398,47 @@ export async function runDryRunTest(
   }
 
   try {
-    const result = await executeAICompletion(config, {
+    const ask = (correction = '') => executeAICompletion(config, {
       workspaceId: input.workspaceId,
-      prompt: userPrompt,
+      prompt: correction ? `${userPrompt}\n\n${correction}` : userPrompt,
       systemPrompt,
       maxTokens: 600,
-      temperature: settings.answer_guidance === 'creative' ? 0.6
+      temperature: correction ? 0.2 : settings.answer_guidance === 'creative' ? 0.6
         : settings.answer_guidance === 'balanced' ? 0.4 : 0.2,
       billing: { entryPoint: 'agent_test_harness' },
-    });
+    }, read?.run?.ctx ?? undefined);
+    let result = await ask();
+    let outputText = result.text && plainAnswer(result.text);
+    let answerCheck: AnswerCheckReport | null = null;
+    let noConfirmedAnswer = false;
+    if (multilingual && result.text) {
+      // As the visitor's turn does (engine/generationStage.ts).
+      const first = result;
+      const said = parseAiControl(result.text);
+      let control = said.control;
+      const checked = await checkedAnswer({
+        text: plainAnswer(said.text), replyLanguage: said.control.replyLanguage, locale,
+        question: input.message, sources: [systemPrompt, userPrompt], mayRegenerate: true,
+        regenerate: async (correction) => {
+          result = await ask(correction);
+          const again = parseAiControl(result.text || '');
+          control = again.control;
+          return { text: plainAnswer(again.text), replyLanguage: again.control.replyLanguage };
+        },
+      });
+      if (!checked.second) {
+        result = first;
+        control = said.control;
+      }
+      noConfirmedAnswer = checked.text === null || (multilingual.beyondRules && control.noConfirmedAnswer === true);
+      outputText = checked.text ?? aiFixedLine('noConfirmed', locale);
+      answerCheck = checked.check;
+    }
     return {
+      ...(answerCheck ? { answer_check: answerCheck } : {}),
+      ...(noConfirmedAnswer ? { no_confirmed_answer: true } : {}),
       status: 'replied',
-      output_text: result.text && plainAnswer(result.text),
+      output_text: outputText,
       confidence: strategy.confidence,
       selected_sources: selectedSources,
       retrieval_debug: redactDeep(hybrid.retrievalDebug),
@@ -442,7 +521,7 @@ function repliedWith(expected: 'no_answer' | 'clarification', result: DryRunResu
   const grounding = result.answer_strategy.grounding_mode;
   if (modelOff) return grounding === 'unverified';
   return expected === 'no_answer'
-    ? grounding !== 'grounded' && saysNoInformation(result.output_text)
+    ? grounding !== 'grounded' && (result.no_confirmed_answer === true || saysNoInformation(result.output_text))
     : classifyClarifyingReply(result.output_text, null).clarifying;
 }
 

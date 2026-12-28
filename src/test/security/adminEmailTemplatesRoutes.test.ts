@@ -164,6 +164,7 @@ interface ApiJson {
   error?: string;
   locales?: { offered: string[]; fallback: string };
   problems?: string[];
+  visitorMail?: { ready: boolean; enabled: boolean };
   sent_to?: string;
   success?: boolean;
   error_code?: string;
@@ -521,6 +522,68 @@ describe('the test of a template', () => {
   it('is the platform admin\'s only', async () => {
     expect((await call('POST', TEST, 'ordinary-token', posted)).status).toBe(403);
     expect((await call('POST', TEST, null, posted)).status).toBe(401);
+    expect(tries.sends).toEqual([]);
+  });
+});
+
+describe('the visitor\'s reply e-mail in the visitor languages', () => {
+  const BASE = '/api/admin/management/email-templates';
+  const german = { slug: 'visitor_reply_notice', locale: 'de', subject: 'Antwort auf {site}', html_body: '<h1>Antwort</h1><p>{workspace}</p><p class="action"><a href="{action_url}">Lesen</a></p>', text_body: null };
+
+  it('the catalog lists them for that template alone, with what is Published and the switch', async () => {
+    db.widget_edition_settings = [
+      { edition: 'international', visitor_languages: { enabled: ['en', 'de', 'ar'], fallback: null }, visitor_mail_languages: true },
+      { edition: 'iran', visitor_languages: { enabled: ['fa', 'en'], fallback: null } },
+    ];
+    const res = await call('GET', `${BASE}/catalog`, 'admin-token');
+    expect(res.json.visitorMail).toEqual({ ready: true, enabled: true });
+    const kept = (res.json.templates as Array<{ slug: string; visitorLocales?: Array<{ id: string }> }>).filter((t) => t.visitorLocales);
+    expect(kept.map((t) => t.slug)).toEqual(['visitor_reply_notice']);
+    expect(kept[0].visitorLocales).toHaveLength(17);
+    expect(kept[0].visitorLocales).toContainEqual({ id: 'ar', name: 'العربية', dir: 'rtl', published: true, review: 'machine' });
+    expect(kept[0].visitorLocales).toContainEqual(expect.objectContaining({ id: 'fr', published: false }));
+
+    edition.current = 'iran';
+    const iran = await call('GET', `${BASE}/catalog`, 'admin-token');
+    const inIran = (iran.json.templates as Array<{ slug: string; visitorLocales?: Array<{ id: string }> }>).find((t) => t.slug === 'visitor_reply_notice')!.visitorLocales!;
+    expect(inIran).toHaveLength(19);
+    expect(inIran).toContainEqual({ id: 'en', name: 'English', dir: 'ltr', published: true, review: null });
+    expect(iran.json.visitorMail).toEqual({ ready: true, enabled: false });
+  });
+
+  it('a policy that cannot be read leaves the catalog as it was', async () => {
+    faults.widget_edition_settings = 2;
+    const res = await call('GET', `${BASE}/catalog`, 'admin-token');
+    delete faults.widget_edition_settings;
+    expect(res.status).toBe(200);
+    expect(res.json).not.toHaveProperty('visitorMail');
+    expect((res.json.templates as Array<object>).some((t) => 'visitorLocales' in t)).toBe(false);
+  });
+
+  it('is saved, previewed and tried in one, under the id the languages go by', async () => {
+    const saved = await call('POST', BASE, 'admin-token', { ...german, locale: 'PT-br' });
+    expect(saved.status).toBe(200);
+    expect(db.email_templates.find((r) => r.slug === 'visitor_reply_notice')).toMatchObject({ locale: 'pt-BR', edition: 'international', workspace_id: null });
+    expect(tries.checks.at(-1)).toMatchObject({ slug: 'visitor_reply_notice', locale: 'pt-BR' });
+    expect((await call('POST', `${BASE}/preview`, 'admin-token', german)).status).toBe(200);
+    expect(tries.previews.at(-1)).toMatchObject({ slug: 'visitor_reply_notice', locale: 'de' });
+    expect((await call('POST', `${BASE}/test-send`, 'admin-token', german)).status).toBe(200);
+    expect(tries.sends.at(-1)).toMatchObject({ slug: 'visitor_reply_notice', locale: 'de', to: 'admin@example.com' });
+  });
+
+  it('no other template takes one, and nothing takes a language that does not exist', async () => {
+    const before = db.email_templates.length;
+    for (const body of [
+      { ...german, slug: 'password_reset' }, { ...german, slug: 'visitor_conversation_transcript' }, { ...german, slug: 'operator_new_message' },
+      { ...german, locale: 'klingon' }, { ...german, locale: 'xx' },
+    ]) {
+      for (const path of [BASE, `${BASE}/preview`, `${BASE}/test-send`]) {
+        const res = await call('POST', path, 'admin-token', body);
+        expect([res.status, res.json.error], `${path} ${body.slug} ${body.locale}`).toEqual([400, 'template_locale_not_supported']);
+      }
+    }
+    expect(db.email_templates).toHaveLength(before);
+    expect(tries.previews).toEqual([]);
     expect(tries.sends).toEqual([]);
   });
 });

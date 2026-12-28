@@ -7,6 +7,7 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import type { CallWidgetFormField, CallWidgetOfflineBehavior, CallWidgetTheme } from './presentation.js';
 import { invalidateCallWidgetBootstrapCache } from './bootstrapCache.js';
+import { isPackLanguage } from '../../../shared/visitorLanguages.js';
 import { onInvalidate, publishCacheInvalidation } from '../../lib/cacheBus.js';
 
 export interface PlatformCallCenterSettings {
@@ -48,7 +49,8 @@ export interface PlatformCallCenterSettings {
   /** Audible notification on the operator side when a new call hits the queue. */
   operator_new_call_sound_enabled: boolean;
   /** Widget language defaults / catalog (super-admin scope). */
-  widget_default_locale: 'en' | 'fa' | 'tr';
+  /** A visitor language id (shared/visitorLanguages.ts). */
+  widget_default_locale: string;
   widget_available_locales: string[];
   updated_at: string;
 }
@@ -81,7 +83,7 @@ export interface WorkspaceCallCenterSettings {
   departments_enabled: boolean;
   allow_visitor_department_choice: boolean;
   /** Widget language overrides (workspace scope). Null = inherit platform. */
-  widget_default_locale: 'en' | 'fa' | 'tr' | null;
+  widget_default_locale: string | null;
   widget_enabled_locales: string[] | null;
   /** Per-locale overrides for widget labels (header, buttons, launcher). */
   widget_custom_texts: Record<string, Record<string, string>> | null;
@@ -391,17 +393,23 @@ export function originAllowed(
  *  - `default_locale` = workspace.widget_default_locale if it is in `available`,
  *    else platform.widget_default_locale if it is in `available`,
  *    else first locale in `available`.
+ *  - A visitor language pack (any language but en, fa and tr) only while it is
+ *    in `packs`: the ones the Super Admin's visitor languages name and this
+ *    build has. A workspace whose languages were all packs taken back reads
+ *    the platform's.
  */
 export function computeEffectiveCallCenterLocales(
   platform: PlatformCallCenterSettings,
   workspace: WorkspaceCallCenterSettings,
+  packs: readonly string[] = [],
 ): { default_locale: string; available: string[]; platform_available: string[] } {
-  const platformAvailable = (platform.widget_available_locales || []).filter(Boolean);
+  const platformAvailable = (platform.widget_available_locales || []).filter((l) => l && (!isPackLanguage(l) || packs.includes(l)));
   const wsEnabled = workspace.widget_enabled_locales;
   const filtered = (wsEnabled && wsEnabled.length > 0)
     ? wsEnabled.filter((l) => platformAvailable.includes(l))
     : platformAvailable.slice();
-  const available = filtered.length > 0 ? filtered : ['en'];
+  const available = filtered.length > 0 ? filtered
+    : platformAvailable.length > 0 && wsEnabled?.some(isPackLanguage) ? platformAvailable.slice() : ['en'];
   const wsDefault = workspace.widget_default_locale || null;
   const platDefault = platform.widget_default_locale || 'en';
   const def = (wsDefault && available.includes(wsDefault))

@@ -42,6 +42,7 @@ import {
   recordAuditAndEvent,
 } from '../services/conversationEvents.js';
 import { isActionActive } from '../services/observability/autoActionsCache.js';
+import { FLOW_SUMMARY_KIND } from '../../shared/widgetFlows.js';
 import { isBotProvider } from '../../shared/channels/botProviders.js';
 import { isTelegramMenuEventsVisible } from '../services/channels/telegram/settings.js';
 import { emitLog } from '../services/observability/metrics.js';
@@ -64,7 +65,7 @@ import {
   takeOverConversation,
 } from '../services/conversationAssignment.js';
 import { continueConversationThread, endConversationThread } from '../services/conversationLifecycle.js';
-import { reopenForOperator } from '../services/conversationReopen.js';
+import { clearEndOfConversation, reopenForOperator } from '../services/conversationReopen.js';
 import { withdrawInvitationsOfConversations } from '../services/calls/invitations.js';
 import { findLiveVisitorConversation, resolveVisitorConversationScope, type LiveVisitorConversation, type VisitorConversationScope } from '../services/widget/visitorConversations.js';
 import {
@@ -76,11 +77,13 @@ import {
   type ReplyJoinRow,
 } from '../services/operatorReplyJoin.js';
 import { patchConversationMetadata } from '../services/conversationMetadata.js';
-import { clearedClosedMarkers, operatorCloseMarkers } from '../../shared/inactivityClose.js';
+import { operatorCloseMarkers } from '../../shared/inactivityClose.js';
 import { readVisitorLastRead } from '../services/visitorReadReceipts.js';
 import { channelOutboundStop, channelStoppedBody, dispatchOutboundIfChannelConversation } from '../services/channels/outbound.js';
 import { dispatchOutboundFileIfChannelConversation, FILE_NOT_SENT } from '../services/channels/mediaOutbound.js';
 import { sanitizeClientMessageMetadata } from '../services/channels/clientMessageMetadata.js';
+import { formRequestFor } from '../services/widget/forms/request.js';
+import { couponMessageFor } from '../services/widget/shop/couponMessage.js';
 import { isIntegrationOff } from '../services/channels/integrations.js';
 import { cancelWorkspaceChatReplies } from '../services/channels/jobs.js';
 
@@ -128,7 +131,13 @@ import { queueTranscript } from '../services/notificationEmail/producers.js';
 import { operatorLocale } from '../services/operatorLocale.js';
 import { attachmentPreviewKind } from '../services/attachmentPreviewKind.js';
 import { readListSummaries } from '../services/conversationListSummaries.js';
+import { conversationTickets } from '../services/widget/tickets/inbox.js';
 import { missingFileFields, operatorSystemText, withOperatorSystemBody, withoutPlaceholderNames } from '../services/operatorSystemText.js';
+import { readMessagesTranslations } from '../services/translation/read.js';
+import { bindReplay, bindToMessage, releaseReservation, reserveForSend, writeWasRefused } from '../services/translation/send.js';
+import { translationFeature } from '../services/translation/settings.js';
+import { AI_MESSAGE_TRANSLATION_KEY } from '../../shared/messageTranslation.js';
+import { translationView } from '../services/translation/store.js';
 import { coalesce } from '../lib/inflight.js';
 import { beforeRow, parseThreadBefore } from '../lib/threadCursor.js';
 import { onSupportConversationChanged, onTeamReply } from '../services/platformSupport/service.js';
@@ -170,9 +179,28 @@ const sendMessageSchema = z.object({
   client_message_id: z.string().min(8).max(64).optional(),
   /** The message this one answers, from the same conversation (shown as a quote). */
   reply_to_message_id: z.string().uuid().nullable().optional(),
+  /**
+   * The stored translation this reply is (routes/ai-agent/translation.ts):
+   * `body` is its text, what the visitor reads. Never translated here; without
+   * the field a send is an ordinary one.
+   */
+  translation: z.object({ id: z.string().uuid() }).optional(),
+  /** A form for the visitor to fill in (docs/visitor-widget/P3A.md §4.6), instead of a text and a file. */
+  form_id: z.string().uuid().optional(),
+  /** One of the workspace's coupons (docs/visitor-widget/P4.md §4.6), alone as well. */
+  coupon_id: z.string().uuid().optional(),
 }).refine(
-  d => (d.body && d.body.trim().length > 0) || !!d.attachment_id,
+  d => (d.body && d.body.trim().length > 0) || !!d.attachment_id || !!d.form_id || !!d.coupon_id,
   { message: 'body or attachment_id required' }
+).refine(
+  d => !d.form_id || !(d.body.trim() || d.attachment_id || d.translation),
+  { message: 'a form is sent alone', path: ['form_id'] }
+).refine(
+  d => !d.coupon_id || !(d.body.trim() || d.attachment_id || d.translation || d.form_id),
+  { message: 'a coupon is sent alone', path: ['coupon_id'] }
+).refine(
+  d => !d.translation || !!d.client_message_id,
+  { message: 'client_message_id required with translation', path: ['client_message_id'] }
 );
 
 
@@ -457,7 +485,7 @@ conversationsRouter.post('/send-message', async (req, res) => {
     if (stopped) return res.status(403).json(channelStoppedBody(stopped));
 
     // Insert message. body may be empty when only an attachment is sent.
-    const messageBody = parsed.data.body || '';
+    let messageBody = parsed.data.body || '';
     const clientMessageId = parsed.data.client_message_id ?? null;
     // Server-owned control keys (`attachments`, `channel_*`, …) are dropped
     // from client metadata: the outbound DB trigger turns `attachments` into
@@ -519,6 +547,23 @@ conversationsRouter.post('/send-message', async (req, res) => {
 
     if (!inserted && !fileReady) return res.status(409).json(ATTACHMENT_UNAVAILABLE);
 
+    // A form: its words are the server's. Only the website's chat can draw one.
+    if (parsed.data.form_id && !inserted) {
+      if (!isWidgetChannel((conv as { channel?: string | null }).channel)) return res.status(400).json({ error: 'form_channel' });
+      const form = await formRequestFor(config, sb, conv.workspace_id, parsed.data.form_id);
+      if ('refused' in form) return res.status(form.refused.status).json(form.refused.body);
+      messageBody = form.message.body;
+      Object.assign(baseMetadata, form.message.metadata);
+    }
+    // A coupon: likewise, and never with its code.
+    if (parsed.data.coupon_id && !inserted) {
+      if (!isWidgetChannel((conv as { channel?: string | null }).channel)) return res.status(409).json({ error: 'coupon_widget_only' });
+      const coupon = await couponMessageFor(config, sb, conv.workspace_id, conv.id, parsed.data.coupon_id.toLowerCase());
+      if ('refused' in coupon) return res.status(coupon.refused.status).json(coupon.refused.body);
+      messageBody = coupon.message.body;
+      Object.assign(baseMetadata, coupon.message.metadata);
+    }
+
     // A reply may only quote a message of the same conversation.
     let replyTo: string | null = null;
     if (parsed.data.reply_to_message_id) {
@@ -530,6 +575,37 @@ conversationsRouter.post('/send-message', async (req, res) => {
         .maybeSingle();
       if (!quoted) return res.status(400).json({ error: 'reply_to_not_in_conversation' });
       replyTo = quoted.id;
+    }
+
+    // A translated reply takes its stored translation before anything is
+    // written (services/translation/send.ts): nothing goes out that is not
+    // exactly what the operator saw, and no translation goes out twice. A
+    // replay's message is there already: only its tie may be missing. A send
+    // whose key is on a message with other words is no replay (its first answer
+    // was lost, and the translation changed since): it is told, not dropped.
+    const translated = parsed.data.translation && clientMessageId ? { id: parsed.data.translation.id, clientMessageId } : null;
+    const otherWordsSent = () => !!translated && duplicate && (inserted as { body?: string | null } | null)?.body !== messageBody;
+    const ALREADY_SENT = { error: 'translation_already_sent', code: 'translation_already_sent' };
+    if (otherWordsSent()) return res.status(409).json(ALREADY_SENT);
+    let translation: ReturnType<typeof translationView> | null = null;
+    if (translated && !duplicate) {
+      if (!isWidgetChannel((conv as { channel?: string | null }).channel)) {
+        return res.status(409).json({ error: 'translation_channel_unsupported', code: 'translation_channel_unsupported' });
+      }
+      // Without the plan nothing translated goes out any more. (A reply that
+      // was sent before is a replay: it does not come here.)
+      const feature = await translationFeature(config, conv.workspace_id);
+      if (feature === 'unreadable') return res.status(503).json({ error: 'translation_unavailable', code: 'translation_unavailable', retryable: true });
+      if (feature === 'off') return res.status(403).json({ error: 'feature_not_available', code: 'feature_not_available', feature: AI_MESSAGE_TRANSLATION_KEY, upgrade_required: true });
+      const reserved = await reserveForSend(config, {
+        ...translated,
+        workspaceId: conv.workspace_id,
+        conversationId: conv.id,
+        userId: auth.userId,
+        body: messageBody,
+      });
+      if (reserved.ok === false) return res.status(reserved.status).json({ error: reserved.code, code: reserved.code });
+      translation = translationView(reserved.row);
     }
 
     // The visitor reads "X joined" right before X's first message after the
@@ -562,17 +638,24 @@ conversationsRouter.post('/send-message', async (req, res) => {
           .select(MESSAGE_COLUMNS)
           .single();
         if (insErr || !row) {
-          // Lost the race against a concurrent replay of the same key.
-          if (clientMessageId && /duplicate key|23505/i.test(insErr?.message || '')) {
+          // Lost the race against a concurrent replay of the same key. Or, for
+          // a translated reply, only the insert's answer was lost: the message
+          // is this request's own, and everything after it is still to be done.
+          const raced = /duplicate key|23505/i.test(insErr?.message || '');
+          const unsure = !!translated && !raced && !writeWasRefused(insErr);
+          if (clientMessageId && (raced || unsure)) {
             const { data: prior } = await sb
               .from('conversation_messages')
               .select(MESSAGE_COLUMNS)
               .eq('conversation_id', parsed.data.conversation_id)
               .filter('metadata->>client_message_id', 'eq', clientMessageId)
               .maybeSingle();
-            if (prior) { inserted = prior; duplicate = true; }
+            if (prior) { inserted = prior; duplicate = raced; }
           }
           if (!inserted) {
+            // Not known to have failed: it keeps its key, for this send's own
+            // retry; another send gets it a minute later (heldByAnother).
+            if (translated && !unsure) await releaseReservation(config, translated);
             // No reply, so no line announcing it.
             if (join) await dropReplyJoin(config, join.id);
             return res.status(500).json({ error: insErr?.message || 'Insert failed' });
@@ -586,6 +669,10 @@ conversationsRouter.post('/send-message', async (req, res) => {
       if (duplicate && join) {
         await dropReplyJoin(config, join.id);
         join = null;
+      }
+      if (translated && otherWordsSent()) {
+        await releaseReservation(config, translated);
+        return res.status(409).json(ALREADY_SENT);
       }
 
       // Phase 2 — Bind the file the message names to it and to this conversation:
@@ -644,6 +731,11 @@ conversationsRouter.post('/send-message', async (req, res) => {
     } finally {
       releaseReplyLock?.();
     }
+    if (translated && inserted?.id) {
+      const tie = { ...translated, conversationId: conv.id, messageId: inserted.id };
+      if (duplicate) await bindReplay(config, { ...tie, workspaceId: conv.workspace_id, userId: auth.userId, body: messageBody });
+      else await bindToMessage(config, tie);
+    }
     // Awaited, so the line reaches the visitor before the reply's publish below.
     if (join) {
       join = await separateJoinFromReply(config, join, (inserted as { created_at?: string | null } | null)?.created_at);
@@ -654,11 +746,18 @@ conversationsRouter.post('/send-message', async (req, res) => {
     const past = duplicate && !heldBack;
     const storedMeta = (inserted?.metadata ?? {}) as Record<string, unknown>;
     // Bump conversation timestamp (and reopen if needed).
+    let ended = (conv as { status?: string | null }).status === 'closed';
     if (!past) {
-      await sb
+      const { data: now } = await sb
         .from('conversations')
         .update({ updated_at: new Date().toISOString() })
-        .eq('id', parsed.data.conversation_id);
+        .eq('id', parsed.data.conversation_id)
+        .select('status, closed_reason:metadata->>closed_reason')
+        .maybeSingle();
+      // Ended while the reply was on its way, by its visitor ("End chat") or
+      // the quiet period: neither knew of it. (A close by the team stands.)
+      const row = now as { status?: string | null; closed_reason?: string | null } | null;
+      if (row?.status === 'closed' && (row.closed_reason === 'visitor' || row.closed_reason === 'inactivity')) ended = true;
     }
 
     // A reply into a CLOSED conversation reopens it (I-05): a closed thread
@@ -666,7 +765,7 @@ conversationsRouter.post('/send-message', async (req, res) => {
     // conversation, without this context and maybe with someone else. The
     // operator who writes is continuing it. (A resolved one reopens by itself
     // when the visitor answers.)
-    if (!past && (conv as { status?: string | null }).status === 'closed') {
+    if (!past && ended) {
       await reopenForOperator(config, {
         workspaceId: conv.workspace_id,
         conversationId: conv.id,
@@ -839,7 +938,8 @@ conversationsRouter.post('/send-message', async (req, res) => {
 
     // AI Agent — learning candidate v1. Pair this operator reply with the
     // visitor's last question if the AI recently bailed out. Best-effort.
-    if (!told && inserted?.id && (parsed.data.body || '').trim().length > 0) {
+    // Not of a translated reply: the pair would be in two languages.
+    if (!told && !translated && inserted?.id && (parsed.data.body || '').trim().length > 0) {
       void maybeCreateLearningCandidateFromOperatorReply(config, {
         workspaceId: parsed.data.workspace_id,
         conversationId: parsed.data.conversation_id,
@@ -873,7 +973,9 @@ conversationsRouter.post('/send-message', async (req, res) => {
 
     return res.json({
       ok: true,
-      message: enriched,
+      // The operator's own words behind a translated reply: for this answer
+      // only, never in the event above.
+      message: translation ? { ...enriched, translation } : enriched,
       duplicate,
       // The text was sent and its file was not (it can no longer be sent).
       ...(!duplicate && parsed.data.attachment_id && !attachmentBound ? { attachment_unavailable: true } : {}),
@@ -1163,7 +1265,7 @@ conversationsRouter.patch('/:id', async (req, res) => {
     // Load current row to verify workspace ownership AND compute the diff.
     const { data: before, error: loadErr } = await sb
       .from('conversations')
-      .select('id, workspace_id, status, priority, assigned_to, tags, ai_state, created_at, updated_at')
+      .select('id, workspace_id, status, priority, assigned_to, tags, ai_state, created_at, updated_at, closed_reason:metadata->>closed_reason, closed_at:metadata->>closed_at')
       .eq('id', conversationId)
       .maybeSingle();
     if (loadErr) return res.status(500).json({ error: loadErr.message });
@@ -1171,6 +1273,10 @@ conversationsRouter.patch('/:id', async (req, res) => {
       return res.status(404).json({ error: 'Conversation not found in workspace' });
     }
     if (await refuseLockedConversation(res, config, before.workspace_id, before)) return;
+    // Its visitor ended it ("End chat", migration 465): it is reopened, or stays
+    // ended. "Resolve", pressed at the same moment, would put it back among the
+    // live ones, to end a second time with a second question for a rating.
+    if (before.status === 'closed' && before.closed_reason === 'visitor' && parsed.data.status !== 'open') parsed.data.status = undefined;
 
     const heldBy: string | null = before.assigned_to ?? null;
     const assignTo: string | null | undefined = parsed.data.assigned_to;
@@ -1207,32 +1313,41 @@ conversationsRouter.patch('/:id', async (req, res) => {
       update.tags = normalizedTags;
     }
 
-    let after: { id: string; workspace_id: string; status: string; priority: string; assigned_to: string | null; tags: string[] | null; updated_at: string } | null;
-    if (assignmentChanges) {
-      // One conditional write: the other fields land only with the assignee.
-      const moved = await compareAndAssign(config, {
-        workspaceId: parsed.data.workspace_id,
-        conversationId,
-        from: heldBy,
-        to: assignTo ?? null,
-        extra: update,
-      });
-      if ('conflict' in moved) return res.status(409).json({ error: 'assignment_changed', assigned_to: moved.assignedTo });
-      if ('error' in moved) return res.status(500).json({ error: moved.error });
-      after = moved.row as typeof after;
-    } else {
-      const { data, error: updErr } = await sb
-        .from('conversations')
-        .update(update)
-        .eq('id', conversationId)
-        .select('id, workspace_id, status, priority, assigned_to, tags, updated_at')
-        .single();
-      if (updErr || !data) {
-        return res.status(500).json({ error: updErr?.message || 'Update failed' });
+    // A new status is about the conversation as this request read it. One that
+    // ended since, by its visitor or the quiet period, stays as that end left
+    // it (status, markers, timeline, closed line); only the other fields of the
+    // request are written.
+    const save = async (unlessEnded: boolean): ReturnType<typeof compareAndAssign> => {
+      if (assignmentChanges) {
+        // One conditional write: the other fields land only with the assignee.
+        return compareAndAssign(config, {
+          workspaceId: parsed.data.workspace_id,
+          conversationId,
+          from: heldBy,
+          to: assignTo ?? null,
+          extra: update,
+          unlessEnded,
+        });
       }
-      after = data as typeof after;
+      let write = sb.from('conversations').update(update).eq('id', conversationId);
+      if (unlessEnded) write = write.neq('status', 'closed');
+      const { data, error: updErr } = await write
+        .select('id, workspace_id, status, priority, assigned_to, tags, updated_at')
+        .maybeSingle();
+      if (updErr) return { error: updErr.message || 'Update failed' };
+      if (data) return { row: data };
+      return unlessEnded ? { conflict: true, assignedTo: heldBy, ended: true } : { error: 'Update failed' };
+    };
+    let saved = await save(parsed.data.status !== undefined && before.status !== 'closed');
+    if ('conflict' in saved && saved.ended) {
+      before.status = 'closed';
+      parsed.data.status = undefined;
+      delete update.status;
+      saved = await save(false);
     }
-    if (!after) return res.status(500).json({ error: 'Update failed' });
+    if ('conflict' in saved) return res.status(409).json({ error: 'assignment_changed', assigned_to: saved.assignedTo });
+    if ('error' in saved) return res.status(500).json({ error: saved.error });
+    const after = saved.row as { id: string; workspace_id: string; status: string; priority: string; assigned_to: string | null; tags: string[] | null; updated_at: string };
 
     // ─── Record events + audit per changed field ───
     const ip = getClientIp(req);
@@ -1292,11 +1407,16 @@ conversationsRouter.patch('/:id', async (req, res) => {
       // close it was in, so a later close is never read as an earlier one.
       if (parsed.data.status === 'closed') {
         await patchConversationMetadata(config, conversationId, operatorCloseMarkers(new Date().toISOString(), String(before.status)), parsed.data.workspace_id);
-      } else if (before.status === 'closed') {
-        await patchConversationMetadata(config, conversationId, clearedClosedMarkers(), parsed.data.workspace_id);
+      } else if (before.status === 'closed' || statusEvType === 'reopened') {
+        await clearEndOfConversation(config, {
+          workspaceId: parsed.data.workspace_id,
+          conversationId,
+          closedAt: (before as { closed_at?: string | null }).closed_at ?? null,
+          from: String(before.status),
+          continues: statusEvType === 'reopened',
+        });
       }
       if (statusEvType === 'reopened') {
-        await continueConversationThread(config, { workspaceId: parsed.data.workspace_id, conversationId });
         // Its operator continues it: a person has it, so the AI (whose state
         // the resolve reset) does not answer over them, and it stays in
         // their lists rather than the AI's.
@@ -2025,13 +2145,16 @@ async function listConversationRows(
       return typeof id === 'string' && isConversationId(id) ? id : null;
     };
     const departmentIds = Array.from(new Set(convos.map(departmentOf).filter((id): id is string => !!id)));
-    const [summaries, lastRead, { data: departments }] = await Promise.all([
+    const reader = operatorLocale(config, auth.userId);
+    const [summaries, lastRead, tickets, { data: departments }] = await Promise.all([
       // Every row's preview, unread, needs-reply and who answered, each from
       // its own conversation (migration 303; services/conversationListSummaries.ts),
       // a system preview's `body` written in this operator's language.
-      readListSummaries(sb, workspaceId, ids, operatorLocale(config, auth.userId)),
+      readListSummaries(sb, workspaceId, ids, reader),
       // When the visitor last read each thread in the widget (I-03).
       readVisitorLastRead(sb, ids),
+      // The reference and the subject of a visitor's ticket; a locked chat's stay on the server.
+      conversationTickets(sb, ids.filter((id) => !lockedConv.has(id)), reader),
       departmentIds.length
         ? sb.from('workspace_departments').select('id, name').eq('workspace_id', workspaceId).in('id', departmentIds)
         : Promise.resolve({ data: [] as Array<{ id: string; name: string | null }> }),
@@ -2042,6 +2165,8 @@ async function listConversationRows(
       c.department_id = departmentId;
       c.department_name = departmentId ? (departmentName.get(departmentId) ?? null) : null;
       c.visitor_last_read_at = lastRead.get(c.id) ?? null;
+      const ticket = tickets.get(c.id);
+      if (ticket) c.ticket = ticket;
     }
 
     const { byConv, lastByConv, unreadByConv, handledBy, needsReplyByConv, waitingSinceByConv } = summaries;
@@ -2112,12 +2237,12 @@ async function listConversationRows(
     // unless a human has already touched the thread. Decided from what was
     // read, never from its absence: before migration 303 the summaries come
     // from one window for the whole list, so an older row may have none read
-    // (the Closed box lists many AI rows). An inactivity close recorded the
-    // answer itself (closed_outcome, migration 284), so a closed row goes by
-    // that.
+    // (the Closed box lists many AI rows). An inactivity close and a visitor's
+    // own end recorded the answer themselves (closed_outcome, migrations 284
+    // and 465), so a closed row goes by that.
     result = convos.filter((c) => {
       const meta = c?.metadata || {};
-      const closedOutcome = (c.status === 'closed' && meta.closed_reason === 'inactivity'
+      const closedOutcome = (c.status === 'closed' && (meta.closed_reason === 'inactivity' || meta.closed_reason === 'visitor')
         && typeof meta.closed_outcome === 'string') ? meta.closed_outcome : null;
       const introOnly = meta.source === 'ai_agent_intro' && !c.last_visitor_message
         && (closedOutcome ? closedOutcome === 'no_visitor_message' : !!c.last_message);
@@ -2578,6 +2703,11 @@ conversationsRouter.get('/:id/messages', async (req, res) => {
     const reactionsP: Promise<ConversationReactions | null> = widgetThread && ids.size
       ? readMessagesReactions(sb, conversationId, ids, { type: 'operator', userId: auth.userId })
       : Promise.resolve(null);
+    // What this member reads instead of, or behind, a message (a website
+    // conversation somebody turned translation on for).
+    const translationsP = widgetThread
+      ? readMessagesTranslations(config, { conversationId, userId: auth.userId, messages })
+      : null;
     const attMap: Record<string, MessageAttachment> = {};
     // A single inbound channel message can carry SEVERAL media parts
     // (WhatsApp album, Telegram document + caption, …) so this is a list.
@@ -2634,12 +2764,15 @@ conversationsRouter.get('/:id/messages', async (req, res) => {
     // bubble with none. The agent's own logo is the one the widget shows the
     // visitor; derived once per read, and only when the thread has AI turns.
     // Null when the workspace never uploaded one: the apps draw their own.
-    const hasAiTurns = messages.some((m) => m.sender_type === 'ai' || m.sender_type === 'bot');
+    // What a visitor chose in a guided flow is a 'bot' row the AI never said.
+    const isAiTurn = (m: { sender_type?: unknown; metadata?: unknown }) => m.sender_type === 'ai'
+      || (m.sender_type === 'bot' && (m.metadata as { kind?: unknown } | null)?.kind !== FLOW_SUMMARY_KIND);
+    const hasAiTurns = messages.some(isAiTurn);
     const agentLogo = hasAiTurns
       ? await resolveWorkspaceAgentLogoUrl(config, conv.workspace_id).catch(() => null)
       : null;
 
-    const [reactions, reactionsShown, readerLocale, channelOff] = await Promise.all([reactionsP, reactionsShownP, readerLocaleP, channelOffP]);
+    const [reactions, reactionsShown, readerLocale, channelOff, translations] = await Promise.all([reactionsP, reactionsShownP, readerLocaleP, channelOffP, translationsP]);
     const canReact = reactionsShown && !!reactions?.ready;
 
     const enriched = messages.map((m) => {
@@ -2652,6 +2785,7 @@ conversationsRouter.get('/:id/messages', async (req, res) => {
       }
       const prof = m.sender_id ? senderMap[m.sender_id] : null;
       const reacted = m.id ? reactions?.byMessage.get(m.id) : undefined;
+      const translation = m.id ? translations?.byMessage.get(m.id) : undefined;
       // A system row's stored body is English; it goes out written in this
       // operator's language for a client that prints `body` (an installed
       // native app without the kind). `metadata` keeps the stored values,
@@ -2665,12 +2799,13 @@ conversationsRouter.get('/:id/messages', async (req, res) => {
         ...(list.length ? { attachment: list[0], attachments: list } : {}),
         sender_name: prof?.name ?? null,
         sender_avatar: prof?.avatar
-          ?? ((m.sender_type === 'ai' || m.sender_type === 'bot') ? agentLogo : null),
+          ?? (isAiTurn(m) ? agentLogo : null),
         // [{emoji, count, mine, visitor}] for this operator; absent without
         // any (in a ?since delta too: the message came back because its
         // reactions changed, and none means none now).
         ...(reacted && reacted.length ? { reactions: reacted } : {}),
         ...(canReact && reactableByOperator(m) ? { can_react: true } : {}),
+        ...(translation ? { translation } : {}),
       };
     });
 
@@ -2678,8 +2813,10 @@ conversationsRouter.get('/:id/messages', async (req, res) => {
     // `sync` is new: older clients ignore it. `cursor` is null until the database has
     // `updated_at` (then the client simply keeps reading in full).
     // `older` is new too: the page before this one, null at the thread's
-    // start or on a delta read.
-    return res.json({ messages: enriched, sync: { mode: syncMode, cursor: syncCursor }, older, ...(channelOff ? { channel_disconnected: true } : {}) });
+    // start or on a delta read. `translation_on`: only where an operator
+    // turned translation on (null: that could not be read), so that a panel
+    // knows it with the thread, whatever else it could not read.
+    return res.json({ messages: enriched, sync: { mode: syncMode, cursor: syncCursor }, older, ...(channelOff ? { channel_disconnected: true } : {}), ...(translations && translations.on !== false ? { translation_on: translations.on } : {}) });
   } catch (err) {
     console.error('[conversations messages] error:', err);
     return res.status(500).json({ error: err?.message || 'Internal error' });

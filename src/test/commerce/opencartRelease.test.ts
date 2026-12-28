@@ -2,12 +2,15 @@
  * The OpenCart release that ships in public/downloads/opencart is the one
  * connected stores install by themselves, so it must be complete and signed:
  * manifest.json.sig verifies against the key built into the extension, the
- * archives match the signed checksums, and the version agrees everywhere.
+ * archives match the signed checksums, and the version the server knows is the
+ * one it serves. The source is that version or the next one, which waits for
+ * the release host (docs/visitor-widget/P4.md).
  */
 import { describe, it, expect } from 'vitest';
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isLaterVersion } from '../../../scripts/plugin-release-signature.mjs';
 import { OPENCART_LATEST_CONNECTOR_VERSION } from '../../../server/services/commerce/connectors/opencart.js';
 
 const root = join(__dirname, '..', '..', '..');
@@ -19,10 +22,11 @@ const body = readFileSync(join(dir, 'manifest.json'));
 const manifest = JSON.parse(body.toString('utf8')) as { version: string; slug: string; packages: Array<{ opencart: string; path: string; sha256: string }> };
 
 describe('signed OpenCart release', () => {
-  it('has one version everywhere', () => {
+  it('is the version the server knows, and the source is not older', () => {
     expect(manifest.slug).toBe('webyar-opencart');
-    expect(manifest.version).toBe(version);
-    expect(OPENCART_LATEST_CONNECTOR_VERSION).toBe(version);
+    expect(OPENCART_LATEST_CONNECTOR_VERSION).toBe(manifest.version);
+    expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(isLaterVersion(manifest.version, version!)).toBe(false);
   });
 
   it('manifest.json.sig verifies against the extension\'s public key', () => {

@@ -311,6 +311,13 @@ final class SettingsPage {
 						<span class="webyar-help"><?php esc_html_e( 'Configure the widget in the WebYar dashboard.', 'webyar-woocommerce' ); ?></span>
 					</span>
 				</label>
+				<label class="webyar-toggle">
+					<input type="checkbox" name="cart" value="1" <?php checked( ! empty( $settings['cart'] ) ); ?> />
+					<span>
+						<?php esc_html_e( 'Let visitors add products to their cart from the chat', 'webyar-woocommerce' ); ?>
+						<span class="webyar-help"><?php esc_html_e( 'The price and stock are checked in your store, and the order is always placed at your own checkout. After you turn it on, save, then press “Test connection” above so WebYar knows.', 'webyar-woocommerce' ); ?></span>
+					</span>
+				</label>
 				<div class="webyar-actions">
 					<button type="submit" class="webyar-btn"><?php esc_html_e( 'Save', 'webyar-woocommerce' ); ?></button>
 				</div>

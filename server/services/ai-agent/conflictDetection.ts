@@ -10,6 +10,7 @@
  * conflict is reported so the strategy layer can lower confidence instead of
  * confidently repeating one arbitrary value.
  */
+import { asciiDigits } from '../../../shared/asciiDigits.js';
 
 export type ConflictField = 'price' | 'policy_days';
 
@@ -197,11 +198,9 @@ function labelFor(
   return (leftApart ? right : left).key;
 }
 
-/** One character for one: Persian and Arabic digits, and the Arabic ي and ك. */
+/** One character for one: the digits of every keyboard, and the Arabic ي and ك. */
 function textOf(s: ConflictSourceLike): string {
-  return `${s.title || ''}\n${s.content || s.excerpt || ''}`
-    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
-    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+  return asciiDigits(`${s.title || ''}\n${s.content || s.excerpt || ''}`)
     .replace(/ي/g, 'ی')
     .replace(/ك/g, 'ک');
 }

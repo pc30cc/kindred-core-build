@@ -19,6 +19,7 @@ import { GUIDE_PLUGIN_IDS, type GuidePluginId, type GuideSlot, type PluginGuide 
 import en from '@/i18n/locales/en';
 import fa from '@/i18n/locales/fa';
 import tr from '@/i18n/locales/tr';
+import { CART_SINCE, hasCards, PRICE_SINCE } from '@/features/widgetShop/cartStores';
 import { IRAN_BRAND_PATTERNS } from '../../../scripts/build/brandAudit.mjs';
 
 const PANEL = { en, fa, tr } as const;
@@ -75,6 +76,8 @@ describe.each(EVERY)('%s in %s', (id, lang) => {
     }
     const isStore = (STORES as readonly string[]).includes(id);
     for (const points of [guide.update, guide.hideChat]) expect(points?.length ?? 0)[isStore ? 'toBeGreaterThanOrEqual' : 'toBe'](isStore ? 2 : 0);
+    // WHMCS sells services: no card, no cart.
+    expect(guide.shopInChat?.length ?? 0).toBe(hasCards(id) ? 6 : 0);
     expect(guide.steps.filter((step) => !step.body?.length && !step.variants?.length)).toEqual([]);
     expect(wrong(guide, (text) => !text.trim() || text !== text.trim())).toEqual([]);
   });
@@ -85,7 +88,7 @@ describe.each(EVERY)('%s in %s', (id, lang) => {
 
   it('says nothing twice in one list (its items are React keys)', () => {
     const lists = [
-      guide.requirements, guide.check, guide.turnOff, guide.remove, guide.update ?? [], guide.hideChat ?? [], guide.limits, guide.privacy,
+      guide.requirements, guide.check, guide.turnOff, guide.remove, guide.update ?? [], guide.hideChat ?? [], guide.shopInChat ?? [], guide.limits, guide.privacy,
       ...[guide.benefits, guide.steps, guide.problems, guide.faq].map((notes) => notes.map((note) => note.title)),
       ...guide.steps.map((step) => step.body ?? []),
       ...guide.steps.map((step) => (step.variants ?? []).map((variant) => variant.label)),
@@ -143,6 +146,8 @@ function quotes(id: GuidePluginId, lang: Lang, names: readonly string[]) {
 
 describe.each(LANGS)('names on the screen, in %s', (lang) => {
   const { nav, plugins, commerceAuthorize } = PANEL[lang];
+  /** A version as a text in this language writes it. */
+  const written = (version: string) => (lang === 'fa' ? version.replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]).replace(/\./g, '٫') : version);
 
   it.each(['gmail', 'yahoomail'] as const)('%s quotes the panel', (id) => {
     quotes(id, lang, [plugins.state.active, plugins.mailbox.reconnect, nav.emailInbox]);
@@ -159,6 +164,18 @@ describe.each(LANGS)('names on the screen, in %s', (lang) => {
     if (id === 'woocommerce') expect(allText(guides[id][lang])).toContain(plugins.stores.health.plugin_inactive);
   });
 
+  it.each(['woocommerce', 'opencart'] as const)('%s leads to Widget → Shopping, and names the version that has the cart', (id) => {
+    const says = guides[id][lang].shopInChat!.join('\n');
+    expect(says).toContain(`**${nav.widget} ${lang === 'fa' ? '←' : '→'} ${PANEL[lang].widgetPage.tabs.shop}**`);
+    expect(says).toContain(`**${plugins.stores.actions.check}**`);
+    expect(says).toContain(written(CART_SINCE[id]));
+  });
+
+  it('woocommerce says which version of the plugin gives its cards a price; opencart’s have one with every version', () => {
+    expect(guides.woocommerce[lang].shopInChat![0]).toContain(written(PRICE_SINCE));
+    expect(guides.opencart[lang].shopInChat![0]).not.toMatch(/[\d۰-۹]/);
+  });
+
   it('woocommerce quotes our WordPress plugin', () => {
     // It speaks Persian or English; its catalogue has each English text with the Persian one.
     const catalogue = readFileSync('plugins/webyar-woocommerce/languages/webyar-woocommerce-fa_IR.po', 'utf8');
@@ -169,6 +186,7 @@ describe.each(LANGS)('names on the screen, in %s', (lang) => {
     };
     quotes('woocommerce', lang, [
       'WebYar URL', 'Advanced settings', 'Connect to WebYar', 'Store connected', 'Show the chat widget in the store', 'Save', 'Disconnect',
+      'Let visitors add products to their cart from the chat',
     ].map(said));
   });
 
@@ -185,7 +203,7 @@ describe.each(LANGS)('names on the screen, in %s', (lang) => {
   it('opencart quotes our module', () => {
     const module = JSON.parse(readFileSync(`plugins/webyar-opencart/i18n/${lang}.json`, 'utf8')) as Record<string, string>;
     quotes('opencart', lang, [
-      'button_connect', 'button_back_to_module', 'label_widget', 'entry_auto_update', 'button_check_update', 'entry_status', 'button_reconnect', 'button_save',
+      'button_connect', 'button_back_to_module', 'label_widget', 'entry_auto_update', 'button_check_update', 'entry_status', 'button_reconnect', 'button_save', 'entry_cart',
     ].map((key) => module[key].replace('{brand}', '{{label}}').replace("'", '’')));
   });
 });

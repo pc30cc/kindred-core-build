@@ -31,6 +31,8 @@ export interface RuntimeRetrievalInput {
   originalMessage: string;
   retrievalQuery: string;
   expandedQuery?: string;
+  /** See HybridRetrievalInput.glossQueries. */
+  glossQueries?: readonly string[];
   responseLanguage: string;
   inputLanguage?: string;
   limit: number;
@@ -78,8 +80,11 @@ export async function retrieveKnowledgeForRuntime(
 ): Promise<RuntimeRetrievalResult> {
   const {
     workspaceId, originalMessage, retrievalQuery, expandedQuery,
-    responseLanguage: locale, inputLanguage, limit, pageContext,
+    responseLanguage: locale, inputLanguage, limit, pageContext, glossQueries,
   } = input;
+  const legacySources = () => (glossQueries
+    ? retrieveSources(config, workspaceId, retrievalQuery, locale, limit, glossQueries)
+    : retrieveSources(config, workspaceId, retrievalQuery, locale, limit));
 
   // Pass 2 — hybrid retrieval with safe fallback to keyword-only retriever.
   let sources: RetrievedSource[] = [];
@@ -100,6 +105,7 @@ export async function retrieveKnowledgeForRuntime(
       originalMessage,
       retrievalQuery,
       expandedQuery,
+      ...(glossQueries ? { glossQueries } : {}),
       responseLanguage: locale,
       inputLanguage,
       limit,
@@ -154,7 +160,7 @@ export async function retrieveKnowledgeForRuntime(
     if (!sources.length && (vectorUsed || keywordUsed)) {
       // Fall through to legacy retriever only if hybrid produced nothing AND
       // the simple keyword-only path might still find loose matches.
-      const legacy = await retrieveSources(config, workspaceId, retrievalQuery, locale, limit);
+      const legacy = await legacySources();
       if (legacy.length) {
         sources = legacy;
         hybridUsed = false;
@@ -171,7 +177,7 @@ export async function retrieveKnowledgeForRuntime(
   } catch (err: unknown) {
     console.warn('[ai-agent.engine] hybrid retrieval failed, falling back to keyword:', (err as Error)?.message);
     fallbackReason = `hybrid_throw:${(err as Error)?.message || 'unknown'}`;
-    sources = await retrieveSources(config, workspaceId, retrievalQuery, locale, limit);
+    sources = await legacySources();
     // PHASE 2 FIX: the legacy retriever IS a keyword search, and it just
     // executed -- keywordUsed must reflect that so top-level queryMeta and
     // the nested retrieval_debug.execution block (hardcoded below) agree on

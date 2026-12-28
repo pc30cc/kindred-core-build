@@ -30,6 +30,9 @@ vi.mock('@/i18n', async () => {
   };
   return { useTranslation: () => ({ t, locale: h.locale, dir: h.locale === 'fa' ? 'rtl' : 'ltr' }) };
 });
+// The widget speaks one language: nothing to translate (contentTranslationArticleTab.test.tsx).
+vi.mock('@/hooks/useContentTranslations', () => ({ useContentTranslationsOverview: () => ({ data: undefined }) }));
+vi.mock('@/hooks/useKeysOnSale', () => ({ useKeysOnSale: () => [] }));
 vi.mock('@/hooks/useWorkspace', () => ({
   useCurrentWorkspace: () => ({ id: 'ws-1' }),
   useWorkspacePath: () => (p: string) => p,
@@ -37,7 +40,7 @@ vi.mock('@/hooks/useWorkspace', () => ({
 vi.mock('@/hooks/usePlatformRegion', () => ({
   usePlatformRegion: () => ({ allowedLocales: ['en'], canSwitchLanguage: false }),
 }));
-vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn(), useParams: () => h.params }));
+vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn(), useParams: () => h.params, useSearchParams: () => [new URLSearchParams(), vi.fn()] }));
 vi.mock('@/components/app/knowledge/RichTextEditor', () => ({ default: () => <div /> }));
 vi.mock('@/hooks/use-toast', () => ({ toast: h.toast }));
 vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u-me' } }) }));

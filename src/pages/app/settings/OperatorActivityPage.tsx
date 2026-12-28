@@ -104,6 +104,8 @@ export default function OperatorActivityPage() {
   const showSatisfaction = (data?.totals.csat_count ?? 0) > 0;
   const showAutoClosed = (data?.totals.conversations_auto_closed ?? 0) > 0
     || (data?.operators ?? []).some((o) => (o.conversations_auto_closed ?? 0) > 0);
+  const showVisitorClosed = (data?.totals.conversations_closed_by_visitor ?? 0) > 0
+    || (data?.operators ?? []).some((o) => (o.conversations_closed_by_visitor ?? 0) > 0);
   const aiRated = (data?.totals.csat_ai_count ?? 0) > 0;
   const tracked = onlineTimeTracked(data);
   const { onlineNow, availableNow } = presenceTotals(data);
@@ -284,6 +286,14 @@ export default function OperatorActivityPage() {
                       <div className="text-xs text-muted-foreground">{t('operatorActivity.col.autoClosed')}</div>
                       <div className="text-sm font-medium text-foreground" title={t('operatorActivity.autoClosedHint')}>
                         {fmt.num(op.conversations_auto_closed ?? 0)}
+                      </div>
+                    </div>
+                  )}
+                  {showVisitorClosed && (
+                    <div className="hidden text-center lg:block" data-closed-by-visitor={op.user_id}>
+                      <div className="text-xs text-muted-foreground">{t('operatorActivity.col.visitorClosed')}</div>
+                      <div className="text-sm font-medium text-foreground" title={t('operatorActivity.visitorClosedHint')}>
+                        {fmt.num(op.conversations_closed_by_visitor ?? 0)}
                       </div>
                     </div>
                   )}

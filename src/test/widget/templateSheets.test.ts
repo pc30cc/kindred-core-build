@@ -14,6 +14,8 @@
  *   - a numbered step's paragraphs and lists stand under each other, and the
  *     numbers start where the article says;
  *   - an e-mail or phone field, always left to right, lines up with its form.
+ *   - a rule for the longer visitor languages leaves the three the widgets
+ *     were drawn with (English, Persian, Turkish) as they are.
  * The same in Chromium, on a page with such CSS: e2e/widgetHostPage.spec.ts.
  *
  * @vitest-environment node
@@ -29,7 +31,7 @@ const DIR = 'public/widget';
 const read = (p: string) => readFileSync(resolve(process.cwd(), p), 'utf8');
 const templates = (Object.values(CHAT_WIDGET_TEMPLATES) as Array<{ id: string; style: string; skin: string | null }>)
   .map((t) => ({ id: t.id, sheets: [t.style, ...(t.skin ? [t.skin] : [])] }));
-const sheets = [...new Set(templates.flatMap((t) => t.sheets)), 'runtime.css', 'runtime-fab.css'];
+const sheets = [...new Set(templates.flatMap((t) => t.sheets)), 'runtime.css', 'runtime-fab.css', 'runtime-home.css', 'runtime-form.css', 'runtime-flow.css', 'runtime-shop.css', 'runtime-ticket.css', 'runtime-menu.css', 'runtime-calls.css', 'runtime-share.css'];
 
 /** The declarations the stylesheets give `selector` itself, outside any at-rule; a later one wins. */
 function declared(files: string[], selector: string): Record<string, string> {
@@ -42,6 +44,25 @@ function declared(files: string[], selector: string): Record<string, string> {
   }
   return out;
 }
+
+describe('a rule for the longer visitor languages', () => {
+  it('leaves English, Persian and Turkish out, all three, in every stylesheet of both widgets', () => {
+    let seen = 0;
+    for (const dir of [DIR, 'public/call-widget']) {
+      for (const file of readdirSync(resolve(process.cwd(), dir)).filter((f) => f.endsWith('.css'))) {
+        postcss.parse(read(`${dir}/${file}`)).walkRules((rule) => {
+          for (const [, list] of rule.selector.matchAll(/:not\(((?:[^()]|\([^()]*\))*)\)/g)) {
+            const out = [...list.matchAll(/:lang\(([\w-]+)\)/g)].map((m) => m[1]);
+            if (!out.length) continue;
+            seen += 1;
+            expect(out.sort(), `${dir}/${file}: ${rule.selector}`).toEqual(['en', 'fa', 'tr']);
+          }
+        });
+      }
+    }
+    expect(seen).toBeGreaterThan(5);
+  });
+});
 
 describe('a help article wider than the panel', () => {
   for (const t of templates) {

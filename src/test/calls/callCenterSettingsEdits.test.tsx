@@ -22,6 +22,8 @@ const h = vi.hoisted(() => ({
   gate: null as Promise<void> | null,
 }));
 
+// Its own test: src/test/contentTranslation/translateLink.test.tsx.
+vi.mock('@/features/contentTranslation/TranslateLink', () => ({ TranslateLink: () => null }));
 vi.mock('@/lib/call-center-api', async (original) => {
   const real = await original<typeof import('@/lib/call-center-api')>();
   return {
@@ -168,6 +170,28 @@ describe('call center settings read again while they are edited', () => {
     fireEvent.click(saveButton()!);
     await waitFor(() => expect(h.puts[1]).toEqual({ display_name: 'Second' }));
     await waitFor(() => expect(saveButton()).toBeNull());
+  });
+
+  it('a field or an option added to the call form never gets an id another one had', async () => {
+    h.row = { ...h.row, pre_call_form_enabled: true, pre_call_form_schema: [
+      { id: 'field_1', type: 'select', label: 'Topic', required: false, options: [{ value: 'option_1', label: 'Blue' }, { value: 'option_2', label: 'Red' }] },
+      { id: 'field_2', type: 'text', label: 'Order number', required: false },
+    ] };
+    const page = await mount();
+    const words = en.callCenter.settingsPage;
+    fireEvent.mouseDown(screen.getByRole('tab', { name: words.tabs.channels }), { button: 0 });
+    // The second option and the second field go; one of each comes.
+    const removeOption = Array.from(page.querySelectorAll<HTMLButtonElement>('button')).filter((b) => b.querySelector('.lucide-trash-2, .lucide-trash2') && !b.textContent);
+    fireEvent.click(removeOption[1]);
+    fireEvent.click(screen.getByRole('button', { name: words.addOption }));
+    fireEvent.click(screen.getAllByRole('button', { name: words.removeField })[1]);
+    fireEvent.click(screen.getByRole('button', { name: words.addField }));
+    fireEvent.click(saveButton()!);
+    await waitFor(() => expect(h.puts).toHaveLength(1));
+    const [first, second] = h.puts[0].pre_call_form_schema as Array<{ id: string; options?: Array<{ value: string }> }>;
+    expect(first.id).toBe('field_1');
+    expect(first.options!.map((o) => o.value)).toEqual(['option_1', expect.stringMatching(/^option_[0-9a-f]{8}$/)]);
+    expect(second.id).toMatch(/^field_[0-9a-f]{8}$/);
   });
 
   it('leaving asks only while something is unsaved', async () => {

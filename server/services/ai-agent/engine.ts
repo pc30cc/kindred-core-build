@@ -288,12 +288,13 @@ async function runTurnWithoutAi(
   const { settings } = pre;
   const { state, locale, languageMeta } = ctxStage;
   const question = (input.question || '').trim();
+  const automations = { message_triggers: auto.triggerMeta, workflows: auto.workflowMeta };
   const log = (row: Pick<LogRunInput, 'runType' | 'status' | 'skipReason'>) => logRun(config, {
     workspaceId, conversationId, visitorMessageId,
     mode: settings.mode,
     inputText: question,
     errorMessage: message,
-    metadata: { language: languageMeta, locale, decision_timeline: pre.decisionTimeline },
+    metadata: { language: languageMeta, locale, ...automations, decision_timeline: pre.decisionTimeline },
     ...row,
   });
 
@@ -307,8 +308,7 @@ async function runTurnWithoutAi(
       reason: 'topic_decline',
       metadata: {
         topics: ctxStage.detectedTopicsMeta,
-        message_triggers: auto.triggerMeta,
-        workflows: auto.workflowMeta,
+        ...automations,
         decision_timeline: pre.decisionTimeline,
       },
     });
@@ -327,7 +327,7 @@ async function runTurnWithoutAi(
 
   const handoff = await runLimitHandoff(config, {
     workspaceId, conversationId, visitorMessageId, question, locale, reason, settings,
-    extraMetadata: { language: languageMeta, run_refused: true, original_error: redactSecrets(message) },
+    extraMetadata: { language: languageMeta, ...automations, run_refused: true, original_error: redactSecrets(message) },
   });
   if (handoff.held === 'person') {
     return { ran: false, action: 'skipped', reason: heldReason(handoff.held), runId: handoff.runId };

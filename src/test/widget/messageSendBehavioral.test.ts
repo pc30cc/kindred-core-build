@@ -504,6 +504,33 @@ describe('POST /api/widget/message — reply-to end-to-end (behavioral)', () => 
   });
 });
 
+describe('POST /api/widget/message — the language the widget speaks (`ui_language`)', () => {
+  const send = async (ui_language: unknown) => {
+    const convId = seedConversation();
+    const res = await post('/api/widget/message', { workspace_id: WS_ID, conversation_id: convId, message: '12345', ...(ui_language === undefined ? {} : { ui_language }) });
+    expect(res.status).toBe(200);
+    return { shown: aiRunSpy.mock.calls.at(-1)![1].shownLocale, kept: messages.filter((m) => m.conversation_id === convId).at(-1)!.metadata };
+  };
+
+  it('one the region has is what the AI answers in, and stays on the message', async () => {
+    const { shown, kept } = await send('tr');
+    expect(shown).toBe('tr');
+    expect(kept.ui_language).toBe('tr');
+  });
+
+  it('a visitor language pack stays on the message; the AI\'s fallback is the browser\'s, as without one', async () => {
+    const plain = await send(undefined);
+    expect(plain.kept).not.toHaveProperty('ui_language', expect.anything());
+    const { shown, kept } = await send('PT-br');
+    expect(shown).toBe(plain.shown);
+    expect(kept.ui_language).toBe('pt-BR');
+  });
+
+  it('anything else is dropped, never a reason to refuse the message', async () => {
+    for (const bad of ['xx', '', 5, null, ['de'], '<b>']) expect((await send(bad)).kept.ui_language).toBeUndefined();
+  });
+});
+
 describe('POST /api/widget/message — duplicate-send idempotency (behavioral)', () => {
   it('a retry with the SAME client_message_id inserts exactly one row', async () => {
     const convId = seedConversation();

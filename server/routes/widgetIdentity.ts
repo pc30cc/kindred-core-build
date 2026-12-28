@@ -62,6 +62,11 @@ import { createStorageUrlResolver, resolveContactAvatarUrl } from '../services/s
 import { enrichMessagesWithSender } from '../services/widget/senderIdentity.js';
 import { serverConfigOf } from '../lib/workspaceAuth.js';
 import { loadEffectivePrechat, recordPrechatSubmitted } from '../services/widget/prechatEffective.js';
+import {
+  embeddedFormSchema, keepSubmission, linkSubmission, prepareEmbeddedForm, savesOf, type PreparedForm, type SubmissionRow,
+} from '../services/widget/forms/submissions.js';
+import { findLiveVisitorConversation, resolveVisitorConversationScope } from '../services/widget/visitorConversations.js';
+import { patchConversationMetadata } from '../services/conversationMetadata.js';
 import { VISITOR_EMAIL_FEATURES_ENABLED } from '../../shared/visitorEmail.js';
 
 /**
@@ -231,7 +236,32 @@ const prechatSchema = z.object({
   phone: z.string().trim().min(4).max(30).optional().nullable(),
   // The consent box of the form's privacy line (P-01), when it shows one.
   privacy_consent: z.boolean().optional().nullable(),
+  // The workspace's own fields after these (docs/visitor-widget/P3A.md §4.4);
+  // absent from a page that knows none.
+  form: embeddedFormSchema.optional().nullable(),
 });
+
+/**
+ * A conversation the visitor already has when they fill the form in (it is
+ * asked at the hand-over to a person): its answers belong there, and the
+ * department chosen in it is the conversation's while nobody holds it. Else
+ * their first message links them (POST /message). Never throws.
+ */
+async function prechatIntoLiveConversation(
+  config: ServerConfig, supabase, workspaceId: string, visitorId: string, prepared: PreparedForm, row: SubmissionRow,
+): Promise<void> {
+  try {
+    const live = await findLiveVisitorConversation(supabase, workspaceId, await resolveVisitorConversationScope(supabase, workspaceId, visitorId));
+    if (!live) return;
+    await linkSubmission(supabase, row, { conversation_id: live.id });
+    const { department } = savesOf(prepared);
+    if (!department) return;
+    const { data: conv } = await supabase.from('conversations').select('assigned_to').eq('id', live.id).maybeSingle();
+    if (conv && !conv.assigned_to) await patchConversationMetadata(config, live.id, { department_id: department }, workspaceId);
+  } catch (err) {
+    console.warn('[identity-prechat] answers not linked to the conversation:', err instanceof Error ? err.message : err);
+  }
+}
 
 widgetIdentityRouter.post('/prechat', widgetRateLimit('message'), async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
@@ -264,6 +294,19 @@ widgetIdentityRouter.post('/prechat', widgetRateLimit('message'), async (req: Re
     return res.status(400).json({ error: 'privacy_consent_required', field: 'privacy' });
   }
 
+  // The workspace's own fields, checked before anything is written.
+  let form: PreparedForm | null = null;
+  try {
+    const visitor = { config, sb: supabase, req, workspaceId, visitorId: readVisitorCookie(req, workspaceId)?.v ?? null };
+    const { prepared, refused } = await prepareEmbeddedForm(visitor, 'prechat', parsed.data.form, { name: parsed.data.name, email: parsed.data.email, phone: parsed.data.phone });
+    if (refused) return res.status(refused.status).json(refused.body);
+    form = prepared;
+  } catch (err) {
+    console.error('[identity-prechat] form not checked:', err instanceof Error ? err.message : err);
+    return res.status(500).json({ error: 'merge_failed' });
+  }
+  const saves = form ? savesOf(form) : {};
+
   // Resolve / create visitor cookie
   const { visitorId } = resolveVisitorIdentity(req, res, workspaceId);
   // Guarantee a session row exists so the merge can pin contact_id on it —
@@ -272,6 +315,10 @@ widgetIdentityRouter.post('/prechat', widgetRateLimit('message'), async (req: Re
   await ensureVisitorSessionRow(supabase, workspaceId, visitorId, null, 'chat_widget', netCtx);
 
   try {
+    // Kept before anything is merged: a form that could not be is sent again.
+    const kept = form ? await keepSubmission({ config, sb: supabase, req, workspaceId, visitorId }, form) : null;
+    if (kept && 'refused' in kept) return res.status(kept.refused.status).json(kept.refused.body);
+    let submission = kept as SubmissionRow | null;
     // Pre-chat email/phone are UNVERIFIED claims: mergeVisitorIdentity keeps
     // them on this visitor's own (or a new) contact and never links the
     // visitor to an existing contact that holds them — so the continuity
@@ -282,14 +329,19 @@ widgetIdentityRouter.post('/prechat', widgetRateLimit('message'), async (req: Re
       workspaceId,
       visitorId,
       identity: {
-        name: parsed.data.name ?? null,
-        email: parsed.data.email ?? null,
-        phone: parsed.data.phone ?? null,
+        name: parsed.data.name ?? saves.name ?? null,
+        email: parsed.data.email ?? saves.email ?? null,
+        phone: parsed.data.phone ?? saves.phone ?? null,
       },
       method: 'prechat',
       ipAddress: getClientIp(req),
       cfCountry: getClientCountry(req),
     });
+    if (form && submission) {
+      submission = await linkSubmission(supabase, submission, { contact_id: merge.contactId });
+      // Before the deferred routing below, which reads the department.
+      await prechatIntoLiveConversation(config, supabase, workspaceId, visitorId, form, submission);
+    }
 
     // Sent (consent included when asked): routing no longer waits for it.
     void recordPrechatSubmitted(supabase, workspaceId, merge.contactId, prechat.privacy?.consent ? { policyUrl: prechat.privacy.url } : null);

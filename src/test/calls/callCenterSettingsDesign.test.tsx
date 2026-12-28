@@ -23,6 +23,7 @@
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n';
@@ -40,6 +41,8 @@ const h = vi.hoisted(() => ({
   presence: { presence: [] } as unknown,
 }));
 
+// Its own test: src/test/contentTranslation/translateLink.test.tsx.
+vi.mock('@/features/contentTranslation/TranslateLink', () => ({ TranslateLink: () => null }));
 vi.mock('@/hooks/useWorkspace', () => ({
   useActiveWorkspace: () => ({ workspace: { id: 'ws-1', name: 'Nilufar' }, notFound: false }),
 }));
@@ -94,12 +97,13 @@ function settings(over: Record<string, unknown> = {}): CallCenterWorkspaceSettin
   } as CallCenterWorkspaceSettings;
 }
 
-function mount(rowOver: Record<string, unknown> = {}, opts: { design?: boolean; platform?: Record<string, unknown>; plan?: Record<string, boolean> | null; locale?: 'en' | 'fa' } = {}) {
+function mount(rowOver: Record<string, unknown> = {}, opts: { design?: boolean; platform?: Record<string, unknown>; plan?: Record<string, boolean> | null; locale?: 'en' | 'fa'; packs?: unknown[] } = {}) {
   h.data = {
     settings: settings({ ...(opts.design === false ? {} : DESIGN), ...rowOver }),
     platform: { ...PLATFORM, ...(opts.platform || {}) },
     effective: {},
     recording: null,
+    ...(opts.packs ? { pack_languages: opts.packs } : {}),
     ...(opts.plan === undefined ? {} : { plan_channels: opts.plan }),
   };
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -143,7 +147,7 @@ interface PreviewBoot {
   presence: unknown;
   capabilities: Record<string, unknown>;
   callback_policy: Record<string, unknown>;
-  i18n: { default_locale: string; available_locales: string[] };
+  i18n: { default_locale: string; available_locales: string[]; languages?: Array<{ id: string; dir: string }> };
 }
 
 /** The preview's bootstrap, as the frame's mount reads it. */
@@ -421,7 +425,7 @@ describe('text overrides', () => {
   it('the new design texts are editable with their copy as placeholder; the home row title is named as such', () => {
     mount();
     const labels = S.widgetTextKeys;
-    for (const [key, ph] of [['launcher_pill', 'تماس با پشتیبانی'], ['launcher_tab', 'تماس با ما'], ['callback_intro', 'راه ارتباطی را وارد کنید؛ تیم ما سریع تماس می‌گیرد.']] as const) {
+    for (const [key, ph] of [['launcher_pill', 'تماس با پشتیبانی'], ['launcher_tab', 'تماس با ما'], ['callback_intro', 'راه ارتباطی را وارد کنید؛ تیم ما با شما تماس می‌گیرد.']] as const) {
       const label = screen.getByText(labels[key]);
       const input = label.parentElement!.querySelector<HTMLInputElement>('input')!;
       expect(input.placeholder).toBe(ph);
@@ -708,5 +712,43 @@ describe('review fixes (verify round 4)', () => {
     expect(screen.getByRole('switch', { name: S.callbackHoursSlots })).toBeTruthy();
     expect(screen.getByRole('combobox', { name: S.callbackHoursSlotMinutes })).toBeTruthy();
     expect(screen.getByRole('combobox', { name: S.callbackHoursDaysAhead })).toBeTruthy();
+  });
+});
+
+describe('visitor language packs', () => {
+  const ARABIC = { id: 'ar', name: 'العربية', english: 'Arabic', dir: 'rtl' };
+  const platform = { widget_available_locales: ['fa', 'en', 'ar'], widget_default_locale: 'fa' };
+  const srcdoc = () => document.querySelector<HTMLIFrameElement>('[data-preview-frame] > iframe[title]')!.getAttribute('srcdoc') || '';
+
+  it('one the platform offers is a default to choose, sent by its id, and the preview speaks it from the visitor\'s own words', async () => {
+    mount({ widget_default_locale: 'en', widget_enabled_locales: ['en'] }, { platform, packs: [ARABIC] });
+    openTab(en.callCenter.settingsPage.tabs.languages);
+    const panel = screen.getByRole('tabpanel');
+    expect(panel.textContent).toContain('العربية');
+    await choose(within(panel).getByRole('combobox'), /Arabic/);
+    openTab(en.callCenter.settingsPage.tabs.general);
+    await waitFor(() => expect(srcdoc()).toContain('__ccw_i18n'));
+    const { boot } = previewBoot();
+    expect(boot.i18n).toMatchObject({ default_locale: 'ar', available_locales: ['en', 'ar'] });
+    expect(boot.i18n.languages?.map((l) => [l.id, l.dir])).toEqual([['en', 'ltr'], ['ar', 'rtl']]);
+    const words = JSON.parse(readFileSync('shared/visitorPacks/ar.json', 'utf8')) as { call: { talk_now: string } };
+    expect(srcdoc()).toContain(JSON.stringify(words.call.talk_now));
+    expect(await save()).toEqual({ widget_default_locale: 'ar', widget_enabled_locales: ['en', 'ar'] });
+  });
+
+  it('each language is named in the dashboard\'s language beside its own name, apart from it and from the default badge', () => {
+    mount({ widget_default_locale: 'en', widget_enabled_locales: ['en', 'ar'] }, { platform: { widget_available_locales: ['en', 'ar'] }, packs: [ARABIC], locale: 'fa' });
+    openTab(fa.callCenter.settingsPage.tabs.languages);
+    const own = Array.from(document.querySelectorAll('bdi[lang="ar"]')).find((el) => el.previousElementSibling)!;
+    expect(own.textContent).toBe('العربية');
+    expect(own.previousElementSibling!.textContent).toBe(new Intl.DisplayNames(['fa'], { type: 'language' }).of('ar'));
+  });
+
+  it('one taken back is not offered or spoken; without packs the preview names no languages', async () => {
+    mount({ widget_default_locale: 'ar', widget_enabled_locales: ['ar', 'en'] }, { platform });
+    expect(previewBoot().boot.i18n).toEqual({ default_locale: 'en', available_locales: ['en'] });
+    expect(srcdoc()).not.toContain('__ccw_i18n');
+    openTab(en.callCenter.settingsPage.tabs.languages);
+    expect(screen.getByRole('tabpanel').textContent).not.toContain('Arabic');
   });
 });

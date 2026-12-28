@@ -19,6 +19,7 @@ import type { PersonaForm } from './usePersonaForm';
 import { defaultFallbackMessage, defaultHandoffMessage, defaultHandoffPrechatMessage, defaultIntro, localeDir } from './defaults';
 import { languageName } from './text';
 import { ChoiceList, CountField, Field, InstantNote, SwitchRow } from './ui';
+import { TranslateLink } from '@/features/contentTranslation/TranslateLink';
 
 /** One group of specialist settings: a title and one line on what is inside. */
 function Group({ value, title, desc, children }: { value: string; title: string; desc: string; children: React.ReactNode }) {
@@ -323,6 +324,7 @@ export function AdvancedSettings({
                   placeholder={defaultFallbackMessage(primary)}
                   onChange={(e) => form.set('fallback_message', e.target.value)}
                 />
+                <TranslateLink kind="ai_text" field="fallback" />
               </Field>
             </div>
           </Group>
@@ -454,6 +456,7 @@ export function AdvancedSettings({
                 label={t('aiAgent.persona.advanced.handoffMessage')}
                 placeholder={defaultHandoffMessage}
               />
+              <TranslateLink kind="ai_text" field="handoff" />
             </Field>
 
             <Field label={t('aiAgent.persona.advanced.prechat')} hint={t('aiAgent.persona.advanced.prechatHint')}>
@@ -466,6 +469,7 @@ export function AdvancedSettings({
                 label={t('aiAgent.persona.advanced.prechat')}
                 placeholder={defaultHandoffPrechatMessage}
               />
+              <TranslateLink kind="ai_text" field="handoff_prechat" />
             </Field>
           </Group>
 

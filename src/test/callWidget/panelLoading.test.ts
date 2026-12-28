@@ -219,4 +219,15 @@ describe('the panel module loads on intent', () => {
     m.q('#ccw-panel')!.dispatchEvent(new m.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(m.ctrl.open).toBe(false);
   });
+
+  it('the Escape that gives up a word of an input method leaves it open, and is left to the browser', async () => {
+    const m = mountCallWidget();
+    m.open();
+    await flush();
+    for (const how of [{ isComposing: true }, { keyCode: 229 }]) {
+      const e = new m.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...how });
+      m.q('#ccw-panel button')!.dispatchEvent(e);
+      expect([m.ctrl.open, e.defaultPrevented]).toEqual([true, false]);
+    }
+  });
 });

@@ -204,6 +204,8 @@
           currentPageTitle: pageCtx.currentPageTitle,
           referrer: pageCtx.referrer,
         };
+        // The product the store says this page shows: a hint the server reads again from that store.
+        if (opts.pageProduct) pageCtxOut.product_id = opts.pageProduct;
       }
       dbg('[Widget Runtime] active message sender', { file: 'runtime-chat.js', path: '/api/widget/message' });
       dbg('[Widget Runtime] page_context built', pageCtxOut ? {
@@ -240,6 +242,8 @@
           workspace_id: workspaceId,
           conversation_id: conversationId || undefined,
           force_new_conversation: forceNewConversation || undefined,
+          // A closed ticket is said (409 `ticket_closed`), not written past.
+          tickets: opts.tickets || undefined,
           attachment_id: attachmentId || undefined,
           client_message_id: clientMessageId || undefined,
           reply_to_message_id: replyToMessageId || undefined,
@@ -255,6 +259,10 @@
           nudge_context: nudgeCtxOut || undefined,
           smart_rule: smartRule || undefined,
           ai_intro: aiIntro || undefined,
+          // The guided flow it was written in (runtime.js createFlows).
+          flow_run: opts.flowRun || undefined,
+          // The language the widget speaks, while the platform has visitor languages.
+          ui_language: opts.uiLanguage || undefined,
         }),
       })
         .then(function (r) {
@@ -266,6 +274,7 @@
               var e = new Error('http_' + r.status);
               e.status = r.status;
               e.code = (body && body.code) || null;
+              e.ticket = (body && body.ticket) || null;
               // A plan limit names its key (`feature`): a 403 for
               // max_conversations means the monthly chat quota is full, and
               // the runtime switches to the leave-a-message form.
@@ -381,6 +390,8 @@
         // 1 asks for `assigned_operator` (a renderer that draws it); none
         // leaves the parameter out, and the answer as it always was.
         operator: opts.operator,
+        // Likewise `ticket`, while the workspace has tickets.
+        ticket: opts.ticket,
       }), {})
         .then(readHistory)
         .then(function (data) {
@@ -394,6 +405,8 @@
               assignedOperator: data.assigned_operator || null,
               // Whether the team has the chat (an older backend does not say).
               withTeam: data.with_team,
+              // The visitor's ticket it is, while there are tickets.
+              ticket: data.ticket || null,
             });
           }
         })

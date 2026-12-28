@@ -32,6 +32,8 @@ export interface StoreConnection {
   woocommerce_version?: string | null;
   wordpress_version?: string | null;
   permissions: Record<string, boolean> | null;
+  /** What our plugin on the store said it can do, at the last check. */
+  capabilities?: string[] | null;
   health: string;
   catalog_ready?: boolean;
   last_seen_at?: string | null;

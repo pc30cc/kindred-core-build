@@ -985,6 +985,25 @@ over unchanged. A full disk stops Postgres too.
     (`default_locale`), which its AI answers in. The values before and the log:
     `/root/webyar-migrate-449/`. RESPOK by its migrator on push; it changes
     nothing there.
+    Then the 13 files of the visitor widget (P1 to P7, PR #487):
+    `460_widget_first_impression.sql`, `461_widget_visitor_languages.sql`,
+    `461b_message_translation.sql`, `461c_widget_booking_language_preview.sql`,
+    `461d_content_translations.sql`, `461e_multilingual_ai_and_visitor_mail.sql`,
+    `462_widget_forms.sql`, `462b_widget_flows.sql`,
+    `462c_qna_question_starts_a_flow.sql`, `463_widget_shop.sql`,
+    `464_visitor_tickets.sql`, `465_visitor_chat_controls.sql` and
+    `466_call_screen_share.sql`, applied by hand to WebYar in one run before
+    the merge, 2026-12-28 08:42:44-08:42:45 UTC (owner; ledger 414 → 427),
+    after a dry run of all of them twice inside one `BEGIN … ROLLBACK` on both
+    databases (40 mail templates and 2 retention policies more, both policies
+    off; the second round a no-op; nothing left after the rollback). They
+    turn nothing on: every new plan key is off in every plan. Never run 334
+    again by itself: 464 replaced its `ensure_active_conversation`. A full
+    dump and a schema dump taken just before, the kit, the checks and the
+    logs: `/root/webyar-migrate-460/` (RESPOK's dump, dry run and overlay
+    rehearsal: `/root/respok-migrate-460/`). RESPOK by its migrator on push.
+    Turning things on, what to watch and the way back:
+    `docs/visitor-widget/ROLLOUT.md`.
   - A migration that adds a table to `public` also names it in one of the four
     purge lists of 331 (`admin_reset_operational_tables`, `…_settings_…`,
     `…_identity_…`, `…_permanent_…`: what Super Admin → Database deletes and

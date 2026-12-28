@@ -64,7 +64,7 @@ interface UpdateBuilder {
   is(col: string, val: unknown): UpdateBuilder;
   filter(path: string, op: string, val: unknown): UpdateBuilder;
   in(col: string, vals: unknown[]): UpdateBuilder;
-  select(cols?: string): { then(resolve: Resolve): unknown };
+  select(cols?: string): { maybeSingle(): Promise<Result>; then(resolve: Resolve): unknown };
   then(resolve: Resolve): unknown;
 }
 
@@ -168,7 +168,7 @@ function fakeClient() {
                 }
                 return out;
               };
-              return { then: (resolve: Resolve) => resolve({ data: matched.map(project), error: null }) };
+              return { maybeSingle: async () => ({ data: matched.map(project)[0] ?? null, error: null }), then: (resolve: Resolve) => resolve({ data: matched.map(project), error: null }) };
             },
             then(resolve: Resolve) {
               for (const r of rows) if (scoped.every((f) => f(r))) Object.assign(r, patch);

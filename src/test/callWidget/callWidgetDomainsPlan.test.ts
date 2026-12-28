@@ -51,6 +51,8 @@ vi.mock('../../../server/services/platformHosts.js', async (importOriginal) => (
 vi.mock('../../../server/middleware/featureGating.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/middleware/featureGating.js')>()),
   checkEntitlementFromDB: async (_u: string, _k: string, _w: string, key: string) => {
+    // GET also asks whether the plan has the visitor languages; no other key is this page's.
+    if (key === 'widget_visitor_languages') return { allowed: false, plan: 'pro' };
     expect(key).toBe('max_call_widget_domains');
     return { ...state.limit, plan: 'pro' };
   },
@@ -221,7 +223,8 @@ describe('where the call widget runs', () => {
     const src = readFileSync(join(process.cwd(), 'server/routes/callWidget.ts'), 'utf8');
     expect(src).not.toContain('isWorkspaceOriginAllowed');
     expect(src).toContain('return callWidgetOriginAllowed(config, ws, origin);');
-    expect((src.match(/await callOriginAllowed\(/g) || []).length).toBe(4);
+    // The bootstrap, a call request, the join token, a screen shown in the call, a callback request.
+    expect((src.match(/await callOriginAllowed\(/g) || []).length).toBe(5);
   });
 });
 

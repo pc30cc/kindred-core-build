@@ -1,6 +1,18 @@
 import type { TranslationKeys } from './en';
 import { widgetBridgeTr } from '../widgetBridge';
 import { widgetCatalogTr } from '../widgetCatalog';
+import { homeCardsTr, replyEstimateTr } from '../widgetHome';
+import { visitorLanguagesTr } from '../visitorLanguages';
+import { messageTranslationTr } from '../messageTranslation';
+import { contentTranslationTr } from '../contentTranslation';
+import { chatControlsTr } from '../chatControls';
+import { widgetFormsTr } from '../widgetForms';
+import { widgetFlowsTr } from '../widgetFlows';
+import { widgetShopTr } from '../widgetShop';
+import { widgetTicketsTr } from '../widgetTickets';
+import { contentTranslationHelpTr } from '../contentTranslationHelp';
+import { callScreenShareTr } from '../callScreenShare';
+import { aiAnswerLanguagesTr } from '../aiAnswerLanguages';
 import { adminAiModelsTr } from '../adminAiModels';
 import { adminCallsTr } from '../adminPages/calls';
 import { adminWidgetsTr } from '../adminPages/widgets';
@@ -23,6 +35,18 @@ import { commerceAuthorizeTr, pluginsTr } from '../plugins/tr';
 const tr: TranslationKeys = {
   widgetBridge: widgetBridgeTr,
   widgetCatalog: widgetCatalogTr,
+  homeCards: homeCardsTr,
+  replyEstimate: replyEstimateTr,
+  visitorLanguages: visitorLanguagesTr,
+  messageTranslation: messageTranslationTr,
+  contentTranslation: contentTranslationTr,
+  chatControls: chatControlsTr,
+  widgetForms: widgetFormsTr,
+  widgetFlows: widgetFlowsTr,
+  widgetShop: widgetShopTr,
+  widgetTickets: widgetTicketsTr,
+  contentTranslationHelp: contentTranslationHelpTr,
+  ...callScreenShareTr,
   adminAiModels: adminAiModelsTr,
   adminPages: {
     calls: adminCallsTr,
@@ -532,6 +556,32 @@ const tr: TranslationKeys = {
         ai_operator_assist: 'YZ operatör desteği',
         ai_advanced_tools: 'YZ gelişmiş araçları',
         ai_model_choice: 'YZ modelini seçme',
+        ai_message_translation: 'YZ ile mesaj çevirisi',
+        ai_multilingual_answers: 'YZ, ziyaretçinin dilinde yanıtlar',
+        content_translation: 'Widget ve yardım merkeziniz birkaç dilde',
+        advanced_forms: 'Sohbet formlarında kendi alanlarınız ve sohbete form gönderme',
+        visitor_flows: 'Seçenek, kart ve formlarla adım adım sohbet akışları',
+        widget_product_cards: 'Mağazanızdaki ürünler sohbette kart olarak',
+        widget_cart: 'Sohbetten çıkmadan sepete ekleme',
+        widget_coupons: 'İndirim kodlarınız sohbette',
+        widget_tickets: 'Ziyaretçilerin widget’ta açıp izlediği talepler',
+        widget_home_cards: 'Widget ana ekranında kartlar',
+        widget_quick_topics: 'Widget’ta konu düğmeleri',
+        widget_booking_page: 'Widget’ta randevu düğmesi',
+        widget_help_search: 'Widget yardımında arama',
+        widget_reply_estimate: 'Widget’ta tahmini yanıt süresi',
+        widget_queue_place: 'Bekleyen ziyaretçiye kuyruktaki sırası',
+        widget_visitor_languages: 'Ziyaretçilerinizin dilinde widget',
+        visitor_mail_languages: 'Ziyaretçinin dilinde yanıt e-postaları',
+        widget_chat_menu: 'Ses ayarı ve önceki sohbetlerle sohbet menüsü',
+        widget_chat_window: 'Ayrı pencerede sohbet',
+        widget_end_chat: 'Ziyaretçi sohbeti kendisi bitirebilir',
+        widget_chat_export: 'Sohbeti yazdırma veya PDF olarak kaydetme',
+        widget_rating_styles: 'Puanlama için yıldız, yüz veya sayı',
+        widget_transcript_email: 'E-posta ile sohbet dökümü',
+        widget_rating_reminder: 'E-posta ile puanlama hatırlatması',
+        widget_call_actions: 'Sohbetten arama ve geri arama isteği',
+        call_screen_share: 'Ziyaretçiyle aramalarda ekran paylaşımı',
         knowledge_base: 'Bilgi bankası', help_center: 'Yardım merkezi',
         call_center: 'Çağrı merkezi', call_recording: 'Çağrı kaydı', call_queue: 'Çağrı kuyruğu', voice_video: 'Sesli ve görüntülü arama',
         team_calls: 'Panelde ve mobil uygulamalarda iş arkadaşlarıyla arama',
@@ -1103,6 +1153,8 @@ const tr: TranslationKeys = {
     resolvedConversations: 'Çözüldü veya kapalı',
     autoClosedConversations: 'Otomatik kapatıldı',
     autoClosedHint: 'Herhangi bir kanalda, açıkken veya ziyaretçiyi beklerken saatlerce mesaj olmadığı için sistemin kapattığı sohbetler. Çözülmüş sayılmaz.',
+    visitorClosedConversations: 'Ziyaretçi bitirdi',
+    visitorClosedHint: 'Açıkken veya ziyaretçi beklenirken ziyaretçinin bitirdiği sohbetler. Çözülmüş sayılmaz.',
     avgResponse: 'Yanıt bekliyor',
     systemHealthy: 'Tüm sistemler çalışıyor',
     modules: 'Modülleriniz',
@@ -1144,6 +1196,8 @@ const tr: TranslationKeys = {
       errNoVisitor: 'Bu sohbette henüz ziyaretçi mesajı yok.',
       errRateLimited: 'Çok fazla istek gönderildi. Lütfen biraz bekleyip tekrar deneyin.',
       errNoCredit: 'Çalışma alanının yapay zekâ kredisi bitti. Hesap sahibi Faturalama sayfasından kredi ekleyebilir.',
+      errNoPrice: 'Bu yapay zekâ modelinin henüz fiyatı yok, bu yüzden kullanılamıyor. Lütfen desteğe bildirin.',
+      errInProgress: 'Aynı istek zaten işleniyor. Biraz bekleyip tekrar deneyin.',
       errGeneric: 'Öneri oluşturulamadı: {{msg}}',
       noKnowledge: 'Bilgi kaynağı kullanılmadı',
       notes: {
@@ -1153,6 +1207,7 @@ const tr: TranslationKeys = {
         ai_provider_not_configured: 'Yapay zekâ sağlayıcısı yapılandırılmamış',
         retrieval_failed: 'Bilgi tabanı araması başarısız oldu',
         low_confidence: 'Düşük güvenilirlikte taslak',
+        unconfirmed_facts_removed: 'Kaynaklarınızın hiçbirinde olmayan bir ayrıntı taslaktan çıkarıldı',
         generic: 'Taslak oluşturulurken küçük bir sorun oluştu',
       },
       sources: 'Kaynaklar:',
@@ -1351,6 +1406,7 @@ const tr: TranslationKeys = {
     closed: 'Kapalı',
     closedBox: 'Kapatılanlar',
     closedAuto: 'Otomatik',
+    closedVisitor: 'Ziyaretçi bitirdi',
     markAwaitingReply: 'Ziyaretçiyi bekle',
     markAwaitingReplyHint: 'Ziyaretçi yanıtlayana kadar bu sohbeti beklemeye alın; yanıt gelince otomatik olarak Açık olur.',
     awaitingReplyActiveHint: 'Ziyaretçinin yanıtı bekleniyor. Yanıt geldiğinde otomatik olarak Açık olur.',
@@ -1464,6 +1520,14 @@ const tr: TranslationKeys = {
     'timeline.waitingSoFar': 'Şu ana kadar {{seconds}} sn',
     'timeline.conversationStarted': 'Operatör sohbeti başlattı',
     'timeline.capturedOffline': 'Çevrimdışıyken mesaj alındı',
+    'timeline.ticketCreated': 'Ziyaretçi talep oluşturdu',
+    'timeline.ticketFollowUp': '{{reference}} talebinin devamı',
+    'timeline.ticketFollowUpOfClosed': 'Kapanmış bir talebin devamı',
+    'timeline.ticketSource.chat': 'Sohbetten',
+    'timeline.ticketSource.home': 'Widget’ın ana ekranından',
+    'timeline.ticketSource.list': 'Kendi talep listesinden',
+    'timeline.ticketSource.offline': 'Ekip uzaktayken',
+    'timeline.ticketSource.flow': 'Adım adım akıştan',
     'timeline.escalationRequested': 'Ziyaretçi canlı operatör istedi',
     'timeline.departmentAssigned': 'Departman atandı',
     'timeline.rated': 'Ziyaretçi sohbeti puanladı',
@@ -1527,6 +1591,7 @@ const tr: TranslationKeys = {
     'timeline.reason.failed': 'Bağlantı başarısız',
     'timeline.reason.inactivity': 'Otomatik, mesaj yok',
     'timeline.reason.inactivityHours': '{{hours}} saat mesajsız kaldığı için otomatik',
+    'timeline.reason.visitor': 'Ziyaretçi bitirdi',
     'timeline.reason.customer_replied_after_inactivity_close': 'Ziyaretçi otomatik kapanırken yazdı',
     'timeline.availability.within_hours': 'Çalışma saatleri içinde',
     'timeline.availability.outside_hours': 'Çalışma saatleri dışında',
@@ -1742,6 +1807,7 @@ const tr: TranslationKeys = {
     'system.closedBy': '{name} sohbeti kapattı',
     'system.closed': 'Sohbet kapatıldı',
     'system.closedInactive': 'Bir süre mesajlaşılmadığı için otomatik kapatıldı',
+    'system.closedByVisitor': 'Ziyaretçi sohbeti bitirdi',
     'system.erased': 'Bu mesaj ziyaretçinin isteğiyle silindi',
     'system.noAgentAvailable': 'Şu anda ekibimizden kimse çevrimiçi değil. Mesajınız kaydedildi; biri döner dönmez burada yanıtlayacağız.',
     'system.inQueue': 'Ziyaretçi destek kuyruğunda bekliyor',
@@ -2530,12 +2596,14 @@ const tr: TranslationKeys = {
       assigned: 'Atanan konuşmalar',
       resolved: 'Çözülen konuşmalar',
       autoClosed: 'Otomatik kapatıldı',
+      visitorClosed: 'Ziyaretçi bitirdi',
       lastSeen: 'Son etkinlik',
       date: 'Tarih',
     },
     satisfactionValue: '{{avg}} ({{n}})',
     satisfactionHint: 'Bu dönemde ziyaretçilerin sohbet sonrası ortalama puanı (1-5) ve puan sayısı',
     autoClosedHint: 'Bu operatörün, açıkken veya ziyaretçiyi beklerken saatlerce mesaj olmadığı için sistemin kapattığı sohbetleri. Çözülmüş sayılmaz.',
+    visitorClosedHint: 'Bu operatörün, açıkken veya ziyaretçi beklenirken ziyaretçinin bitirdiği sohbetleri. Çözülmüş sayılmaz.',
     aiSatisfaction: 'AI asistanından memnuniyet',
     aiSatisfactionHint: 'Yalnızca yapay zekanın yanıtladığı sohbetlere ziyaretçilerin verdiği ortalama puan (1-5) ve bu dönemdeki puan sayısı. Hiçbir operatörün memnuniyetine sayılmaz.',
     col: {
@@ -2546,6 +2614,7 @@ const tr: TranslationKeys = {
       conversations: 'Çözülen / atanan',
       satisfaction: 'Memnuniyet',
       autoClosed: 'Otomatik kapatıldı',
+      visitorClosed: 'Ziyaretçi bitirdi',
     },
   },
   mobileSettings: {
@@ -3924,6 +3993,8 @@ const tr: TranslationKeys = {
       operator_say_now: 'Operatör mesajının AI ile gönderilmesi',
       ai_agent_topic_guard: 'Konu dışı soru denetimi',
       brand_radar_ai_visibility: 'Marka Radarı AI görünürlüğü',
+      message_translation: 'Sohbet çevirisi (Gelen kutusu)',
+      content_translation: 'Kendi metinlerinizin çevirisi (YZ ile çevir)',
     },
 
     status: 'Durum',
@@ -4008,6 +4079,8 @@ const tr: TranslationKeys = {
       recording_stopped: 'Kayıt durduruldu',
       recording_failed: 'Kayıt başarısız',
       operator_note_added: 'Not eklendi',
+      screen_share_started: 'Ekran paylaşımı başladı',
+      screen_share_stopped: 'Ekran paylaşımı bitti',
     },
     console: {
       phase: {
@@ -7269,7 +7342,7 @@ const tr: TranslationKeys = {
             global: { title: 'Küresel — yalnızca İngilizce', description: 'Dil seçicisi olmayan ve ABD Doları kullanan İngilizce platform.', currency: 'ABD Doları (USD)' },
           },
         },
-        languages: { title: 'Etkin diller', description: 'Panelin gösterilebileceği diller. Etkinleştirdikten sonra varsayılan dili ve dil seçiciyi Genel bölümünde seçin; dil seçici gizliyse herkes yalnızca varsayılan dili görür.', descriptionMulti: 'Platformun dilleri: hem panel (giriş sayfaları ve Süper Yönetici dahil) hem de ziyaretçilerin ve müşterilerin okuduğu her şey (sohbet widget\'ı, yapay zekâ yanıtları, Telegram, e-postalar, bilgi bankası). Yalnızca paneli sınırlamak için Genel bölümünde Dil seçiciyi Gizlensin olarak ayarlayıp varsayılan dili seçin: panel yalnızca o dilde gösterilir, ziyaretçiler ise burada etkin olan tüm dilleri kullanmaya devam eder.', descriptionPinned: 'Ülke / bölge modu, panel ile ziyaretçiler ve müşteriler için tek bir dil sabitler.', iranNote: 'Marka, Toman ve İran ödeme altyapıları panelin dili ne olursa olsun aynı kalır. Bunlar panelin dilleridir (giriş sayfaları ve Süper Yönetici dahil); ziyaretçilerin ve müşterilerin okuduğu her şey (sohbet widget\'ı, yapay zekâ yanıtları, Telegram, e-postalar, bilgi bankası) Farsça kalır.', textOnly: 'yalnızca marka metni', locked: 'Dil seçimi ülke / bölge modu tarafından {{languages}} olarak kilitlendi. Dilleri düzenlemek için çok bölgeli moda geçin.' },
+        languages: { title: 'Etkin diller', description: 'Panelin gösterilebileceği diller. Etkinleştirdikten sonra varsayılan dili ve dil seçiciyi Genel bölümünde seçin; dil seçici gizliyse herkes yalnızca varsayılan dili görür.', descriptionMulti: 'Platformun dilleri: hem panel (giriş sayfaları ve Süper Yönetici dahil) hem de ziyaretçilerin ve müşterilerin okuduğu her şey (sohbet widget\'ı, yapay zekâ yanıtları, Telegram, e-postalar, bilgi bankası). Yalnızca paneli sınırlamak için Genel bölümünde Dil seçiciyi Gizlensin olarak ayarlayıp varsayılan dili seçin: panel yalnızca o dilde gösterilir, ziyaretçiler ise burada etkin olan tüm dilleri kullanmaya devam eder.', descriptionPinned: 'Ülke / bölge modu, panel ile ziyaretçiler ve müşteriler için tek bir dil sabitler.', iranNote: 'Marka, Toman ve İran ödeme altyapıları panelin dili ne olursa olsun aynı kalır. Bunlar panelin dilleridir (giriş sayfaları ve Süper Yönetici dahil); ziyaretçilerin ve müşterilerin okuduğu her şey (sohbet widget\'ı, yapay zekâ yanıtları, Telegram, e-postalar, bilgi bankası) Farsça kalır.', locked: 'Dil seçimi ülke / bölge modu tarafından {{languages}} olarak kilitlendi. Dilleri düzenlemek için çok bölgeli moda geçin.' },
         localized: {
           title: 'Yerelleştirilmiş marka', description: 'Her etkin dil için platform metni ve SEO meta verileri.', saved: '{{locale}} marka metni kaydedildi', saveLocale: '{{locale}} dilini kaydet', placeholder: '{{field}} girin',
           fields: {
@@ -7286,13 +7359,14 @@ const tr: TranslationKeys = {
       emailTemplates: {
         edition: { iran: 'İran sürümünün e-posta şablonlarını düzenliyorsunuz. Uluslararası sürümün kendi şablonları vardır.', international: 'Uluslararası sürümün e-posta şablonlarını düzenliyorsunuz. İran sürümünün kendi şablonları vardır.' },
         filterCategory: 'Kategoriye göre filtrele', allCategories: 'Tüm kategoriler', categories: { auth: 'Kimlik doğrulama', transactional: 'İşlemsel', notification: 'Bildirimler', billing: 'Faturalama' },
-        slugs: { card_transfer_waiting: 'Bekleyen karttan karta talepler (platform yöneticileri)', billing_transfer_rejected: 'Karttan karta transfer reddedildi', visitor_reply_notice: 'Ziyaretçinin mesajına yanıt (ziyaretçiye)', ai_model_alert: 'Yapay zekâ modeli uyarısı (platform yöneticileri)', verification_code: 'Doğrulama kodu', email_test: 'Test e-postası', offline_message_received: 'Çevrimdışı mesaj alındı', offline_messages_summary: 'Çevrimdışı mesajlar — özet', subscription_activated: 'Plan etkinleştirildi', wallet_deposit_received: 'Cüzdana bakiye yüklendi', ai_credit_purchased: 'Yapay zeka kredisi satın alındı', trial_ending_soon: 'Deneme süresi bitiyor', trial_expired: 'Deneme süresi bitti', email_verify: 'E-posta doğrulama', password_reset: 'Şifre sıfırlama', magic_link: 'Tek kullanımlık bağlantıyla giriş', welcome: 'Karşılama e-postası', invite_member: 'Ekip daveti', invite_otp: 'Davet doğrulama kodu', payment_success: 'Ödeme başarılı', payment_failed: 'Ödeme başarısız', subscription_renewed: 'Abonelik yenilendi', subscription_cancelled: 'Abonelik iptal edildi', new_conversation: 'Yeni sohbet', task_assigned: 'Görev atandı', account_expiry: 'Hesap sona erme uyarısı', system_alert: 'Sistem uyarısı', invoice_issued: 'Fatura oluşturuldu', invoice_reminder: 'Ödeme hatırlatması', invoice_due: 'Fatura vadesi', invoice_past_due: 'Gecikmiş fatura', wallet_autopay_insufficient: 'Cüzdan bakiyesi yetersiz', payment_received: 'Ödeme alındı', subscription_restored: 'Abonelik yeniden etkin', subscription_free_fallback: 'Ücretsiz plana geçiş', billing_renewal_reminder: 'Yenileme hatırlatması', billing_renewed: 'Plan yenilendi', billing_expired: 'Plan sona erdi', billing_plan_changed: 'Plan değişti', billing_change_scheduled: 'Plan değişikliği planlandı', billing_payment_receipt: 'Ödeme makbuzu', billing_plan_activated: 'Plan etkinleştirildi', billing_trial_ending: 'Deneme süresi bitiyor', billing_trial_ended: 'Deneme süresi bitti', operator_unread_digest: 'Operatör — bekleyen sohbetler', operator_conversation_transcript: 'Operatör — sohbet dökümü', operator_invoice_paid: 'Operatör — ödeme alındı', operator_weekly_summary: 'Operatör — haftalık özet', operator_product_update: 'Operatör — ürün duyurusu', billing_card_renewed: 'Plan kartla yenilendi', billing_card_payment_failed: 'Kartla ödeme başarısız', billing_card_removed: 'Kart kaldırıldı', billing_locked_data_deletion: 'Kilitli veri silme bildirimi', billing_ai_pack_purchased: 'Yapay zeka kredisi eklendi', visitor_conversation_transcript: 'Ziyaretçi — sohbet dökümü' },
+        slugs: { card_transfer_waiting: 'Bekleyen karttan karta talepler (platform yöneticileri)', billing_transfer_rejected: 'Karttan karta transfer reddedildi', visitor_reply_notice: 'Ziyaretçinin mesajına yanıt (ziyaretçiye)', visitor_rating_reminder: 'Değerlendirme hatırlatması (ziyaretçiye)', ai_model_alert: 'Yapay zekâ modeli uyarısı (platform yöneticileri)', verification_code: 'Doğrulama kodu', email_test: 'Test e-postası', offline_message_received: 'Çevrimdışı mesaj alındı', offline_messages_summary: 'Çevrimdışı mesajlar — özet', subscription_activated: 'Plan etkinleştirildi', wallet_deposit_received: 'Cüzdana bakiye yüklendi', ai_credit_purchased: 'Yapay zeka kredisi satın alındı', trial_ending_soon: 'Deneme süresi bitiyor', trial_expired: 'Deneme süresi bitti', email_verify: 'E-posta doğrulama', password_reset: 'Şifre sıfırlama', magic_link: 'Tek kullanımlık bağlantıyla giriş', welcome: 'Karşılama e-postası', invite_member: 'Ekip daveti', invite_otp: 'Davet doğrulama kodu', payment_success: 'Ödeme başarılı', payment_failed: 'Ödeme başarısız', subscription_renewed: 'Abonelik yenilendi', subscription_cancelled: 'Abonelik iptal edildi', new_conversation: 'Yeni sohbet', task_assigned: 'Görev atandı', account_expiry: 'Hesap sona erme uyarısı', system_alert: 'Sistem uyarısı', invoice_issued: 'Fatura oluşturuldu', invoice_reminder: 'Ödeme hatırlatması', invoice_due: 'Fatura vadesi', invoice_past_due: 'Gecikmiş fatura', wallet_autopay_insufficient: 'Cüzdan bakiyesi yetersiz', payment_received: 'Ödeme alındı', subscription_restored: 'Abonelik yeniden etkin', subscription_free_fallback: 'Ücretsiz plana geçiş', billing_renewal_reminder: 'Yenileme hatırlatması', billing_renewed: 'Plan yenilendi', billing_expired: 'Plan sona erdi', billing_plan_changed: 'Plan değişti', billing_change_scheduled: 'Plan değişikliği planlandı', billing_payment_receipt: 'Ödeme makbuzu', billing_plan_activated: 'Plan etkinleştirildi', billing_trial_ending: 'Deneme süresi bitiyor', billing_trial_ended: 'Deneme süresi bitti', operator_unread_digest: 'Operatör — bekleyen sohbetler', operator_conversation_transcript: 'Operatör — sohbet dökümü', operator_invoice_paid: 'Operatör — ödeme alındı', operator_weekly_summary: 'Operatör — haftalık özet', operator_product_update: 'Operatör — ürün duyurusu', billing_card_renewed: 'Plan kartla yenilendi', billing_card_payment_failed: 'Kartla ödeme başarısız', billing_card_removed: 'Kart kaldırıldı', billing_locked_data_deletion: 'Kilitli veri silme bildirimi', billing_ai_pack_purchased: 'Yapay zeka kredisi eklendi', visitor_conversation_transcript: 'Ziyaretçi — sohbet dökümü' },
         availableVariables: 'Kullanılabilir değişkenler', subject: 'Konu', subjectPlaceholder: 'E-posta konu satırı…', htmlBody: 'HTML gövdesi', preview: 'Önizleme', previewTitle: 'E-posta şablonu önizlemesi', plainTextBody: 'Düz metin gövdesi (isteğe bağlı)', plainTextPlaceholder: 'Düz metin yedeği…', delete: 'Sil', duplicate: 'Başka dile kopyala', update: 'Şablonu güncelle', create: 'Şablon oluştur',
         toasts: { loadFailed: 'Şablonlar yüklenemedi', required: 'Konu ve HTML gövdesi zorunludur', updated: 'Şablon güncellendi', created: 'Şablon oluşturuldu', updateFailed: 'Şablon güncellenemedi', createFailed: 'Şablon oluşturulamadı', deleted: 'Şablon silindi', deleteFailed: 'Şablon silinemedi', allLocales: 'Şablon tüm etkin diller için zaten var', duplicated: '{{locale}} diline kopyalandı', duplicateFailed: 'Şablon kopyalanamadı', copied: '{{variable}} kopyalandı', inUse: 'Platform bu e-postayı gönderiyor: şablonu değiştirilebilir, ama silinemez ya da kapatılamaz.', contentRefused: 'Kaydedilmedi. {{problems}}' },
         groups: { legacy: 'Artık gönderilmiyor', notSentHere: 'Bu sürümde gönderilmez' },
-        descriptions: { card_transfer_waiting: 'Tüm platform yöneticilerine karttan karta taleplerin inceleme beklediğini bildirir; saatte en fazla bir kez.', billing_transfer_rejected: 'Transferi gönderen kişiye, nedeniyle birlikte onaylanmadığını bildirir.', visitor_reply_notice: 'Siteden ayrılan ziyaretçiye, sohbet mesajına yanıt geldiğini sitenin bağlantısıyla bildirir.', ai_model_alert: 'Tüm platform yöneticilerine bir yapay zekâ modelinin yanıt vermediğini, bir sağlayıcının anahtarı reddettiğini veya kotasının bittiğini ve ne yapılacağını bildirir.', email_verify: 'Yeni bir hesabın e-posta adresini doğruladığı bağlantı.', verification_code: 'E-postayla kayıt için ve siparişini sorgulayan mağaza müşterisi için tek kullanımlık kod.', password_reset: 'Şifre sıfırlama formundan ya da Süper Yöneticiden gelen, yeni şifre seçme bağlantısı.', invite_member: 'Bir çalışma alanının ekibine katılma daveti ve bağlantısı.', invite_otp: 'Ekibe davet edilen kişinin katılmak için girdiği tek kullanımlık kod.', email_test: 'Süper Yöneticinin e-postaların gittiğini görmek için Sağlayıcılar → E-posta bölümünden gönderdiği test.', visitor_conversation_transcript: 'Ziyaretçinin sohbet penceresinden istediği sohbet dökümü.', operator_unread_digest: 'Hâlâ operatör yanıtı bekleyen sohbetlerin özeti.', operator_conversation_transcript: 'Bir operatörün ilgilendiği sohbetin dökümü, çözüldüğünde.', operator_invoice_paid: 'Çalışma alanının sahibine ve yöneticilerine bir ödemenin alındığını bildirir.', operator_weekly_summary: 'Çalışma alanının haftası sayılarla: sohbetler, çözülenler ve mesajlar.', operator_product_update: 'Süper Yöneticinin tüm ekip üyelerine duyurusu.', offline_message_received: 'Ekip yokken bir ziyaretçinin mesaj bıraktığını çalışma alanının sahibine ve yöneticilerine bildirir.', offline_messages_summary: 'Sonraki dakikalarda kaç çevrimdışı mesaj daha geldiğini sonunda bir kez bildirir.', billing_renewal_reminder: 'Plan yenilenmeden birkaç gün önce hatırlatma.', billing_renewed: 'Plan bakiyeden yenilendi.', billing_expired: 'Plan yenilenmeden sona erdi.', billing_plan_changed: 'Plan yenilenirken başka bir plana geçti.', billing_change_scheduled: 'Dönem sonu için bir plan değişikliği planlandı.', billing_payment_receipt: 'Bir ödemenin makbuzu.', billing_plan_activated: 'Bir plan satın alındı ya da yükseltildi.', billing_trial_ending: 'Deneme süresi birkaç gün içinde bitiyor.', billing_trial_ended: 'Deneme süresi bitti.', billing_card_renewed: 'Plan kayıtlı kartla yenilendi.', billing_card_payment_failed: 'Kayıtlı kartla yenileme ödemesi yapılamadı.', billing_card_removed: 'Kayıtlı kart kaldırıldı, plan artık kendiliğinden yenilenmiyor.', billing_locked_data_deletion: 'Plan sınırlarını aşan kilitli veriler bir tarihte silinecek; 30 ve 7 gün önce gönderilir.', billing_ai_pack_purchased: 'Bir yapay zeka kredi paketi satın alındı.', magic_link: 'Eski bir sürümden kalan giriş bağlantısı.', welcome: 'Eski bir sürümden kalan karşılama e-postası.', new_conversation: 'Eski bir sürümden kalan yeni sohbet bildirimi; operatörler artık bekleyen sohbetlerin özetini alıyor.', task_assigned: 'Eski bir sürümden kalan görev bildirimi.', account_expiry: 'Eski bir sürümden kalan hesap sona erme uyarısı; yerini fatura e-postaları aldı.', system_alert: 'Eski bir sürümden kalan sistem uyarısı.', billingV2: 'Eski faturalandırmadan (faturalar ve cüzdan) kalan, yerini bugünkü fatura e-postalarının aldığı bir e-posta.' },
+        descriptions: { card_transfer_waiting: 'Tüm platform yöneticilerine karttan karta taleplerin inceleme beklediğini bildirir; saatte en fazla bir kez.', billing_transfer_rejected: 'Transferi gönderen kişiye, nedeniyle birlikte onaylanmadığını bildirir.', visitor_reply_notice: 'Siteden ayrılan ziyaretçiye, sohbet mesajına yanıt geldiğini sitenin bağlantısıyla bildirir.', visitor_rating_reminder: 'Yapay zekânın çözdüğü bir sohbetten bir gün sonra, ziyaretçiden onu bir kez değerlendirmesini ister. Sohbetten hiçbir şey içermez.', ai_model_alert: 'Tüm platform yöneticilerine bir yapay zekâ modelinin yanıt vermediğini, bir sağlayıcının anahtarı reddettiğini veya kotasının bittiğini ve ne yapılacağını bildirir.', email_verify: 'Yeni bir hesabın e-posta adresini doğruladığı bağlantı.', verification_code: 'E-postayla kayıt için ve siparişini sorgulayan mağaza müşterisi için tek kullanımlık kod.', password_reset: 'Şifre sıfırlama formundan ya da Süper Yöneticiden gelen, yeni şifre seçme bağlantısı.', invite_member: 'Bir çalışma alanının ekibine katılma daveti ve bağlantısı.', invite_otp: 'Ekibe davet edilen kişinin katılmak için girdiği tek kullanımlık kod.', email_test: 'Süper Yöneticinin e-postaların gittiğini görmek için Sağlayıcılar → E-posta bölümünden gönderdiği test.', visitor_conversation_transcript: 'Ziyaretçinin sohbet penceresinden istediği sohbet dökümü.', operator_unread_digest: 'Hâlâ operatör yanıtı bekleyen sohbetlerin özeti.', operator_conversation_transcript: 'Bir operatörün ilgilendiği sohbetin dökümü, çözüldüğünde.', operator_invoice_paid: 'Çalışma alanının sahibine ve yöneticilerine bir ödemenin alındığını bildirir.', operator_weekly_summary: 'Çalışma alanının haftası sayılarla: sohbetler, çözülenler ve mesajlar.', operator_product_update: 'Süper Yöneticinin tüm ekip üyelerine duyurusu.', offline_message_received: 'Ekip yokken bir ziyaretçinin mesaj bıraktığını çalışma alanının sahibine ve yöneticilerine bildirir.', offline_messages_summary: 'Sonraki dakikalarda kaç çevrimdışı mesaj daha geldiğini sonunda bir kez bildirir.', billing_renewal_reminder: 'Plan yenilenmeden birkaç gün önce hatırlatma.', billing_renewed: 'Plan bakiyeden yenilendi.', billing_expired: 'Plan yenilenmeden sona erdi.', billing_plan_changed: 'Plan yenilenirken başka bir plana geçti.', billing_change_scheduled: 'Dönem sonu için bir plan değişikliği planlandı.', billing_payment_receipt: 'Bir ödemenin makbuzu.', billing_plan_activated: 'Bir plan satın alındı ya da yükseltildi.', billing_trial_ending: 'Deneme süresi birkaç gün içinde bitiyor.', billing_trial_ended: 'Deneme süresi bitti.', billing_card_renewed: 'Plan kayıtlı kartla yenilendi.', billing_card_payment_failed: 'Kayıtlı kartla yenileme ödemesi yapılamadı.', billing_card_removed: 'Kayıtlı kart kaldırıldı, plan artık kendiliğinden yenilenmiyor.', billing_locked_data_deletion: 'Plan sınırlarını aşan kilitli veriler bir tarihte silinecek; 30 ve 7 gün önce gönderilir.', billing_ai_pack_purchased: 'Bir yapay zeka kredi paketi satın alındı.', magic_link: 'Eski bir sürümden kalan giriş bağlantısı.', welcome: 'Eski bir sürümden kalan karşılama e-postası.', new_conversation: 'Eski bir sürümden kalan yeni sohbet bildirimi; operatörler artık bekleyen sohbetlerin özetini alıyor.', task_assigned: 'Eski bir sürümden kalan görev bildirimi.', account_expiry: 'Eski bir sürümden kalan hesap sona erme uyarısı; yerini fatura e-postaları aldı.', system_alert: 'Eski bir sürümden kalan sistem uyarısı.', billingV2: 'Eski faturalandırmadan (faturalar ve cüzdan) kalan, yerini bugünkü fatura e-postalarının aldığı bir e-posta.' },
         locales: { label: 'Dil', noRow: 'Şablon yok' },
         notices: { legacy: 'Bu e-postayı artık hiçbir şey göndermiyor. Satırları olduğu gibi saklanıyor ve burada okunabiliyor; yer tutucularını marka, yıl ve destek adresi dışında hiçbir şey doldurmuyor.', notSentInEdition: 'Bu sürüm bu e-postayı hiç göndermez. Satırları saklanıyor ve burada gösteriliyor, ama kimseye ulaşmıyor.', fallback: 'Bu sürümün e-postaları {{languages}} dilinde yazılır. Bu satır yalnızca {{primary}} satırı yoksa ya da kapalıysa gönderilir.', neverSent: 'Bu sürüm bu dilde hiç e-posta göndermez. Satır saklanıyor ve burada gösteriliyor, ama kimseye ulaşmıyor.', readOnly: 'Bu satırı burada okuyabilirsiniz. Yalnızca platformun sunduğu diller düzenlenebilir (Ayarlar → Diller).', inactive: 'Bu satır kapalı, bu yüzden e-posta başka bir dilin satırından gönderiliyor. Kaydedince yeniden açılır.', missing: 'Bu dilde henüz şablon yok.', alwaysOn: 'Platform bu e-postayı gönderiyor, bu yüzden şablonu her zaman açık: metnini değiştirebilirsiniz, ama kapatamaz ya da silemezsiniz.', unknown: 'Platform bu şablonu tanımıyor ve onu hiçbir şey göndermiyor.' },
+        visitorLocale: { more: 'Diğer diller', label: 'Diğer ziyaretçi dilleri', option: '{{language}} (yayında değil)', review: 'Bu bir makine çevirisi ve anadili bu olan kimse henüz okumadı. Ziyaretçilere gitmeden önce okuyun ya da okutun.', notPublished: 'Ziyaretçiler bu e-postayı bu dilde almaz: dil yayında değil (Widget ayarları → Ziyaretçi dilleri).', switchedOff: 'Ziyaretçiler bu e-postayı bu dilde henüz almaz: “Ziyaretçiye widget’ının dilinde e-posta gönder” kapalı (Widget ayarları → Ziyaretçi dilleri).', live: 'Widget’ı bu dilde okuyan ziyaretçiler bu e-postayı alır.' },
         previewPanel: { sampleNote: 'Örnek değerlerle, bu sürümün görünümünde, gönderildiği gibi. Buradan hiçbir şey gönderilmez.', email: 'E-posta', text: 'Düz metin', desktop: 'Masaüstü', mobile: 'Telefon', light: 'Açık', dark: 'Koyu', loading: 'Önizleme hazırlanıyor…', failed: 'Önizleme hazırlanamadı. HTML’yi kontrol edip yeniden deneyin.', empty: 'Önizlemeyi görmek için HTML gövdesini yazın.' },
         problems: { title: 'Kaydetmeden önce kontrol edin', hint: 'Bunları içeren bir e-posta kısaltılabilir, değiştirilebilir ya da spama düşebilir:', forbidden_element: 'E-postada olmaması gereken bir <{{element}}> öğesi var. Kaydetmek için kaldırın.', event_handler: 'Bir öğede betik özelliği (on…) var. Kaydetmek için kaldırın.', hidden_element: 'Önizleme satırı dışında gizli bir şey var. Spam filtreleri gizli metne güvenmez. Kaydetmek için gösterin ya da kaldırın.', background_url: 'Arka plan resmi kullanıyor. Birçok e-posta uygulaması onu göstermez, spam filtreleri de ona güvenmez. Kaydetmek için kaldırın.', too_many_images: 'İkiden fazla resim var.', image_without_size_or_alt: 'Bir resmin genişliği, yüksekliği ya da alternatif metni yok.', foreign_link: 'Bir bağlantı platformun kendi adresleri dışına gidiyor ya da destek dışında bir adrese e-posta yazıyor.', foreign_image: 'Bir resim platformun kendi adresleri dışından yükleniyor. Kaydetmek için kaldırın.', script_link: 'Bir bağlantı betik çalıştırıyor. Kaydetmek için kaldırın.', bad_link: 'Bir bağlantı tam bir web adresi (https://…) değil.', too_large: 'İçerik çok uzun. Gmail uzun bir e-postayı altbilgisiyle birlikte kısaltır.', missing_variable: 'Bu e-posta {{variable}} olmadan işe yaramaz. Kaydetmek için metne ekleyin.', unknown_variable: '{{variable}} bu e-postanın değişkeni değil: alıcı onu yazıldığı gibi görür.', unknown: 'İçerikte bakılması gereken bir şey var ({{code}}).' },
         test: { send: 'Bana test gönder', sending: 'Gönderiliyor…', sent: 'Test {{email}} adresine gönderildi.', hint: 'Kendi adresinize, örnek değerlerle gönderilir.', failed: 'Test gönderilemedi ({{code}}).', limit: 'Şimdilik çok fazla test gönderildi. Birkaç dakika sonra yeniden deneyin.', noAddress: 'Hesabınızda testi gönderecek doğrulanmış bir e-posta adresi yok.' },
@@ -7507,7 +7581,7 @@ const tr: TranslationKeys = {
       title: "Plan yönetimi", overview: { subtitle: "Her planın fiyatları, özellikleri ve sınırları ile ona abone olan çalışma alanları.", plans: "Planlar", plansHint: "{{active}} etkin · {{hidden}} gizli", paid: "Ücretli planlar", paidHint: "{{count}} ücretsiz", subscriptions: "Abonelikler", subscriptionsHint: "{{trialing}} deneme · {{pastDue}} vadesi geçmiş", top: "En çok abone olunan", topHint: "{{count}} abonelik", topHint_one: "{{count}} abonelik", onPlan: "Abonelik", capabilities: "Özellikler", noPrice: "Fiyat girilmedi", details: "Tüm özellikler ve sınırlar", hideDetails: "Ayrıntıları gizle", noLimits: "Sınır ayarlanmadı", names: "Adlar", search: "Çalışma alanı veya plan ara", allStatuses: "Tüm durumlar", count: "{{count}} abonelik", count_one: "{{count}} abonelik", noMatch: "Aramayla eşleşen abonelik yok", deactivate: "Planı devre dışı bırak" }, capabilitiesLoaded: "Kayıt tabanlı · {{count}} özellik yüklendi", createPlan: "Plan oluştur", createNewPlan: "Yeni plan oluştur", editPlan: "Düzenle", empty: "Henüz plan yok", active: "Etkin", inactive: "Devre dışı", free: "Ücretsiz", hidden: "Gizli", trialDays: "{{count}} günlük deneme", legacyCount: "{{count}} eski anahtar", legacyCount_one: "{{count}} eski anahtar", noDescription: "Açıklama yok", monthly: "Aylık", yearly: "Yıllık", monthShort: "ay", yearShort: "yıl", capabilitySummary: "Özellikler ({{enabled}}/{{total}}) · {{modules}} modül · {{channels}} kanal · {{features}} özellik", workspace: "Çalışma alanı", plan: "Plan", subscription: "Abonelik", status: "Durum", provider: "Sağlayıcı", periodEnd: "Dönem sonu", actions: "İşlemler", noSubscriptions: "Abonelik yok", revoke: "İptal et", selectWorkspace: "Çalışma alanı seç", selectPlan: "Plan seç", registryLoadFailed: "Özellik kaydı yüklenemedi", confirmDeactivate: "Bu plan devre dışı bırakılsın mı?", confirmRevoke: "Bu çalışma alanının aboneliği iptal edilsin mi?", modules: "Modüller", channels: "Kanallar", features: "Özellikler", limits: "Sınırlar", unlimited: "Sınırsız", reload: "Yeniden yükle", cancel: "İptal", update: "Güncelle", set: "Ayarla",
       tabs: { plans: "Planlar ({{count}})", subscriptions: "Abonelikler ({{count}})", assign: "Ata", console: "Çalışma alanı konsolu", diagnostics: "Tanılama" }, badges: { noOverride: "Geçersiz kılınamaz", internal: "Dahili", locked: "Kilitli" }, sources: { override: "Geçersiz kılma", plan: "Plan", default: "Varsayılan", registry: "Kayıt" }, statuses: { none: "Yok", active: "Etkin", trialing: "Deneme", canceled: "İptal edildi", cancelled: "İptal edildi", past_due: "Vadesi geçmiş", expired: "Süresi doldu", inactive: "Devre dışı", free_fallback: "Ücretsiz plana düştü", paused: "Duraklatıldı", pending: "Beklemede" },
       messages: { created: "Plan oluşturuldu", updated: "Plan güncellendi", deactivated: "Plan devre dışı bırakıldı", assigned: "Plan atandı", revoked: "Abonelik iptal edildi", actionFailed: "İşlem başarısız oldu. Lütfen tekrar deneyin." }, validation: { title: "Doğrulama", nameSlugRequired: "Ad ve plan kimliği zorunludur", slugTaken: "Bu plan kimliği başka bir planda kullanılıyor", invalidPrice: "Bazı fiyatlar geçerli bir tutar değil", errors: "{{count}} doğrulama hatası", errors_one: "{{count}} doğrulama hatası", unknownKeys: "{{count}} bilinmeyen anahtar kaydedilirken korunacak", issues: { unknown_entitlement: "Özellik kaydında yok — kaydederken olduğu gibi korunur.", entitlement_not_boolean: "Açık veya kapalı (true/false) olmalıdır.", limit_in_entitlements: "Bu bir sınırdır; açık/kapalı yetkilerde değil, Sınırlar bölümünde olmalıdır.", unknown_limit: "Özellik kaydında yok — kaydederken olduğu gibi korunur.", credit_not_unlimited: "Bu bir kredi tutarıdır: 0 veya daha fazlası, sınırsız (-1) olamaz.", limit_not_number: "Sayı olmalıdır (-1 sınırsız demektir).", not_a_limit: "Bu anahtar kayıtta bir sınır değil." } },
-      form: { creditUsd: "ABD doları olarak, {{date}} tarihinde yayımlanan kurla.", creditNoRate: "Yayımlanmış bir kur yok; bu tutar, saklandığı birim olan İran riyali (IRR) cinsindendir. Kuru Finans ve Denetim, AI bölümünde yayımlayın.", creditNotUnlimited: "Bir kredi tutarıdır: 0 veya daha fazlası, sınırsız olamaz.", planName: "Plan adı", slug: "Plan kimliği", description: "Açıklama", sortOrder: "Sıralama", trialDays: "Deneme günleri", freePlan: "Ücretsiz plan", hidden: "Kullanıcılardan gizle", modulesHint: "Özellik kaydından alınan, bu plana dahil üst düzey modüller.", channelsHint: "Bu plandaki çalışma alanlarının kullanabileceği mesajlaşma kanalları.", featuresHint: "Alana göre gruplanmış açık/kapalı özellikler.", limitsHintBefore: "Sayısal sınırlar; sınırsız için", limitsHintAfter: "kullanın.", pricingHintIntl: "Para birimine göre fiyat. Site kendi bölgesinin para biriminde tahsilat yapar: Çok Bölgeli ve Global modda (tüm diller için) ABD doları, yalnızca Türkçe sitede Türk lirası.", priceUnitHintIntl: "Fiyatları müşterinin gördüğü gibi girin: tam birim olarak, kuruş kullanılabilir (29 veya 29,99). Ödemenin kullandığı birimlerde (sent, kuruş) kaydedilir.", pricingHint: "Para birimine göre fiyat; ödeme ağ geçidi dile göre otomatik seçilir.", priceUnitHint: "Fiyatları müşterinin gördüğü gibi girin: dolar, avro ve lira tam birim olarak, kuruş kullanılabilir (29 veya 29,99); İran fiyatları Tümen olarak. Ödemenin kullandığı birimlere otomatik olarak çevrilir.", priceInvalid: "Geçerli bir tutar girin, ör. 29 veya 29,99", translationsHint: "Her dil için yerelleştirilmiş plan adı ve açıklaması.", localizedName: "{{locale}} dilinde plan adı", localizedDescription: "{{locale}} dilinde açıklama", legacyHint: "Bu anahtarlar planda kayıtlı ancak mevcut özellik kaydında yok. Kaydederken korunur ve Tanılama bölümünde incelenebilir.", legacyEntitlements: "Eski yetkiler", legacyLimits: "Eski sınırlar", updatePlan: "Planı güncelle", createPlan: "Plan oluştur", sections: { general: "Genel", modules: "Modüller ({{count}})", channels: "Kanallar ({{count}})", features: "Özellikler ({{count}})", limits: "Sınırlar ({{count}})", pricing: "Fiyatlandırma", translations: "Çeviriler", legacy: "⚠ Eski" } },
+      form: { creditUsd: "ABD doları olarak, {{date}} tarihinde yayımlanan kurla.", creditNoRate: "Yayımlanmış bir kur yok; bu tutar, saklandığı birim olan İran riyali (IRR) cinsindendir. Kuru Finans ve Denetim, AI bölümünde yayımlayın.", creditNotUnlimited: "Bir kredi tutarıdır: 0 veya daha fazlası, sınırsız olamaz.", planName: "Plan adı", slug: "Plan kimliği", description: "Açıklama", sortOrder: "Sıralama", trialDays: "Deneme günleri", freePlan: "Ücretsiz plan", hidden: "Kullanıcılardan gizle", modulesHint: "Özellik kaydından alınan, bu plana dahil üst düzey modüller.", channelsHint: "Bu plandaki çalışma alanlarının kullanabileceği mesajlaşma kanalları.", widgetWorkHint: "Widget ve sohbetteki tüm yenilikler burada; bu plan için siz açana kadar kapalıdır. Kapalıyken bu plandaki çalışma alanları ve ziyaretçileri önceki hâli görür; kaydedilen ayarlar silinmez.", featuresHint: "Alana göre gruplanmış açık/kapalı özellikler.", limitsHintBefore: "Sayısal sınırlar; sınırsız için", limitsHintAfter: "kullanın.", pricingHintIntl: "Para birimine göre fiyat. Site kendi bölgesinin para biriminde tahsilat yapar: Çok Bölgeli ve Global modda (tüm diller için) ABD doları, yalnızca Türkçe sitede Türk lirası.", priceUnitHintIntl: "Fiyatları müşterinin gördüğü gibi girin: tam birim olarak, kuruş kullanılabilir (29 veya 29,99). Ödemenin kullandığı birimlerde (sent, kuruş) kaydedilir.", pricingHint: "Para birimine göre fiyat; ödeme ağ geçidi dile göre otomatik seçilir.", priceUnitHint: "Fiyatları müşterinin gördüğü gibi girin: dolar, avro ve lira tam birim olarak, kuruş kullanılabilir (29 veya 29,99); İran fiyatları Tümen olarak. Ödemenin kullandığı birimlere otomatik olarak çevrilir.", priceInvalid: "Geçerli bir tutar girin, ör. 29 veya 29,99", translationsHint: "Her dil için yerelleştirilmiş plan adı ve açıklaması.", localizedName: "{{locale}} dilinde plan adı", localizedDescription: "{{locale}} dilinde açıklama", legacyHint: "Bu anahtarlar planda kayıtlı ancak mevcut özellik kaydında yok. Kaydederken korunur ve Tanılama bölümünde incelenebilir.", legacyEntitlements: "Eski yetkiler", legacyLimits: "Eski sınırlar", updatePlan: "Planı güncelle", createPlan: "Plan oluştur", sections: { general: "Genel", modules: "Modüller ({{count}})", channels: "Kanallar ({{count}})", features: "Özellikler ({{count}})", limits: "Sınırlar ({{count}})", pricing: "Fiyatlandırma", translations: "Çeviriler", legacy: "⚠ Eski" } },
       console: { title: "Çalışma alanı etkin yetkileri", description: "Çözümlenen planı, geçersiz kılmaları ve kullanımı incelemek için çalışma alanı seçin. Kaynak rozetleri her değerin kaynağını gösterir; geçersiz kılmayı temizlemek plan veya kayıt varsayılanını devralır.", selectHint: "Etkin yetkileri görmek için yukarıdan bir çalışma alanı seçin.", overrideApplied: "Geçersiz kılma uygulandı", overrideFailed: "Geçersiz kılma başarısız", overrideIdMissing: "Geçersiz kılma kimliği bulunamadı; yeniden yükleyin", overridesLoadFailed: "Bu çalışma alanının geçersiz kılmaları yüklenemedi; kaldırmak için yeniden yükleyin", confirmClear: "Bu geçersiz kılma kaldırılsın mı? Plan veya kayıt varsayılanı devralınacak.", overrideCleared: "Geçersiz kılma kaldırıldı; plan devralınıyor", clearFailed: "Geçersiz kılma kaldırılamadı", enterLimit: "Bir değer girin; sınırsız için -1 kullanın", invalidLimit: "Değer -1 veya negatif olmayan bir tam sayı olmalıdır", limitApplied: "Sınır geçersiz kılması uygulandı", limitCleared: "Sınır geçersiz kılması kaldırıldı", forcedOn: "Geçersiz kılma etkin — zorunlu açık", forcedOff: "Geçersiz kılma etkin — zorunlu kapalı", overrideActive: "Geçersiz kılma etkin", note: "Not", forceOffTitle: "Bu çalışma alanında özelliği zorunlu kapat", forceOnTitle: "Bu çalışma alanında özelliği zorunlu aç", forceOff: "Zorunlu kapat", forceOn: "Zorunlu aç", clearTitle: "Geçersiz kılmayı kaldır ve planı veya kaydı devral", clear: "Temizle", renews: "Yenileme", limitHintBefore: "Sınırsız için", limitHintAfter: "kullanın. Buradaki değer plan sınırını geçersiz kılar; temizlemek devralmayı geri getirir.", effective: "Etkin", setLimitTitle: "Bu sınır için çalışma alanı geçersiz kılması ayarla", usageSnapshot: "Kullanım özeti" },
       diagnostics: { title: "Yetki tanılama", description: "Kaydedilmiş plan JSON'u ile özellik kaydı arasındaki sapma.", registry: "Kayıt", plansChecked: "Kontrol edilen planlar", unknownKeys: "Bilinmeyen veritabanı anahtarları", missingKeys: "Kullanılmayan kayıt anahtarları", invalidLimits: "Geçersiz sınırlar", unknownTitle: "Bilinmeyen veritabanı anahtarları (eski veya sapma)", noUnknown: "Yok; tüm kayıtlı anahtarlar özellik kaydıyla eşleşiyor.", unusedTitle: "Hiçbir planda kullanılmayan kayıt anahtarları", allUsed: "Her kayıt anahtarı en az bir planda yer alıyor.", invalidTitle: "Geçersiz sınır değerleri" },
       assign: { title: "Çalışma alanına plan ata", description: "Ödeme olmadan elle plan atayın.", button: "Ata", interval: "Faturalama dönemi", endsOn: "Bitiş tarihi (isteğe bağlı)", running: "Mevcut plan: {{plan}}, bitiş {{end}}.", runningOpen: "Mevcut plan: {{plan}}, bitiş tarihi yok.", noneRunning: "Bu çalışma alanında şu anda plan yok.", changed: "Bu sayfa açıldıktan sonra çalışma alanının planı değişti. Yeniden kontrol edin.", unknown: "Çalışma alanının mevcut planı okunamadı.", newEnd: "Yeni dönemin bitişi: {{end}}.", endPassed: "Gelecekte bir bitiş tarihi seçin.", confirmTitle: "Mevcut plan değiştirilsin mi?", confirmNew: "Yeni plan {{plan}}, bitiş {{end}}.", confirmEarlier: "Bu, mevcut dönemin bitişinden daha erken.", confirmPaid: "Mevcut dönemin ücreti ödenmiş; kalan kısmı bakiyeye geri eklenmez." },
@@ -8855,6 +8929,7 @@ const tr: TranslationKeys = {
     },
   },
   aiAgent: {
+    answerLanguages: aiAnswerLanguagesTr,
     loadFailed: 'Yüklenemedi.',
     persona: {
       title: 'Kişilik ve davranış',
@@ -9313,6 +9388,7 @@ const tr: TranslationKeys = {
         providerModel: 'Sağlayıcı / model',
         sources: 'Asistanın bulduğu kaynaklar',
       },
+      understoodAs: 'Mesajın dili: {{language}}',
       analysis: {
         title: 'Deneme mesajı',
         message: 'Ziyaretçi mesajı',
@@ -10599,6 +10675,7 @@ const tr: TranslationKeys = {
       refresh: 'Yenile',
       viewAnalytics: 'Analitikleri görüntüle',
       empty: 'Henüz etkinlik yok.',
+      notSentForLanguage: 'Otomatik mesaj gönderilmedi, çünkü metni ziyaretçinin dilinde değil: {{names}}',
       filter: { all: 'Tümü', answered: 'Yanıtlanan', suggested: 'Önerilen', handoff: 'Devir', no_answer: 'Yanıtsız', needs_review: 'İnceleme gerekli' },
       describe: {
         suggested: 'AI operatöre yanıt önerdi',
@@ -12281,6 +12358,10 @@ const tr: TranslationKeys = {
       appearance: 'Görünüm',
       behavior: 'Davranış',
       smart: 'Akıllı eylemler',
+      flows: 'Adım adım akışlar',
+      tickets: 'Talepler',
+      shop: 'Alışveriş',
+      tools: 'Sohbet araçları',
       prechat: 'Sohbet öncesi',
       availability: 'Uygunluk',
       domains: 'Alan adları',
@@ -12290,6 +12371,10 @@ const tr: TranslationKeys = {
       appearance: 'Şablon, renkler ve metinler',
       behavior: 'Modüller ve gizlilik',
       smart: 'Otomatik widget eylemleri',
+      flows: 'Ziyaretçiler için adım adım yollar',
+      tickets: 'Konusu ve takip kodu olan talepler',
+      shop: 'Ürün kartları, sepet ve indirim kodları',
+      tools: 'Menü, ayrı pencere, sohbeti bitirme ve PDF',
       prechat: 'Sohbet öncesi alanlar',
       availability: 'Çalışma saatleri ve durum',
       domains: 'Widget’ın yükleneceği alan adları',
@@ -12303,6 +12388,7 @@ const tr: TranslationKeys = {
       errorNetwork: 'Sunucuya bağlanılamadı, değişiklik kaydedilmedi. Bağlantınızı kontrol edip yeniden deneyin.',
       errorSession: 'Oturumunuz sona erdi. Yeniden giriş yapın; değişiklik kaydedilmedi.',
       errorPlan: 'Planınız bu ayarı içermiyor, bu yüzden kaydedilmedi.',
+      errorPlanUnread: 'Planınız okunamadı, bu yüzden değişiklik kaydedilmedi. Birazdan tekrar deneyin.',
       errorInvalid: 'Bir değer kabul edilmedi (çok uzun veya geçersiz), bu yüzden kaydedilmedi.',
       errorInvalidField: '"{{field}}" kabul edilmedi (çok uzun veya geçersiz), bu yüzden kaydedilmedi.',
       errorForbidden: 'Bu ayarı değiştirme izniniz yok.',
@@ -12316,6 +12402,7 @@ const tr: TranslationKeys = {
     locked: {
       title: '{{feature}} planınıza dahil değil',
       body: 'Bu bölümün ayarlarını görebilirsiniz ancak değiştiremezsiniz. Düzenlemek için planınızı yükseltin.',
+      moreTitle: 'Bunlar mevcut planınızda yok',
     },
     smart: {
       title: 'Akıllı widget eylemleri',
@@ -12391,7 +12478,7 @@ const tr: TranslationKeys = {
         action: 'Buton eylemi',
         actions: {
           none: 'Buton yok', open_chat: 'Sohbeti aç', open_home: 'Ana sayfayı aç',
-          open_kb: 'Yardım merkezini aç', open_article: 'Bir yardım makalesini aç', open_url: 'Bir bağlantı aç',
+          open_kb: 'Yardım merkezini aç', open_article: 'Bir yardım makalesini aç', open_url: 'Bir bağlantı aç', start_flow: 'Adım adım akışı başlat',
         },
         url: 'Bağlantı adresi',
         urlInvalid: 'Geçerli bir http(s) bağlantısı girin.',
@@ -12621,7 +12708,7 @@ const tr: TranslationKeys = {
       colorInvalid: 'Rengi # ve altı rakam ya da harfle girin, örneğin #1A2B3C. Tamamlandığında kaydedilir.',
       languageAuto: 'Otomatik (ziyaretçinin dili)',
       languageAutoHint: 'Ziyaretçiler, platformda varsa tarayıcılarının dilini görür; yoksa {{language}}.',
-      replyTimeDefault: 'Genellikle birkaç dakika içinde yanıtlıyoruz',
+      replyTimeDefault: 'Ziyaretçiler ekibinizin çevrimiçi olup olmadığını görür',
       fabLabelPlaceholder: 'Örn: Size özel asistanınız',
       fabLabelPlaceholderIntl: 'Örn: Size özel asistanınız',
       colorsSection: 'Renkler',

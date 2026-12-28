@@ -59,6 +59,7 @@ import {
   type ChatTemplateLocale,
   type ChatTemplateOptions,
 } from '../../../../shared/chatTemplateCatalog';
+import { drawableTemplateOptions } from '@/components/app/widget/topicDraft';
 import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 /** The default names in every language, for the name fields' placeholders. */
@@ -81,8 +82,14 @@ interface Draft {
   templates: DraftTemplate[];
 }
 
+/** An option turned off or emptied again is the one never set: some templates carry it only while it says something. */
+function comparable(draft: Draft): string {
+  return JSON.stringify(draft, (key, value) =>
+    (key === 'queuePlace' && value === false) || (key === 'topics' && Array.isArray(value) && !value.length) ? undefined : value);
+}
+
 function sameDraft(a: Draft, b: Draft): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  return comparable(a) === comparable(b);
 }
 
 function draftOf(data: AdminWidgetCatalog): Draft {
@@ -149,7 +156,7 @@ export function WidgetCatalogSection({ poweredByBrand }: {
     const tpl = preview && draft ? draft.templates.find((x) => x.id === preview) : null;
     if (!tpl) return {};
     const keys = chatTemplateOptionKeys(tpl.id);
-    return { ...chatTemplateOptionDefaults(tpl.id), ...readTemplateOptions(tpl.options, keys) } as Record<string, unknown>;
+    return { ...chatTemplateOptionDefaults(tpl.id), ...readTemplateOptions(drawableTemplateOptions(tpl.options), keys) } as Record<string, unknown>;
   }, [preview, draft]);
 
   if (isLoading || (!draft && !error)) {
@@ -374,6 +381,8 @@ export function WidgetCatalogSection({ poweredByBrand }: {
                       onChange={(options) => update(tpl.id, { options })}
                       disabled={readOnly}
                       idPrefix={`catalog-${tpl.id}`}
+                      visitorLocale={previewLocale}
+                      booking="each"
                     />
                   </div>
                 )}
@@ -435,6 +444,7 @@ export function WidgetCatalogSection({ poweredByBrand }: {
                   onViewChange={setPreviewView}
                   templateId={previewed.id}
                   templateOptions={previewOptions}
+                  aiAnswers
                 />
               </div>
             </div>

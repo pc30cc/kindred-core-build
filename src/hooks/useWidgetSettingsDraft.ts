@@ -16,7 +16,11 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from '@/i18n';
 import { toast } from '@/hooks/use-toast';
 import { useUpdateWidgetSettings, WidgetSettingsSaveError } from '@/hooks/useWidgetSettings';
+import { visitorLanguageErrorText } from '@/hooks/useVisitorLanguages';
+import { widgetCatalogEn } from '@/i18n/widgetCatalog';
+import { homeCardsEn } from '@/i18n/widgetHome';
 import type { WidgetSettings } from '@/types/models';
+import { HOME_CARD_LIMITS } from '../../shared/widgetHomeCards';
 
 export type WidgetSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
@@ -26,12 +30,17 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 const FIELD_LABEL_KEYS: Record<string, string> = {
   brand_name: 'widgetPage.appearance.brandName',
   reply_time_text: 'widgetPage.preview.replyTimeLabel',
+  reply_time_estimate_enabled: 'replyEstimate.label',
+  home_cards: 'homeCards.title',
+  booking_url: 'widgetCatalog.booking.label',
   welcome_message: 'widget.welcomeMessage',
   placeholder_text: 'widgetPage.preview.inputPlaceholder',
   fab_label: 'widgetPage.appearance.fabLabel',
   primary_color: 'widget.primaryColor',
   availability_labels: 'widgetPage.availability.copyTitle',
   offline_message_localized: 'widgetPage.availability.offlineMessage',
+  widget_language: 'widgetPage.appearance.language',
+  widget_languages: 'widgetPage.appearance.language',
   business_hours: 'widgetPage.availability.hoursTitle',
   assignment_mode: 'widgetPage.behavior.assignmentMode',
   last_agent_routing_enabled: 'widgetPage.behavior.assignment.lastAgent',
@@ -40,6 +49,21 @@ const FIELD_LABEL_KEYS: Record<string, string> = {
   first_response_timeout_minutes: 'widgetPage.behavior.assignment.timeout',
   inactivity_close_hours: 'widgetPage.behavior.assignment.inactivityClose',
   visitor_reply_email: 'widgetPage.behavior.visitorReplyEmail',
+  call_actions_enabled: 'widgetCalls.actions',
+  call_screen_share_enabled: 'widgetCalls.share',
+  shop_cards_enabled: 'widgetShop.parts.products',
+  shop_cart_enabled: 'widgetShop.parts.cart',
+  shop_coupons_enabled: 'widgetShop.parts.coupons',
+  ticket_mode: 'widgetTickets.labels.mode',
+  ticket_form: 'widgetTickets.labels.form',
+  // Widget → Chat tools.
+  chat_menu_enabled: 'chatControls.parts.menu',
+  chat_window_enabled: 'chatControls.parts.window',
+  end_chat_enabled: 'chatControls.parts.end',
+  chat_export_enabled: 'chatControls.parts.export',
+  transcript_email_enabled: 'chatControls.parts.transcript',
+  rating_reminder_enabled: 'chatControls.parts.reminder',
+  rating_style: 'chatControls.rating.label',
   // Settings → Privacy requests → Visitor privacy (VisitorPrivacyCard).
   tracking_requires_consent: 'privacy.visitor.consentTitle',
   tracking_keep_query: 'privacy.visitor.keepQueryTitle',
@@ -52,6 +76,24 @@ export function widgetSaveErrorMessage(err: unknown, t: Translate): string {
   if (!e || e.code === 'network') return t(e ? 'widgetPage.save.errorNetwork' : 'widgetPage.save.errorGeneric');
   if (e.status === 401) return t('widgetPage.save.errorSession');
   if (e.code === 'plan_upgrade_required') return t('widgetPage.save.errorPlan');
+  if (e.code === 'entitlements_unavailable') return t('widgetPage.save.errorPlanUnread');
+  const languageText = visitorLanguageErrorText(t, e.code, e.language);
+  if (languageText) return languageText;
+  if (e.code === 'calls_migration_required') return t('widgetCalls.errors.calls_migration_required');
+  if (e.code === 'home_cards_migration_required') return t('homeCards.errors.home_cards_migration_required');
+  if (e.code === 'shop_migration_required') return t('widgetShop.errors.shop_migration_required');
+  if (e.code === 'tickets_migration_required') return t('widgetTickets.errors.tickets_migration_required');
+  if (e.code === 'chat_controls_migration_required') return t('chatControls.errors.chat_controls_migration_required');
+  if (e.code === 'visitor_email_disabled') return t('chatControls.errors.visitor_email_disabled');
+  if (e.code === 'reply_estimate_migration_required') return t('replyEstimate.migration');
+  // The booking link: before migration 461c, or an address the server does not take.
+  const bookingCode = e.code === 'booking_migration_required' ? e.code : e.issues.find((issue) => issue.path === 'booking_url')?.message ?? '';
+  if (Object.prototype.hasOwnProperty.call(widgetCatalogEn.booking.errors, bookingCode)) {
+    return t(`widgetCatalog.booking.errors.${bookingCode}` as Parameters<Translate>[0]);
+  }
+  if (e.code === 'invalid_home_cards' && Object.prototype.hasOwnProperty.call(homeCardsEn.problems, e.issues[0]?.message ?? '')) {
+    return t(`homeCards.problems.${e.issues[0].message}` as Parameters<Translate>[0], { max: HOME_CARD_LIMITS.cards });
+  }
   if (e.status === 400) {
     const field = e.issues[0]?.path.split('.')[0];
     const key = field ? FIELD_LABEL_KEYS[field] : undefined;

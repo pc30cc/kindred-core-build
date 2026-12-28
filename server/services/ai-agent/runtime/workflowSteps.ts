@@ -6,6 +6,8 @@
  */
 
 import { RUNTIME_ACTION_NAMES } from '../../../../shared/aiWorkflows.js';
+import { labelItemId } from '../../contentTranslation/hash.js';
+import { originalOf, type MapOriginal } from '../../contentTranslation/originals.js';
 
 /** A step as it was stored: one of several shapes, no field certain. */
 type StoredStep = Record<string, unknown>;
@@ -135,13 +137,49 @@ function buildPayload(step: StoredStep, actionType: string): Record<string, unkn
   return base;
 }
 
-/** The steps as they are stored: the editor's names become the runtime's. */
+/** The steps as they are stored: the editor's names become the runtime's, and a text gets its id. */
 export function stepsToStore<T>(steps: T[]): T[] {
-  return steps.map((step) => {
+  return stepsWithIds(steps.map((step) => {
     const action = (step as { action?: { type?: unknown } | null } | null)?.action;
     const name = action && typeof action === 'object' ? RUNTIME_ACTION_NAMES[String(action.type)] : undefined;
     return name ? { ...step, action: { ...action, type: name } } : step;
+  }));
+}
+
+/** Each message and question with its id: the editor keeps it, so a translation stays with its step through an edit. */
+export function stepsWithIds<T>(steps: T[]): T[] {
+  const ids = new Map(workflowTexts(steps).map((text) => [text.stepIndex, text.id]));
+  return steps.map((step, index) => (ids.has(index) ? { ...step, id: ids.get(index) } : step));
+}
+
+const STEP_ID = /^[A-Za-z0-9_-]{1,40}$/;
+
+export interface WorkflowText {
+  stepIndex: number;
+  /** The step's own; one stored before steps had any is known by its text until it is saved again. */
+  id: string;
+  /** The text's name among the workflow's translations. */
+  field: string;
+  original: MapOriginal;
+}
+
+/** What a workflow's messages and questions say when nothing fits the visitor better: what their translations are made from. */
+export function workflowTexts(stepsJson: unknown): WorkflowText[] {
+  const texts = normalizeWorkflowSteps(stepsJson).flatMap(({ actionType, payload, raw, stepIndex }) => {
+    if (actionType !== 'send_message' && actionType !== 'ask_question') return [];
+    const { translations, ...said } = payload;
+    const original = originalOf(translations, ['en'], pickStepMessage(said, undefined));
+    return original ? [{ stepIndex, original, id: String(raw?.id ?? '') }] : [];
   });
+  const taken = new Set<string>();
+  const take = (id: string): boolean => STEP_ID.test(id) && !taken.has(id) && !!taken.add(id);
+  // The stored ones first: of two steps with one id, the first keeps it.
+  for (const text of texts.filter((t) => !take(t.id))) {
+    const made = labelItemId(text.original.source);
+    text.id = made;
+    for (let n = 2; !take(text.id); n += 1) text.id = `${made}-${n}`;
+  }
+  return texts.map((text) => ({ ...text, field: `s.${text.id}` }));
 }
 
 /** A message or question stored under the editor's name (shared/aiWorkflows.ts). */

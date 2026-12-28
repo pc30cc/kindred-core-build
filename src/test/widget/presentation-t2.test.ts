@@ -41,7 +41,7 @@ const escapeHtml = (v: unknown) => String(v == null ? '' : v).replace(/[&<>"']/g
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
 
 const FA: Record<string, string> = {
-  homeGreeting: 'سلام 👋', homeReplyFast: 'معمولاً در چند دقیقه پاسخ می‌دهیم', homeReplySlow: 'به‌محض بازگشت پاسخ می‌دهیم',
+  homeGreeting: 'سلام 👋', homeReplySlow: 'به‌محض بازگشت پاسخ می‌دهیم',
   help: 'مرکز راهنما', wyNewConversation: 'گفتگوی جدید', you: 'شما', wyStatusOpen: 'باز', wyStatusResolved: 'حل شده',
   email: 'ایمیل', name: 'نام', phone: 'شماره تلفن', searchKb: 'جستجو در مقالات...', intro: 'سوالی دارید؟',
 };
@@ -830,7 +830,7 @@ describe('t2: the chat bar names the workspace, the operator answering small und
     expect(bar({ operator: SARA }, { config: { workspaceName: '' } })).toMatchObject({ nm: 'سارا', st: 'آنلاین', dot: true });
     expect(bar({ operator: SARA, typing: true }, { config: { workspaceName: '' } })).toMatchObject({ nm: 'سارا', st: 'در حال نوشتن', cls: 'st typ' });
     expect(bar({ operator: SARA }, { config: { workspaceName: 'سارا' } })).toMatchObject({ nm: 'سارا', st: 'آنلاین', dot: true });
-    expect(bar({ operator: null })).toMatchObject({ nm: 'فروشگاه نیلوفر', st: FA.homeReplyFast, dot: false });
+    expect(bar({ operator: null })).toMatchObject({ nm: 'فروشگاه نیلوفر', st: 'آنلاین', dot: false });
     expect(bar({ operator: null, online: false })).toMatchObject({ nm: 'فروشگاه نیلوفر', cls: 'st off' });
   });
 
@@ -854,7 +854,7 @@ describe('t2: the chat bar names the workspace, the operator answering small und
     expect(words({ operator: SARA, typing: true })).toEqual(['سارا']);
     expect(words({ operator: SARA, online: false })).toEqual(['سارا']);
     expect(words({ operator: SARA }, { config: { workspaceName: '' } })).toEqual(['آنلاین']);
-    expect(words({ operator: null })).toEqual([FA.homeReplyFast]);
+    expect(words({ operator: null })).toEqual(['آنلاین']);
     expect(words({ operator: null, online: false })).toEqual(['آفلاین؛ پاسخ همین‌جا']);
     // Typing: the name first, then the three dots.
     const typ = bar({ operator: SARA, typing: true }).h.querySelector('.st.typ')!;
@@ -884,7 +884,7 @@ describe('t2: the thread and the composer after the owner\'s screenshots (2026-1
 
   it('shows a message\'s actions only on the line hovered, tapped or reached by a key; hidden, a touch screen\'s taps pass them', () => {
     expect(rule(T2_CSS, '.msg-actions')).toContain('opacity: 0; transition: opacity .15s;');
-    expect(T2_CSS).toContain('.msg-line:hover > .msg-actions, .msg-actions:focus-within { opacity: 1; pointer-events: auto; }');
+    expect(T2_CSS).toContain('.msg-line:hover > .msg-actions, .is-on > .msg-actions, .msg-actions:focus-within { opacity: 1; pointer-events: auto; }');
     // A mouse finds them where they are drawn (they hover their line); only
     // a touch screen's taps go through them while they are hidden.
     expect(rule(T2_CSS, '.msg-actions')).not.toContain('pointer-events');
@@ -1027,6 +1027,18 @@ describe('t2: review fixes', () => {
     }
   });
 
+  it('a reply line the owner emptied stays empty in both headers; the online word stands only where there is none', () => {
+    const lines = (replyTimeText?: string) => {
+      const r = make({ locale: 'en', config: { replyTimeText, availability: { state: 'online' } } });
+      return [r.prechatFormHtml(IDENTITY(['name']), {}, 'en'), r.chatHeaderHtml({ online: true, back: 'home' })]
+        .map((html) => parse(html).querySelector('.st')?.textContent ?? '');
+    };
+    expect(lines('')).toEqual(['', '']);
+    expect(lines('  ')).toEqual(['', '']);
+    expect(lines('Within the hour')).toEqual(['Within the hour', 'Within the hour']);
+    expect(lines()).toEqual(["We're online", 'Online']);
+  });
+
   it('an away pre-contact form makes no reply-time promise, and a phone-only contact gets no e-mail promise', () => {
     const promise = 'معمولاً در ۲ دقیقه پاسخ می‌دهیم';
     const status = (availability?: Vm) => parse(make({ config: { replyTimeText: promise, availability } })
@@ -1125,15 +1137,15 @@ describe('t2: review fixes', () => {
 describe('t2: its extras (presentation-t2-x.js)', () => {
 
   it('registers as the renderer\'s extras, with the renderer\'s id and contract version', () => {
-    expect(T2_X_SRC).toContain("window.__gs_mod_extras = { id: 't2', v: 3, create: create };");
-    expect(T2_SRC).toContain("mod.id !== 't2' || mod.v !== 3");
+    expect(T2_X_SRC).toContain("window.__gs_mod_extras = { id: 't2', v: 4, create: create };");
+    expect(T2_SRC).toContain("mod.id !== 't2' || mod.v !== 4");
   });
 
   it('takes only its own file: another template\'s, another version or no module is refused', () => {
     const extend = make().extend as unknown as (m: unknown, dry?: boolean) => number;
     const mod = extrasModule();
-    // v2 is the extras before one conversation (no history item, no past bar).
-    for (const bad of [null, {}, { ...mod, id: 't1' }, { ...mod, v: 2 }, { ...mod, v: 4 }, { id: 't2', v: 3 }]) expect(extend(bad)).toBe(0);
+    // v2 is the extras before one conversation (no history item, no past bar), v3 the ones whose menu drew an item it did not know as the transcript.
+    for (const bad of [null, {}, { ...mod, id: 't1' }, { ...mod, v: 2 }, { ...mod, v: 3 }, { ...mod, v: 5 }, { id: 't2', v: 4 }]) expect(extend(bad)).toBe(0);
     expect(extend(mod, true)).toBe(1);
     // Nothing was asked for before: taken, no repaint; taken again: the same.
     expect(extend(mod)).toBe(1);

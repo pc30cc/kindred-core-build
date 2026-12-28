@@ -34,6 +34,8 @@ import type { OperatorEventPayload } from '@/realtime/types';
 import { rtDebug, rtWarn } from '@/realtime/debug';
 import { invalidateThrottled } from '@/realtime/invalidationThrottle';
 import { refreshConversations } from '@/hooks/inboxListCache';
+import { threadTranslationKey } from '@/lib/translation-api';
+import { TRANSLATION_SETTINGS_EVENT } from '../../shared/messageTranslation';
 import { applyReactionsToThread, applySeenToThread } from '@/hooks/useConversations';
 
 /**
@@ -104,6 +106,9 @@ export function useInboxRealtime(opts: InboxRealtimeOptions) {
       ) {
         // Phase 2 — operator AI suggestion card refresh
         invalidateThrottled(queryClient, ['ai-agent', 'conv-suggestions', conversationId]);
+      } else if (kind === TRANSLATION_SETTINGS_EVENT) {
+        // Translation was turned on or off here, or the visitor's language chosen.
+        invalidateThrottled(queryClient, threadTranslationKey(workspaceId, conversationId));
       } else if (kind === 'message_reactions') {
         // A reaction (the visitor's, or a teammate's): its counts are put on
         // the message held (an older page's too, which the refresh below
@@ -174,7 +179,11 @@ export function useInboxRealtime(opts: InboxRealtimeOptions) {
     }, {
       whileNotLive: {
         everyMs: NOT_LIVE_READ_MS,
-        read: () => invalidateThrottled(queryClient, ['messages', conversationId], MESSAGES_WINDOW_MS),
+        read: () => {
+          invalidateThrottled(queryClient, ['messages', conversationId], MESSAGES_WINDOW_MS);
+          // Read only where the plan has translation (nobody asks for it otherwise).
+          invalidateThrottled(queryClient, threadTranslationKey(workspaceId, conversationId));
+        },
       },
     });
     const leaveInbox = keepSubscribed(workspaceId, inboxChannel, {

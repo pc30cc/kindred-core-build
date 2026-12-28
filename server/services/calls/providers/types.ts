@@ -5,6 +5,7 @@
  * interface; resolveCallProvider() returns the right impl at runtime.
  */
 import type { ServerConfig } from '../../../config.js';
+import type { CallRoom } from '../../../../shared/callScreenShare.js';
 
 /**
  * Call provider identifiers.
@@ -77,6 +78,13 @@ export interface ParticipantTokenInput {
   canSubscribe: boolean;
   canPublishData: boolean;
   ttlSeconds?: number;
+  /**
+   * What everyone in the room reads of this participant beside their name
+   * (`participant.attributes`); they cannot change it. Never an id, a name or
+   * an address: today only what their client can do with a shown screen
+   * (shared/callScreenShare.ts shareAttributes).
+   */
+  attributes?: Readonly<Record<string, string>>;
 }
 
 export interface ParticipantTokenResult {
@@ -129,7 +137,28 @@ export interface CallProvider {
    */
   listRoomIdentities?(config: ServerConfig, providerRoomId: string): Promise<string[]>;
 
-  /** Mint a participant join token. */
+  /**
+   * The people connected to a room now, with what their clients can do and
+   * whether they show a screen; a recorder, a bot and a hidden participant are
+   * no people. Beside them, whether a recorder is there. Empty when the room
+   * is gone; throws when it could not be asked.
+   */
+  listRoomParticipants?(config: ServerConfig, providerRoomId: string): Promise<CallRoom>;
+
+  /**
+   * Let one connected participant publish their screen, or take that back; a
+   * screen they publish then leaves the room at once. Camera, microphone and
+   * the rest of their rights stay as they are. False when they are not in the
+   * room (nobody to let, or nothing left to take back); throws when it could
+   * not be asked. Optional, with listRoomParticipants: without both no screen
+   * is offered (screenShareGate.ts sharesScreens).
+   */
+  setScreenShareGrant?(config: ServerConfig, providerRoomId: string, identity: string, allowed: boolean): Promise<boolean>;
+
+  /**
+   * Mint a participant join token. It publishes a camera and a microphone
+   * only: a screen is setScreenShareGrant's to allow.
+   */
   createParticipantToken(
     config: ServerConfig,
     input: ParticipantTokenInput,

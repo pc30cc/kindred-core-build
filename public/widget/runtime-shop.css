@@ -1,0 +1,67 @@
+/*
+ * Product cards and the coupon card (runtime-shop.js), in every template: the
+ * colours and corners are the template's own properties, whichever set it has.
+ * Requested only once a message has a card (config.shop.styleUrl).
+ */
+.gs-shop {
+  --gp-ink: var(--ink, var(--wy-text, #1f2937));
+  --gp-soft: var(--ink-3, var(--wy-muted, #5b6472));
+  --gp-line: var(--line-2, var(--wy-border, #d5dae1));
+  --gp-a: var(--a, var(--wy-accent, #2563eb));
+  --gp-on: var(--on-a, var(--wy-on-accent, var(--gs-on-primary, #fff)));
+  --gp-bad: var(--bad, #d13438);
+  --gp-r: var(--wy-radius-md, 12px);
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  text-align: start;
+  color: var(--gp-ink);
+}
+.gs-shop [hidden] { display: none !important; }
+.gs-shop p { margin: 0; overflow-wrap: anywhere; }
+.gs-shop .gp-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.gs-shop :is(.gp-card, .gp-coupon) { box-sizing: border-box; min-width: 0; padding: 12px; border: 1px solid var(--gp-line); border-radius: var(--gp-r); background: #fff; }
+.gs-shop .gp-card { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; }
+.gs-shop .gp-pic { display: grid; place-items: center; width: 72px; height: 72px; border-radius: 8px; overflow: hidden; background: #f3f4f6; color: var(--gp-soft); }
+.gs-shop .gp-pic img { width: 100%; height: 100%; object-fit: contain; }
+.gs-shop .gp-pic svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+.gs-shop :is(.gp-body, .gp-coupon) { display: grid; gap: 4px; align-content: start; justify-items: start; min-width: 0; }
+.gs-shop :is(.gp-choose, .gp-say, .gp-row) { grid-column: 1 / -1; min-width: 0; }
+.gs-shop :is(.gp-choose, .gp-fields) { display: grid; gap: 12px; }
+.gs-shop .gp-choose { padding-top: 12px; border-top: 1px solid var(--gp-line); }
+.gs-shop .gp-choose[inert] { opacity: .65; }
+.gs-shop .gp-fields:empty { display: none; }
+/* Without words it takes no room and stays in the tree: a screen reader hears them come. */
+.gs-shop .gp-say:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+.gs-shop :is(.gp-name, .gp-price) { font-weight: 600; }
+.gs-shop .gp-terms { white-space: pre-line; }
+.gs-shop :is(.gp-note, .gp-was, .gp-say) { font-size: 12.5px; color: var(--gp-soft); }
+.gs-shop .gp-say { color: inherit; }
+.gs-shop .gp-bad { font-weight: 600; color: var(--gp-bad); }
+.gs-shop .gp-f { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.gs-shop .gp-l { padding: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.gs-shop .gp-c {
+  box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; margin: 0; padding: 8px 12px; border: 1px solid var(--gp-line); border-radius: var(--gp-r);
+  background: #fff; font: inherit; color: inherit;
+}
+.gs-shop [aria-invalid] { border-color: var(--gp-bad); }
+.gs-shop fieldset[aria-invalid] { outline: 1px solid var(--gp-bad); outline-offset: 4px; }
+.gs-shop .gp-p { display: flex; align-items: center; gap: 10px; min-height: 44px; overflow-wrap: anywhere; cursor: pointer; }
+.gs-shop .gp-p > * { min-width: 0; }
+.gs-shop .gp-p input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--gp-a); }
+.gs-shop .gp-step { display: flex; gap: 8px; }
+.gs-shop .gp-step .gp-c { width: 72px; text-align: center; }
+.gs-shop .gp-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.gs-shop .gp-code { max-width: 100%; padding: 6px 12px; border: 1px dashed var(--gp-line); border-radius: 8px; font: inherit; font-weight: 600; overflow-wrap: anywhere; user-select: all; }
+.gs-shop .gp-b {
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 44px; min-height: 44px; max-width: 100%; margin: 0; padding: 8px 14px;
+  border: 1px solid var(--gp-a); border-radius: var(--gp-r); background: #fff; font: inherit; font-weight: 600; text-align: center; text-decoration: none; overflow-wrap: anywhere;
+  color: var(--gp-ink); cursor: pointer;
+}
+.gs-shop .gp-main { background: var(--gp-a); color: var(--gp-on); }
+.gs-shop [aria-disabled] { opacity: .5; cursor: default; }
+.gs-shop :is(a, button, input, select, .gp-choose, .gp-say):focus-visible { outline: 2px solid var(--gp-a); outline-offset: 2px; }
+/* In the thread (Core's host). */
+[data-gs-shop] { min-width: 0; margin: 8px 0; }

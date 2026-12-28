@@ -5,20 +5,21 @@
  * widget.ts with the real ownership check, rate limits, rating and
  * transcript services) over HTTP, in one process. The data layer is the
  * in-memory one of the server tests (src/test/conversations/fakeServiceDb.ts);
- * the effective template, the email service, the timeline and the realtime
- * publisher are stand-ins, as there.
+ * the effective template, the plan, the email service, its suppression list,
+ * the timeline and the realtime publisher are stand-ins, as there.
  *
  * What it proves is that the two sides agree, field by field:
  *  - the inbox's close (recordConversationClosed) writes the row whose
  *    envelope (realtime), /history and /poll rows runtime.js keeps for every
  *    template and rates under (metadata.kind, operator_name, agent_name);
  *  - Core's rating requests (runtime.js: GET …/csat?workspace_id=, POST
- *    …/csat {workspace_id, closed_id, rating, comment}) and runtime-late.js's
- *    transcript (POST …/transcript {workspace_id, locale, tz}) are what the
- *    routes read, and every answer
- *    the routes give (200, 409 already_rated / not_ratable, 403, 429
- *    rate_limited / limit_reached) is read as the state the card or the
- *    menu then shows;
+ *    …/csat {workspace_id, closed_id, rating, comment}) and the transcript
+ *    runtime-late.js offers and runtime-menu.js asks about first (POST
+ *    …/transcript {workspace_id, confirm, locale, tz}) are what the routes
+ *    read, and every answer
+ *    the routes give (200, 409 already_rated / not_ratable /
+ *    recipient_changed, 403, 429 rate_limited / limit_reached) is read as the
+ *    state the card, the question or the menu then shows;
  *  - both sides pick the same closure: the newest closed line with only
  *    system rows after it (conversationClosedNotice.ts latestClosedRow);
  *  - a 403 the widget cannot cure names its code, so fetchWith does not
@@ -31,6 +32,8 @@ import type { AddressInfo } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { createFakeServiceDb, fakeServiceClient, type FakeServiceDb, type Row } from '../conversations/fakeServiceDb';
 import { boot, click, flush, resetWindow, typeInto, type ApiAnswer, type BootOptions } from './coreFeaturesHarness';
+import { transcriptClaim } from './controls/transcriptClaim';
+import { CONTROL_WORDS } from '../../../shared/widgetControlsWords';
 
 type Next = () => void;
 const state = vi.hoisted(() => ({
@@ -45,6 +48,12 @@ vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeServ
 // The transcript by email as it comes back once visitor email is switched on
 // (shared/visitorEmail.ts; off since 2026-10-21, see visitorEmailSwitch.test.ts).
 vi.mock('../../../shared/visitorEmail.js', () => ({ VISITOR_EMAIL_FEATURES_ENABLED: true, VISITOR_EMAIL_TEMPLATE_OPTIONS: ['transcriptEmail'] }));
+// The transcript has a plan key and a switch of its own (migration 465): this workspace has both.
+vi.mock('../../../server/services/widget/entitlements.js', async (orig) => ({
+  ...(await orig<typeof import('../../../server/services/widget/entitlements.js')>()),
+  resolveWidgetCapability: async (_c: unknown, _ws: string, key: string) => key === 'widget_transcript_email',
+}));
+vi.mock('../../../server/services/email/suppressions.js', () => ({ isEmailSuppressed: async () => false }));
 // The visitor's signed cookie: always visitor-1's (the widget's own browser).
 vi.mock('../../../server/services/widget/visitorIdentity.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/services/widget/visitorIdentity.js')>()),
@@ -227,6 +236,18 @@ async function widget(cid: string, opts: BootOptions & { messages?: Array<Record
   await flush(5);
   return h;
 }
+/** /config of a workspace that offers the transcript by email (its plan, its switch and the platform's). */
+const WITH_MAIL = {
+  workspaceId: WS,
+  controls: { menu: false, window: false, end: false, export: false, transcript: true, words: CONTROL_WORDS.fa, styleUrl: 'https://cdn.test/widget/runtime-menu.abc.css' },
+};
+/** The stylesheet of runtime-menu.js has come (jsdom loads none). */
+async function styled(h: ReturnType<typeof boot>) {
+  await until(() => h.shadow.querySelector('link[data-gs-part]'));
+  h.shadow.querySelectorAll('link[data-gs-part]').forEach((l) => l.dispatchEvent(new Event('load')));
+  await flush(5);
+}
+const sheet = (h: ReturnType<typeof boot>) => h.q('[data-chat-sheet="transcript"]');
 const sentTo = (path: string) => received.filter((r) => r.path.split('?')[0].endsWith(path));
 const card = (h: ReturnType<typeof boot>) => h.q('[data-csat]');
 
@@ -240,6 +261,9 @@ beforeEach(() => {
   let last = 0;
   state.db.now = () => { last = Math.max(Date.now(), last + 1); return new Date(last).toISOString(); };
   state.db.tables.profiles = [{ id: SARA, full_name: 'سارا', avatar_storage_key: null }];
+  state.db.tables.widget_settings = [{ workspace_id: WS, transcript_email_enabled: true }];
+  state.db.rpc = (fn, args) => (fn === 'visitor_transcript_claim' ? transcriptClaim(state.db, args) : { data: null, error: null });
+  vi.stubEnv('PLATFORM_SIGNING_SECRET', 'after-chat-server-signing-secret-0123456789');
   state.template = 't2';
   state.options = {};
   state.sent.length = 0;
@@ -248,12 +272,13 @@ beforeEach(() => {
   refreshes = 0;
   __resetWidgetRateLimitsForTests();
 });
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 describe('the closed line: the inbox\'s close reaches the widget as the row it draws and rates', () => {
   it('live: the published envelope is kept, drawn, asked about with the exact GET, rated with the exact POST; the server stores that closure\'s rating', async () => {
     const cid = answered();
-    const h = await widget(cid);
+    const h = await widget(cid, { config: WITH_MAIL });
+    await styled(h);
     expect(card(h)).toBeNull();
 
     const closed = await closeFromInbox(cid);
@@ -467,34 +492,72 @@ describe('the server\'s refusals, as the card shows them', () => {
 });
 
 describe('the transcript by email, from the card and from the menu', () => {
-  it('the card\'s link: POST {workspace_id, locale, tz}; the mail to the contact\'s own address; the masked address on the card', async () => {
+  it('the card\'s link asks about the masked address; only the "yes" posts {workspace_id, confirm, locale, tz}; the mail to the contact\'s own address', async () => {
     const cid = answered();
     await closeFromInbox(cid);
-    const h = await widget(cid);
+    const h = await widget(cid, { config: WITH_MAIL });
+    await styled(h);
     await until(() => h.q('[data-csat-transcript]'));
     click(h.q('[data-csat-transcript]'));
+    expect(sheet(h)!.textContent).toContain('متن گفتگو به a•••@example.com فرستاده شود؟');
+    expect(sheet(h)!.querySelector('b[dir="ltr"]')!.textContent).toBe('a•••@example.com');
+    // "No" sends nothing, and the link is there to be asked again.
+    click(h.q('[data-sheet-keep]'));
+    await flush(10);
+    expect(sheet(h)).toBeNull();
+    expect(sentTo('/transcript')).toEqual([]);
+
+    click(h.q('[data-csat-transcript]'));
+    click(h.q('[data-sheet-go]'));
     await until(() => h.q('[data-csat] p.lnk2[role="status"]'));
 
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     expect(sentTo('/transcript')).toEqual([{
-      method: 'POST', path: `/api/widget/conversations/${cid}/transcript`, body: { workspace_id: WS, locale: 'fa', tz },
+      method: 'POST', path: `/api/widget/conversations/${cid}/transcript`, body: { workspace_id: WS, confirm: expect.any(String), locale: 'fa', tz },
     }]);
     expect(state.sent).toEqual([expect.objectContaining({ to: 'ali.r@example.com', templateSlug: 'visitor_conversation_transcript', locale: 'fa' })]);
     expect(h.q('[data-csat] p.lnk2[role="status"]')!.textContent).toBe('متن گفتگو به a•••@example.com فرستاده شد');
     expect(h.q('[data-csat] p.lnk2 b[dir="ltr"]')!.textContent).toBe('a•••@example.com');
+    expect(h.q('[data-sheet-say]')!.textContent).toBe('متن گفتگو به a•••@example.com فرستاده شد');
+  });
+
+  it('the address became another one after the question: 409 recipient_changed asks about the new one, and the mail goes there', async () => {
+    const cid = answered();
+    await closeFromInbox(cid);
+    const h = await widget(cid, { config: WITH_MAIL });
+    await styled(h);
+    await until(() => h.q('[data-csat-transcript]'));
+    click(h.q('[data-csat-transcript]'));
+    // The team corrects it in the panel while the question stands.
+    state.db.tables.contacts[0].email = 'niloo.k@example.com';
+    click(h.q('[data-sheet-go]'));
+    await until(() => (h.q('[data-sheet-say]')!.textContent || '').includes('n•••@example.com'));
+    expect(h.q('[data-sheet-say]')!.textContent).toBe('نشانی ایمیل شما عوض شده است. متن گفتگو به n•••@example.com فرستاده شود؟');
+    expect(state.sent).toEqual([]);
+
+    click(h.q('[data-sheet-go]'));
+    await until(() => h.q('[data-csat] p.lnk2[role="status"]'));
+    expect(state.sent.map((m) => m.to)).toEqual(['niloo.k@example.com']);
+    const [first, second] = sentTo('/transcript').map((r) => (r.body as { confirm: string }).confirm);
+    expect(second).not.toBe(first);
+    expect(refreshes).toBe(0);
   });
 
   it('asked again within 10 minutes (a reload): 429 rate_limited: not sent, try again; the limit reached in another tab: the final line', async () => {
     const cid = answered();
     await closeFromInbox(cid);
-    const send = () => request('POST', `/api/widget/conversations/${cid}/transcript`, JSON.stringify({ workspace_id: WS, locale: 'fa', tz: 'Asia/Tehran' }));
+    const { transcript } = await get(`/api/widget/conversations/${cid}/csat?workspace_id=${WS}`) as { transcript: { confirm: string } };
+    const send = () => request('POST', `/api/widget/conversations/${cid}/transcript`, JSON.stringify({ workspace_id: WS, confirm: transcript.confirm, locale: 'fa', tz: 'Asia/Tehran' }));
     expect((await send()).status).toBe(200);
 
-    const h = await widget(cid);
+    const h = await widget(cid, { config: WITH_MAIL });
+    await styled(h);
     await until(() => h.q('[data-csat-transcript]'));
     click(h.q('[data-csat-transcript]'));
+    click(h.q('[data-sheet-go]'));
     await until(() => sentTo('/transcript').length === 2 && h.q('[data-csat-transcript]:not([disabled])'));
     expect(h.q('[data-csat-transcript]')!.textContent).toBe('ارسال نشد · تلاش دوباره');
+    expect(h.q('[data-sheet-say]')!.textContent).toBe('ارسال متن گفتگو ممکن نشد');
 
     // Two more were sent meanwhile (the 10 minutes are long past for them):
     // the third one was the last.
@@ -503,7 +566,7 @@ describe('the transcript by email, from the card and from the menu', () => {
     ledger.push({ id: randomUUID(), workspace_id: WS, conversation_id: cid, status: 'sent', created_at: new Date(Date.now() - 30 * 60_000).toISOString() });
     ledger.push({ id: randomUUID(), workspace_id: WS, conversation_id: cid, status: 'sent', created_at: new Date(Date.now() - 20 * 60_000).toISOString() });
     __resetWidgetRateLimitsForTests();
-    click(h.q('[data-csat-transcript]'));
+    click(h.q('[data-sheet-go]'));
     await until(() => h.q('[data-csat] p.lnk2[role="status"]'));
     expect(h.q('[data-csat] p.lnk2[role="status"]')!.textContent).toBe('ارسال متن گفتگو ممکن نشد');
     // Three requests (the first one sent; 429 rate_limited; 429 limit_reached), one mail.
@@ -511,11 +574,12 @@ describe('the transcript by email, from the card and from the menu', () => {
     expect(state.sent).toHaveLength(1);
   });
 
-  it('t1\'s menu: GET offers the item, POST sends it; 403 transcript_disabled names its code (no token refresh)', async () => {
+  it('t1\'s menu: GET offers the item, the "yes" sends it; 403 transcript_disabled names its code (no token refresh)', async () => {
     state.template = 't1';
     const cid = answered();
     message(cid, 'agent', 'خواهش می‌کنم!');
-    const h = await widget(cid, { renderer: 't1' });
+    const h = await widget(cid, { renderer: 't1', config: WITH_MAIL });
+    await styled(h);
     await until(() => h.q('[data-chat-menu-toggle]'));
     click(h.q('[data-chat-menu-toggle]'));
     await until(() => h.q('[data-chat-menu-action="transcript"]'));
@@ -524,7 +588,9 @@ describe('the transcript by email, from the card and from the menu', () => {
     // The owner turned it off after the menu offered it.
     state.options = { transcriptEmail: false };
     click(h.q('[data-chat-menu-action="transcript"]'));
-    await until(() => h.q('[data-chat-menu-action="transcript"][aria-disabled="true"]'));
+    click(h.q('[data-sheet-go]'));
+    await until(() => h.q('[data-chat-menu-action="transcript"][aria-disabled="true"]') && sentTo('/transcript').length === 1);
+    await until(() => h.q('[data-sheet-say]')!.textContent === 'ارسال متن گفتگو ممکن نشد');
     expect(sentTo('/transcript')).toHaveLength(1);
     expect(refreshes).toBe(0);
     expect(state.sent).toEqual([]);

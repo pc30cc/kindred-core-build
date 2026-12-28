@@ -193,6 +193,8 @@ export interface ParticipantTokenRequest {
   participantId: string;
   /** What the room shows; for a member, their own profile name or empty. */
   displayName: string | undefined;
+  /** What the room reads of this client beside the name (screenShare.ts shareForToken). */
+  attributes?: Readonly<Record<string, string>>;
   ttlSeconds?: number;
   /** The caller's own request: its country decides whether the relay is in the answer. */
   req?: Request;
@@ -244,6 +246,7 @@ export async function issueParticipantToken(
       canSubscribe: true,
       canPublishData: true,
       ttlSeconds: request.ttlSeconds,
+      ...(request.attributes ? { attributes: request.attributes } : {}),
     });
   } catch (mintErr) {
     const mapped = callErrorFromUnknown(mintErr, {

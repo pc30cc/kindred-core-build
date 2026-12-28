@@ -8,18 +8,26 @@
  * templateCardVisible). A plan without the Appearance editor sees the choice
  * disabled, with the upgrade hint. The pick and the options go through the
  * page's draft (the live preview follows at once) and the ordinary settings
- * PATCH.
+ * PATCH, except the examples of the platform's own workspace: those stay in
+ * the draft until Save, and Undo puts back what was there.
  */
+import { useState, type ReactNode } from 'react';
 import * as RadioGroupPrimitive from '@radix-ui/react-radio-group';
-import { Check, Info, LayoutTemplate } from 'lucide-react';
+import { Check, Info, LayoutTemplate, Sparkles } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { templateDescription, templateDisplayName, templateFeatureLine } from '@/lib/widgetTemplateNames';
+import type { TemplateOptionsPlan } from '../../../../shared/visitorWidgetPlanKeys';
 import type { WorkspaceWidgetCatalog } from '@/hooks/useWidgetCatalog';
+import type { FlowOffer } from '@/features/widgetFlows/flowOffer';
 import { TemplateSketch } from './TemplateSketch';
-import { TemplateOptionsFields } from './TemplateOptionsFields';
+import { TemplateOptionsFields, type TopicBooking } from './TemplateOptionsFields';
 import { chatTemplateOptionKeys, readTemplateOptions, type ChatTemplateOptions } from '../../../../shared/chatTemplateCatalog';
 
 export interface TemplateChoiceCardProps {
@@ -32,13 +40,34 @@ export interface TemplateChoiceCardProps {
   draftOptions: unknown;
   /** The plan allows customising the appearance (widget_appearance). */
   planAllows: boolean;
+  /** What the plan gives of the options with a key of their own. */
+  plan: TemplateOptionsPlan;
   /** A pick, stored as picked (the default's id too: it then stays when the default moves). */
   onChoose: (id: string) => void;
   onOptionsChange: (next: ChatTemplateOptions) => void;
+  /** An option is not one that can be saved (a page address): the drafted options wait. */
+  optionsUnsaved?: boolean;
+  /** The visitors' language (what a label nobody wrote reads). */
+  visitorLocale?: string;
+  /** Where "book a time" goes here, and the field of the workspace's own link; none from an older backend. */
+  booking?: TopicBooking | null;
+  bookingField?: ReactNode;
+  /** The guided flows a topic can start. */
+  flows?: FlowOffer;
+  /** The links to the translations of what is written here. */
+  translations?: { topics: ReactNode; askExamples: ReactNode };
+  /** "Fill with examples" (shared/widgetStarterPresets.ts), only in the platform's own workspace. */
+  examples?: {
+    /** The examples are in the draft and wait for Save or Undo. */
+    pending: boolean;
+    onFill: () => void;
+    onSave: () => void;
+    onUndo: () => void;
+  } | null;
 }
 
 export function TemplateChoiceCard({
-  view, effectiveId, draftId, draftOptions, planAllows, onChoose, onOptionsChange,
+  view, effectiveId, draftId, draftOptions, planAllows, plan, onChoose, onOptionsChange, optionsUnsaved, visitorLocale, booking, bookingField, flows, translations, examples,
 }: TemplateChoiceCardProps) {
   const { t } = useTranslation();
   const locked = !planAllows || !view.planAllowsChoice;
@@ -64,6 +93,12 @@ export function TemplateChoiceCard({
     if (Array.isArray(raw.topics)) ownOptions.topics = raw.topics;
     if (Array.isArray(raw.askExamples)) ownOptions.askExamples = raw.askExamples;
   }
+  const [asking, setAsking] = useState(false);
+  const optionKeys = effective ? chatTemplateOptionKeys(effective.id) : [];
+  const takesExamples = optionKeys.includes('topics') || optionKeys.includes('askExamples');
+  // What the examples would replace: this form's rows, the platform's defaults included.
+  const filled = (['topics', 'askExamples'] as const).some((key) =>
+    optionKeys.includes(key) && ((ownOptions[key] ?? effective?.options[key] ?? []) as unknown[]).length > 0);
 
   return (
     <Card className="card-elevated" data-tpl-card>
@@ -141,20 +176,57 @@ export function TemplateChoiceCard({
         )}
         {locked && <p className="text-[11px] text-primary">{t('plan.locked.upgradeHint')}</p>}
 
-        {effective && !locked && chatTemplateOptionKeys(effective.id).length > 0 && (
+        {effective && !locked && optionKeys.length > 0 && (
           <div className="space-y-3 rounded-lg border border-border/70 p-3">
-            <p className="text-xs font-medium">{t('widgetCatalog.workspace.settings')}</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-medium">{t('widgetCatalog.workspace.settings')}</p>
+              {examples && !examples.pending && takesExamples && (
+                <Button type="button" variant="outline" size="sm" className="h-8" title={t('widgetCatalog.workspace.examplesHint')} data-fill-examples onClick={() => (filled ? setAsking(true) : examples.onFill())}>
+                  <Sparkles className="me-1 h-3.5 w-3.5" aria-hidden />{t('widgetCatalog.workspace.examples')}
+                </Button>
+              )}
+            </div>
+            {examples?.pending && (
+              <div role="status" data-examples-pending className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-primary/5 px-3 py-2">
+                <p className="min-w-0 flex-1 basis-48 text-xs leading-relaxed">{t('widgetCatalog.workspace.examplesReady')}</p>
+                <div className="flex gap-2">
+                  <Button type="button" size="sm" className="h-8" disabled={optionsUnsaved} onClick={examples.onSave}>{t('widgetCatalog.workspace.examplesSave')}</Button>
+                  <Button type="button" variant="ghost" size="sm" className="h-8" onClick={examples.onUndo}>{t('widgetCatalog.workspace.examplesUndo')}</Button>
+                </div>
+              </div>
+            )}
+            {optionsUnsaved && (
+              <p role="status" data-options-unsaved className="text-xs text-amber-800 dark:text-amber-300">{t('widgetCatalog.workspace.optionsNotSaved')}</p>
+            )}
             <TemplateOptionsFields
               templateId={effective.id}
               value={ownOptions}
+              plan={plan}
               inherited={effective.options}
               onChange={onOptionsChange}
               allowReset
               idPrefix="ws-template"
+              visitorLocale={visitorLocale}
+              booking={booking}
+              bookingField={bookingField}
+              flows={flows}
+              translations={translations}
             />
           </div>
         )}
       </CardContent>
+      <AlertDialog open={asking} onOpenChange={setAsking}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('widgetCatalog.workspace.examplesConfirmTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('widgetCatalog.workspace.examplesConfirm')}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('widgetCatalog.workspace.examplesCancel')}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => examples?.onFill()}>{t('widgetCatalog.workspace.examplesReplace')}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Card>
   );
 }

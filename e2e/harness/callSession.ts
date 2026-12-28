@@ -17,6 +17,10 @@
  *     or the microphone is refused, the connection quality changes; remote
  *     and local tracks attach real <video>/<audio> elements fed by canvas and
  *     oscillator streams;
+ *   - with `share`, a call that may show a screen (docs/visitor-widget/P7.md):
+ *     the module both widgets use, from its real file, the call's share routes
+ *     and the right they give in the room, and the browser's own question,
+ *     answered as the test says and counted (window.__lk.asked);
  *   - the chat widget's real loader (public/widget/loader.js) with an
  *     in-memory /config, for the two-widget checks;
  * every other host is aborted and logged (`log.foreign` must stay empty).
@@ -30,6 +34,9 @@ import {
 } from './callScreensFixture';
 import { NAME_SHIM } from './callReference';
 import { chatWidgetTemplate } from '../../shared/widgetTemplates';
+import type { ScreenShareView } from '../../shared/callScreenShare';
+import { CALL_WORDS, SHARE_WORD_KEYS, type CallWordLocale } from '../../shared/widgetCallWords';
+import { readPack } from '../../scripts/build/widgetLocales.mjs';
 
 // ─── The call server ─────────────────────────────────────────────────────
 export interface ServerCall {
@@ -47,6 +54,13 @@ export interface ServerCall {
 
 export interface ApiCall { method: string; path: string; body: unknown }
 
+/** The words of a shown screen as the server answers them (visitorShareWords). */
+export function shareWordsOf(language: string): Record<string, string> {
+  const pack = readPack(language) as { callx: Record<string, string> } | null;
+  const all: Record<string, string> = pack ? pack.callx : CALL_WORDS[language as CallWordLocale];
+  return Object.fromEntries(SHARE_WORD_KEYS.map((key) => [key, all[key]]));
+}
+
 /** What a request may be answered with instead of the defaults. */
 export type Answer =
   | { status?: number; json?: unknown; body?: string | Buffer; contentType?: string }
@@ -59,6 +73,10 @@ export class FakeCallServer {
   call: ServerCall | null = null;
   /** How POST calls/request answers: queued (the default) or straight to ringing. */
   requestState: 'queued' | 'ringing' = 'queued';
+  /** Who shows a screen, as the share routes and the token's answer say; null: this call shares nothing (no key, no route). */
+  share: ScreenShareView | null = null;
+  /** The right to show given to the visitor in the room, or taken back. */
+  onRight: ((given: boolean) => void) | null = null;
   /** Holds the start request until released (E21: a cancel while it is on its way). */
   private holdRequest: { promise: Promise<void>; release: () => void } | null = null;
   readonly api: ApiCall[] = [];
@@ -76,7 +94,20 @@ export class FakeCallServer {
     return () => release();
   }
 
-  async answer(method: string, p: string, body: unknown): Promise<unknown> {
+  /** GET, the claim and the stop of a call that may show a screen (server/routes/callScreenShare.ts). */
+  private shareAnswer(method: string, stop: boolean, search: string): unknown {
+    if (method === 'GET') {
+      const language = new URLSearchParams(search).get('locale') || 'en';
+      return { screen_share: this.share, words: shareWordsOf(language), language };
+    }
+    this.share = stop ? { holder: null, mine: false, blocked: null } : { holder: 'visitor', mine: true, blocked: null };
+    this.onRight?.(!stop);
+    return { screen_share: this.share };
+  }
+
+  async answer(method: string, p: string, body: unknown, search = ''): Promise<unknown> {
+    const share = this.share && /\/calls\/[^/]+\/screen-share(\/stop)?$/.exec(p);
+    if (share) return this.shareAnswer(method, !!share[1], search);
     if (method === 'POST' && p === '/api/call-widget/calls/request') {
       const hold = this.holdRequest;
       this.holdRequest = null;
@@ -104,7 +135,11 @@ export class FakeCallServer {
       };
     }
     if (/\/calls\/[^/]+\/join-token$/.test(p)) {
-      return { token: 'tok', provider: 'livekit', connect: { supported: true, provider: 'livekit', server_url: 'wss://media.widget.test' } };
+      const asked = (body as { screen_share?: unknown } | null)?.screen_share;
+      return {
+        token: 'tok', provider: 'livekit', connect: { supported: true, provider: 'livekit', server_url: 'wss://media.widget.test' },
+        ...(this.share && asked ? { screen_share: this.share } : {}),
+      };
     }
     if (/\/calls\/[^/]+\/cancel$/.test(p)) {
       if (this.call) this.call.state = 'cancelled';
@@ -165,18 +200,31 @@ function callTag(): string {
 }
 
 // ─── The fake media client (runs in the page) ───────────────────────────
-interface LiveKitInit { present: Array<{ id: string; video?: boolean }>; micDenials: number; camDenials: number }
+interface LiveKitInit {
+  /** Who is in the room. `screen`: their screen too; `app`: a client that cannot show one (no `share_view`). */
+  present: Array<{ id: string; video?: boolean; screen?: boolean; app?: boolean }>;
+  micDenials: number; camDenials: number;
+  /** What the browser's own question is answered with (SessionOptions.share); absent: the browser as it is. */
+  picks?: ScreenPick;
+}
+/** The visitor picks a window, a tab or the whole screen, or closes the question; 'none': a browser that has none. */
+export type ScreenPick = 'window' | 'browser' | 'monitor' | 'refused' | 'none';
 
 /** window.LivekitClient (the surface runtime.js uses) and its controls, window.__lk. */
 function installFakeLiveKit(init: LiveKitInit): void {
   type Handler = (...a: unknown[]) => void;
-  interface Track { sid: string; kind: 'audio' | 'video'; mediaStreamTrack?: MediaStreamTrack; attach(): HTMLMediaElement; detach(): void }
-  interface Participant { identity: string; isLocal: boolean; trackPublications: Map<string, { track: Track }> }
+  interface Track {
+    sid: string; kind: 'audio' | 'video'; source: string; mediaStreamTrack?: MediaStreamTrack;
+    attach(el?: HTMLMediaElement): HTMLMediaElement; detach(el?: HTMLMediaElement): void; stop(): void;
+  }
+  interface Participant { identity: string; isLocal: boolean; attributes: Record<string, string>; trackPublications: Map<string, { track: Track }> }
   const EV = {
     Disconnected: 'disconnected', Reconnecting: 'reconnecting', Reconnected: 'reconnected',
     TrackSubscribed: 'trackSubscribed', TrackUnsubscribed: 'trackUnsubscribed',
     ParticipantConnected: 'participantConnected', ParticipantDisconnected: 'participantDisconnected',
     ConnectionQualityChanged: 'connectionQualityChanged',
+    SignalReconnecting: 'signalReconnecting', ParticipantAttributesChanged: 'participantAttributesChanged', RecordingStatusChanged: 'recordingStatusChanged',
+    LocalTrackUnpublished: 'localTrackUnpublished', ParticipantPermissionsChanged: 'participantPermissionsChanged', DataReceived: 'dataReceived',
   };
   let n = 0;
   const rooms: Room[] = [];
@@ -194,6 +242,23 @@ function installFakeLiveKit(init: LiveKitInit): void {
     setInterval(draw, 66);
     return cv.captureStream(15);
   }
+  /** A shown screen, 1600 x 900: another colour in each corner, so that a picture cut off, turned or mirrored shows. */
+  function screen(): MediaStream {
+    const cv = document.createElement('canvas');
+    cv.width = 1600; cv.height = 900;
+    const cx = cv.getContext('2d')!;
+    let f = 0;
+    const draw = () => {
+      cx.fillStyle = '#F4F6F8'; cx.fillRect(0, 0, 1600, 900);
+      cx.fillStyle = '#D3DAE1';
+      for (let row = 0; row < 9; row++) cx.fillRect(260, 150 + row * 72, 1080 - ((row * 210) % 420), 26);
+      ([['#FF0000', 0, 0], ['#00C000', 1440, 0], ['#0000FF', 0, 740], ['#FFC800', 1440, 740]] as const).forEach(([c, x, y]) => { cx.fillStyle = c; cx.fillRect(x, y, 160, 160); });
+      cx.fillStyle = '#3F4551'; cx.fillRect(260 + ((f++ * 5) % 1000), 800, 24, 24);
+    };
+    draw();
+    setInterval(draw, 66);
+    return cv.captureStream(15);
+  }
   /** A quiet tone: an operator's voice for the level meter. */
   function voice(): MediaStream {
     const ac = new AudioContext();
@@ -204,28 +269,30 @@ function installFakeLiveKit(init: LiveKitInit): void {
     osc.connect(gain); gain.connect(dst); osc.start();
     return dst.stream;
   }
-  function track(kind: 'audio' | 'video', hue: number): Track {
+  function track(kind: 'audio' | 'video', hue: number, shown?: MediaStream): Track {
     const sid = `TR_${kind}_${++n}`;
-    const stream = kind === 'video' ? picture(hue) : voice();
+    const stream = shown || (kind === 'video' ? picture(hue) : voice());
     return {
-      sid, kind, mediaStreamTrack: stream.getTracks()[0],
-      attach() {
-        const el = document.createElement(kind);
+      sid, kind, source: shown ? 'screen_share' : kind === 'video' ? 'camera' : 'microphone', mediaStreamTrack: stream.getTracks()[0],
+      attach(into) {
+        const el = into || document.createElement(kind);
         el.autoplay = true;
         if (kind === 'video') { (el as HTMLVideoElement).playsInline = true; el.muted = true; }
         el.srcObject = stream;
         void el.play().catch(() => undefined);
         return el;
       },
-      detach() {},
+      detach(from) { if (from) from.srcObject = null; },
+      stop() { stream.getTracks().forEach((t) => t.stop()); },
     };
   }
-  function participant(id: string, video: boolean): Participant {
+  function participant(p: { id: string; video?: boolean; screen?: boolean; app?: boolean }): Participant {
     const pubs = new Map<string, { track: Track }>();
-    const a = track('audio', 0);
-    pubs.set(a.sid, { track: a });
-    if (video) { const v = track('video', 200); pubs.set(v.sid, { track: v }); }
-    return { identity: id, isLocal: false, trackPublications: pubs };
+    const all = [track('audio', 0)];
+    if (p.video) all.push(track('video', 200));
+    if (p.screen) all.push(track('video', 0, screen()));
+    all.forEach((t) => pubs.set(t.sid, { track: t }));
+    return { identity: p.id, isLocal: false, attributes: p.app ? {} : { share_view: '1' }, trackPublications: pubs };
   }
   class Room {
     handlers: Record<string, Handler[]> = {};
@@ -234,9 +301,16 @@ function installFakeLiveKit(init: LiveKitInit): void {
     disconnected = false;
     micCalls: boolean[] = [];
     camCalls: boolean[] = [];
+    isRecording = false;
+    /** The visitor's own screen in the room, and what they said in it. */
+    shown: Track[] = [];
+    said: string[] = [];
     localParticipant: {
       identity: string; isLocal: boolean; trackPublications: Map<string, unknown>; videoTrackPublications: Map<string, { track: Track }>;
       setMicrophoneEnabled(on: boolean): Promise<unknown>; setCameraEnabled(on: boolean): Promise<unknown>;
+      sid: string; permissions: { canPublishSources: number[] };
+      createScreenTracks(options: unknown): Promise<Track[]>; publishTrack(t: Track, options: unknown): Promise<unknown>;
+      unpublishTrack(t: Track, stop?: boolean): Promise<unknown>; publishData(bytes: Uint8Array, options: unknown): Promise<void>;
     };
     constructor() {
       const videos = new Map<string, { track: Track }>();
@@ -255,13 +329,36 @@ function installFakeLiveKit(init: LiveKitInit): void {
           videos.set(t.sid, { track: t });
           return Promise.resolve({ track: t });
         },
+        // The camera and the microphone (1, 2 on the wire); a screen (3) once the server gave the right.
+        sid: `PA_${rooms.length + 1}`, permissions: { canPublishSources: [1, 2] },
+        createScreenTracks: async (options: unknown) => {
+          const stream = await navigator.mediaDevices.getDisplayMedia(options as DisplayMediaStreamOptions);
+          const t = track('video', 0, stream);
+          // (One the browser ends is taken off the room's list by the client itself, before anybody else hears of it.)
+          t.mediaStreamTrack!.addEventListener('ended', () => { void this.localParticipant.unpublishTrack(t); });
+          return [t];
+        },
+        publishTrack: (t: Track) => {
+          this.shown.push(t);
+          return Promise.resolve({ track: t });
+        },
+        unpublishTrack: (t: Track, stop = true) => {
+          if (stop) t.stop();
+          if (this.shown.includes(t)) {
+            this.shown = this.shown.filter((x) => x !== t);
+            this.emit(EV.LocalTrackUnpublished, { track: t }, this.localParticipant);
+          }
+          return Promise.resolve();
+        },
+        publishData: (bytes: Uint8Array) => { this.said.push(new TextDecoder().decode(bytes)); return Promise.resolve(); },
       };
       rooms.push(this);
     }
     on(ev: string, fn: Handler) { (this.handlers[ev] = this.handlers[ev] || []).push(fn); return this; }
+    off(ev: string, fn: Handler) { this.handlers[ev] = (this.handlers[ev] || []).filter((x) => x !== fn); return this; }
     emit(ev: string, ...args: unknown[]) { for (const fn of this.handlers[ev] || []) fn(...args); }
     connect() {
-      for (const p of lk.present) this.remoteParticipants.set(p.id, participant(p.id, !!p.video));
+      for (const p of lk.present) this.remoteParticipants.set(p.id, participant(p));
       this.connected = true;
       return Promise.resolve();
     }
@@ -269,7 +366,11 @@ function installFakeLiveKit(init: LiveKitInit): void {
       if (this.disconnected) return;
       this.disconnected = true;
       this.connected = false;
-      void Promise.resolve().then(() => this.emit(EV.Disconnected, 'CLIENT_INITIATED'));
+      void Promise.resolve().then(() => { this.unshow(); this.emit(EV.Disconnected, 'CLIENT_INITIATED'); });
+    }
+    /** The visitor's own screen off the room's list, whoever's doing it is. */
+    unshow() {
+      for (const t of this.shown.slice()) void this.localParticipant.unpublishTrack(t);
     }
   }
   const lk = {
@@ -277,9 +378,9 @@ function installFakeLiveKit(init: LiveKitInit): void {
     rooms,
     room(): Room | null { return rooms.length ? rooms[rooms.length - 1] : null; },
     /** An operator joins the last room (with a camera: `video`). */
-    join(id: string, video = false) {
+    join(id: string, video = false, app = false) {
       const r = lk.room()!;
-      const p = participant(id, video);
+      const p = participant({ id, video, app });
       r.remoteParticipants.set(id, p);
       r.emit(EV.ParticipantConnected, p);
       return p.identity;
@@ -295,7 +396,59 @@ function installFakeLiveKit(init: LiveKitInit): void {
     quality(q: string) { const r = lk.room()!; r.emit(EV.ConnectionQualityChanged, q, r.localParticipant); },
     reconnecting() { lk.room()!.emit(EV.Reconnecting); },
     reconnected() { lk.room()!.emit(EV.Reconnected); },
+    /** Every time the browser's own question came up: whether the visitor's own click was behind it, and what was asked. */
+    asked: [] as Array<{ click: boolean; options: unknown }>,
+    /** An operator starts showing their screen. */
+    show(id: string) {
+      const r = lk.room()!, p = r.remoteParticipants.get(id)!, t = track('video', 0, screen());
+      p.trackPublications.set(t.sid, { track: t });
+      r.emit(EV.TrackSubscribed, t, { track: t, source: t.source }, p);
+    },
+    /** And stops. */
+    hide(id: string) {
+      const r = lk.room()!, p = r.remoteParticipants.get(id)!;
+      for (const [sid, pub] of p.trackPublications) {
+        if (pub.track.source !== 'screen_share') continue;
+        p.trackPublications.delete(sid);
+        r.emit(EV.TrackUnsubscribed, pub.track, pub, p);
+      }
+    },
+    /** The right to show a screen, given or taken back by the server (a shown one goes with it). */
+    right(given: boolean) {
+      const r = lk.room()!;
+      r.localParticipant.permissions = { canPublishSources: given ? [1, 2, 3] : [1, 2] };
+      r.emit(EV.ParticipantPermissionsChanged, undefined, r.localParticipant);
+      if (!given) r.unshow();
+    },
+    /** The same call opened in another tab: this one's connection is closed for good. */
+    elsewhere() {
+      const r = lk.room()!;
+      r.connected = false; r.disconnected = true;
+      r.unshow();
+      r.emit(EV.Disconnected, 2);
+    },
+    recording(on: boolean) { const r = lk.room()!; r.isRecording = on; r.emit(EV.RecordingStatusChanged, on); },
+    /** An operator says something about a screen in the room. */
+    say(id: string, text: string) { const r = lk.room()!; r.emit(EV.DataReceived, new TextEncoder().encode(text), r.remoteParticipants.get(id), 0, 'screen_share'); },
+    /** The browser's own "Stop sharing", or the shown window closed. */
+    closeScreen() {
+      for (const t of lk.room()!.shown.slice()) { t.stop(); t.mediaStreamTrack!.dispatchEvent(new Event('ended')); }
+    },
+    /** How many of the visitor's screens the room has, and how many pictures of a screen are still captured. */
+    screens() { return { shown: lk.room()!.shown.length, captured: captures.filter((m) => m.getTracks().some((t) => t.readyState === 'live')).length }; },
   };
+  const captures: MediaStream[] = [];
+  if (init.picks) {
+    const ask = init.picks === 'none' ? undefined : (options: unknown) => {
+      lk.asked.push({ click: navigator.userActivation.isActive, options });
+      if (init.picks === 'refused') return Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));
+      const stream = screen(), shown = stream.getVideoTracks()[0], settings = shown.getSettings.bind(shown);
+      shown.getSettings = () => ({ ...settings(), displaySurface: init.picks });
+      captures.push(stream);
+      return Promise.resolve(stream);
+    };
+    Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', { configurable: true, value: ask });
+  }
   const w = window as unknown as Record<string, unknown>;
   w.LivekitClient = { Room, RoomEvent: EV };
   w.__lk = lk;
@@ -329,6 +482,11 @@ export interface SessionOptions {
   localStorage?: Record<string, string>;
   /** Answers first (undefined: the defaults). A file of the widget too: `path` is the URL path. */
   intercept?: (req: InterceptRequest) => Answer | undefined | Promise<Answer | undefined>;
+  /**
+   * The workspace's calls may show a screen: the bootstrap names the module's files (`files`: a build's own names), the
+   * token's answer says `view` (nobody shows, nothing blocks), and the browser's own question is answered with `picks`.
+   */
+  share?: { picks?: ScreenPick; view?: ScreenShareView; files?: { script: string; style: string } };
   /** A long host page, with a text field (scroll locks and focus outside the widget show). */
   tall?: boolean;
   /** The call the server knows from the start (a resumed call's first poll reads it). */
@@ -351,8 +509,11 @@ export interface CallWin {
   };
   __lk: {
     room(): { remoteParticipants: Map<string, unknown>; micCalls: boolean[]; camCalls: boolean[] } | null;
-    join(id: string, video?: boolean): string; leave(id: string): void; quality(q: string): void;
+    join(id: string, video?: boolean, app?: boolean): string; leave(id: string): void; quality(q: string): void;
     reconnecting(): void; reconnected(): void; micDenials: number; camDenials: number;
+    asked: Array<{ click: boolean; options: Record<string, unknown> }>;
+    show(id: string): void; hide(id: string): void; right(given: boolean): void; recording(on: boolean): void;
+    say(id: string, text: string): void; closeScreen(): void; elsewhere(): void; screens(): { shown: number; captured: number };
   };
   __ccwAudio?: { isActive(): boolean; isMuted(): boolean; needsGesture(): boolean };
 }
@@ -374,8 +535,11 @@ export class CallSession {
 
   /** The bootstrap this page is served. */
   bootstrap(): JsonObject {
+    const { share, boot } = this.opts;
     const base = baseBootstrap(this.opts.brand);
-    return this.opts.boot ? mergeJson(base, this.opts.boot) : base;
+    const files = share && { script: 'runtime-share.js', style: 'runtime-share.css', ...share.files };
+    const named = files ? mergeJson(base, { assets: { share_script_url: `/widget/${files.script}`, share_style_url: `/widget/${files.style}` } }) : base;
+    return boot ? mergeJson(named, boot) : named;
   }
 
   async start(): Promise<this> {
@@ -403,7 +567,13 @@ export class CallSession {
     if (o.liveKit) {
       await page.addInitScript(installFakeLiveKit, {
         present: o.liveKit.present || [], micDenials: o.liveKit.micDenials || 0, camDenials: o.liveKit.camDenials || 0,
+        ...(o.share ? { picks: o.share.picks || 'window' } : {}),
       });
+    }
+    if (o.share) {
+      this.server.share = o.share.view || { holder: null, mine: false, blocked: null };
+      // The right reaches the visitor through the room, a moment after the route's answer.
+      this.server.onRight = (given) => { setTimeout(() => { void page.evaluate((on) => (window as unknown as CallWin).__lk.right(on), given).catch(() => undefined); }, 30); };
     }
     if (o.sessionStorage || o.localStorage) {
       await page.addInitScript(({ s, l }) => {
@@ -477,7 +647,8 @@ export class CallSession {
     await this.frames(3);
   }
 
-  private async serve(route: Route): Promise<void> {
+  /** Answers one request of the page (also from another browser's: webkitDriver.ts). */
+  async serve(route: Route): Promise<void> {
     const req = route.request();
     const url = new URL(req.url());
     if (url.origin === SITE_ORIGIN) {
@@ -508,7 +679,7 @@ export class CallSession {
     if (p.startsWith('/api/call-widget/')) {
       this.server.api.push({ method: req.method(), path: p, body });
       if (p === '/api/call-widget/bootstrap') return json(this.bootstrap());
-      return json(await this.server.answer(req.method(), p, body));
+      return json(await this.server.answer(req.method(), p, body, url.search));
     }
     if (p === '/api/widget/boot' || p === '/api/widget/bootstrap') {
       return json({
@@ -661,4 +832,46 @@ export async function openFixtureState(browser: Browser, brand: Brand, state: Ca
   await s.page.evaluate(() => document.fonts.ready.then(() => undefined));
   await s.page.waitForTimeout(300);
   return s;
+}
+
+// ─── A call in progress ──────────────────────────────────────────────────
+const CALL_AGO_MS = 134_000;
+const iso = (brand: Brand, agoMs: number) => new Date(frozenNow(brand) - agoMs).toISOString();
+
+/** A call in progress the page resumes (bootstrap.active_call), its operator already in the room. */
+export function inCall(brand: Brand, type: 'voice' | 'video', more: Partial<SessionOptions> = {}): SessionOptions {
+  const call: ServerCall = {
+    state: 'active', call_type: type, agent: 'ref-a', name: DEMO[brand].operatorName, started_at: iso(brand, CALL_AGO_MS),
+    // (A call that is recorded shares no screen.)
+    position: null, eta: null, recording_state: more.share ? null : 'recording',
+  };
+  return {
+    brand,
+    boot: { active_call: { call_id: CALL_ID, session: 'sess-call', call_type: type, state: 'active', created_at: iso(brand, CALL_AGO_MS + 30_000) } },
+    sessionStorage: { [ACTIVE_SESSION_KEY]: 'sess-call' },
+    // (With `share`, under the identity a member has in the room: a question about a screen counts from no one else.)
+    liveKit: { present: [{ id: more.share ? 'operator:ref-a' : 'op-a', video: type === 'video' }] },
+    call,
+    ...more,
+  };
+}
+
+/** Until the live call screen shows with its media playing. */
+export async function live(s: CallSession, screen: 'voice' | 'video'): Promise<void> {
+  await s.waitScreen(screen, 10_000);
+  await s.page.waitForFunction((want) => {
+    const sr = document.getElementById('call-center-widget-host')!.shadowRoot!;
+    const audio = sr.querySelector('.ccw-media audio') as HTMLAudioElement | null;
+    if (!audio || audio.paused) return false;
+    if (want !== 'video') return true;
+    const v = sr.querySelector('.scr.on .feed video') as HTMLVideoElement | null;
+    const me = sr.querySelector('.scr.on .pip video') as HTMLVideoElement | null;
+    return !!v && !v.paused && v.readyState >= 2 && !!me && !me.paused;
+  }, screen, { timeout: 10_000 });
+}
+
+/** The panel's minimise button (the header's; the dock has one too). */
+export async function minimise(s: CallSession): Promise<void> {
+  await s.w('.scr.on [data-action=minimize]').first().click();
+  await s.waitOpen(false);
 }

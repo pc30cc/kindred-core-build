@@ -9,8 +9,9 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import fa from '@/i18n/locales/fa';
 import { settingsMenu } from '@/components/layout/settingsMenu';
+import { WIDGET_TAB_KEYS } from '@/lib/widgetTabs';
 
-const who = vi.hoisted(() => ({ admin: true }));
+const who = vi.hoisted(() => ({ admin: true, lacks: new Set<string>() }));
 vi.mock('@/i18n', () => ({
   useTranslation: () => ({
     t: (k: string) => k.split('.').reduce<unknown>((o, p) => (o as Record<string, unknown>)?.[p], fa) ?? k,
@@ -23,7 +24,7 @@ vi.mock('@/hooks/useWorkspaceSections', () => ({
   useWorkspaceSections: () => ({
     isAdmin: who.admin, roleKnown: true, inboxAllowed: true,
     visible: (s: string) => who.admin || (s !== 'widget' && s !== 'billing' && s !== 'plugins'),
-    plan: { module: () => true, feature: () => true },
+    plan: { module: () => true, feature: (key: string) => !who.lacks.has(key) },
   }),
 }));
 
@@ -61,6 +62,21 @@ describe('the quick search', () => {
     const install = within(box).getAllByRole('option').find((o) => o.textContent === fa.widgetPage.tabs.install)!;
     fireEvent.click(install);
     expect(screen.getByRole('status').textContent).toBe('/acme/widget?tab=install');
+  });
+
+  it('offers a tab of its own plan keys with any of them, and not without', () => {
+    const tabs = ['flows', 'tickets', 'shop', 'tools'] as const;
+    const shown = () => { const box = open(); const all = names(box); cleanup(); return tabs.filter((tab) => all.includes(fa.widgetPage.tabs[tab])); };
+    expect(Object.keys(WIDGET_TAB_KEYS)).toEqual([...tabs]);
+    expect(shown()).toEqual([...tabs]);
+    for (const tab of tabs) {
+      const keys = WIDGET_TAB_KEYS[tab]!;
+      who.lacks = new Set(keys);
+      expect(shown(), tab).toEqual(tabs.filter((other) => other !== tab));
+      who.lacks = new Set(keys.slice(1));
+      expect(shown(), tab).toContain(tab);
+    }
+    who.lacks = new Set();
   });
 
   it('offers a member only their own settings pages, and no widget', () => {

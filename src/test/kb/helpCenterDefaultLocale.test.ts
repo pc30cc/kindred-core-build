@@ -90,6 +90,14 @@ describe('a help page asked for in an unknown language opens in the same default
     expect(await location('/help/xx')).toBe('/help/en');
   });
 
+  it('a visitor language the help center has no pages for opens its default, on both brands', async () => {
+    platform({ region_mode: 'iran', active_locales: ['fa'], default_locale: 'fa', site_mode: 'single_language' });
+    expect(await location('/help/de')).toBe('/help/fa');
+    expect(await location('/help/pt-BR/a/start')).toBe('/help/fa/a/start');
+    platform({ region_mode: 'multi', active_locales: ['en', 'tr'], default_locale: 'en', site_mode: 'multi_language' });
+    expect(await location('/help/zh-Hans')).toBe('/help/en');
+  });
+
   it('a known language in another case or with a region tag keeps its language', async () => {
     platform({ region_mode: 'iran', active_locales: ['fa'], default_locale: 'fa', site_mode: 'single_language' });
     expect(await location('/help/EN')).toBe('/help/en');

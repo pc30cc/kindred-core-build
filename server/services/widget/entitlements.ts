@@ -18,7 +18,29 @@ import type { ServerConfig } from '../../config.js';
 import { checkEntitlementFromDB } from '../../middleware/featureGating.js';
 import { getServiceClient } from '../../supabase.js';
 import { normalizeDomain } from '../../utils/domain.js';
+import { isPackLanguage } from '../../../shared/visitorLanguages.js';
 import { CAPABILITY_REGISTRY } from '../billing/capabilityRegistry.js';
+import { SHOP_SWITCHES } from '../../../shared/widgetShop.js';
+import { CONTROL_SWITCHES, RATING_STYLE_SWITCH } from '../../../shared/widgetControls.js';
+import { CALL_SWITCHES } from '../../../shared/callScreenShare.js';
+import {
+  CALL_SCREEN_SHARE_KEY,
+  VISITOR_FLOWS_KEY,
+  VISITOR_MAIL_LANGUAGES_KEY,
+  VISITOR_WIDGET_PLAN_KEYS,
+  WIDGET_BOOKING_KEY,
+  WIDGET_CALL_ACTIONS_KEY,
+  WIDGET_CART_KEY,
+  WIDGET_COUPONS_KEY,
+  WIDGET_HELP_SEARCH_KEY,
+  WIDGET_PRODUCT_CARDS_KEY,
+  WIDGET_QUEUE_PLACE_KEY,
+  WIDGET_QUICK_TOPICS_KEY,
+  WIDGET_REPLY_ESTIMATE_KEY,
+  WIDGET_TICKETS_KEY,
+  WIDGET_VISITOR_LANGUAGES_KEY,
+  type TemplateOptionsPlan,
+} from '../../../shared/visitorWidgetPlanKeys.js';
 
 /** Widget setting column → capability key. Modules are reused, not cloned. */
 export const WIDGET_SETTING_CAPABILITY: Record<string, string> = {
@@ -34,6 +56,13 @@ export const WIDGET_SETTING_CAPABILITY: Record<string, string> = {
   store_raw_ip: 'widget_raw_ip_storage',
   show_team_avatars: 'widget_team_avatars',
   show_logo: 'widget_workspace_logo',
+  reply_time_estimate_enabled: WIDGET_REPLY_ESTIMATE_KEY,
+  // Shopping in the chat (migration 463): one switch per part.
+  ...Object.fromEntries(Object.values(SHOP_SWITCHES).map(({ column, planKey }) => [column, planKey])),
+  // What a visitor can do with their chat (migration 465): one switch per part.
+  ...Object.fromEntries(Object.values(CONTROL_SWITCHES).map(({ column, planKey }) => [column, planKey])),
+  // Calls from the chat, and a screen shown in a call (migration 466).
+  ...Object.fromEntries(Object.values(CALL_SWITCHES).map(({ column, planKey }) => [column, planKey])),
 };
 
 /**
@@ -81,6 +110,8 @@ export const WIDGET_CUSTOMIZATION_CAPABILITY: Record<string, { capability: strin
   // the Super Admin's option defaults.
   widget_template_id: { capability: 'widget_appearance', reset: null },
   widget_template_options: { capability: 'widget_appearance', reset: {} },
+  // The page the "book a time" topic opens (migration 461c).
+  booking_url: { capability: WIDGET_BOOKING_KEY, reset: null },
   // The rest of the Appearance editor without a capability of its own: what a
   // workspace that chose nothing has (the brand's colour, the workspace's
   // name, the visitor's language, else `locale`).
@@ -88,6 +119,15 @@ export const WIDGET_CUSTOMIZATION_CAPABILITY: Record<string, { capability: strin
   position: { capability: 'widget_appearance', reset: 'bottom-right' },
   brand_name: { capability: 'widget_appearance', reset: null },
   widget_language: { capability: 'widget_appearance', reset: 'auto' },
+  // The visitor languages the workspace offers (migration 461): all of the platform's.
+  widget_languages: { capability: WIDGET_VISITOR_LANGUAGES_KEY, reset: null },
+  // The home cards (migration 460): kept as stored, shown to nobody.
+  home_cards: { capability: 'widget_home_cards', reset: [] },
+  // Tickets (migration 464): kept as stored, offered to nobody.
+  ticket_mode: { capability: WIDGET_TICKETS_KEY, reset: 'off' },
+  ticket_form: { capability: WIDGET_TICKETS_KEY, reset: {} },
+  // The look of a rating (migration 465): the template's own.
+  [RATING_STYLE_SWITCH.column]: { capability: RATING_STYLE_SWITCH.planKey, reset: 'auto' },
 };
 
 const MODULE_KEYS = new Set(['chat', 'knowledge_base', 'visitor_tracking']);
@@ -142,6 +182,44 @@ export const WIDGET_CAPABILITY_KEYS = [
   'widget_appearance',
   'widget_behavior',
   'widget_prechat_form',
+  'widget_home_cards',
+  // The rest of the visitor-widget work (shared/visitorWidgetPlanKeys.ts).
+  // The first three have a column above; what the others stop is decided
+  // where it is built (templateOptionsPlan, configSnapshot.ts).
+  WIDGET_REPLY_ESTIMATE_KEY,
+  WIDGET_BOOKING_KEY,
+  WIDGET_VISITOR_LANGUAGES_KEY,
+  WIDGET_QUICK_TOPICS_KEY,
+  WIDGET_QUEUE_PLACE_KEY,
+  WIDGET_HELP_SEARCH_KEY,
+  VISITOR_MAIL_LANGUAGES_KEY,
+  // The workspace's own texts in other languages (services/contentTranslation).
+  // It clears no column: without it visitors read the originals.
+  'content_translation',
+  // The forms the workspace writes (services/widget/forms). No column either:
+  // without it a visitor gets the forms' own fields only.
+  'advanced_forms',
+  // The guided flows (services/widget/flows). No column either: without it no
+  // flow is offered and no step answered.
+  VISITOR_FLOWS_KEY,
+  // Shopping in the chat (services/widget/shop), each with a column above.
+  WIDGET_PRODUCT_CARDS_KEY,
+  WIDGET_CART_KEY,
+  WIDGET_COUPONS_KEY,
+  // Tickets (services/widget/tickets), beside `ticket_mode`.
+  WIDGET_TICKETS_KEY,
+  // What a visitor can do with their chat (shared/widgetControls.ts), each with a column above.
+  CONTROL_SWITCHES.menu.planKey,
+  CONTROL_SWITCHES.window.planKey,
+  CONTROL_SWITCHES.end.planKey,
+  CONTROL_SWITCHES.export.planKey,
+  RATING_STYLE_SWITCH.planKey,
+  CONTROL_SWITCHES.transcript.planKey,
+  CONTROL_SWITCHES.reminder.planKey,
+  // Calls from the chat (services/widget/calls) and a screen shown in a call
+  // (services/calls/screenShareGate.ts), each with a column above.
+  WIDGET_CALL_ACTIONS_KEY,
+  CALL_SCREEN_SHARE_KEY,
   // Grants the workspace switch that may hide the powered-by footer. Never
   // mapped in WIDGET_SETTING_CAPABILITY: denial forces `show_powered_by` ON.
   'widget_powered_by_toggle',
@@ -267,6 +345,23 @@ export async function widgetBusinessHoursAllowed(config: ServerConfig, workspace
   return false;
 }
 
+/** Whether the plan gives a switch of the visitor-widget work. Closed while the plan cannot be read: the widget is then as before the work. */
+export function planGives(ent: Pick<WidgetEntitlements, 'features'> | null | undefined, key: (typeof WIDGET_CAPABILITY_KEYS)[number]): boolean {
+  return ent?.features[key] === true;
+}
+
+/** What the plan gives of a template's options (shared/visitorWidgetPlanKeys.ts templateOptionsForPlan). */
+export function templateOptionsPlan(ent: WidgetEntitlements | null | undefined): TemplateOptionsPlan {
+  return {
+    quickTopics: planGives(ent, WIDGET_QUICK_TOPICS_KEY),
+    booking: planGives(ent, WIDGET_BOOKING_KEY),
+    queuePlace: planGives(ent, WIDGET_QUEUE_PLACE_KEY),
+    flows: planGives(ent, VISITOR_FLOWS_KEY),
+  };
+}
+
+const isVisitorWidgetKey = (key: string): boolean => (VISITOR_WIDGET_PLAN_KEYS as readonly string[]).includes(key);
+
 /** Force every plan-denied behaviour flag off in an outgoing settings row. */
 export function applyWidgetEntitlementsToSettings<T extends Record<string, unknown>>(
   settings: T,
@@ -278,11 +373,16 @@ export function applyWidgetEntitlementsToSettings<T extends Record<string, unkno
     if (ent.features[capability] === false) out[column] = false;
   }
   // Appearance fields the plan does not allow authoring fall back to default.
-  // Only a plan that was read says so: a failed read leaves the stored look.
+  // Only a plan that was read says so: a failed read leaves the stored look,
+  // but never what a switch of the visitor-widget work gives (planGives). The
+  // last good look is the snapshot's to keep (configSnapshot.ts).
   for (const [column, def] of Object.entries(WIDGET_CUSTOMIZATION_CAPABILITY)) {
-    if (!(column in out) || ent.degraded) continue;
+    if (!(column in out) || (ent.degraded && !isVisitorWidgetKey(def.capability))) continue;
     if (ent.features[def.capability] === false) out[column] = def.reset;
   }
+  // A widget fixed to a language only a pack has reads as automatic: the
+  // visitor's own among the platform's, as before there were any.
+  if (!planGives(ent, WIDGET_VISITOR_LANGUAGES_KEY) && isPackLanguage(out.widget_language)) out.widget_language = 'auto';
   if (ent.features.widget_business_hours === false && out.business_hours) {
     out.business_hours = { ...(out.business_hours as Record<string, unknown>), enabled: false };
   }
@@ -301,9 +401,9 @@ export function applyWidgetEntitlementsToSettings<T extends Record<string, unkno
 }
 
 
-/** `{}`: an options object that sets nothing (the default of a jsonb options column). */
-function isEmptyObject(value: unknown): boolean {
-  return !!value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0;
+/** `{}` or `[]`: options or a list that set nothing (the default of a jsonb column). */
+function isEmptyJson(value: unknown): boolean {
+  return !!value && typeof value === 'object' && Object.keys(value).length === 0;
 }
 
 export interface PatchGuardResult {
@@ -318,30 +418,47 @@ function addsDomain(list: unknown[], stored: unknown): boolean {
   return list.some((d) => !before.has(normalizeDomain(String(d))));
 }
 
+/** One spelling of a value: keys in one order, without the empty ones. */
+function spelled(value: unknown): string {
+  return JSON.stringify(value, (_key, v) => (v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null && x !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)))
+    : v)) ?? 'null';
+}
+
+/** Is it what is stored already, or, of a list, nothing but some of what is? */
+function nothingNew(value: unknown, stored: unknown): boolean {
+  if (!Array.isArray(value) || !Array.isArray(stored)) return spelled(value) === spelled(stored);
+  const before = new Set(stored.map(spelled));
+  return value.every((item) => before.has(spelled(item)));
+}
+
 /**
  * Reject a settings patch that turns ON a behaviour the plan denies, or that
- * grows the embed allowlist past the plan's cap. `storedDomains` is the
- * allowlist as it is now: a list above the cap (the plan was changed) may be
- * shortened or resent, so a site can always be taken off it.
+ * grows the embed allowlist past the plan's cap. `stored` is the row as it is
+ * now: what it holds under a switch of the visitor-widget work may be sent
+ * back, and a list of it (the allowlist too) shortened, so that a card or a
+ * site can always be taken off after the plan was changed. Without it nothing
+ * is taken as stored.
  */
 export function guardWidgetSettingsPatch(
   patch: Record<string, unknown>,
   ent: WidgetEntitlements,
-  storedDomains: unknown = null,
+  stored: Record<string, unknown> | null = null,
 ): PatchGuardResult {
   const denied: string[] = [];
 
   for (const [column, capability] of Object.entries(WIDGET_SETTING_CAPABILITY)) {
     if (!(column in patch)) continue;
-    if (patch[column] === true && ent.features[capability] === false) denied.push(capability);
+    if (patch[column] === true && ent.features[capability] === false
+        && !(isVisitorWidgetKey(capability) && stored?.[column] === true)) denied.push(capability);
   }
 
   for (const [column, def] of Object.entries(WIDGET_CUSTOMIZATION_CAPABILITY)) {
     if (!(column in patch)) continue;
     if (ent.features[def.capability] !== false) continue;
     const value = patch[column];
-    const isDefault = value === def.reset || value === null || value === '' || value === undefined || isEmptyObject(value);
-    if (!isDefault && !denied.includes(def.capability)) denied.push(def.capability);
+    const isDefault = value === def.reset || value === null || value === '' || value === undefined || isEmptyJson(value);
+    if (!isDefault && !(stored && isVisitorWidgetKey(def.capability) && nothingNew(value, stored[column])) && !denied.includes(def.capability)) denied.push(def.capability);
   }
 
   if (ent.features.widget_behavior === false && WIDGET_BEHAVIOR_COLUMNS.some((column) => column in patch)) {
@@ -370,7 +487,7 @@ export function guardWidgetSettingsPatch(
     const list = Array.isArray(patch.allowed_domains) ? patch.allowed_domains : null;
     if (ent.features.widget_domain_allowlist === false && (list?.length || patch.allow_subdomains === true)) {
       denied.push('widget_domain_allowlist');
-    } else if (list && ent.maxDomains >= 0 && list.length > ent.maxDomains && addsDomain(list, storedDomains)) {
+    } else if (list && ent.maxDomains >= 0 && list.length > ent.maxDomains && addsDomain(list, stored?.allowed_domains)) {
       denied.push('max_widget_domains');
     }
   }

@@ -28,6 +28,8 @@ import vm from 'node:vm';
 import { JSDOM } from 'jsdom';
 import { IRAN_BRAND_PATTERNS } from '../../../scripts/build/brandAudit.mjs';
 import { callRuntimeFiles, CALL_I18N_GLOBAL } from '../../../scripts/build/runtimeLocales.mjs';
+import { MIN_BYTES } from '../../../scripts/build/precompress.mjs';
+import { callPackFiles } from '../../../scripts/build/widgetLocales.mjs';
 import { buildCallWidget, FONTS_NAME, LIVEKIT_NAME, ROOT, type CallWidgetBuild } from './callWidgetBuildFixture';
 
 const sha12 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex').slice(0, 12);
@@ -139,6 +141,27 @@ describe.each([
     } finally {
       alone.close();
     }
+  });
+
+  it('writes each visitor language\'s file, and the one that brings the workspace\'s own texts in them, by one hash of them all, and by its fixed name, the same bytes', () => {
+    const [hash, ...ids] = build.manifest.packs!.split(' ');
+    const packs = callPackFiles(ROOT) as Array<[string, string]>;
+    expect(ids).toEqual(packs.map(([name]) => name.slice('runtime-i18n-'.length, -3)));
+    expect(ids).toHaveLength(18);
+    expect(ids.at(-1)).toBe('content');
+    const whole = createHash('sha256');
+    for (const [name] of packs) {
+      const bytes = build.read(name);
+      whole.update(`${name}\n`).update(bytes);
+      const hashed = name.replace(/js$/, `${hash}.js`);
+      expect(build.read(hashed).equals(bytes), name).toBe(true);
+      // (nginx serves one under 1 KB as it is: precompress.mjs MIN_BYTES.)
+      if (name === 'runtime-i18n-content.js') expect(bytes.length).toBeLessThan(MIN_BYTES);
+      else expect(gunzipSync(build.read(`${hashed}.gz`)).equals(bytes), name).toBe(true);
+    }
+    expect(whole.digest('hex').slice(0, 12)).toBe(hash);
+    // None of them on a page view: the loader has the hash and the ids only.
+    expect(build.loader).toContain(build.manifest.packs!);
   });
 
   it('names the chat widget\'s hashed LiveKit SDK and fonts stylesheet of the same image', () => {

@@ -78,6 +78,8 @@ const client = {
     return fakeClient.rpc(fn);
   },
 };
+// Its own test: src/test/contentTranslation/translateLink.test.tsx.
+vi.mock('@/features/contentTranslation/TranslateLink', () => ({ TranslateLink: () => null }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => client }));
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => client }));
 vi.mock('../../../server/services/geo/index.js', () => ({ enrichVisitorSessionGeo: async () => {} }));

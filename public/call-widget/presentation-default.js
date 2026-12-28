@@ -40,7 +40,6 @@
     muted: '--ccw-muted',
     danger: '--ccw-danger',
   };
-  var LOCALE_DIR = { fa: 'rtl' };
 
   // ─── module state (one widget per page) ──────────────────────────────────
   var hostCtx = null;    // createHost's context: origin, runtimeAssetSuffix, assetUrl, fontsUrl, bootstrap
@@ -144,6 +143,13 @@
   function cfgOf() { return boot().config || {}; }
   function tr(key, vars) { return C ? C.t(key, vars) : key; }
 
+  /** The language `id`: as the bootstrap describes it (a visitor language), else the widget's own three. */
+  function langOf(id) {
+    return ((boot().i18n || {}).languages || []).filter(function (l) { return l.id === id; })[0] || {
+      en: { name: 'English', short: 'EN', intl: 'en-US' }, fa: { name: 'فارسی', short: 'فا', intl: 'fa-IR', dir: 'rtl' }, tr: { name: 'Türkçe', short: 'TR', intl: 'tr-TR' },
+    }[id] || {};
+  }
+
   // ─── digits, clocks, dates ───────────────────────────────────────────────
   function isFa() { return !!C && C.locale === 'fa'; }
   /** Every printed number in Persian digits in fa; typed input never goes through it. */
@@ -162,7 +168,7 @@
   function dateTag() {
     var loc = C ? C.locale : 'en';
     if (loc === 'fa') return boot().calendar === 'gregorian' ? 'fa-IR-u-ca-gregory-nu-arabext' : 'fa-IR-u-ca-persian-nu-arabext';
-    return loc === 'tr' ? 'tr-TR' : 'en-US';
+    return langOf(loc).intl || 'en-US';
   }
   /** In the bootstrap's zone (an unknown zone: the visitor's); never throws. */
   function fmtIn(tag, d, opts, parts) {
@@ -196,10 +202,12 @@
     if (key === nextKey(today)) return tr('tomorrow');
     return fmtIn(dateTag(), toDate(x), { weekday: isFa() ? 'long' : 'short' });
   }
-  /** 24 h in fa and tr («۱۶:۳۰», 16:30), 12 h in en (4:30 PM). */
+  /** 24 h in fa and tr («۱۶:۳۰», 16:30), 12 h in en (4:30 PM), as the language writes it elsewhere. */
   function fmtTime(x) {
-    var en = !C || C.locale === 'en';
-    return fmtIn(dateTag(), toDate(x), en ? { hour: 'numeric', minute: '2-digit', hour12: true } : { hour: 'numeric', minute: '2-digit', hourCycle: 'h23' });
+    var how = { hour: 'numeric', minute: '2-digit' };
+    if (!C || C.locale === 'en') how.hour12 = true;
+    else if (/^(fa|tr)$/.test(C.locale)) how.hourCycle = 'h23';
+    return fmtIn(dateTag(), toDate(x), how);
   }
   /** «فردا ساعت ۱۶:۳۰» / "tomorrow at 4:30 PM": the `{when}` of `reach_out`. */
   function fmtWhen(iso) {
@@ -362,7 +370,7 @@
   function sample() {
     var loc = rootEl && rootEl.getAttribute('lang');
     if (loc === 'fa') return 'سلام';
-    return loc === 'tr' && brand() === 'intl' ? 'Aaş' : 'Aa';
+    return /^(tr|pl)$/.test(loc) && brand() === 'intl' ? 'Aaş' : 'Aa';
   }
   /**
    * Loads the faces `weights` of the root's font stack need for its script;
@@ -630,7 +638,7 @@
       return N.btn;
     }
     function dot(cls) { return el('i', { class: cls + (staff ? '' : ' off') }); }
-    function lbl(kids) { return el('span', { class: 'lbl', dir: LOCALE_DIR[ctrl.locale] || 'ltr', on: { click: openFromLauncher } }, kids); }
+    function lbl(kids) { return el('span', { class: 'lbl', dir: langOf(ctrl.locale).dir || 'ltr', on: { click: openFromLauncher } }, kids); }
     function lblKids(close) {
       return [close, el('b', {}, [tr(online ? 'talk_now' : offT)]), el('small', {}, [dot('dot'), tr(online ? 'live_support' : offS)])];
     }
@@ -887,6 +895,8 @@
     // Intent: the panel's files start before the click.
     ['pointerenter', 'focusin', 'pointerdown'].forEach(function (ev) { N.wrap.addEventListener(ev, requestPanel); });
     N.wrap.addEventListener('touchstart', requestPanel, { passive: true });
+    // (A key of an input method is no key of ours: Escape gives up a word.)
+    root.addEventListener('keydown', function (e) { if (e.isComposing || e.keyCode === 229) e.stopImmediatePropagation(); }, true);
     root.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && C && C.open && L.vis) { e.stopPropagation(); C.toggleOpen(); }
     });
@@ -903,6 +913,53 @@
     loadPanelFn = typeof context.loadPanel === 'function' ? context.loadPanel : null;
     rendering = true;
     try { paint(ctrl, context); } finally { rendering = false; }
+    try { shareScreen(ctrl); } catch (_) { /* the call goes on without it */ }
+  }
+
+  // ─── a screen shown in a call: public/widget/runtime-share.js, one file for both widgets ─
+  var SH = null;         // what it does for this widget, once it is in
+  var shLoad = null;     // the file on its way: whether the call may count on it
+  /**
+   * Only a bootstrap that names the file has any of this. It comes with the visitor's own call, and the call's token is
+   * asked for once it is in (3 s at most), so that the token says what this page can do with a screen.
+   */
+  function shareScreen(ctrl) {
+    var assets = assetsOf(), url = assets.share_script_url;
+    if (SH) SH.sync();
+    if (shLoad || !url || ctrl.preview || !/^(loading|queue|in_call)/.test(ctrl.state)) return;
+    function full(path) { return /^https?:/i.test(path) ? path : hostCtx.origin + path; }
+    shLoad = new Promise(function (done) {
+      (function add(src, again) {
+        var node = document.createElement('script');
+        node.onload = function () {
+          try {
+            SH = global.__gs_mod_share.forCallWidget(ctrl, { root: rootEl, style: full(assets.share_style_url) });
+            SH.ready.then(done);
+          } catch (_) { done(); /* not the file it should be */ }
+        };
+        // This build's name, else the one that every build has.
+        node.onerror = function () { if (again) done(); else add(src.replace(/\.[0-9a-f]+(\.js)$/, '$1'), 1); };
+        node.src = src;
+        document.head.appendChild(node);
+      })(full(url));
+    });
+    var token = ctrl.requestJoinToken, leave = ctrl.disconnectRoom, asked;
+    // The call is over here, whoever ended it: a shown screen first.
+    ctrl.disconnectRoom = function () {
+      if (SH) SH.destroy();
+      leave.call(ctrl);
+    };
+    ctrl.requestJoinToken = function () {
+      var id = ctrl.callId;
+      if (asked === id) return;
+      asked = id;
+      capped(shLoad, 3000).then(function (ok) {
+        asked = 0;
+        if (ctrl.callId !== id) return;
+        ctrl.screenShare = ok ? global.__gs_mod_share.ability() : null;
+        token.call(ctrl);
+      });
+    };
   }
 
   function paint(ctrl, context) {
@@ -915,7 +972,7 @@
       toggle(root, 'lg-thread', !od);
     }
     attr(root, 'lang', ctrl.locale);
-    attr(root, 'dir', LOCALE_DIR[ctrl.locale] || 'ltr');
+    attr(root, 'dir', langOf(ctrl.locale).dir || 'ltr');
     attr(root, 'data-state', ctrl.state);
     var mob = L.mob = isMobile();
     rootToggle('is-mobile', mob);
@@ -1009,6 +1066,7 @@
     fmtClock: fmtClock,
     fmtDay: fmtDay,
     fmtTime: fmtTime,
+    langOf: langOf,
     fmtWhen: fmtWhen,
     dayKey: dayKey,
     ui: UI,
@@ -1104,6 +1162,7 @@
     destroy: function (instance) {
       if (P.inst && typeof P.inst.destroy === 'function') { try { P.inst.destroy(); } catch (_) { /* ignore */ } }
       P.inst = null;
+      if (SH) SH.destroy();
       chatUnwatch();
       clearTimeout(L.shTimer);
       L.shAt = 0;

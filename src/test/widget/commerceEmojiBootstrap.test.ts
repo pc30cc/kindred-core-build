@@ -52,6 +52,8 @@ function buildWidget(brand: Brand): { dir: string; dist: string; manifest: Recor
   mkdirSync(join(dir, 'scripts'), { recursive: true });
   copyFileSync(resolve(ROOT, 'scripts/widget-hash.js'), join(dir, 'scripts/widget-hash.js'));
   cpSync(resolve(ROOT, 'scripts/build'), join(dir, 'scripts/build'), { recursive: true });
+  // The visitor languages' rules, which the build reads (no pack: this tree ships the built-in languages).
+  for (const file of ['visitorLanguages.ts', 'visitorLanguagePack.ts']) cpSync(resolve(ROOT, 'shared', file), join(dir, 'shared', file));
   cpSync(resolve(ROOT, 'public/widget'), join(dir, 'public/widget'), { recursive: true });
   copyFileSync(resolve(ROOT, 'package.json'), join(dir, 'package.json'));
   symlinkSync(resolve(ROOT, 'node_modules'), join(dir, 'node_modules'), 'dir');

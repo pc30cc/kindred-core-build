@@ -46,6 +46,7 @@ const KNOWN_NOTES = [
   'ai_provider_not_configured',
   'retrieval_failed',
   'low_confidence',
+  'unconfirmed_facts_removed',
 ];
 function safetyNoteLabel(t: (k: string, v?: Record<string, string | number>) => string, note: string): string {
   const code = (note || '').split(':')[0];

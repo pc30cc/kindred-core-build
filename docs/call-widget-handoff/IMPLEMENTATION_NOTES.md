@@ -210,6 +210,13 @@ Applied in `e2e/harness/callReferenceOverrides.css` or masked:
     lost `initialOf` (9,798 B), the panel module grew by 15–20 B (16,902 iran / 17,319 respok). The face class is
     `.sil`, not the handoff's `.pp`: `.pp` is the queue line's dots (the people ahead, 06), which stay plain dots.
 
+15. The home's callback line (owner, 2026-12-25): no promise of speed that nobody measured. The boards say "Tell us how
+    to reach you and our team calls back fast." / «راه ارتباطی را وارد کنید؛ تیم ما سریع تماس می‌گیرد.»; both widgets say
+    "Tell us how to reach you and our team calls you back." / «راه ارتباطی را وارد کنید؛ تیم ما با شما تماس می‌گیرد.».
+    The reference is given the new sentence before the comparison (`prepareFrame`, `e2e/harness/callReference.ts`).
+16. In a visitor language other than English, Persian and Turkish the home's badge may take two lines on a narrow
+    phone (Russian and Ukrainian name their channels longer): its height is then its text's. The boards draw neither.
+
 Respok only: launcher tails as drawn; 14's summary centred as drawn; `.inl` renders 13.5px.
 
 ## Owner requests of 2026-10-19 (rounds 6b and 7b)

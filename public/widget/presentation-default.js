@@ -57,11 +57,17 @@
         ? Util.linkifyHtml(v, linkLabel || tf('msgOpenLink', 'Open link'))
         : Util.escapeHtml(v);
     }
-    function isRtl() { return String(ctx.locale || 'en').toLowerCase().split('-')[0] === 'fa'; }
+    var lang = String(ctx.locale || 'en').toLowerCase().split('-')[0];
+    var fa = lang === 'fa';
+    // How the language is written: Core's (`config.dir`, `config.intl`, from the
+    // language's own pack); a fallback for whoever creates this without Core.
+    var CFG = config || {};
+    var DIR = CFG.dir || (fa ? 'rtl' : 'ltr');
+    var TAG = CFG.intl || (fa ? 'fa-IR' : lang === 'tr' ? 'tr-TR' : 'en-US');
     // Whether a platform-wide text is written in the widget's language:
     // Persian script for fa, no Persian script for the other languages.
     function textFitsLocale(text) {
-      return /[؀-ۿ]/.test(String(text)) === isRtl();
+      return /[؀-ۿ]/.test(String(text)) === fa;
     }
     function tf(key, fallback) {
       var v = t(key);
@@ -95,6 +101,24 @@
       // The AI's mark on its meta line: t2's sparkle, the widget's one AI glyph.
       ai: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5c.6 3.9 2.6 5.9 6.5 6.5-3.9.6-5.9 2.6-6.5 6.5-.6-3.9-2.6-5.9-6.5-6.5 3.9-.6 5.9-2.6 6.5-6.5z"/><path d="M18.5 15.5v4M16.5 17.5h4"/></svg>',
     };
+
+    // The topics' icons a workspace may pick (24px grid, as t2 draws them);
+    // anything else gets the speech bubble.
+    var TOPIC = {
+      truck: '<path d="M2.75 6.75h11v9.5h-11zM13.75 10h4l3.5 3.5v2.75h-7.5"/><circle cx="7" cy="17.75" r="1.75"/><circle cx="17.25" cy="17.75" r="1.75"/>',
+      return: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+      ruler: '<path d="M3.5 16.5 16.5 3.5l4 4-13 13z"/><path d="M7.5 12.5l2 2M10.5 9.5l2 2M13.5 6.5l2 2"/>',
+      card: '<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h3"/>',
+      box: '<path d="M12 3.5 20 8v8.5l-8 4.5-8-4.5V8z"/><path d="M4 8l8 4.5L20 8M12 12.5V21"/>',
+      chat: '<path d="M20 4.5H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3v4l5-4h8a1 1 0 0 0 1-1v-10a1 1 0 0 0-1-1z"/>',
+      help: '<circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.4a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.1-2.4 3.7M12 17h.01"/>',
+      gift: '<rect x="4" y="9.5" width="16" height="10.5" rx="1.5"/><path d="M3 9.5h18M12 9.5V20M12 9.5C10.5 6 6.5 5.3 6.5 7.7s3.4 1.8 5.5 1.8c2.1 0 5.5.6 5.5-1.8S13.5 6 12 9.5"/>',
+      clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+      tag: '<path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1l8 8a1.4 1.4 0 0 1 0 2l-7 7a1.4 1.4 0 0 1-2 0z"/><circle cx="8" cy="8" r="1.5"/>',
+    };
+    function topicSvg(inner, size) {
+      return '<svg viewBox="0 0 24 24" width="' + size + '" height="' + size + '" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + '</svg>';
+    }
 
     // Delivery ticks: one tick = sent, two ticks = delivered, two accent
     // ticks = read. No textual label (design decision).
@@ -186,7 +210,7 @@
     /**
      * Reply-time note under the workspace name. Workspace-configurable via
      * `widget_settings.reply_time_text` (surfaced as config.replyTimeText);
-     * falls back to the locale default for the availability state.
+     * falls back to the measured time (Core's), else the availability itself.
      */
     function replyTimeText(online) {
       // An explicit string (including '') is authoritative: the workspace
@@ -196,9 +220,12 @@
       var av = (config && config.availability) || {};
       if (!online && (av.offlineMode || av.offline_mode) === 'show_offline_message') return tf('availOffline', '');
       if (config && typeof config.replyTimeText === 'string') return config.replyTimeText.trim();
-      return online === false ? tf('homeReplySlow', '') : tf('homeReplyFast', '');
+      return online === false ? tf('homeReplySlow', '') : tf('homeReplyFast', '') || tf('availOnline', '');
     }
 
+
+    /** Home's header; with a measured reply time, a return time or the words of a visitor language, its line may take two, beside the close button. */
+    function homeHeadClass() { return 'wy-head-home' + (config && (config.replyEstimate || config.language || (config.availability || {}).next_open_at) ? ' has-pace' : ''); }
 
     function headerIdentityHtml(opts) {
       opts = opts || {};
@@ -223,6 +250,25 @@
     // Chat surfaces
     // ══════════════════════════════════════════════════════════════════
 
+    /**
+     * The workspace's topics (`templateOptions.topics`, four at most; Core
+     * answers `[data-topic]`): '' without one, or without a chat to start. One
+     * with a page says it opens in a new tab.
+     */
+    function topicsHtml(attrs) {
+      var list = (config && config.templateOptions || {}).topics;
+      if (!Array.isArray(list) || (config.features || {}).chat === false) return '';
+      var chips = list.slice(0, 4).map(function (tp) {
+        var label = String((tp && tp.label) || '').trim();
+        return label ? '<button type="button" class="wy-topic" data-topic="' + esc(label) + '">' +
+          topicSvg(Object.prototype.hasOwnProperty.call(TOPIC, tp.icon) ? TOPIC[tp.icon] : TOPIC.chat, 15) +
+          '<span dir="auto">' + esc(label) + '</span>' +
+          (tp.url ? topicSvg('<path d="M8 16 16 8M9.5 8H16v6.5"/>', 13) + '<span class="sr-only">' + esc(tf('newTab', '')) + '</span>' : '') +
+        '</button>' : '';
+      }).join('');
+      return chips ? '<div class="wy-topics"' + (attrs || '') + '>' + chips + '</div>' : '';
+    }
+
     function emptyHtml() {
       var ai = ctx.config && ctx.config.aiAgent;
       if (ai && ai.suppressGreeting === true) {
@@ -243,7 +289,7 @@
       return '<div class="messages welcome-only">' +
         '<div class="msg-row operator">' + avatarHtml +
           '<div class="msg operator welcome-bubble">' + lines + '</div>' +
-        '</div>' +
+        '</div>' + topicsHtml() +
       '</div>';
     }
 
@@ -368,12 +414,19 @@
       return localDigits(hh > 0 ? pad(hh) + ':' + pad(mm) + ':' + pad(ss) : pad(mm) + ':' + pad(ss));
     }
     function localDigits(str) {
-      return /^fa/i.test(String(ctx.locale || '')) ? String(str).replace(/\d/g, function (d) { return '۰۱۲۳۴۵۶۷۸۹'.charAt(+d); }) : String(str);
+      return fa ? String(str).replace(/\d/g, function (d) { return '۰۱۲۳۴۵۶۷۸۹'.charAt(+d); }) : String(str);
     }
 
-    function systemPillHtml(icon, text) {
+    /** A quiet line of the thread; `more`: a second one under it. */
+    function systemPillHtml(icon, text, more) {
       return '<div class="msg-row system"><div class="msg-system-pill">' + icon +
-        '<span>' + esc(text) + '</span></div></div>';
+        '<span>' + esc(text) + (more ? '<span class="wy-queue">' + esc(more) + '</span>' : '') + '</span></div></div>';
+    }
+    /** The visitor's place in the queue (Core's `view.queue`), in words; no minutes while the team is away. */
+    function queueText(q) {
+      if (!q || !(q.position > 0)) return '';
+      return tf(q.waitMinutes > 0 && !q.away ? 'queuePlaceWait' : 'queuePlace', '')
+        .replace('{n}', localDigits(q.position)).replace('{min}', localDigits(q.waitMinutes));
     }
 
     function renderCallEndedRow(msg) {
@@ -398,7 +451,7 @@
       return systemPillHtml(icon, text);
     }
 
-    function renderRoutingOutcomeRow(msg) {
+    function renderRoutingOutcomeRow(msg, queue) {
       var meta = msg.metadata || {};
       var kind = meta.kind;
       var text;
@@ -422,7 +475,7 @@
       var icon = kind === 'routing_agent_joined'
         ? '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>'
         : '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>';
-      return systemPillHtml(icon, text);
+      return systemPillHtml(icon, text, queueText(queue));
     }
 
     function renderCallInvitationCard(msg) {
@@ -502,9 +555,7 @@
     /** Locale-aware digits (Persian numerals for fa). */
     function fmtNum(n) {
       try {
-        var l = String(ctx.locale || 'en').toLowerCase().split('-')[0];
-        var tag = l === 'fa' ? 'fa-IR' : l === 'tr' ? 'tr-TR' : 'en-US';
-        return new Intl.NumberFormat(tag, { maximumFractionDigits: 1 }).format(Number(n) || 0);
+        return new Intl.NumberFormat(TAG, { maximumFractionDigits: 1 }).format(Number(n) || 0);
       } catch (_) { return String(n); }
     }
 
@@ -513,8 +564,7 @@
         var date = (d instanceof Date) ? d : new Date(d);
         if (!date || isNaN(date.getTime())) return '';
         // Persian in the day dividers' zone, so a time and its day agree.
-        var fa = /^fa/i.test(String(ctx.locale || ''));
-        return date.toLocaleTimeString(ctx.locale || undefined, { hour: '2-digit', minute: '2-digit', timeZone: fa ? persianTimeZone() : undefined });
+        return date.toLocaleTimeString(CFG.intl || ctx.locale || undefined, { hour: '2-digit', minute: '2-digit', timeZone: fa ? persianTimeZone() : undefined });
       } catch (_) { return ''; }
     }
 
@@ -541,9 +591,8 @@
     }
 
     function dateLocaleTag() {
-      var l = String(ctx.locale || 'en').toLowerCase().split('-')[0];
-      if (l === 'fa') return persianGregorian() ? 'fa-IR-u-ca-gregory' : 'fa-IR-u-ca-persian';
-      return l === 'tr' ? 'tr-TR' : 'en-US';
+      if (fa) return persianGregorian() ? 'fa-IR-u-ca-gregory' : 'fa-IR-u-ca-persian';
+      return TAG;
     }
 
     function dayKeyOf(d) {
@@ -552,7 +601,7 @@
       try {
         return new Intl.DateTimeFormat('en-CA', {
           year: 'numeric', month: '2-digit', day: '2-digit',
-          timeZone: dateLocaleTag().indexOf('fa') === 0 ? persianTimeZone() : undefined,
+          timeZone: fa ? persianTimeZone() : undefined,
         }).format(date);
       } catch (_) { return date.toDateString(); }
     }
@@ -560,16 +609,15 @@
     function dayLabelOf(d) {
       var date = (d instanceof Date) ? d : new Date(d);
       if (!date || isNaN(date.getTime())) return '';
-      var l = String(ctx.locale || 'en').toLowerCase().split('-')[0];
       var key = dayKeyOf(date);
       var now = new Date();
-      if (key === dayKeyOf(now)) return l === 'fa' ? 'امروز' : l === 'tr' ? 'Bugün' : 'Today';
+      if (key === dayKeyOf(now)) return tf('dayToday', 'Today');
       if (key === dayKeyOf(new Date(now.getTime() - 86400000))) {
-        return l === 'fa' ? 'دیروز' : l === 'tr' ? 'Dün' : 'Yesterday';
+        return tf('dayYesterday', 'Yesterday');
       }
       try {
         var opts = { year: 'numeric', month: 'long', day: 'numeric' };
-        if (l === 'fa' && persianTimeZone()) opts.timeZone = persianTimeZone();
+        if (fa && persianTimeZone()) opts.timeZone = persianTimeZone();
         return new Intl.DateTimeFormat(dateLocaleTag(), opts).format(date);
       } catch (_) { return key; }
     }
@@ -657,12 +705,13 @@
       en: 'How was your chat with {name}?|How was your chat?|Very bad|Bad|Okay|Good|Great|Tell us more (optional)|Send feedback|Thanks for your feedback!|Your rating: {r}|This chat can no longer be rated.|Not sent',
       tr: '{name} ile sohbetiniz nasıldı?|Sohbetiniz nasıldı?|Çok kötü|Kötü|İdare eder|İyi|Harika|Eklemek istediğiniz bir şey var mı? (isteğe bağlı)|Geri bildirim gönder|Geri bildiriminiz için teşekkürler!|Puanınız: {r}|Bu sohbet artık puanlanamaz.|Gönderilemedi',
     };
+    var CSAT_KEYS = 'csatTitle csatTitleAny csat1 csat2 csat3 csat4 csat5 csatComment csatSend csatThanks csatRated csatGone csatFailed'.split(' ');
     var csatWords = null;
-    /** Word `i` of CSAT in the visitor's language (English otherwise), `{k}` filled with `v` as plain text. */
+    /** Word `i` of CSAT in the visitor's language (its pack's in `config.words`; English otherwise), `{k}` filled with `v` as plain text. */
     function cw(i, k, v) {
       if (!csatWords) {
-        var l = String(ctx.locale || 'en').toLowerCase().split('-')[0];
-        csatWords = (CSAT.hasOwnProperty(l) ? CSAT[l] : CSAT.en).split('|');
+        var pack = CFG.words || {};
+        csatWords = (CSAT.hasOwnProperty(lang) ? CSAT[lang] : CSAT.en).split('|').map(function (w, n) { return pack[CSAT_KEYS[n]] || w; });
       }
       return k ? csatWords[i].split('{' + k + '}').join(v) : csatWords[i];
     }
@@ -683,10 +732,13 @@
           : '<button type="button" class="wy-star" data-csat-rate="' + i + '" aria-pressed="' + (r === i) + '"' + (busy ? ' disabled' : '') +
             ' aria-label="' + esc(cw(i + 1)) + '">' + starSvg(26) + '</button>';
       }
+      // The look the workspace chose (Core's `scale`), else the stars.
+      stars = c.scale ? c.scale({ rating: r, done: done, busy: busy, names: [2, 3, 4, 5, 6].map(function (n) { return cw(n); }) })
+        : '<span class="wy-stars"' + (done ? ' aria-hidden="true"' : '') + '>' + stars + '</span>';
       var html = '<div class="wy-rate' + (done ? ' is-done' : '') + '" data-csat role="group" tabindex="-1" aria-label="' + esc(title) + '"><p class="wy-rate-q">' + esc(title) + '</p>';
-      if (done) return html + '<span class="wy-stars" aria-hidden="true">' + stars + '</span><p class="wy-rate-note" role="status">' + esc(cw(9)) + (r ? ' ' + esc(cw(10, 'r', cw(r + 1))) : '') + '</p></div>';
+      if (done) return html + stars + '<p class="wy-rate-note" role="status">' + esc(cw(9)) + (r ? ' ' + esc(cw(10, 'r', cw(r + 1))) : '') + '</p></div>';
       if (c.state === 'gone') return html + '<p class="wy-rate-note is-error" role="status">' + esc(cw(11)) + '</p></div>';
-      return html + '<span class="wy-stars">' + stars + '</span>' +
+      return html + stars +
         '<textarea class="wy-rate-ta" data-csat-comment rows="2" maxlength="1000" dir="auto" aria-label="' + esc(cw(7)) + '" placeholder="' + esc(cw(7)) + '"' + (busy ? ' readonly' : '') + '>' + esc(c.comment || '') + '</textarea>' +
         (c.state === 'error' ? '<p class="wy-rate-note is-error" role="alert">' + esc(cw(12)) + '</p>' : '') +
         '<button type="button" class="wy-btn wy-btn-primary wy-rate-send" data-csat-submit' + (r && !busy ? '' : ' disabled') + (busy ? ' aria-busy="true"' : '') + '>' + esc(cw(8)) + '</button></div>';
@@ -744,7 +796,8 @@
               || m.metadata.kind === 'conversation_transferred'
               || m.metadata.kind === 'routing_no_agent_available'
               || m.metadata.kind === 'routing_in_queue')) {
-          html += renderRoutingOutcomeRow(m); return;
+          // The queued line Core gives the visitor's place (`view.queue`, the `queuePlace` option).
+          html += renderRoutingOutcomeRow(m, view.queue && view.queue.at === idx ? view.queue : null); return;
         }
         var cls = m.sender === 'visitor' ? 'visitor' : 'operator';
         var isAi = m.senderType === 'ai';
@@ -893,12 +946,11 @@
       if (identity.isAsked('name')) fieldsHtml += renderPrechatFieldRow(identity, 'name', 'text', contact.name);
       if (identity.isAsked('email')) fieldsHtml += renderPrechatFieldRow(identity, 'email', 'email', contact.email);
       if (identity.isAsked('phone')) fieldsHtml += renderPrechatFieldRow(identity, 'phone', 'tel', contact.phone);
-      var dir = String(locale || '').toLowerCase().split('-')[0] === 'fa' ? 'rtl' : 'ltr';
       var subtitleHtml = animateSubtitle
         ? '<div class="hc-subtitle" data-typing-host data-typing-active="1" data-typing-id="hc-subtitle"></div>'
         : '<div class="hc-subtitle">' + esc(subtitle) + '</div>';
       return '<div class="msg-row visitor">' +
-        '<div class="hc-card" dir="' + dir + '" role="group" aria-label="' + esc(t('prechatTitle')) + '">' +
+        '<div class="hc-card" dir="' + DIR + '" role="group" aria-label="' + esc(t('prechatTitle')) + '">' +
           '<div class="hc-title">' + esc(t('prechatTitle')) + '</div>' + subtitleHtml +
           '<div class="prechat-fields hc-fields">' + fieldsHtml + '</div>' +
           '<button type="button" class="wy-btn wy-btn-primary hc-submit" data-prechat-submit>' +
@@ -918,8 +970,7 @@
       if (identity.isAsked('name')) fieldsHtml += renderPrechatFieldRow(identity, 'name', 'text', contact.name);
       if (identity.isAsked('email')) fieldsHtml += renderPrechatFieldRow(identity, 'email', 'email', contact.email);
       if (identity.isAsked('phone')) fieldsHtml += renderPrechatFieldRow(identity, 'phone', 'tel', contact.phone);
-      var dir = String(locale || '').toLowerCase().split('-')[0] === 'fa' ? 'rtl' : 'ltr';
-      return '<div class="wy-view wy-view-precontact prechat" dir="' + dir + '">' +
+      return '<div class="wy-view wy-view-precontact prechat" dir="' + DIR + '">' +
         '<div class="wy-head">' +
           headerIdentityHtml({ back: 'home', subtitle: tf('wyConnectOperator', 'Connect to an operator') }) +
         '</div>' +
@@ -936,7 +987,6 @@
     function contactFallbackHtml(identity, contact, locale, presence) {
       contact = contact || {};
       var intro = (presence && presence.introLabel) ? presence.introLabel : t('fallbackIntro');
-      var dir = String(locale || '').toLowerCase().split('-')[0] === 'fa' ? 'rtl' : 'ltr';
 
       function fieldRow(key, type, value, required) {
         var label = t(key);
@@ -959,7 +1009,7 @@
         fieldRow('email', 'email', contact.email, !askPhone) +
         (askPhone ? fieldRow('phone', 'tel', contact.phone, identity.isRequired('phone')) : '');
 
-      return '<div class="wy-view wy-view-fallback prechat fallback" dir="' + dir + '">' +
+      return '<div class="wy-view wy-view-fallback prechat fallback" dir="' + DIR + '">' +
         '<div class="wy-head">' +
           headerIdentityHtml({ back: 'home', subtitle: tf('wyLeaveMessage', t('homeLeaveMessage')) }) +
         '</div>' +
@@ -1043,7 +1093,7 @@
       vm = vm || {};
       var cfg = vm.config || {};
       var chatEnabled = !!vm.chatEnabled;
-      var rtl = String(vm.locale || 'en').toLowerCase().split('-')[0] === 'fa';
+      var rtl = DIR === 'rtl';
 
       // Chat header — workspace identity ONLY. `launcherText` is never a
       // header title (design §2): the launcher label is a launcher concern.
@@ -1329,7 +1379,11 @@
           '</section>'
         : '';
 
-      var chipsHtml = showChips
+      // Help's list did not come (Core's `kbFailed`): the way in stays.
+      var chipsHtml = vm.kbFailed
+        ? '<section class="home-section"><button type="button" class="home-link" data-view="help">' +
+            esc(tf('wyArticles', t('help'))) + '<span class="home-link-chevron" aria-hidden="true">' + ICON.chevron + '</span></button></section>'
+        : showChips
         ? '<section class="home-section">' +
             '<h3 class="home-section-title">' + esc(tf('wyArticlesSuggest', t('homeHelpTitle'))) + '</h3>' +
             '<div class="home-chips">' +
@@ -1357,7 +1411,7 @@
       }
 
       return '<div class="wy-view wy-view-home home-root"' + (rtl ? ' dir="rtl"' : '') + '>' +
-        '<div class="wy-head wy-head-home">' +
+        '<div class="wy-head ' + homeHeadClass() + '">' +
           headerIdentityHtml({
              title: vm.workspaceName || vm.headerTitle || workspaceName,
             subtitle: replyTimeText(online),
@@ -1373,7 +1427,7 @@
             recentHtml + convErrorHtml + chipsHtml +
           '</div>' +
           '<div class="wy-actions-block">' +
-            '<div class="wy-actions">' + actions + '</div>' + footerHtml() +
+            '<div class="wy-actions">' + actions + '</div>' + (vm.chatEnabled ? topicsHtml() : '') + footerHtml() +
           '</div>' +
         '</div>' +
       '</div>';
@@ -1397,7 +1451,7 @@
 
     /** A page of Core's own (the department picker): the shop's name, the way back home, its content. */
     function pageHtml(inner) {
-      return '<div class="wy-view wy-view-page"' + (String(ctx.locale || '').slice(0, 2) === 'fa' ? ' dir="rtl"' : '') + '>' +
+      return '<div class="wy-view wy-view-page"' + (DIR === 'rtl' ? ' dir="rtl"' : '') + '>' +
         '<div class="wy-head wy-head-list">' + backButtonHtml('home') +
           '<div class="wy-head-plain">' + esc(workspaceName) + '</div></div>' +
         '<div class="wy-body-pad"><div class="wy-scroll wy-list-scroll">' + inner + '</div>' + footerHtml() + '</div>' +
@@ -1441,6 +1495,7 @@
     // ══════════════════════════════════════════════════════════════════
     // Knowledge Base surfaces (articles / article, design §10 + §11)
     // ══════════════════════════════════════════════════════════════════
+    var KB_SEARCH_FROM = 6; // more articles than this: a search field above them
     var KB_ICON_SEARCH =
       '<svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' +
         '<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
@@ -1566,8 +1621,12 @@
             headerIdentityHtml({ back: 'home', subtitle: tf('wyArticles', t('help')) }) +
           '</div>';
 
+      // The search, once the list is too long to take in at a glance (and
+      // while a search is on, whatever it found), for a plan with it.
+      var search = config.helpSearch && !isArticle && (state !== 'list' || (vm.articles || []).length > KB_SEARCH_FROM) ? kbSearchBarHtml(vm) : '';
+
       return '<div class="wy-view wy-view-kb kb-root"' + (vm.rtl ? ' dir="rtl"' : '') + '>' + head +
-        '<div class="wy-body-pad wy-kb-body">' +
+        '<div class="wy-body-pad wy-kb-body">' + search +
           '<div class="wy-scroll wy-kb-scroll">' +
             inner +
           '</div>' + footerHtml() +
@@ -1650,7 +1709,7 @@
     function skeletonHomeHtml(vm) {
       vm = vm || {};
       return '<div class="wy-view wy-view-home home-root wy-skeleton"' + (vm.rtl ? ' dir="rtl"' : '') + '>' +
-        skHeadIdentityHtml({ headClass: 'wy-head-home', avatar: 44, sub: !!replyTimeText(true) }) +
+        skHeadIdentityHtml({ headClass: homeHeadClass(), avatar: 44, sub: !!replyTimeText(true) }) +
         '<div class="wy-home-body">' +
           '<div class="wy-scroll wy-home-scroll" aria-hidden="true">' +
             '<section class="home-greeting-block">' +
@@ -1673,7 +1732,8 @@
           '<div class="wy-actions-block">' +
             '<div class="wy-actions" aria-hidden="true">' +
               sk('wy-sk-btn') +
-            '</div>' + footerHtml() +
+            // The topics' own room (their words are known), so the button stays put.
+            '</div>' + (vm.chatEnabled ? topicsHtml(' style="visibility:hidden"') : '') + footerHtml() +
           '</div>' +
         '</div>' +
       '</div>';

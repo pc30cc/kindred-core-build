@@ -65,6 +65,8 @@ export interface PluginGuide {
   update?: readonly string[];
   /** Stores only: how to hide the chat on the shop and keep the connection. */
   hideChat?: readonly string[];
+  /** Stores with products only: product cards, the cart and discount codes in the chat (shared/widgetShop.ts). */
+  shopInChat?: readonly string[];
   /** What it does not do, and the other side's own limits. */
   limits: readonly string[];
   /** What is read, what is kept and where. */

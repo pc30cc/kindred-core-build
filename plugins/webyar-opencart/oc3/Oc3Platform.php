@@ -140,6 +140,23 @@ final class Oc3Platform implements Platform {
 		return array_map(fn ($d) => ['quantity' => (int)$d['quantity'], 'price' => (float)$d['price']], $this->get('model_catalog_product')->getProductDiscounts($productId));
 	}
 
+	public function productOptions(int $productId): array {
+		$this->get('load')->model('catalog/product');
+
+		return $this->get('model_catalog_product')->getProductOptions($productId);
+	}
+
+	public function soldByPlan(int $productId): bool {
+		$this->get('load')->model('catalog/product');
+
+		return (bool)$this->get('model_catalog_product')->getProfiles($productId);
+	}
+
+	public function cartRefresh(): array {
+		// As common.js: the button's total and the list under it.
+		return ['kind' => 'load', 'url' => $this->link('common/cart/info'), 'from' => '#cart > *', 'into' => '#cart'];
+	}
+
 	public function link(string $route, array $args = []): string {
 		return str_replace('&amp;', '&', (string)$this->get('url')->link($route, http_build_query($args), true));
 	}

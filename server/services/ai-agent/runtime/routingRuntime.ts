@@ -135,6 +135,7 @@ function ruleMatches(rule: RoutingRule, ctx: RuntimeEvaluationContext): MatchRes
       // Topic evidence is SUPPORTING only — it can no longer match by itself.
       // Owner-configured keywords on the rule are still honoured, routed
       // through the canonical intent resolver.
+      if (ctx.askedForPerson) return match(true);
       const signal = resolveHumanRequestSignal({
         text: ctx.visitorText || '',
         configuredKeywords: Array.isArray(cond.keywords) ? cond.keywords : [],

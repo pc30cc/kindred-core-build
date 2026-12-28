@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
+import { SCREEN_SHARE_OFF } from '@/features/calls/screenShareSession';
 
 const hangup = vi.fn();
 vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
@@ -23,6 +24,8 @@ vi.mock('@/features/calls/OperatorCallContext', () => ({
       state: 'connected', remote: [], localVideoTrack: null, micEnabled: true, cameraEnabled: false,
       canSwitchCamera: false, switchingCamera: false, toggleMic: vi.fn(), toggleCamera: vi.fn(), switchCamera: vi.fn(),
     },
+    // A call that shares no screen, as every one whose token says nothing of it.
+    share: { ...SCREEN_SHARE_OFF, start: vi.fn(), stop: vi.fn(), end: vi.fn(), ask: vi.fn() },
     floatingMode: 'expanded', setFloatingMode: vi.fn(), hangup, closeTerminal: vi.fn(), lastEnded: null,
     videoQuality: 'auto', setVideoQuality: vi.fn(),
   }),
@@ -37,7 +40,7 @@ const { default: en } = await import('@/i18n/locales/en');
 afterEach(cleanup);
 
 describe('the window of a chat call', () => {
-  it('has the microphone and the hang-up, and no transfer', () => {
+  it('has the microphone and the hang-up, and neither a transfer nor a word of a screen', () => {
     render(
       <QueryClientProvider client={new QueryClient()}>
         <I18nProvider initialLocale="en" initialTranslations={en}>
@@ -48,5 +51,7 @@ describe('the window of a chat call', () => {
     expect(screen.getByRole('button', { name: 'Mute microphone' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'End' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /transfer/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /screen|sharing/i })).toBeNull();
+    expect(document.body.innerHTML).not.toContain('data-screen-share');
   });
 });

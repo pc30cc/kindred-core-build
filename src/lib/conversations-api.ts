@@ -136,12 +136,19 @@ export const conversationsApi = {
   async sendMessage(payload: {
     workspace_id: string;
     conversation_id: string;
-    body: string;
+    /** Required, unless a file, a form or a coupon goes without words. */
+    body?: string;
+    /** A form of the workspace (shared/widgetForms.ts), in place of `body` and a file. */
+    form_id?: string;
+    /** A coupon of the workspace (shared/widgetShop.ts), likewise. */
+    coupon_id?: string;
     metadata?: Record<string, unknown>;
     attachment_id?: string | null;
     post_send_action?: PostSendAction;
     /** Server-side idempotency key — a retry with the same key sends once. */
     client_message_id?: string;
+    /** `body` is this stored translation (POST /api/ai-agent/translation/preview) of what the operator wrote. */
+    translation?: { id: string };
   }): Promise<SendMessageResult> {
     const res = await fetch(`${API_BASE}/api/conversations/send-message`, {credentials: 'include', 
       method: 'POST',
@@ -500,6 +507,8 @@ export const conversationsApi = {
     older: { before: string; before_id: string } | null;
     /** Newest page only: the conversation's channel takes no replies now. */
     channel_disconnected?: boolean;
+    /** Translation is on in this website conversation; null: the server could not read whether it is. */
+    translation_on?: boolean | null;
   }> {
     const params = new URLSearchParams();
     if (opts.limit) params.set('limit', String(opts.limit));

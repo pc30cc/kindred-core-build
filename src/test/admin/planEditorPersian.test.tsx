@@ -9,6 +9,8 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { I18nProvider } from '@/i18n';
+import { VISITOR_EMAIL_FEATURES_ENABLED } from '../../../shared/visitorEmail';
+import { VISITOR_MAIL_PLAN_KEYS, VISITOR_WIDGET_PLAN_GROUP, VISITOR_WIDGET_PLAN_KEYS } from '../../../shared/visitorWidgetPlanKeys';
 import fa from '@/i18n/locales/fa';
 import {
   CAPABILITY_REGISTRY,
@@ -145,11 +147,19 @@ describe('Super Admin plan editor in Persian', () => {
     expectPersian(await showSection(dialog, sections.modules), byType('module'));
     expectPersian(await showSection(dialog, sections.channels), byType('channel'));
 
+    // The switches of the visitor-widget work have a section of their own.
+    const widgetWork = byType('feature').filter((c) => c.group === VISITOR_WIDGET_PLAN_GROUP);
+    const others = byType('feature').filter((c) => c.group !== VISITOR_WIDGET_PLAN_GROUP);
     const features = await showSection(dialog, sections.features);
-    expectPersian(features, byType('feature'));
-    for (const group of new Set(byType('feature').map((c) => c.group))) {
+    expectPersian(features, others);
+    for (const group of new Set(others.map((c) => c.group))) {
       expect(features).toContain(capabilityGroupLabel(group, 'fa'));
     }
+    const own = await showSection(dialog, capabilityGroupLabel(VISITOR_WIDGET_PLAN_GROUP, 'fa'));
+    expectPersian(own, widgetWork);
+    // Every one of them; the two mails only once the platform sends visitors mail (P6.md §9.3).
+    expect(widgetWork).toHaveLength(VISITOR_WIDGET_PLAN_KEYS.length - (VISITOR_EMAIL_FEATURES_ENABLED ? 0 : VISITOR_MAIL_PLAN_KEYS.length));
+    expect(own).toContain(fa.admin.plans.form.widgetWorkHint);
 
     // The monthly AI credit is edited under Pricing (ai_allowance), never in the limits too (phase 6, D17).
     const limitCaps = byType('limit').filter((c) => c.key !== 'included_ai_allowance_irr');

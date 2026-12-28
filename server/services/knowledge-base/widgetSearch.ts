@@ -94,13 +94,16 @@ export function kbSearchWindow(limit: number): number {
  * Orders matched rows: each word found in the title counts 2, in the
  * summary 1; ties keep the database's order (most recently updated first).
  * A row that matched only in the article text keeps its place behind them.
+ * `original`: what a translated row was written as; the text that holds more
+ * of the words counts.
  */
 export function rankKbSearchRows<T extends { title?: string | null; excerpt?: string | null }>(
   rows: T[],
   words: string[],
   limit: number,
+  original?: (row: T, index: number) => { title?: string | null; excerpt?: string | null },
 ): T[] {
-  const score = (row: T) => {
+  const score = (row: { title?: string | null; excerpt?: string | null }) => {
     const title = kbFold(String(row.title || ''));
     const excerpt = kbFold(String(row.excerpt || ''));
     let s = 0;
@@ -111,7 +114,7 @@ export function rankKbSearchRows<T extends { title?: string | null; excerpt?: st
     return s;
   };
   return rows
-    .map((row, index) => ({ row, index, score: score(row) }))
+    .map((row, index) => ({ row, index, score: Math.max(score(row), original ? score(original(row, index)) : 0) }))
     .sort((a, b) => b.score - a.score || a.index - b.index)
     .slice(0, limit)
     .map((r) => r.row);

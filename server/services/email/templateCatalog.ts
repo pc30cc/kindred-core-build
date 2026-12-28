@@ -32,6 +32,7 @@
 
 import type { Edition } from '../../../shared/edition.js';
 import { EDITION_PROFILE, editionDefaultTimeZone } from '../../../shared/edition.js';
+import { visitorLanguage } from '../../../shared/visitorLanguages.js';
 import type { EmailCategory } from './providers/types.js';
 import { testMailRequest } from './testMail.js';
 import { expiryLabels } from '../auth-email.js';
@@ -151,6 +152,9 @@ export const EMAIL_TEMPLATE_CATALOG: readonly EmailTemplateCatalogEntry[] = [
   sent('visitor_conversation_transcript', 'transactional', ['workspace', 'workspace_name', 'date', 'transcript', 'transcript_text']),
   // visitorReplyEmail.ts: a visitor who left before the team answered (rows from migration 310).
   sent('visitor_reply_notice', 'notification', ['workspace', 'site', 'action_url'], { kind: 'notification' }),
+  // visitorRatingReminder.ts: one a day after a chat the AI solved; none while the platform sends visitors no mail
+  // (shared/visitorEmail.ts; rows from migration 465).
+  sent('visitor_rating_reminder', 'notification', ['workspace', 'site', 'action_url'], { kind: 'notification' }),
   // ai/healthAlerts.ts: a dead AI model, a rejected key or an empty quota,
   // to the platform admins (owner decision 8; rows from migration 307b).
   sent('ai_model_alert', 'transactional', ['alert_title', 'what', 'todo', 'last_error', 'action_url']),
@@ -237,6 +241,7 @@ export const REQUIRED_TEMPLATE_KEYS: Readonly<Record<string, string>> = {
   invite_member: 'action_url',
   invite_otp: 'code',
   visitor_reply_notice: 'action_url',
+  visitor_rating_reminder: 'action_url',
   visitor_conversation_transcript: 'transcript',
   [NOTIFICATION_EMAILS.transcripts.slug]: 'transcript',
   [NOTIFICATION_EMAILS.product_updates.slug]: 'body',
@@ -268,6 +273,31 @@ export function templateVariableProblems(
   return [...missing, ...[...unknown].map((key) => `unknown_variable:{${key.trim()}}`)];
 }
 
+/**
+ * The templates kept in the visitor's languages beside the panel's three
+ * (docs/visitor-widget/P2E.md §8.3). The transcript is a visitor's mail too,
+ * but it is switched off and written in three languages, so no other is
+ * offered for it: a row there would never be sent.
+ */
+const VISITOR_LANGUAGE_TEMPLATES: readonly string[] = ['visitor_reply_notice'];
+
+/** The language a template of `slug` may be read, tried or saved in, as its row names it; null for one it is not kept in. */
+export function templateLocale(slug: string, locale: string): string | null {
+  if (['fa', 'en', 'tr'].includes(locale)) return locale;
+  return VISITOR_LANGUAGE_TEMPLATES.includes(slug) ? visitorLanguage(locale)?.id ?? null : null;
+}
+
+/** A visitor language as the tab offers it for such a template. */
+export interface TemplateVisitorLocale {
+  id: string;
+  name: string;
+  dir: 'ltr' | 'rtl';
+  /** Visitors may read the widget in it: without that no mail goes out in it. */
+  published: boolean;
+  /** Who read the words it was seeded with; null for a language written by people (en, fa, tr). */
+  review: 'machine' | 'native' | null;
+}
+
 /** One template as Super Admin's tab reads it (GET …/email-templates/catalog). */
 export interface EmailTemplateCatalogView {
   slug: string;
@@ -279,9 +309,11 @@ export interface EmailTemplateCatalogView {
   /** False for a mail the running edition never sends (the saved card's, in the Iranian edition). */
   sentInEdition: boolean;
   descriptionKey: string;
+  /** Only for a template kept in the visitor's languages: those the platform itself does not offer. */
+  visitorLocales?: TemplateVisitorLocale[];
 }
 
-export function catalogView(edition: Edition): EmailTemplateCatalogView[] {
+export function catalogView(edition: Edition, visitorLocales?: TemplateVisitorLocale[]): EmailTemplateCatalogView[] {
   return EMAIL_TEMPLATE_CATALOG.map((entry) => ({
     slug: entry.slug,
     category: entry.category,
@@ -291,6 +323,7 @@ export function catalogView(edition: Edition): EmailTemplateCatalogView[] {
     editions: entry.editions,
     sentInEdition: entry.status === 'sent' && entry.editions.includes(edition),
     descriptionKey: entry.descriptionKey,
+    ...(visitorLocales && VISITOR_LANGUAGE_TEMPLATES.includes(entry.slug) ? { visitorLocales } : {}),
   }));
 }
 
@@ -414,6 +447,8 @@ const WORDS: Record<SampleLocale, SampleWords> = {
 
 /** The sample workspace's address in the panel (resolveWorkspaceAppUrl's shape). */
 const SAMPLE_WORKSPACE_SLUG = 'blue-store';
+/** The site a visitor's sample mail names. */
+export const SAMPLE_VISITOR_SITE = 'shop.example';
 const SAMPLE_CONVERSATION_ID = '5b7e2c1a-9d4f-4e8b-a3c6-0f1d2e3b4c5d';
 const SAMPLE_RECEIPT = 'R-7001';
 const DAY_MS = 86_400_000;
@@ -577,7 +612,10 @@ const SAMPLES: Record<string, Builder> = {
   },
   // The real link is the workspace's own site; a preview's stays on the platform.
   visitor_reply_notice: (words, ctx) => ({
-    data: { workspace: words.workspace, site: 'shop.example', action_url: `${ctx.appUrl}/` },
+    data: { workspace: words.workspace, site: SAMPLE_VISITOR_SITE, action_url: `${ctx.appUrl}/` },
+  }),
+  visitor_rating_reminder: (words, ctx) => ({
+    data: { workspace: words.workspace, site: SAMPLE_VISITOR_SITE, action_url: `${ctx.appUrl}/` },
   }),
   // A visitor's words reach the HTML part only, escaped (offlineNotice.ts).
   offline_message_received: (words, ctx) => {

@@ -141,6 +141,8 @@ export function systemMessageText(
       if (meta?.closed_reason === 'inactivity') {
         return line(t, 'inbox.system.closedInactive', 'Closed automatically after a quiet period');
       }
+      // The visitor's own "End chat" (who sees the nameless line there).
+      if (meta?.closed_reason === 'visitor') return line(t, 'inbox.system.closedByVisitor', 'The visitor ended the chat');
       const name = personName(meta?.agent_name);
       return name
         ? fill(line(t, 'inbox.system.closedBy', '{name} closed the conversation'), { name })

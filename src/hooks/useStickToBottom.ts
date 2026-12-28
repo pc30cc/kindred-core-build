@@ -58,15 +58,23 @@ export function useStickToBottom(
   // Track whether the reader is at the bottom. Passive: never blocks scroll.
   useEffect(() => {
     if (!pane) return;
+    let last = { top: pane.scrollTop, content: pane.scrollHeight, height: pane.clientHeight };
     const onScroll = () => {
-      pinnedRef.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < threshold;
+      const now = { top: pane.scrollTop, content: pane.scrollHeight, height: pane.clientHeight };
+      // Short of the end while gliding down to it, or because the content or
+      // the pane has just changed its size, is no reader who left it.
+      const left = now.top <= last.top && now.content === last.content && now.height === last.height;
+      if (now.content - now.top - now.height < threshold) pinnedRef.current = true;
+      else if (left) pinnedRef.current = false;
+      last = now;
     };
     pane.addEventListener('scroll', onScroll, { passive: true });
     return () => pane.removeEventListener('scroll', onScroll);
   }, [pane, threshold]);
 
   // Re-pin whenever the content grows under us — a late image, a file card,
-  // a font swap. Only while pinned, so it never fights a reader who has
+  // a font swap — or the pane gets shorter, as the message box under it does
+  // when it grows. Only while pinned, so it never fights a reader who has
   // deliberately scrolled up.
   useEffect(() => {
     if (!pane || !content || typeof ResizeObserver !== 'function') return;
@@ -74,6 +82,7 @@ export function useStickToBottom(
       if (pinnedRef.current) pane.scrollTo({ top: pane.scrollHeight, behavior: 'auto' });
     });
     observer.observe(content);
+    observer.observe(pane);
     return () => observer.disconnect();
   }, [pane, content]);
 

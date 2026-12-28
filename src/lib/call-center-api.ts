@@ -1,7 +1,10 @@
 import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
 import type { BusinessHoursConfig } from '@/types/models';
 import type { Edition } from '../../shared/edition';
+import { isPackLanguage, type TextDirection } from '../../shared/visitorLanguages';
 import { DAY_KEYS, MAX_INTERVALS_PER_DAY, isValidTimeZone } from '../../shared/callbackSlots';
+import { screenShareAbility } from '@/lib/screenShare';
+import type { ScreenShareView } from '../../shared/callScreenShare';
 /**
  * Call Center — workspace + admin client API.
  * All endpoints require a Supabase auth bearer token.
@@ -80,7 +83,8 @@ export interface CallCenterWorkspaceSettings {
   allow_visitor_department_choice?: boolean;
   created_at: string;
   updated_at: string;
-  widget_default_locale?: 'en' | 'fa' | 'tr' | null;
+  /** A visitor language id (shared/visitorLanguages.ts). */
+  widget_default_locale?: string | null;
   widget_enabled_locales?: string[] | null;
   widget_custom_texts?: Record<string, Record<string, string>> | null;
   /*
@@ -309,24 +313,36 @@ export function callbackMatchesSearch(c: CallbackRequest, query: string): boolea
  * computeEffectiveCallCenterLocales, a test keeps them in agreement): the
  * workspace's languages the platform offers (all of the platform's while it
  * chose none; English when nothing is left), and its default when offered,
- * else the platform's, else the first.
+ * else the platform's, else the first. A visitor language pack only while it
+ * is in `packs` (the settings answer's `pack_languages`); a workspace whose
+ * languages were all packs taken back reads the platform's.
  */
 export function effectiveCallWidgetLocales(
   platform: { widget_available_locales?: readonly string[] | null; widget_default_locale?: string | null } | null | undefined,
   workspace: { widget_enabled_locales?: readonly string[] | null; widget_default_locale?: string | null } | null | undefined,
+  packs: readonly string[] = [],
 ): { default_locale: string; available: string[] } {
-  const platformAvailable = (platform?.widget_available_locales || []).filter(Boolean);
+  const platformAvailable = (platform?.widget_available_locales || []).filter((l) => l && (!isPackLanguage(l) || packs.includes(l)));
   const wsEnabled = workspace?.widget_enabled_locales;
   const filtered = wsEnabled && wsEnabled.length > 0
     ? wsEnabled.filter((l) => platformAvailable.includes(l))
     : platformAvailable.slice();
-  const available = filtered.length > 0 ? filtered : ['en'];
+  const available = filtered.length > 0 ? filtered
+    : platformAvailable.length > 0 && wsEnabled?.some(isPackLanguage) ? platformAvailable.slice() : ['en'];
   const wsDefault = workspace?.widget_default_locale || null;
   const platDefault = platform?.widget_default_locale || 'en';
   const def = wsDefault && available.includes(wsDefault)
     ? wsDefault
     : available.includes(platDefault) ? platDefault : available[0];
   return { default_locale: def, available };
+}
+
+/** A visitor language pack the call widget may speak, beside English, Persian and Turkish (absent from an older backend). */
+export interface CallPackLanguage {
+  id: string;
+  name: string;
+  english: string;
+  dir: TextDirection;
 }
 
 export interface CallCenterPlatformSettings {
@@ -363,7 +379,8 @@ export interface CallCenterPlatformSettings {
   queue_eta_seconds_per_position: number;
   queue_offer_callback_after_seconds: number;
   operator_new_call_sound_enabled: boolean;
-  widget_default_locale: 'en' | 'fa' | 'tr';
+  /** A visitor language id (shared/visitorLanguages.ts). */
+  widget_default_locale: string;
   widget_available_locales: string[];
 }
 
@@ -660,6 +677,9 @@ export const callCenterApi = {
       registered_domains?: string[];
       /** The call channels the plan includes; null when it could not be read (absent from an older backend). */
       plan_channels?: { voice: boolean; video: boolean; callback: boolean } | null;
+      pack_languages?: CallPackLanguage[];
+      /** The call widget speaks more languages on a plan with visitor languages; this one has none. */
+      pack_languages_locked?: boolean;
     }>(
       `/api/call-center/settings?workspaceId=${encodeURIComponent(workspaceId)}`,
     ),
@@ -709,10 +729,12 @@ export const callCenterApi = {
         room_id: string | null;
         identity: string | null;
         reason?: string;
+        /** Only when a screen may be shown in this call (docs/visitor-widget/P7.md §5.3). */
+        screen_share?: ScreenShareView;
       };
     }>(
       `/api/call-center/calls/${callId}/accept?workspaceId=${encodeURIComponent(workspaceId)}`,
-      { method: 'POST', body: JSON.stringify({ workspaceId, ...(onlyMine ? { takeover: false } : {}) }) },
+      { method: 'POST', body: JSON.stringify({ workspaceId, ...(onlyMine ? { takeover: false } : {}), screen_share: screenShareAbility() }) },
     ),
   /** `offered_since`: a call a colleague handed to this member, refused, is everyone's from then (its row's `last_routing_at`). */
   rejectCall: (workspaceId: string, callId: string) =>
@@ -1089,7 +1111,7 @@ export const callCenterDiagnosticsApi = {
 // ── Super Admin API ──────────────────────────────────────────────
 export const callCenterAdminApi = {
   getPlatform: () =>
-    jsonFetch<{ settings: CallCenterPlatformSettings & { id?: string }; stats: { enabled_workspaces: number; active_calls: number; waiting_calls: number } }>(
+    jsonFetch<{ settings: CallCenterPlatformSettings & { id?: string }; pack_languages?: CallPackLanguage[]; stats: { enabled_workspaces: number; active_calls: number; waiting_calls: number } }>(
       `/api/call-center/admin/platform`,
     ),
   updatePlatform: (patch: Partial<CallCenterPlatformSettings>) =>

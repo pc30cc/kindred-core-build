@@ -24,7 +24,9 @@
  *  2. The client never decides availability. Bootstrap and message endpoints
  *     re-resolve here.
  *  3. Localized offline message comes from offline_message_localized first,
- *     then offline_message, then empty string. No translation pipeline.
+ *     then a published translation of it (`texts`, for the visitor's widget
+ *     only: docs/visitor-widget/P2D.md §5.2), then offline_message, then
+ *     empty string. The labels the same.
  *  4. The plan decides first: without `widget_business_hours` (the panel's
  *     Availability tab: hours and offline behaviour) the stored hours and
  *     offline mode are not applied (availabilityRowForPlan), so a downgrade
@@ -33,7 +35,11 @@
 
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { anyCustomerAvailableOperator, type WorkspaceAvailabilityPrefs } from './customerAvailability.js';
+import { visitorLanguage } from '../../../shared/visitorLanguages.js';
+import type { ContentTexts } from '../contentTranslation/resolve.js';
+import { originalWords } from './contentTexts.js';
+import { visitorPackWords } from './visitorLanguages.js';
+import { anyCustomerAvailableOperator, loadWorkspaceAvailabilityPrefs, type WorkspaceAvailabilityPrefs } from './customerAvailability.js';
 // The time-zone helpers are shared with the call widget's callback slots
 // (one implementation; shared/callbackSlots.ts).
 import {
@@ -69,6 +75,13 @@ export interface AvailabilitySnapshot {
   next_open_at: string | null; // ISO UTC
   timezone: string;
   offline_mode: OfflineMode;
+  /**
+   * Whether anybody is there could not be read. `state` stays 'online' (rule
+   * 1 fails open: sending, routing and the AI go on), but the widget says
+   * neither online nor away. Absent when known, a workspace without members
+   * included.
+   */
+  unknown?: true;
   /** `own`: only what the owner wrote in this language, when anything (the widget cannot tell it from the built-in). */
   labels: { online: string; offline: string; own?: { online?: string; offline?: string } };
   offline_message: string;
@@ -302,26 +315,34 @@ export interface ResolveAvailabilityInput {
    * Omitted: looked up here, only when the row uses something it gates.
    */
   businessHoursAllowed?: boolean | null;
+  /**
+   * The workspace's published texts in `locale`, for an answer a visitor's
+   * widget shows. They count as the owner's own words. Omitted: the settings'.
+   */
+  texts?: ContentTexts;
 }
 
 /**
  * CUSTOMER-FACING ONLY: manual status + personal schedule. Connection state
  * (tab, socket, Centrifugo) is deliberately NOT an input, so a minimized
  * browser or a realtime outage can never flip the messenger offline.
- * Fails open (never offline) on lookup errors and for member-less workspaces.
+ * Fails open (never offline) on lookup errors and for member-less workspaces;
+ * the first are also `unknown`, for the widget's words.
  */
 async function customerFacingState(
   config: ServerConfig,
   workspaceId: string,
   now: Date,
   preloaded?: WorkspaceAvailabilityPrefs,
-): Promise<{ offline: boolean }> {
+): Promise<{ offline: boolean; unknown?: true }> {
   try {
-    const { anyAvailable, memberCount } = await anyCustomerAvailableOperator(config, workspaceId, now, preloaded);
-    return { offline: memberCount > 0 && !anyAvailable };
+    const prefs = preloaded ?? await loadWorkspaceAvailabilityPrefs(config, workspaceId);
+    const { anyAvailable, memberCount } = await anyCustomerAvailableOperator(config, workspaceId, now, prefs);
+    if (memberCount > 0 && !anyAvailable) return { offline: true };
+    return { offline: false, ...(prefs.unread ? { unknown: true as const } : {}) };
   } catch (err: unknown) {
     console.warn('[availability] operator availability lookup failed:', err instanceof Error ? err.message : err);
-    return { offline: false };
+    return { offline: false, unknown: true };
   }
 }
 
@@ -370,7 +391,8 @@ async function snapshotFor(
   settings: WidgetAvailabilityRow | null,
 ): Promise<AvailabilitySnapshot> {
   const { workspaceId } = input;
-  const locale = (input.locale || 'en').toLowerCase().split('-')[0];
+  // A visitor language keeps its whole tag (`pt-BR`); anything else is its base.
+  const locale = visitorLanguage(input.locale)?.id ?? (input.locale || 'en').toLowerCase().split('-')[0];
 
   const offlineMode = normalizeOfflineMode(settings?.offline_mode);
   const labelsSrc = settings?.availability_labels ?? null;
@@ -379,8 +401,18 @@ async function snapshotFor(
 
   // The owner's labels in the visitor's language, else the built-in ones
   // in it (never the owner's English for a Persian visitor).
-  const localeLabels = labelsSrc && typeof labelsSrc === 'object' ? (labelsSrc[locale] || {}) : {};
-  const def = DEFAULT_LABELS[locale] || DEFAULT_LABELS.en;
+  const localeLabels: { online?: string; offline?: string } = {
+    ...(labelsSrc && typeof labelsSrc === 'object' ? labelsSrc[locale] : {}),
+  };
+  for (const kind of ['online', 'offline'] as const) {
+    if (localeLabels[kind]) continue;
+    const translated = input.texts?.find('widget_text', '', `label_${kind}`,
+      originalWords(input.texts, Object.fromEntries(Object.entries(labelsSrc ?? {}).map(([id, l]) => [id, l?.[kind]]))));
+    if (translated) localeLabels[kind] = translated;
+  }
+  const packWords = visitorPackWords(locale, 'server');
+  const def = DEFAULT_LABELS[locale]
+    || (packWords ? { online: packWords.availOnline, offline: packWords.availOffline } : DEFAULT_LABELS.en);
   const ownLabels: { online?: string; offline?: string } = {};
   for (const kind of ['online', 'offline'] as const) {
     const label = localeLabels[kind];
@@ -392,7 +424,8 @@ async function snapshotFor(
     ...(Object.keys(ownLabels).length ? { own: ownLabels } : {}),
   };
 
-  const offlineMessage = pickLocalized(localizedMsgSrc, locale, legacyOfflineMsg);
+  const offlineMessage = pickLocalized(localizedMsgSrc, locale,
+    input.texts?.find('widget_text', '', 'offline', originalWords(input.texts, localizedMsgSrc, legacyOfflineMsg)) ?? legacyOfflineMsg);
 
   const bh = settings?.business_hours ?? null;
   const enabled = !!bh?.enabled;
@@ -414,6 +447,7 @@ async function snapshotFor(
       offline_mode: offlineMode,
       labels,
       offline_message: offlineMessage,
+      ...(state.unknown ? { unknown: true as const } : {}),
     };
   }
 
@@ -460,7 +494,8 @@ async function snapshotFor(
     // Within business hours — but if every operator is force-offline,
     // invisible or outside their own personal schedule, flip the widget to
     // offline so visitors aren't promised "we're online".
-    if ((await customerFacingState(config, workspaceId, now, input.availabilityPrefs)).offline) {
+    const team = await customerFacingState(config, workspaceId, now, input.availabilityPrefs);
+    if (team.offline) {
       return {
         state: 'offline',
         reason: 'no_operators_online',
@@ -481,6 +516,7 @@ async function snapshotFor(
       offline_mode: offlineMode,
       labels,
       offline_message: offlineMessage,
+      ...(team.unknown ? { unknown: true as const } : {}),
     };
   }
 
@@ -546,6 +582,8 @@ export function snapshotToWirePayload(snap: AvailabilitySnapshot, extras: WireEx
     offline_mode: snap.offline_mode,
     labels: snap.labels,
     offline_message: snap.offline_message,
+    // Only while the team's state could not be read.
+    ...(snap.unknown ? { unknown: true as const } : {}),
     ...(typeof extras.quota_full === 'boolean' ? { quota_full: extras.quota_full } : {}),
   };
 }

@@ -24,8 +24,10 @@ import { checkEntitlementFromDB } from '../../middleware/featureGating.js';
 import { isUnreadableEntitlementReason } from '../billing/entitlementParse.js';
 import { resolveUsage } from '../billing/usageResolvers.js';
 import { CallProviderNotReadyError } from '../calls/providers/types.js';
-import { RecordingStartRefused, claimRecordingStart, isRecordingRunning, recordingIdOf } from '../calls/recordingStart.js';
+import { RecordingStartRefused, claimRecordingStart, isRecordingRunning, recordingIdOf, runningRecordingId } from '../calls/recordingStart.js';
+import { endStaleShare, type ShareCall } from '../calls/screenShare.js';
 import { mustDb } from '../../utils/mustDb.js';
+import { SCREEN_SHARE_ACTIVE, hasScreenShare } from '../../../shared/callScreenShare.js';
 
 export type RecordingType = 'composite' | 'individual' | 'audio_only';
 
@@ -39,6 +41,8 @@ export type RecordingControlError =
   | 'room_not_ready'
   | 'recording_not_active'
   | 'recording_finalizing'
+  // Somebody shows a screen in the call: it is not recorded meanwhile.
+  | typeof SCREEN_SHARE_ACTIVE
   | 'recording_start_failed'
   | 'recording_stop_failed'
   | 'recording_count_limit_reached'
@@ -67,7 +71,7 @@ const readableEntitlement: typeof checkEntitlementFromDB = async (...args) => {
   return ent;
 };
 
-interface CallRow {
+interface CallRow extends ShareCall {
   id: string;
   workspace_id: string;
   state: string;
@@ -87,7 +91,7 @@ async function loadCall(
   const sb = getServiceClient(config);
   const { data } = await sb
     .from('call_sessions')
-    .select('id,workspace_id,state,entry_source,provider,provider_room_id,recording_enabled,recording_state,metadata')
+    .select('*')
     .eq('id', callId)
     .eq('workspace_id', workspaceId)
     .maybeSingle();
@@ -145,13 +149,13 @@ function recMeta(call: CallRow): Record<string, unknown> {
  * livekitProvider.ts's `onStarted` catch block, which is what triggers
  * its compensating `StopEgress` call.
  *
- * `topLevel` may read the row's `recording_state` as it is at the write: a
- * provider event may have moved it since the caller read the call.
+ * `patch` and `topLevel` may read the row's `recording_state` as it is at the
+ * write: a provider event may have moved it since the caller read the call.
  */
 async function patchRecordingMeta(
   config: ServerConfig,
   callId: string,
-  patch: Record<string, unknown>,
+  patch: Record<string, unknown> | ((recordingState: string) => Record<string, unknown>),
   topLevel: Record<string, unknown> | ((recordingState: string) => Record<string, unknown>) = {},
 ): Promise<void> {
   const sb = getServiceClient(config);
@@ -169,8 +173,9 @@ async function patchRecordingMeta(
       'call_sessions.select:patchRecordingMeta',
     );
     const meta = (prev?.metadata as Record<string, unknown>) || {};
-    const recording = { ...((meta.recording as Record<string, unknown>) || {}), ...patch };
-    const columns = typeof topLevel === 'function' ? topLevel(String(prev?.recording_state ?? '')) : topLevel;
+    const now = String(prev?.recording_state ?? '');
+    const recording = { ...((meta.recording as Record<string, unknown>) || {}), ...(typeof patch === 'function' ? patch(now) : patch) };
+    const columns = typeof topLevel === 'function' ? topLevel(now) : topLevel;
     const updated = await mustDb(
       await sb
         .from('call_sessions')
@@ -239,10 +244,13 @@ export interface StartResult {
 
 /**
  * One recording at a time (recordingStart.ts): a start that finds one answers
- * with it while it runs, and waits (409) while a stopped one is being saved.
+ * with it while it runs, and waits (409) while a stopped one is being saved or
+ * while a screen is shown.
  */
 function alreadyStarted(call: CallRow, refused: RecordingStartRefused): StartResult {
-  if (!isRecordingRunning(refused.state)) throw new RecordingControlException('recording_finalizing', 409);
+  if (!isRecordingRunning(refused.state)) {
+    throw new RecordingControlException(refused.state === SCREEN_SHARE_ACTIVE ? SCREEN_SHARE_ACTIVE : 'recording_finalizing', 409);
+  }
   const meta = recMeta(call);
   return {
     ok: true,
@@ -341,6 +349,12 @@ export async function startCallCenterRecording(
     throw new RecordingControlException('room_not_ready', 409);
   }
 
+  // The claim below decides it for good; asked here too, a call that shows a
+  // screen keeps no trace of a recording that never began.
+  if (hasScreenShare(call.screen_share) && !(await endStaleShare(config, call))) {
+    throw new RecordingControlException(SCREEN_SHARE_ACTIVE, 409);
+  }
+
   await logEvent(config, args.workspaceId, args.callId, 'recording_start_requested', args.actorUserId, {
     recording_type: args.recordingType || 'composite',
   });
@@ -392,7 +406,7 @@ export async function startCallCenterRecording(
       // compensation isn't sufficient on its own. It is also the claim: of
       // two starts at once, one goes on to the provider.
       onStarting: async () => {
-        await claimRecordingStart(getServiceClient(config), args.callId);
+        await claimRecordingStart(getServiceClient(config), args.callId, (row) => endStaleShare(config, row));
         claimed = true;
       },
       onStarted: persistRecordingStart,
@@ -416,11 +430,15 @@ export async function startCallCenterRecording(
       // discoverable by workspaceDeletion/worker.ts's
       // findActiveEgressForRoom() reconciliation exactly like an
       // unresolved double-failure case.
+      // From the claim's own state only: LiveKit's event may have said by now
+      // that it records, and then only the answer was lost.
+      const last_error = String(errCode(e) || errMessage(e) || 'start_failed').slice(0, 200);
       try {
-        await patchRecordingMeta(config, args.callId, {
-          state: 'failed',
-          last_error: String(errCode(e) || errMessage(e) || 'start_failed').slice(0, 200),
-        }, { recording_state: 'failed' });
+        await patchRecordingMeta(
+          config, args.callId,
+          (now) => (now === 'pending' ? { state: 'failed', last_error } : { state: now, last_error }),
+          (now) => (now === 'pending' ? { recording_state: 'failed' } : {}),
+        );
       } catch { /* see comment above */ }
     }
     await logEvent(config, args.workspaceId, args.callId, 'recording_failed', args.actorUserId, {
@@ -467,8 +485,9 @@ export async function stopCallCenterRecording(
   args: StopArgs,
 ): Promise<StopResult> {
   const call = await loadCall(config, args.workspaceId, args.callId);
-  const rid = recordingIdOf(call.metadata);
-  if (!rid || !isRecordingRunning(call.recording_state)) {
+  const running = isRecordingRunning(call.recording_state);
+  const rid = running ? recordingIdOf(call.metadata) ?? await runningRecordingId(getServiceClient(config), args.callId) : null;
+  if (!rid) {
     throw new RecordingControlException('recording_not_active', 409);
   }
 

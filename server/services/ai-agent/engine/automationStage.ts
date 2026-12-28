@@ -23,11 +23,13 @@ import {
 import { evaluateMessageTriggers, type TriggerEvaluationResult } from '../runtime/triggerRuntime.js';
 import { evaluateWorkflows, buildWorkflowMetadata, triggerMatchesEvent } from '../runtime/workflowRuntime.js';
 import { executeRuntimeActions } from '../runtime/actionExecutor.js';
+import { automationTexts } from '../runtime/automationTexts.js';
 import { executeMatchedWorkflows, buildExecutedWorkflowMetadata } from '../runtime/workflowExecutor.js';
 import type { RuntimeAction, RuntimeEvaluationContext } from '../runtime/types.js';
 import { isFirstVisitorTurn, readVisitorContactEmail } from '../conversationState.js';
 import { stoodDownMessages } from '../coalescing.js';
 import { applySafeRoutingSideEffects } from './helpers.js';
+import { textForRules } from '../messageLanguage.js';
 import type { MaybeRunInput } from './types.js';
 import type { PreflightResult } from './preflightStage.js';
 import type { ContextStageResult } from './contextStage.js';
@@ -55,7 +57,13 @@ export async function runAutomationStage(
   const { workspaceId, conversationId, visitorMessageId } = input;
   const question = (input.question || '').trim();
   const { settings, runtimeCfg, decisionTimeline } = pre;
-  const { locale, inputLanguage, detectedTopicsMeta, humanRequest, state, availability } = ctxStage;
+  const { locale, inputLanguage, detectedTopicsMeta, humanRequest, state, availability, multilingual } = ctxStage;
+  // What the rules read (routingRuntime.ts), and whether the context stage
+  // found a request for a person that these words alone may not show.
+  const said = {
+    visitorText: textForRules(question, multilingual),
+    ...(multilingual ? { askedForPerson: humanRequest.explicit, languageRead: true } : {}),
+  };
   let { routingMeta, triggerMeta, workflowMeta } = ctxStage;
 
   // ─── C2A — evaluate routing rules ────────────────────────────────────
@@ -70,7 +78,7 @@ export async function runAutomationStage(
         workspaceId,
         conversationId,
         visitorMessageId,
-        visitorText: question,
+        ...said,
         inputLanguage,
         responseLanguage: locale,
         topTopic,
@@ -106,12 +114,13 @@ export async function runAutomationStage(
   const prechat = /"(?:visitor_email_exists|has_email)"/.test(conditions)
     ? await readVisitorContactEmail(config, { workspaceId, conversationId }).catch(() => null)
     : null;
+  const texts = await automationTexts(config, workspaceId, runtimeCfg, locale);
   // Build a shared evaluation context once.
   const buildEvalCtx = (extra?: Pick<RuntimeEvaluationContext, 'answerStrategy'>): RuntimeEvaluationContext => ({
     workspaceId,
     conversationId,
     visitorMessageId,
-    visitorText: question,
+    ...said,
     inputLanguage,
     responseLanguage: locale,
     topTopic: detectedTopicsMeta?.topTopic
@@ -123,6 +132,7 @@ export async function runAutomationStage(
     conversationState: state,
     currentPageUrl: pre.pageContext?.currentPageUrl ?? null,
     prechat,
+    texts,
     answerStrategy: extra?.answerStrategy ?? null,
     now: Date.now(),
   });

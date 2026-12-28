@@ -21,18 +21,22 @@
  *    own quiet star card and never downloads runtime-ext.js or the late pack;
  *    t1's star card and t2's faces are in their extras. A conversation only
  *    the AI answered (`subject` 'ai') is asked about with no name.
- *  - runtime-late.js keeps the transcript (the card's link, POST
- *    …/transcript) and the ⋯, put in the chat bar when the pack lands, for
- *    an existing conversation only: an ARIA menu (Escape closes it and gives
- *    the focus back without closing the widget, arrows move, a press outside
- *    closes), the transcript item when the server offers it, the sound
- *    switch on Core's own preference, remembered per visitor.
+ *  - runtime-late.js draws the transcript (the card's link) while its own
+ *    switch is on (`config.controls.transcript`); runtime-menu.js asks the
+ *    visitor and sends it (POST …/transcript; controls/transcriptItem.test.ts).
+ *  - It keeps the ⋯, put in the chat bar when the pack lands, for an existing
+ *    conversation only: an ARIA menu (Escape closes it and gives the focus
+ *    back without closing the widget, arrows move, a press outside closes),
+ *    the sound switch on Core's own preference, remembered per visitor, then
+ *    the transcript item when the server offers it (every other item:
+ *    controls/menu.test.ts).
  *
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { boot, click, flush, key, resetWindow, typeInto, type ApiAnswer, type BootOptions } from './coreFeaturesHarness';
 import { avatarFace } from './avatarFace';
+import { CONTROL_WORDS } from '../../../shared/widgetControlsWords';
 
 beforeEach(() => {
   vi.useRealTimers();
@@ -72,8 +76,10 @@ const THREAD = [visitorMsg('m1', 'مرسی، مشکلم حل شد!', 5), agent('
 const AI_THREAD = [visitorMsg('m1', 'سایز ۴۲ موجوده؟', 5), aiMsg('m2', 'بله، موجود است.', 4)];
 const CSAT_OK = {
   closed_id: 'cl1', rateable: true, rating: null, operator: { name: 'سارا', avatar: null }, subject: 'operator',
-  transcript: { available: true, to: 'a•••@example.com' },
+  transcript: { available: true, to: 'a•••@example.com', confirm: 'k1' },
 };
+/** The transcript by email switched on (its own switch, docs/visitor-widget/P6.md §6.6; runtime-menu.js asks and sends). */
+const MAILS = { controls: { menu: false, window: false, end: false, export: false, transcript: true, words: CONTROL_WORDS.fa, styleUrl: 'https://cdn.test/widget/runtime-menu.abc.css' } };
 /** Only the AI answered (decision B.5): rated, about nobody (operator null, subject 'ai'). */
 const CSAT_AI = { closed_id: 'cl1', rateable: true, rating: null, operator: null, subject: 'ai', transcript: { available: false, to: null } };
 
@@ -117,6 +123,9 @@ async function thread({ settleFocus, ...opts }: BootOptions & { route?: Route; m
   h.runtime.__test.openConversation('c1');
   await flush(30);
   h.runtime.__test.setConnectionState('online');
+  await flush(5);
+  // The stylesheet of runtime-menu.js, where a part of it is on (jsdom loads none).
+  h.shadow.querySelectorAll('link[data-gs-part]').forEach((l) => l.dispatchEvent(new Event('load')));
   await flush(5);
   if (settleFocus) {
     await new Promise((r) => setTimeout(r, 320));
@@ -506,7 +515,7 @@ describe('the automatic close (by the system, after a quiet period), in every te
 
 describe('t2: the closed line and the rating card', () => {
   it('a thread that ends with a closed row: the line, one GET, the card (with the transcript link)', async () => {
-    const h = await thread();
+    const h = await thread({ config: MAILS });
     const pills = Array.from(h.shadow.querySelectorAll('[data-chat-messages] .msg-system-pill')).map((p) => p.textContent);
     expect(pills).toEqual(['سارا گفتگو را به پایان رساند']);
     expect(csatGets(h)).toEqual(['https://api.test/api/widget/conversations/c1/csat?workspace_id=ws-test']);
@@ -756,7 +765,7 @@ describe('t2: the closed line and the rating card', () => {
   });
 
   it('the card is Core\'s: runtime-late.js asks nothing about the rating (only its transcript reads the answer)', async () => {
-    const h = await thread({ lateModule: { v: 3, create: () => ({}) } });
+    const h = await thread({ config: MAILS, lateModule: { v: 4, create: () => ({}) } });
     // A late module with nothing in it: Core still asks, the extras still draw the card, a pick still posts.
     expect(csatGets(h)).toHaveLength(1);
     expect(h.q('[data-csat] h3')!.textContent).toBe('گفتگو با سارا چطور بود؟');
@@ -768,8 +777,8 @@ describe('t2: the closed line and the rating card', () => {
     expect(h.q('[data-csat-transcript]')).toBeNull();
   });
 
-  it('an older late module (its own rating, v 2) is refused next to this Core: one card, one request', async () => {
-    const h = await thread({ lateModule: { v: 2, create: () => { throw new Error('never created'); } } });
+  it('an older late module (its own rating, v 2; its own mail, v 3) is refused next to this Core: one card, one request', async () => {
+    const h = await thread({ lateModule: { v: 3, create: () => { throw new Error('never created'); } } });
     expect(csatGets(h)).toHaveLength(1);
     expect(h.shadow.querySelectorAll('[data-csat]')).toHaveLength(0);
   });
@@ -778,24 +787,30 @@ describe('t2: the closed line and the rating card', () => {
 describe('t2: the transcript by email (the card\'s link)', () => {
   const send = async (status: number, body: unknown) => {
     const h = await thread({
+      config: MAILS,
       route: (u) => (u.includes('/csat') ? { body: CSAT_OK } : u.endsWith('/transcript') ? { status, body } : undefined),
     });
     click(h.q('[data-csat-transcript]'));
+    await flush(5);
+    // It asks first (runtime-menu.js); the yes sends.
+    expect(posts(h, 'transcript')).toEqual([]);
+    click(h.q('[data-chat-sheet="transcript"] [data-sheet-go]'));
     await flush(15);
     return h;
   };
 
-  it('posts the visitor\'s locale and time zone, then says where it went', async () => {
+  it('posts the confirmed address, the visitor\'s locale and time zone, then says where it went', async () => {
     const h = await send(200, { ok: true, to: 'a•••@example.com' });
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     expect(posts(h, 'transcript')).toEqual([{
       url: 'https://api.test/api/widget/conversations/c1/transcript',
-      body: { workspace_id: 'ws-test', locale: 'fa', tz },
+      body: { workspace_id: 'ws-test', confirm: 'k1', locale: 'fa', tz },
     }]);
     const sent = h.q('[data-csat] p.lnk2[role="status"]')!;
     expect(sent.textContent).toBe('متن گفتگو به a•••@example.com فرستاده شد');
     expect(h.q('[data-csat-transcript]')).toBeNull();
     // The menu's item says the same.
+    click(h.q('[data-sheet-keep]'));
     click(h.q('[data-chat-menu-toggle]'));
     await flush(5);
     expect(h.q('[data-chat-menu-action="transcript"]')!.textContent).toBe('متن گفتگو به a•••@example.com فرستاده شد');
@@ -818,12 +833,16 @@ describe('t2: the transcript by email (the card\'s link)', () => {
     });
   }
 
-  it('no link when the server does not offer it, or the workspace turned it off', async () => {
-    const off = await thread({ route: (u) => (u.includes('/csat') ? { body: { ...CSAT_OK, transcript: { available: false, to: null } } } : undefined) });
+  it('no link when the server does not offer it, the workspace turned it off, or its switch is off (as the platform has it)', async () => {
+    const off = await thread({ config: MAILS, route: (u) => (u.includes('/csat') ? { body: { ...CSAT_OK, transcript: { available: false, to: null } } } : undefined) });
     expect(off.q('[data-csat]')).not.toBeNull();
     expect(off.q('[data-csat-transcript]')).toBeNull();
     resetWindow();
-    const opt = await thread({ config: { templateOptions: { transcriptEmail: false } } });
+    const bare = await thread();
+    expect(bare.q('[data-csat]')).not.toBeNull();
+    expect(bare.q('[data-csat-transcript]')).toBeNull();
+    resetWindow();
+    const opt = await thread({ config: { ...MAILS, templateOptions: { transcriptEmail: false } } });
     expect(opt.q('[data-csat]')).not.toBeNull();
     expect(opt.q('[data-csat-transcript]')).toBeNull();
   });
@@ -849,7 +868,7 @@ for (const renderer of ['t1', 't2'] as const) {
     });
 
     it('opens on a press (focus on its first item, asks the server once), arrows move, Escape closes it and gives the focus back, the widget stays open', async () => {
-      const h = await menuThread({ settleFocus: true });
+      const h = await menuThread({ config: MAILS, settleFocus: true });
       expect(csatGets(h)).toEqual([]);
       toggle(h)!.focus();
       click(toggle(h));
@@ -858,15 +877,15 @@ for (const renderer of ['t1', 't2'] as const) {
       expect(h.q('[data-chat-menu]')!.hasAttribute('hidden')).toBe(false);
       expect(csatGets(h)).toHaveLength(1);
       // The transcript item came with the answer; the focus stayed on an item.
-      expect(items(h).map((b) => b.getAttribute('data-chat-menu-action'))).toEqual(['transcript', 'sound']);
+      expect(items(h).map((b) => b.getAttribute('data-chat-menu-action'))).toEqual(['sound', 'transcript']);
       expect(items(h)).toContain(active(h));
       items(h)[0].focus();
       key(active(h)!, 'ArrowDown');
-      expect(active(h)!.getAttribute('data-chat-menu-action')).toBe('sound');
-      key(active(h)!, 'ArrowDown');
       expect(active(h)!.getAttribute('data-chat-menu-action')).toBe('transcript');
-      key(active(h)!, 'ArrowUp');
+      key(active(h)!, 'ArrowDown');
       expect(active(h)!.getAttribute('data-chat-menu-action')).toBe('sound');
+      key(active(h)!, 'ArrowUp');
+      expect(active(h)!.getAttribute('data-chat-menu-action')).toBe('transcript');
       key(active(h)!, 'Escape');
       await flush(5);
       expect(toggle(h)!.getAttribute('aria-expanded')).toBe('false');
@@ -933,13 +952,13 @@ for (const renderer of ['t1', 't2'] as const) {
       expect(localStorage.getItem('gs:sound:ws-test')).toBeNull();
       // A workspace without the chime: no switch, and a menu only when the transcript is offered.
       resetWindow();
-      const quiet = await menuThread({ config: { features: { chat: true, knowledgeBase: true, notificationSound: false } } });
+      const quiet = await menuThread({ config: { ...MAILS, features: { chat: true, knowledgeBase: true, notificationSound: false } } });
       await flush(10);
       expect(quiet.q('[data-chat-menu-action="sound"]')).toBeNull();
       expect(items(quiet).map((b) => b.getAttribute('data-chat-menu-action'))).toEqual(['transcript']);
       resetWindow();
       const none = await menuThread({
-        config: { features: { chat: true, knowledgeBase: true, notificationSound: false } },
+        config: { ...MAILS, features: { chat: true, knowledgeBase: true, notificationSound: false } },
         route: (u) => (u.includes('/csat') ? { body: { ...CSAT_OK, closed_id: null, rateable: false, transcript: { available: false, to: null } } } : undefined),
       });
       await flush(10);
@@ -991,13 +1010,13 @@ for (const renderer of ['t1', 't2'] as const) {
     });
 
     it('Home and End go to the ends; the focus leaving the bar (Tab) closes it', async () => {
-      const h = await menuThread({ settleFocus: true });
+      const h = await menuThread({ config: MAILS, settleFocus: true });
       click(toggle(h));
       await flush(10);
       key(active(h)!, 'End');
-      expect(active(h)!.getAttribute('data-chat-menu-action')).toBe('sound');
-      key(active(h)!, 'Home');
       expect(active(h)!.getAttribute('data-chat-menu-action')).toBe('transcript');
+      key(active(h)!, 'Home');
+      expect(active(h)!.getAttribute('data-chat-menu-action')).toBe('sound');
       h.q<HTMLElement>('[data-msg-input]')!.focus();
       await flush(5);
       expect(toggle(h)!.getAttribute('aria-expanded')).toBe('false');
@@ -1005,18 +1024,19 @@ for (const renderer of ['t1', 't2'] as const) {
     });
 
     it('the menu\'s answers repaint the bar, not the thread', async () => {
-      const h = await menuThread();
+      const h = await menuThread({ config: MAILS });
       const paints = () => h.calls.filter((c) => c.surface === 'messagesHtml').length;
       const before = paints();
       click(toggle(h));
       await flush(10);
       expect(csatGets(h)).toHaveLength(1);
-      expect(items(h).map((b) => b.getAttribute('data-chat-menu-action'))).toEqual(['transcript', 'sound']);
+      expect(items(h).map((b) => b.getAttribute('data-chat-menu-action'))).toEqual(['sound', 'transcript']);
       expect(paints()).toBe(before);
     });
 
-    it('the transcript item: posts, then says where it went; the menu stays open on it', async () => {
+    it('the transcript item: asks first, posts once after the yes, then says where it went', async () => {
       const h = await menuThread({
+        config: MAILS,
         route: (u) => (u.includes('/csat') ? { body: { ...CSAT_OK, closed_id: null, rateable: false } } : u.endsWith('/transcript') ? { body: { ok: true, to: 'a•••@example.com' } } : undefined),
       });
       click(toggle(h));
@@ -1025,12 +1045,20 @@ for (const renderer of ['t1', 't2'] as const) {
       tr.focus();
       click(tr);
       click(tr);
+      await flush(5);
+      expect(toggle(h)!.getAttribute('aria-expanded')).toBe('false');
+      expect(posts(h, 'transcript')).toEqual([]);
+      const yes = h.q('[data-chat-sheet="transcript"] [data-sheet-go]');
+      click(yes);
+      click(yes);
       await flush(10);
       expect(posts(h, 'transcript')).toHaveLength(1);
+      click(h.q('[data-sheet-keep]'));
+      click(toggle(h));
+      await flush(5);
       const done = h.q<HTMLElement>('[data-chat-menu-action="transcript"]')!;
       expect(done.textContent).toBe('متن گفتگو به a•••@example.com فرستاده شد');
       expect(done.getAttribute('aria-disabled')).toBe('true');
-      expect(toggle(h)!.getAttribute('aria-expanded')).toBe('true');
       // Pressing a sent item sends nothing more.
       click(done);
       await flush(5);

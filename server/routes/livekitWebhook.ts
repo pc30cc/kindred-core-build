@@ -40,7 +40,12 @@
  * participant leaving: the identity is still in the room, on its new
  * connection. Its `participant_left` is logged and changes nothing — no
  * `left_at`, no released busy-lock, and no colleague call ended under the
- * member who is still in it.
+ * member who is still in it. Only the screen it showed is shown no more.
+ *
+ * A screen shown in a call (services/calls/screenShare.ts) follows who is in
+ * the room: `participant_joined`, `participant_left`, `egress_started` and a
+ * screen's `track_published` and `track_unpublished` are its too
+ * (screenShareRoom.ts). Every other track's events change nothing.
  *
  * STRICT:
  *   - This is the ONLY route mounted without standard auth - LiveKit calls
@@ -69,6 +74,9 @@ import { mustDb } from '../utils/mustDb.js';
 import { parseParticipantIdentity, resolveParticipantId } from '../services/calls/operatorIdentity.js';
 import { livekitRoomName } from '../services/calls/providers/livekitProvider.js';
 import { takeOutIfGone } from '../services/calls/memberCalls.js';
+import { isScreenSource } from '../services/calls/livekitTwirp.js';
+import { RUNNING_EGRESS } from '../services/calls/recordingStart.js';
+import { shareAfterRoomEvent } from '../services/calls/screenShareRoom.js';
 import { TEAM_CALL_ENTRY_SOURCE } from '../services/calls/teamCall.js';
 import {
   closeRoomOfFinishedTeamCall,
@@ -108,6 +116,10 @@ export interface LiveKitWebhookEvent {
     state?: string;
     metadata?: string;
     joinedAt?: number;
+    /** What the client said of itself on its token (screenShare.ts); no `track_*` event carries it. */
+    attributes?: Record<string, string>;
+    /** What the connection may do, as it came in; no `track_*` event carries it either. */
+    permission?: { canPublishSources?: Array<string | number> };
     /** Why LiveKit closed the connection (protojson: the enum's name; its number from older encoders). */
     disconnectReason?: string | number;
   };
@@ -119,7 +131,7 @@ export interface LiveKitWebhookEvent {
     /** int64 fields: protojson sends them as strings; `duration` is in nanoseconds. */
     fileResults?: Array<{ filename?: string; size?: number | string; duration?: number | string }>;
   };
-  track?: { sid?: string; type?: string };
+  track?: { sid?: string; type?: string; source?: string | number };
 }
 
 /** livekit.DisconnectReason DUPLICATE_IDENTITY, by name and by number. */
@@ -249,9 +261,7 @@ async function loadCallStateRow(
   ) as Promise<{ state: string | null; provider: string | null; provider_room_id: string | null } | null>;
 }
 
-/** `call_recordings.metadata.status` of an egress that still writes. */
-const RUNNING_EGRESS: ReadonlySet<unknown> = new Set(['recording', 'EGRESS_STARTING', 'EGRESS_ACTIVE', 'EGRESS_ENDING']);
-/** ... and of one that is over. */
+/** `call_recordings.metadata.status` of an egress that is over; of one that still writes: RUNNING_EGRESS (recordingStart.ts). */
 const FINISHED_EGRESS: ReadonlySet<unknown> = new Set([
   'EGRESS_COMPLETE', 'EGRESS_LIMIT_REACHED', 'EGRESS_FAILED', 'EGRESS_ABORTED', 'rejected',
 ]);
@@ -519,10 +529,13 @@ export async function applyEvent(
         const move = await onTeamCallParticipantJoined(config, session.id);
         await move?.effects;
       }
+      await shareAfterRoomEvent(config, session.id, ev);
       return { applied: true };
     }
     case 'participant_left': {
       const identity = ev.participant?.identity || '';
+      // Of this connection, also when another one of theirs took its place.
+      await shareAfterRoomEvent(config, session.id, ev);
       // The identity rejoined: its new connection is in the room (see top).
       if (isReplacedConnection(ev)) {
         await recordEvent('participant_left', {
@@ -565,6 +578,7 @@ export async function applyEvent(
               .neq('recording_state', 'finalizing'),
             'call_sessions.update:egress_started',
           );
+          await shareAfterRoomEvent(config, session.id, ev);
         }
       }
       await recordEvent('egress_started', { egress_id: egId });
@@ -653,6 +667,12 @@ export async function applyEvent(
         status,
         ...(rejectedFilename ? { rejected_filename_reason: rejectedFilename } : {}),
       });
+      return { applied: true };
+    }
+    case 'track_published':
+    case 'track_unpublished': {
+      if (!isScreenSource(ev.track?.source)) return { applied: false, reason: 'unhandled_event_type' };
+      await shareAfterRoomEvent(config, session.id, ev);
       return { applied: true };
     }
     default:

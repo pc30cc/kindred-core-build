@@ -609,6 +609,7 @@ export type Database = {
           answer: string
           created_at: string
           enabled: boolean
+          flow_id: string | null
           id: string
           locale: string
           question: string
@@ -619,6 +620,7 @@ export type Database = {
           answer: string
           created_at?: string
           enabled?: boolean
+          flow_id?: string | null
           id?: string
           locale?: string
           question: string
@@ -629,6 +631,7 @@ export type Database = {
           answer?: string
           created_at?: string
           enabled?: boolean
+          flow_id?: string | null
           id?: string
           locale?: string
           question?: string
@@ -928,6 +931,7 @@ export type Database = {
           allow_suggestions_after_takeover: boolean
           allowed_locales: string[]
           answer_guidance: string
+          answer_languages: string[] | null
           answer_only_from_kb: boolean
           auto_create_learning_candidates: boolean
           business_description: string | null
@@ -956,6 +960,7 @@ export type Database = {
           max_replies_per_hour: number
           metadata: Json
           mode: string
+          multilingual_answers: boolean
           pause_auto_reply_after_human_reply: boolean
           require_approval_for_learning: boolean
           show_sources_to_operator: boolean
@@ -975,6 +980,7 @@ export type Database = {
           allow_suggestions_after_takeover?: boolean
           allowed_locales?: string[]
           answer_guidance?: string
+          answer_languages?: string[] | null
           answer_only_from_kb?: boolean
           auto_create_learning_candidates?: boolean
           business_description?: string | null
@@ -1003,6 +1009,7 @@ export type Database = {
           max_replies_per_hour?: number
           metadata?: Json
           mode?: string
+          multilingual_answers?: boolean
           pause_auto_reply_after_human_reply?: boolean
           require_approval_for_learning?: boolean
           show_sources_to_operator?: boolean
@@ -1022,6 +1029,7 @@ export type Database = {
           allow_suggestions_after_takeover?: boolean
           allowed_locales?: string[]
           answer_guidance?: string
+          answer_languages?: string[] | null
           answer_only_from_kb?: boolean
           auto_create_learning_candidates?: boolean
           business_description?: string | null
@@ -1050,6 +1058,7 @@ export type Database = {
           max_replies_per_hour?: number
           metadata?: Json
           mode?: string
+          multilingual_answers?: boolean
           pause_auto_reply_after_human_reply?: boolean
           require_approval_for_learning?: boolean
           show_sources_to_operator?: boolean
@@ -7039,6 +7048,7 @@ export type Database = {
           provider_room_id: string | null
           recording_enabled: boolean
           recording_state: Database["public"]["Enums"]["call_recording_state"]
+          screen_share: Json | null
           started_at: string | null
           state: Database["public"]["Enums"]["call_state"]
           subject: string | null
@@ -7080,6 +7090,7 @@ export type Database = {
           provider_room_id?: string | null
           recording_enabled?: boolean
           recording_state?: Database["public"]["Enums"]["call_recording_state"]
+          screen_share?: Json | null
           started_at?: string | null
           state?: Database["public"]["Enums"]["call_state"]
           subject?: string | null
@@ -7121,6 +7132,7 @@ export type Database = {
           provider_room_id?: string | null
           recording_enabled?: boolean
           recording_state?: Database["public"]["Enums"]["call_recording_state"]
+          screen_share?: Json | null
           started_at?: string | null
           state?: Database["public"]["Enums"]["call_state"]
           subject?: string | null
@@ -8511,6 +8523,65 @@ export type Database = {
           },
         ]
       }
+      content_translation_units: {
+        Row: {
+          attempt: number
+          created_at: string
+          created_by: string | null
+          error_code: string | null
+          id: string
+          lease_expires_at: string | null
+          lease_token: string | null
+          request_id: string
+          status: string
+          target_language: string
+          translated_text: string | null
+          unit_hash: string
+          updated_at: string
+          workspace_id: string
+        }
+        Insert: {
+          attempt?: number
+          created_at?: string
+          created_by?: string | null
+          error_code?: string | null
+          id?: string
+          lease_expires_at?: string | null
+          lease_token?: string | null
+          request_id: string
+          status?: string
+          target_language: string
+          translated_text?: string | null
+          unit_hash: string
+          updated_at?: string
+          workspace_id: string
+        }
+        Update: {
+          attempt?: number
+          created_at?: string
+          created_by?: string | null
+          error_code?: string | null
+          id?: string
+          lease_expires_at?: string | null
+          lease_token?: string | null
+          request_id?: string
+          status?: string
+          target_language?: string
+          translated_text?: string | null
+          unit_hash?: string
+          updated_at?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "content_translation_units_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       conversation_attachments: {
         Row: {
           conversation_id: string | null
@@ -8709,6 +8780,57 @@ export type Database = {
           workspace_id?: string
         }
         Relationships: []
+      }
+      conversation_translation_settings: {
+        Row: {
+          conversation_id: string
+          created_at: string
+          created_by: string | null
+          detected_visitor_language: string | null
+          enabled: boolean
+          updated_at: string
+          updated_by: string | null
+          visitor_language: string | null
+          workspace_id: string
+        }
+        Insert: {
+          conversation_id: string
+          created_at?: string
+          created_by?: string | null
+          detected_visitor_language?: string | null
+          enabled?: boolean
+          updated_at?: string
+          updated_by?: string | null
+          visitor_language?: string | null
+          workspace_id: string
+        }
+        Update: {
+          conversation_id?: string
+          created_at?: string
+          created_by?: string | null
+          detected_visitor_language?: string | null
+          enabled?: boolean
+          updated_at?: string
+          updated_by?: string | null
+          visitor_language?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "conversation_translation_settings_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: true
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "conversation_translation_settings_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       conversations: {
         Row: {
@@ -10294,6 +10416,115 @@ export type Database = {
           web_analytics_enabled?: boolean
         }
         Relationships: []
+      }
+      message_translations: {
+        Row: {
+          attempt: number
+          conversation_id: string
+          corrected_text: string | null
+          created_at: string
+          created_by: string | null
+          direction: string
+          draft_id: string | null
+          error_code: string | null
+          id: string
+          lease_expires_at: string | null
+          lease_token: string | null
+          message_id: string | null
+          operation_key: string
+          requested_source_language: string | null
+          send_key: string | null
+          send_key_at: string | null
+          skip_reason: string | null
+          source_hash: string
+          source_language: string | null
+          source_text: string | null
+          status: string
+          target_language: string
+          translated_text: string | null
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          attempt?: number
+          conversation_id: string
+          corrected_text?: string | null
+          created_at?: string
+          created_by?: string | null
+          direction: string
+          draft_id?: string | null
+          error_code?: string | null
+          id?: string
+          lease_expires_at?: string | null
+          lease_token?: string | null
+          message_id?: string | null
+          operation_key: string
+          requested_source_language?: string | null
+          send_key?: string | null
+          send_key_at?: string | null
+          skip_reason?: string | null
+          source_hash: string
+          source_language?: string | null
+          source_text?: string | null
+          status?: string
+          target_language: string
+          translated_text?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          attempt?: number
+          conversation_id?: string
+          corrected_text?: string | null
+          created_at?: string
+          created_by?: string | null
+          direction?: string
+          draft_id?: string | null
+          error_code?: string | null
+          id?: string
+          lease_expires_at?: string | null
+          lease_token?: string | null
+          message_id?: string | null
+          operation_key?: string
+          requested_source_language?: string | null
+          send_key?: string | null
+          send_key_at?: string | null
+          skip_reason?: string | null
+          source_hash?: string
+          source_language?: string | null
+          source_text?: string | null
+          status?: string
+          target_language?: string
+          translated_text?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "message_translations_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "message_translations_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "conversation_messages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "message_translations_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       mobile_app_settings: {
         Row: {
@@ -11949,6 +12180,7 @@ export type Database = {
           ai_mode: string | null
           avatar_storage_key: string | null
           avatar_url: string | null
+          chat_reading_language: string | null
           company_name: string | null
           created_at: string | null
           email: string
@@ -11966,6 +12198,7 @@ export type Database = {
           ai_mode?: string | null
           avatar_storage_key?: string | null
           avatar_url?: string | null
+          chat_reading_language?: string | null
           company_name?: string | null
           created_at?: string | null
           email: string
@@ -11983,6 +12216,7 @@ export type Database = {
           ai_mode?: string | null
           avatar_storage_key?: string | null
           avatar_url?: string | null
+          chat_reading_language?: string | null
           company_name?: string | null
           created_at?: string | null
           email?: string
@@ -16071,6 +16305,54 @@ export type Database = {
           },
         ]
       }
+      visitor_rating_reminders: {
+        Row: {
+          claimed_until: string | null
+          closed_message_id: string
+          conversation_id: string
+          created_at: string
+          due_at: string
+          outcome: string | null
+          settled_at: string | null
+          workspace_id: string
+        }
+        Insert: {
+          claimed_until?: string | null
+          closed_message_id: string
+          conversation_id: string
+          created_at?: string
+          due_at: string
+          outcome?: string | null
+          settled_at?: string | null
+          workspace_id: string
+        }
+        Update: {
+          claimed_until?: string | null
+          closed_message_id?: string
+          conversation_id?: string
+          created_at?: string
+          due_at?: string
+          outcome?: string | null
+          settled_at?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "visitor_rating_reminders_conversation_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "visitor_rating_reminders_workspace_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       visitor_sessions: {
         Row: {
           browser: string | null
@@ -16190,6 +16472,83 @@ export type Database = {
           },
           {
             foreignKeyName: "visitor_sessions_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      visitor_tickets: {
+        Row: {
+          client_ticket_id: string
+          conversation_id: string
+          created_at: string
+          delivered_at: string | null
+          department_id: string | null
+          follow_up_of: string | null
+          id: string
+          reference: string
+          request_hash: string
+          source: string
+          subject: string
+          visitor_id: string
+          workspace_id: string
+        }
+        Insert: {
+          client_ticket_id: string
+          conversation_id: string
+          created_at?: string
+          delivered_at?: string | null
+          department_id?: string | null
+          follow_up_of?: string | null
+          id?: string
+          reference: string
+          request_hash: string
+          source: string
+          subject: string
+          visitor_id: string
+          workspace_id: string
+        }
+        Update: {
+          client_ticket_id?: string
+          conversation_id?: string
+          created_at?: string
+          delivered_at?: string | null
+          department_id?: string | null
+          follow_up_of?: string | null
+          id?: string
+          reference?: string
+          request_hash?: string
+          source?: string
+          subject?: string
+          visitor_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "visitor_tickets_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: true
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "visitor_tickets_department_id_fkey"
+            columns: ["department_id"]
+            isOneToOne: false
+            referencedRelation: "workspace_departments"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "visitor_tickets_follow_up_of_fkey"
+            columns: ["follow_up_of"]
+            isOneToOne: false
+            referencedRelation: "visitor_tickets"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "visitor_tickets_workspace_id_fkey"
             columns: ["workspace_id"]
             isOneToOne: false
             referencedRelation: "workspaces"
@@ -16518,6 +16877,349 @@ export type Database = {
           },
         ]
       }
+      widget_flow_revisions: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          document: Json
+          flow_id: string
+          revision: number
+          workspace_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          document: Json
+          flow_id: string
+          revision: number
+          workspace_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          document?: Json
+          flow_id?: string
+          revision?: number
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "widget_flow_revisions_flow_id_fkey"
+            columns: ["flow_id"]
+            isOneToOne: false
+            referencedRelation: "widget_flows"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "widget_flow_revisions_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      widget_flow_runs: {
+        Row: {
+          actions: string[]
+          conversation_id: string | null
+          created_at: string
+          department_id: string | null
+          earlier: Json
+          flow_id: string
+          id: string
+          language: string
+          node: string
+          outcome: string | null
+          path: Json
+          revision: number
+          settled_step: number
+          start_id: string
+          status: string
+          step: number
+          summary_message_id: string | null
+          updated_at: string
+          visitor_id: string
+          workspace_id: string
+        }
+        Insert: {
+          actions?: string[]
+          conversation_id?: string | null
+          created_at?: string
+          department_id?: string | null
+          earlier?: Json
+          flow_id: string
+          id?: string
+          language: string
+          node: string
+          outcome?: string | null
+          path?: Json
+          revision: number
+          settled_step?: number
+          start_id: string
+          status?: string
+          step?: number
+          summary_message_id?: string | null
+          updated_at?: string
+          visitor_id: string
+          workspace_id: string
+        }
+        Update: {
+          actions?: string[]
+          conversation_id?: string | null
+          created_at?: string
+          department_id?: string | null
+          earlier?: Json
+          flow_id?: string
+          id?: string
+          language?: string
+          node?: string
+          outcome?: string | null
+          path?: Json
+          revision?: number
+          settled_step?: number
+          start_id?: string
+          status?: string
+          step?: number
+          summary_message_id?: string | null
+          updated_at?: string
+          visitor_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "widget_flow_runs_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "widget_flow_runs_flow_id_fkey"
+            columns: ["flow_id"]
+            isOneToOne: false
+            referencedRelation: "widget_flows"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "widget_flow_runs_flow_id_revision_fkey"
+            columns: ["flow_id", "revision"]
+            isOneToOne: false
+            referencedRelation: "widget_flow_revisions"
+            referencedColumns: ["flow_id", "revision"]
+          },
+          {
+            foreignKeyName: "widget_flow_runs_summary_message_id_fkey"
+            columns: ["summary_message_id"]
+            isOneToOne: false
+            referencedRelation: "conversation_messages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "widget_flow_runs_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      widget_flows: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          draft: Json
+          draft_version: number
+          id: string
+          live_revision: number | null
+          name: string
+          status: string
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          draft: Json
+          draft_version?: number
+          id?: string
+          live_revision?: number | null
+          name: string
+          status?: string
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          draft?: Json
+          draft_version?: number
+          id?: string
+          live_revision?: number | null
+          name?: string
+          status?: string
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "widget_flows_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      widget_form_submissions: {
+        Row: {
+          answers: Json
+          client_submission_id: string
+          contact_id: string | null
+          conversation_id: string | null
+          created_at: string
+          form_id: string | null
+          form_name: string
+          form_revision: number
+          id: string
+          language: string
+          message_id: string | null
+          placement: string
+          request_hash: string
+          revision: number
+          updated_at: string
+          visitor_id: string
+          workspace_id: string
+        }
+        Insert: {
+          answers: Json
+          client_submission_id: string
+          contact_id?: string | null
+          conversation_id?: string | null
+          created_at?: string
+          form_id?: string | null
+          form_name: string
+          form_revision: number
+          id?: string
+          language: string
+          message_id?: string | null
+          placement: string
+          request_hash: string
+          revision?: number
+          updated_at?: string
+          visitor_id: string
+          workspace_id: string
+        }
+        Update: {
+          answers?: Json
+          client_submission_id?: string
+          contact_id?: string | null
+          conversation_id?: string | null
+          created_at?: string
+          form_id?: string | null
+          form_name?: string
+          form_revision?: number
+          id?: string
+          language?: string
+          message_id?: string | null
+          placement?: string
+          request_hash?: string
+          revision?: number
+          updated_at?: string
+          visitor_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "widget_form_submissions_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "widget_form_submissions_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "widget_form_submissions_form_id_fkey"
+            columns: ["form_id"]
+            isOneToOne: false
+            referencedRelation: "widget_forms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "widget_form_submissions_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "conversation_messages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "widget_form_submissions_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      widget_forms: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          document: Json
+          enabled: boolean
+          id: string
+          name: string
+          placement: string
+          revision: number
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          document: Json
+          enabled?: boolean
+          id?: string
+          name: string
+          placement: string
+          revision?: number
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          document?: Json
+          enabled?: boolean
+          id?: string
+          name?: string
+          placement?: string
+          revision?: number
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "widget_forms_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       widget_platform_settings: {
         Row: {
           admin_notes: string | null
@@ -16734,14 +17436,21 @@ export type Database = {
           attachments_max_size_mb: number
           auto_open_delay: number | null
           availability_labels: Json
+          booking_url: string | null
           brand_name: string | null
           business_hours: Json
+          call_actions_enabled: boolean
+          call_screen_share_enabled: boolean
           chat_enabled: boolean | null
+          chat_export_enabled: boolean
+          chat_menu_enabled: boolean
+          chat_window_enabled: boolean
           created_at: string | null
           debug_mode: boolean
           default_mode: string | null
           emoji_enabled: boolean
           enabled: boolean | null
+          end_chat_enabled: boolean
           fab_animation: boolean | null
           fab_chat_label: string | null
           fab_help_icon: string | null
@@ -16755,6 +17464,7 @@ export type Database = {
           fab_shape: string | null
           fab_text_color: string | null
           greeting_message: string | null
+          home_cards: Json
           id: string
           inactivity_close_hours: number | null
           kb_enabled: boolean | null
@@ -16769,23 +17479,33 @@ export type Database = {
           placeholder_text: string | null
           position: string | null
           primary_color: string | null
+          rating_reminder_enabled: boolean
+          rating_style: string
           read_receipts_enabled: boolean
+          reply_time_estimate_enabled: boolean
           reply_time_text: string | null
           round_robin_cursor_user_id: string | null
           secondary_color: string | null
           shadow_color: string | null
+          shop_cards_enabled: boolean
+          shop_cart_enabled: boolean
+          shop_coupons_enabled: boolean
           show_logo: boolean | null
           show_team_avatars: boolean
           smart_engagement_enabled: boolean
           store_raw_ip: boolean
           support_mode: string | null
           theme: string | null
+          ticket_form: Json
+          ticket_mode: string
+          transcript_email_enabled: boolean
           updated_at: string | null
           visitor_reply_email: boolean
           visitor_tracking_enabled: boolean | null
           voice_notes_enabled: boolean
           welcome_message: string | null
           widget_language: string | null
+          widget_languages: string[] | null
           workspace_id: string
         }
         Insert: {
@@ -16797,14 +17517,21 @@ export type Database = {
           attachments_max_size_mb?: number
           auto_open_delay?: number | null
           availability_labels?: Json
+          booking_url?: string | null
           brand_name?: string | null
           business_hours?: Json
+          call_actions_enabled?: boolean
+          call_screen_share_enabled?: boolean
           chat_enabled?: boolean | null
+          chat_export_enabled?: boolean
+          chat_menu_enabled?: boolean
+          chat_window_enabled?: boolean
           created_at?: string | null
           debug_mode?: boolean
           default_mode?: string | null
           emoji_enabled?: boolean
           enabled?: boolean | null
+          end_chat_enabled?: boolean
           fab_animation?: boolean | null
           fab_chat_label?: string | null
           fab_help_icon?: string | null
@@ -16818,6 +17545,7 @@ export type Database = {
           fab_shape?: string | null
           fab_text_color?: string | null
           greeting_message?: string | null
+          home_cards?: Json
           id?: string
           inactivity_close_hours?: number | null
           kb_enabled?: boolean | null
@@ -16832,23 +17560,33 @@ export type Database = {
           placeholder_text?: string | null
           position?: string | null
           primary_color?: string | null
+          rating_reminder_enabled?: boolean
+          rating_style?: string
           read_receipts_enabled?: boolean
+          reply_time_estimate_enabled?: boolean
           reply_time_text?: string | null
           round_robin_cursor_user_id?: string | null
           secondary_color?: string | null
           shadow_color?: string | null
+          shop_cards_enabled?: boolean
+          shop_cart_enabled?: boolean
+          shop_coupons_enabled?: boolean
           show_logo?: boolean | null
           show_team_avatars?: boolean
           smart_engagement_enabled?: boolean
           store_raw_ip?: boolean
           support_mode?: string | null
           theme?: string | null
+          ticket_form?: Json
+          ticket_mode?: string
+          transcript_email_enabled?: boolean
           updated_at?: string | null
           visitor_reply_email?: boolean
           visitor_tracking_enabled?: boolean | null
           voice_notes_enabled?: boolean
           welcome_message?: string | null
           widget_language?: string | null
+          widget_languages?: string[] | null
           workspace_id: string
         }
         Update: {
@@ -16860,14 +17598,21 @@ export type Database = {
           attachments_max_size_mb?: number
           auto_open_delay?: number | null
           availability_labels?: Json
+          booking_url?: string | null
           brand_name?: string | null
           business_hours?: Json
+          call_actions_enabled?: boolean
+          call_screen_share_enabled?: boolean
           chat_enabled?: boolean | null
+          chat_export_enabled?: boolean
+          chat_menu_enabled?: boolean
+          chat_window_enabled?: boolean
           created_at?: string | null
           debug_mode?: boolean
           default_mode?: string | null
           emoji_enabled?: boolean
           enabled?: boolean | null
+          end_chat_enabled?: boolean
           fab_animation?: boolean | null
           fab_chat_label?: string | null
           fab_help_icon?: string | null
@@ -16881,6 +17626,7 @@ export type Database = {
           fab_shape?: string | null
           fab_text_color?: string | null
           greeting_message?: string | null
+          home_cards?: Json
           id?: string
           inactivity_close_hours?: number | null
           kb_enabled?: boolean | null
@@ -16895,23 +17641,33 @@ export type Database = {
           placeholder_text?: string | null
           position?: string | null
           primary_color?: string | null
+          rating_reminder_enabled?: boolean
+          rating_style?: string
           read_receipts_enabled?: boolean
+          reply_time_estimate_enabled?: boolean
           reply_time_text?: string | null
           round_robin_cursor_user_id?: string | null
           secondary_color?: string | null
           shadow_color?: string | null
+          shop_cards_enabled?: boolean
+          shop_cart_enabled?: boolean
+          shop_coupons_enabled?: boolean
           show_logo?: boolean | null
           show_team_avatars?: boolean
           smart_engagement_enabled?: boolean
           store_raw_ip?: boolean
           support_mode?: string | null
           theme?: string | null
+          ticket_form?: Json
+          ticket_mode?: string
+          transcript_email_enabled?: boolean
           updated_at?: string | null
           visitor_reply_email?: boolean
           visitor_tracking_enabled?: boolean | null
           voice_notes_enabled?: boolean
           welcome_message?: string | null
           widget_language?: string | null
+          widget_languages?: string[] | null
           workspace_id?: string
         }
         Relationships: [
@@ -17580,6 +18336,151 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "workspace_channel_overrides_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      workspace_content_translations: {
+        Row: {
+          actor_id: string | null
+          created_at: string
+          created_by: string | null
+          draft_origin: string | null
+          draft_source_hash: string | null
+          draft_state: string | null
+          draft_text: string | null
+          field: string
+          id: string
+          item_id: string
+          kind: string
+          language: string
+          published_at: string | null
+          published_origin: string | null
+          published_source_hash: string | null
+          published_text: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
+          revision: number
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          actor_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          draft_origin?: string | null
+          draft_source_hash?: string | null
+          draft_state?: string | null
+          draft_text?: string | null
+          field: string
+          id?: string
+          item_id?: string
+          kind: string
+          language: string
+          published_at?: string | null
+          published_origin?: string | null
+          published_source_hash?: string | null
+          published_text?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          revision?: number
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          actor_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          draft_origin?: string | null
+          draft_source_hash?: string | null
+          draft_state?: string | null
+          draft_text?: string | null
+          field?: string
+          id?: string
+          item_id?: string
+          kind?: string
+          language?: string
+          published_at?: string | null
+          published_origin?: string | null
+          published_source_hash?: string | null
+          published_text?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          revision?: number
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_content_translations_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      workspace_coupons: {
+        Row: {
+          code: string
+          created_at: string
+          created_by: string | null
+          enabled: boolean
+          ends_at: string | null
+          id: string
+          starts_at: string | null
+          store_origin: string | null
+          success: string
+          terms: string
+          title: string
+          updated_at: string
+          updated_by: string | null
+          version: number
+          workspace_id: string
+        }
+        Insert: {
+          code: string
+          created_at?: string
+          created_by?: string | null
+          enabled?: boolean
+          ends_at?: string | null
+          id?: string
+          starts_at?: string | null
+          store_origin?: string | null
+          success?: string
+          terms?: string
+          title: string
+          updated_at?: string
+          updated_by?: string | null
+          version?: number
+          workspace_id: string
+        }
+        Update: {
+          code?: string
+          created_at?: string
+          created_by?: string | null
+          enabled?: boolean
+          ends_at?: string | null
+          id?: string
+          starts_at?: string | null
+          store_origin?: string | null
+          success?: string
+          terms?: string
+          title?: string
+          updated_at?: string
+          updated_by?: string | null
+          version?: number
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_coupons_workspace_id_fkey"
             columns: ["workspace_id"]
             isOneToOne: false
             referencedRelation: "workspaces"
@@ -20624,6 +21525,87 @@ export type Database = {
         Args: { _claim_token: string; _ids: string[]; _worker_id: string }
         Returns: number
       }
+      content_translation_article_hashes: {
+        Args: { _article_ids: string[]; _workspace_id: string }
+        Returns: {
+          article_id: string
+          content_hash: string
+        }[]
+      }
+      content_translation_claim: {
+        Args: {
+          _actor: string
+          _again?: boolean
+          _lease_seconds?: number
+          _max_attempts?: number
+          _request_id: string
+          _target: string
+          _unit_hash: string
+          _workspace_id: string
+        }
+        Returns: Json
+      }
+      content_translation_finish: {
+        Args: {
+          _error_code: string
+          _id: string
+          _lease_token: string
+          _text: string
+        }
+        Returns: Json
+      }
+      content_translation_kb_search: {
+        Args: {
+          _language: string
+          _terms: string[]
+          _widget_only?: boolean
+          _with_content?: boolean
+          _workspace_id: string
+        }
+        Returns: {
+          article_id: string
+        }[]
+      }
+      content_translation_move: {
+        Args: {
+          _kind: string
+          _moves: Json
+          _workspace_id: string
+        }
+        Returns: number
+      }
+      content_translation_publish: {
+        Args: {
+          _actor: string
+          _items: Json
+          _workspace_id: string
+        }
+        Returns: number
+      }
+      content_translation_review: {
+        Args: {
+          _actor: string
+          _items: Json
+          _workspace_id: string
+        }
+        Returns: number
+      }
+      content_translation_save: {
+        Args: {
+          _actor: string
+          _expected_revision: number
+          _row: Json
+        }
+        Returns: Json
+      }
+      content_translation_unpublish: {
+        Args: {
+          _actor: string
+          _items: Json
+          _workspace_id: string
+        }
+        Returns: number
+      }
       conversation_apply_post_send_action: {
         Args: {
           p_after_message_id: string
@@ -20637,6 +21619,26 @@ export type Database = {
           changed: boolean
           changed_at: string
           new_status: string
+        }[]
+      }
+      conversation_close_by_visitor: {
+        Args: {
+          p_conversation_id: string
+          p_line_body?: string | null
+          p_line_metadata?: Json | null
+          p_thread_end?: Json | null
+          p_workspace_id: string
+        }
+        Returns: {
+          closed_at: string | null
+          closed_outcome: string | null
+          event_created_at: string | null
+          event_id: string | null
+          event_type: string | null
+          from_status: string | null
+          line_created_at: string | null
+          line_id: string | null
+          outcome: string
         }[]
       }
       conversation_close_if_idle: {
@@ -21071,6 +22073,19 @@ export type Database = {
         }
         Returns: Json
       }
+      message_translation_claim: {
+        Args: {
+          _lease_seconds?: number
+          _max_attempts?: number
+          _op: Json
+          _retry?: boolean
+        }
+        Returns: Json
+      }
+      message_translation_finish: {
+        Args: { _id: string; _lease_token: string; _result: Json }
+        Returns: Json
+      }
       normalize_domain: { Args: { _input: string }; Returns: string }
       observability_release_ticker_lease: {
         Args: { _name: string; _owner: string }
@@ -21435,6 +22450,45 @@ export type Database = {
       show_trgm: { Args: { "": string }; Returns: string[] }
       sla_reliability_rollup_and_prune: { Args: never; Returns: Json }
       user_phone_verified: { Args: { _user_id: string }; Returns: boolean }
+      visitor_rating_reminder_schedule: {
+        Args: {
+          p_after_seconds: number
+          p_closed_message_id: string
+          p_conversation_id: string
+          p_workspace_id: string
+        }
+        Returns: boolean
+      }
+      visitor_rating_reminder_take: {
+        Args: { p_hold_seconds: number; p_limit: number }
+        Returns: {
+          closed_message_id: string
+          conversation_id: string
+          due_at: string
+          workspace_id: string
+        }[]
+      }
+      visitor_ticket_create: {
+        Args: {
+          p_body: string
+          p_client_ticket_id: string
+          p_contact_id: string | null
+          p_conversation_metadata: Json
+          p_department_id: string | null
+          p_follow_up_of: string | null
+          p_may_create: boolean
+          p_message_metadata: Json
+          p_reference: string
+          p_request_hash: string
+          p_source: string
+          p_subject: string
+          p_tags: string[]
+          p_visitor_id: string
+          p_visitor_session_id: string | null
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
       visitor_touch_liveness: {
         Args: {
           p_current_page?: string
@@ -21448,6 +22502,63 @@ export type Database = {
           page_changed: boolean
           wrote: boolean
         }[]
+      }
+      visitor_transcript_claim: {
+        Args: {
+          p_conversation_id: string
+          p_cooldown_seconds: number
+          p_per_conversation: number
+          p_per_workspace_day: number
+          p_workspace_id: string
+        }
+        Returns: {
+          claim_id: string | null
+          outcome: string
+          retry_after: number | null
+        }[]
+      }
+      widget_flow_advance: {
+        Args: {
+          p_action_id: string
+          p_department_id: string | null
+          p_earlier?: Json | null
+          p_expected_node: string | null
+          p_expected_step: number | null
+          p_node: string | null
+          p_outcome: string | null
+          p_path: Json
+          p_run_id: string
+          p_status: string
+          p_visitor_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      widget_flow_publish: {
+        Args: {
+          p_actor: string
+          p_expected_version: number
+          p_flow_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      widget_flow_start: {
+        Args: {
+          p_department_id: string | null
+          p_flow_id: string
+          p_idle_hours: number
+          p_language: string
+          p_node: string
+          p_outcome: string | null
+          p_path: Json
+          p_revision: number
+          p_start_id: string
+          p_status: string
+          p_visitor_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
       }
       wi_account_exists: {
         Args: { _email_normalized: string }
@@ -21634,6 +22745,21 @@ export type Database = {
       wi_revoke_login_context: {
         Args: { _handle_hash: string }
         Returns: undefined
+      }
+      widget_reply_estimate: {
+        Args: {
+          p_now: string
+          p_open_hours?: number[]
+          p_timezone: string
+          p_workspace_id: string
+        }
+        Returns: {
+          answered: number
+          comparable: boolean
+          department_id: string
+          median_seconds: number
+          sample: number
+        }[]
       }
       wi_revoke_secrets: {
         Args: {

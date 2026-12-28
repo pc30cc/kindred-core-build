@@ -6,12 +6,12 @@
  * One release key for all three plugins: the key pinned in each must be the
  * same, or the release host would need several. The committed manifests must
  * describe the committed archives, and a committed signature must verify —
- * a stale one would make every store report "signature invalid". An absent
- * signature is allowed here: that version is simply not offered yet.
+ * without it the site would serve a release no store takes. A later version
+ * of the source waits outside public/downloads until it is signed.
  */
 import { describe, it, expect } from 'vitest';
 import { createHash, createPublicKey, verify } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const root = join(__dirname, '..', '..', '..');
@@ -21,7 +21,9 @@ const OPENCART_KEY = keyIn('plugins/webyar-opencart/core/Protocol.php');
 
 const RELEASES = [
   { slug: 'webyar-woocommerce', keyFile: 'plugins/webyar-woocommerce/src/Support/Updater.php' },
+  { slug: 'respok-woocommerce', keyFile: 'plugins/webyar-woocommerce/src/Support/Updater.php' },
   { slug: 'webyar-whmcs', keyFile: 'plugins/webyar-whmcs/modules/addons/webyar/lib/Updater.php' },
+  { slug: 'respok-whmcs', keyFile: 'plugins/webyar-whmcs/modules/addons/webyar/lib/Updater.php' },
 ];
 
 describe.each(RELEASES)('$slug release', ({ slug, keyFile }) => {
@@ -43,9 +45,8 @@ describe.each(RELEASES)('$slug release', ({ slug, keyFile }) => {
     expect(createHash('sha256').update(bytes).digest('hex')).toBe(manifest.sha256);
   });
 
-  it('carries no stale signature', () => {
+  it('carries a signature that verifies', () => {
     const sigFile = join(dir, `${slug}.json.sig`);
-    if (!existsSync(sigFile)) return;
     const key = createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(publicKey, 'base64')]), format: 'der', type: 'spki' });
     expect(verify(null, body, key, Buffer.from(readFileSync(sigFile, 'utf8').trim(), 'base64'))).toBe(true);
   });

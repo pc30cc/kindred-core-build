@@ -28,6 +28,7 @@ import {
   type ChatTemplateOptions,
 } from '../../shared/chatTemplateCatalog';
 import type { ChatWidgetTemplateId } from '../../shared/widgetTemplates';
+import { templateOptionsForPlan, type TemplateOptionsPlan } from '../../shared/visitorWidgetPlanKeys';
 
 /** A failed catalog request, with the server's `code` when it gave one. */
 export class WidgetCatalogError extends Error {
@@ -124,6 +125,17 @@ export interface WorkspaceWidgetCatalog {
   planAllowsChoice: boolean;
   /** Two or more templates enabled, migration 275 applied, and the plan allows it. */
   canChoose: boolean;
+  /** The platform's own workspace: "Fill with examples" is offered (shared/widgetStarterPresets.ts). Absent on an older backend. */
+  starterExamples?: boolean;
+  /** "Book a time" (shared/widgetBooking.ts). Absent on an older backend: it is not offered then. */
+  booking?: {
+    /** False before migration 461c: the workspace has no link of its own to set. */
+    ready: boolean;
+    /** The brand's link, in the platform's own workspace only. */
+    brandUrl: string | null;
+    /** The departments visitors may choose for a chat. */
+    departments: Array<{ id: string; name: string }>;
+  };
 }
 
 export function useWorkspaceWidgetCatalog(workspaceId: string | undefined, locale: string) {
@@ -185,9 +197,11 @@ export function effectiveWorkspaceTemplate(
   draftId: unknown,
   draftOptions: unknown,
   planAllows: boolean,
+  /** What the plan gives of the options with a key of their own. */
+  plan: TemplateOptionsPlan,
 ): { id: ChatWidgetTemplateId; options: ChatTemplateOptions } {
   const catalog = view ? workspaceTemplateCatalog(view) : resolveChatTemplateCatalog(edition, null);
   const allowed = planAllows && (view ? view.planAllowsChoice : true);
   const id = resolveWorkspaceChatTemplate(catalog, view ? draftId : null, allowed);
-  return { id, options: resolveChatTemplateOptions(catalog, id, allowed ? draftOptions : {}) };
+  return { id, options: templateOptionsForPlan(id, resolveChatTemplateOptions(catalog, id, allowed ? draftOptions : {}), plan) };
 }

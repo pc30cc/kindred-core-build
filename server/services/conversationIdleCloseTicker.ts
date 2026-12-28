@@ -71,6 +71,7 @@ import { buildMessageEnvelope, publishConversationEvent, publishOperatorEvent } 
 import { prepareClosedLine, type PreparedClosedLine } from './conversationClosedNotice.js';
 import { loadInactivityCloseSettings } from './widget/platformSettings.js';
 import { onSupportConversationChanged } from './platformSupport/changes.js';
+import { noteRatingReminder } from './visitorRatingReminder.js';
 import { INACTIVITY_CLOSE_RACE_GRACE_SECONDS } from '../../shared/inactivityClose.js';
 
 const LEASE_NAME = 'conversation_idle_close';
@@ -209,6 +210,11 @@ export async function runConversationIdleCloseOnce(config: ServerConfig): Promis
         }
         pass.closed++;
         announceIdleClose(config, row, closed);
+        // A chat the AI solved may be asked about once, a day later, where
+        // the platform mails visitors (visitorRatingReminder.ts; not yet).
+        if (closed.line_id && closed.closed_outcome === 'ai_resolved') {
+          void noteRatingReminder(config, { workspaceId: row.due_workspace_id, conversationId: row.due_conversation_id, closedLineId: closed.line_id });
+        }
       } catch (err) {
         pass.skipped.error = (pass.skipped.error || 0) + 1;
         console.warn('[idle-close] close threw:', err instanceof Error ? err.message : String(err));

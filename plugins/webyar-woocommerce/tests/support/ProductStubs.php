@@ -55,6 +55,9 @@ if ( ! class_exists( 'WC_Product' ) ) {
 		public function get_regular_price(): string { return $this->props['regular_price']; }
 		public function get_sale_price(): string { return $this->props['sale_price']; }
 		public function get_price(): string { return $this->props['price']; }
+		public function get_price_html(): string {
+			return (string) apply_filters( 'woocommerce_get_price_html', '' === $this->get_price() ? '' : wc_price( wc_get_price_to_display( $this ) ), $this );
+		}
 		public function is_on_sale(): bool { return '' !== $this->props['sale_price']; }
 		public function is_taxable(): bool { return (bool) apply_filters( 'woocommerce_product_is_taxable', $this->props['taxable'], $this ); }
 		public function is_on_backorder(): bool { return false; }
@@ -71,6 +74,17 @@ if ( ! class_exists( 'WC_Product' ) ) {
 	}
 	class WC_Product_Variable extends WC_Product {
 		public function __construct( array $props = array() ) { parent::__construct( array_merge( array( 'type' => 'variable' ), $props ) ); }
+		/** Of all its variations, the cheapest first, as WooCommerce sorts them. */
+		public function get_variation_prices( $for_display = false ): array {
+			$prices = array( 'price' => array(), 'regular_price' => array() );
+			foreach ( $this->props['children'] as $id ) {
+				$variation                       = wc_get_product( $id );
+				$prices['price'][ $id ]         = wc_format_decimal( wc_get_price_to_display( $variation ), wc_get_price_decimals() );
+				$prices['regular_price'][ $id ] = wc_format_decimal( wc_get_price_to_display( $variation, array( 'price' => $variation->get_regular_price() ) ), wc_get_price_decimals() );
+			}
+			asort( $prices['price'] );
+			return $prices;
+		}
 	}
 	class WC_Product_Variation extends WC_Product {
 		public function __construct( array $props = array() ) { parent::__construct( array_merge( array( 'type' => 'variation' ), $props ) ); }
@@ -125,8 +139,8 @@ if ( ! function_exists( 'wc_get_product' ) ) {
 		return ! $any || ! $clauses;
 	}
 	function wc_attribute_label( $name ) { return $name; }
-	function get_woocommerce_currency(): string { return 'EUR'; }
-	function get_permalink( $id ) { return 'https://shop.example.com/?p=' . $id; }
+	function get_woocommerce_currency(): string { return apply_filters( 'woocommerce_currency', 'EUR' ); }
+	function get_permalink( $id ) { return $GLOBALS['__webyar_test_permalinks'][ (int) $id ] ?? 'https://shop.example.com/?p=' . $id; }
 	function get_the_terms( $id, $taxonomy ) { return false; }
 	function get_comments( array $args ): array { return array(); }
 	function get_post_type( $id ) { return isset( $GLOBALS['__webyar_test_products'][ (int) $id ] ) ? 'product' : false; }
@@ -143,6 +157,13 @@ if ( ! function_exists( 'wc_get_price_to_display' ) ) {
 	 * location rules name it, else none (WC_Tax::get_tax_location()).
 	 * `$GLOBALS['__webyar_test_rates']` holds the rates by class and country.
 	 */
+	/** Nobody in particular: where the shop's rules put a new visitor. */
+	class WC_Customer {
+		public $vat_exempt = false;
+		public $country;
+		public function __construct( $id = 0 ) { $this->country = 'base' === get_option( 'woocommerce_default_customer_address', 'base' ) ? 'DE' : ''; }
+	}
+	function wc_price( $price ): string { return '<span class="woocommerce-Price-amount amount">' . number_format( (float) $price, wc_get_price_decimals() ) . '&nbsp;EUR</span>'; }
 	class WC_Tax {
 		public static function get_tax_class_slugs(): array { return array( 'reduced-rate' ); }
 	}
@@ -168,7 +189,7 @@ if ( ! function_exists( 'wc_get_price_to_display' ) ) {
 		return $trim_zeros && false !== strpos( $out, '.' ) ? rtrim( rtrim( $out, '0' ), '.' ) : $out;
 	}
 	function wc_get_price_to_display( $product, array $args = array() ) {
-		$price    = (float) ( $args['price'] ?? $product->get_price() );
+		$price    = (float) ( $args['price'] ?? $product->get_price() ) * ( $args['qty'] ?? 1 );
 		$customer = WC()->customer;
 		if ( ! $product->is_taxable() || 'incl' !== get_option( 'woocommerce_tax_display_shop' ) || ( $customer && $customer->vat_exempt ) ) {
 			return $price;

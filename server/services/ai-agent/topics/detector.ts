@@ -140,11 +140,49 @@ export function needsOffTopicCheck(topics: ReadonlyArray<{ oneSign?: boolean }>)
   return topics.every((t) => t.oneSign);
 }
 
-/** `allowedLocales`: the languages the workspace answers in, for the message's own (language.ts DetectOptions). */
-export function detectTopics(message: string, topics: TopicRecord[], allowedLocales?: readonly string[]): DetectionResult {
+interface Found { order: [number, number, number]; topic: DetectedTopic }
+
+/**
+ * A label after what the message is about ("help, what does it cost?"), and
+ * one plain sign after two: a topic that declines keeps its place.
+ */
+const byOrder = (a: Found, b: Found) => b.order[0] - a.order[0] || b.order[1] - a.order[1] || b.order[2] - a.order[2];
+
+/**
+ * `allowedLocales`: the languages the workspace answers in, for the message's
+ * own (language.ts DetectOptions). `readable`: the message in English, when a
+ * model had to read it (understand.ts); a topic counts when either has it,
+ * each by the same rules (one that declines needs its two signs in one).
+ */
+export function detectTopics(
+  message: string, topics: TopicRecord[], allowedLocales?: readonly string[], readable?: string | null,
+): DetectionResult {
   const language = detectInputLanguage(message, { allowedLocales });
+  const found = topicsIn(message, topics);
+  if (readable) {
+    // The same topic found in both readings is one topic, by the better of them.
+    found.push(...topicsIn(readable, topics));
+    const best = new Map<string, Found>();
+    for (const f of found) {
+      const seen = best.get(f.topic.slug);
+      if (!seen || byOrder(f, seen) < 0) best.set(f.topic.slug, f);
+    }
+    found.splice(0, found.length, ...best.values());
+  }
+  found.sort(byOrder);
+  const out = found.map((f) => f.topic);
+
+  const explanation = out.length === 0
+    ? 'No topic matched the visitor message above its confidence threshold.'
+    : `Matched ${out.length} topic(s) deterministically using keyword + example signals (no LLM).`;
+
+  return { detectedTopics: out, language, explanation };
+}
+
+/** The topics of one text, in the owner's order. */
+function topicsIn(message: string, topics: TopicRecord[]): Found[] {
   const textNorm = normalize(message);
-  const found: Array<{ order: [number, number, number]; topic: DetectedTopic }> = [];
+  const found: Found[] = [];
 
   for (const t of topics) {
     if (!t.enabled) continue;
@@ -206,15 +244,5 @@ export function detectTopics(message: string, topics: TopicRecord[], allowedLoca
       },
     });
   }
-
-  // A label after what the message is about ("help, what does it cost?"), and
-  // one plain sign after two: a topic that declines keeps its place.
-  found.sort((a, b) => b.order[0] - a.order[0] || b.order[1] - a.order[1] || b.order[2] - a.order[2]);
-  const out = found.map((f) => f.topic);
-
-  const explanation = out.length === 0
-    ? 'No topic matched the visitor message above its confidence threshold.'
-    : `Matched ${out.length} topic(s) deterministically using keyword + example signals (no LLM).`;
-
-  return { detectedTopics: out, language, explanation };
+  return found;
 }

@@ -12,7 +12,7 @@
  * runtime.js, renderer and extras evaluated into it.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, render, waitFor } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { JSDOM } from 'jsdom';
@@ -122,7 +122,10 @@ describe('the real states', () => {
   it('the home follows who is online now: start a conversation, or leave a message', () => {
     const on = paint('default', { view: 'home', availabilityState: 'online' });
     expect(text(on.panel)).toContain(on.words('homeStartChat'));
-    expect(text(on.panel)).toContain(on.words('homeReplyFast'));
+    // No reply time that nobody measured: only that the team is here.
+    expect(on.words('availOnline')).toBeTruthy();
+    expect(text(on.panel)).toContain(on.words('availOnline'));
+    expect(text(on.panel)).not.toContain('homeReplyFast');
     const away = paint('default', { view: 'home', availabilityState: 'offline' });
     expect(text(away.panel)).toContain(away.words('homeLeaveMessage'));
     expect(text(away.panel)).not.toContain(away.words('homeStartChat'));
@@ -297,5 +300,41 @@ describe('the real states', () => {
     }
     const form = text(paint('default', { view: 'offline', settings }).panel);
     expect(form.split('Back at 9!').length - 1).toBe(1);
+  });
+});
+
+describe('a visitor language pack', () => {
+  const settled = async (language: string) => {
+    const { container } = render(<WidgetLivePreview settings={{ widget_language: language }} brandName="Acme" view="home" templateId="t1" templateOptions={{}} />);
+    const frame = () => container.querySelector('iframe')?.getAttribute('srcdoc') || '';
+    // No frame at all: one that starts empty and is filled at once can stay blank in a browser.
+    const before = container.querySelector('iframe');
+    await waitFor(() => expect(frame()).toContain('__gs_i18n'));
+    return { before, doc: frame() };
+  };
+
+  it('its words come from the same file the visitor\'s runtime is cut from, no frame until they are here, and in its direction', async () => {
+    for (const [language, dir] of [['de', 'ltr'], ['ar', 'rtl']] as const) {
+      const pack = JSON.parse(readFileSync(resolve(process.cwd(), `shared/visitorPacks/${language}.json`), 'utf8')) as { core: Record<string, string>; t1: { q: string }; server: { welcome: string } };
+      const { before, doc } = await settled(language);
+      cleanup();
+      expect(before, 'no frame, so nothing in another language, first').toBeNull();
+      const page = new JSDOM(doc, { runScripts: 'outside-only' });
+      const w = page.window as unknown as Record<string, unknown> & { eval: (s: string) => void };
+      const script = Array.from((page.window.document as Document).querySelectorAll('script:not([src])')).map((s) => s.textContent).join('\n');
+      w.eval(script);
+      w.eval(read('presentation-registry.js'));
+      w.eval(RUNTIME);
+      for (const file of RENDERERS.t1.files) w.eval(read(file));
+      (w as unknown as { gsRenderPreview: (mod: unknown) => void }).gsRenderPreview(w[RENDERERS.t1.key]);
+      const said = (page.window.document as Document).querySelector('.panel') as HTMLElement;
+      expect((w.__gs_i18n as Record<string, { core: Record<string, string> }>)[language].core.operator).toBe(pack.core.operator);
+      expect(said.closest('[dir]')?.getAttribute('dir') ?? said.querySelector('[dir]')?.getAttribute('dir'), language).toBe(dir);
+      const rt = w.__gs_runtime as { t: (locale: string, key: string) => string };
+      const key = Object.keys(pack.core).find((k) => typeof pack.core[k] === 'string' && rt.t('en', k) !== k && rt.t('en', k) !== pack.core[k])!;
+      expect(rt.t(language, key), key).toBe(pack.core[key]);
+      expect(text(said)).toContain(pack.t1.q);
+      expect(doc).toContain(JSON.stringify(pack.server.welcome).replace(/</g, '\\u003c'));
+    }
   });
 });

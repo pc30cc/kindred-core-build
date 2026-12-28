@@ -34,7 +34,9 @@ import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
  * (server/services/email/templateCatalog.ts): the mails it sends, by group,
  * then the ones nothing sends any more, and any other row the table holds.
  * Each language's row can be read, and the languages the platform offers
- * edited; a language this edition never sends says so instead of hiding.
+ * edited; a language this edition never sends says so instead of hiding. The
+ * visitor's reply e-mail is also kept in the visitor languages: a menu lists
+ * them there, each edited like the rest, saying whether visitors get it.
  *
  * The preview is the server's own render (the email core's fill, layout and
  * brand, with sample values), drawn in an iframe with an empty sandbox: no
@@ -45,6 +47,7 @@ import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
  */
 
 const LOCALES = ['fa', 'en', 'tr'] as const;
+const isPanelLocale = (code: string) => (LOCALES as readonly string[]).includes(code);
 const CATEGORIES = ['auth', 'transactional', 'notification', 'billing'] as const;
 /** The preview waits this long after the last keystroke. */
 const PREVIEW_DELAY_MS = 400;
@@ -105,7 +108,11 @@ export default function EmailTemplatesTab({ onDirtyChange }: Props) {
   const item = catalog?.templates.find((i) => i.slug === selectedSlug) ?? null;
   const isSent = item?.status === 'sent';
   const row = templates.find((r) => r.slug === selectedSlug && r.locale === selectedLocale);
-  const editable = offered.includes(selectedLocale);
+  const visitorLocales = item?.visitorLocales ?? [];
+  /** The selected language, when it is a visitor's rather than one the platform offers. */
+  const visitorLocale = visitorLocales.find((language) => language.id === selectedLocale) ?? null;
+  const moreLocales = visitorLocales.filter((language) => !isPanelLocale(language.id));
+  const editable = offered.includes(selectedLocale) || !!visitorLocale;
   const dirty = form.subject !== saved.subject || form.html !== saved.html || form.text !== saved.text || form.active !== saved.active;
   // Only the selected template's render is shown: the previous one's, kept
   // while the new one loads or after it failed, would put a different mail
@@ -233,6 +240,14 @@ export default function EmailTemplatesTab({ onDirtyChange }: Props) {
     }
   }
 
+  /** Another template, in the same language when it is kept in it. */
+  function selectTemplate(entry: Listed) {
+    setSelectedSlug(entry.slug);
+    if (!isPanelLocale(selectedLocale) && !entry.item?.visitorLocales?.some((language) => language.id === selectedLocale)) {
+      setSelectedLocale(offered[0] || 'en');
+    }
+  }
+
   /** The text as it stands, to the next language the platform offers that has no row yet (the edits here are left). */
   async function duplicateToNextLocale() {
     const existing = templates.filter((r) => r.slug === selectedSlug).map((r) => r.locale);
@@ -302,7 +317,7 @@ export default function EmailTemplatesTab({ onDirtyChange }: Props) {
     if (!item) notices.push(t('admin.brandingPage.emailTemplates.notices.unknown' as TranslationKey));
     else if (item.status === 'legacy') notices.push(t('admin.brandingPage.emailTemplates.notices.legacy' as TranslationKey));
     else if (!item.sentInEdition) notices.push(t('admin.brandingPage.emailTemplates.notices.notSentInEdition' as TranslationKey));
-    if (!offered.includes(selectedLocale)) {
+    if (!offered.includes(selectedLocale) && !visitorLocale) {
       notices.push(selectedLocale === fallback && offered.length
         ? t('admin.brandingPage.emailTemplates.notices.fallback' as TranslationKey, {
             languages: offered.map(languageName).join(uiLocale === 'fa' ? '، ' : ', '),
@@ -311,23 +326,29 @@ export default function EmailTemplatesTab({ onDirtyChange }: Props) {
         : t('admin.brandingPage.emailTemplates.notices.neverSent' as TranslationKey));
       notices.push(t('admin.brandingPage.emailTemplates.notices.readOnly' as TranslationKey));
     }
+    if (visitorLocale) {
+      const says = !visitorLocale.published ? 'notPublished' : catalog.visitorMail?.enabled ? 'live' : 'switchedOff';
+      notices.push(t(`admin.brandingPage.emailTemplates.visitorLocale.${says}` as TranslationKey));
+      if (visitorLocale.review === 'machine') notices.push(t('admin.brandingPage.emailTemplates.visitorLocale.review' as TranslationKey));
+    }
     if (!row) notices.push(t('admin.brandingPage.emailTemplates.notices.missing' as TranslationKey));
     else if (isSent && row.is_active === false) notices.push(t('admin.brandingPage.emailTemplates.notices.inactive' as TranslationKey));
   }
 
   const variables = item?.variables ?? [];
-  const dir = selectedLocale === 'fa' ? 'rtl' : 'ltr';
+  const dir = visitorLocale?.dir ?? (selectedLocale === 'fa' ? 'rtl' : 'ltr');
 
   const listButton = (entry: Listed) => {
     const isSelected = entry.slug === selectedSlug;
     const locales = templates.filter((r) => r.slug === entry.slug).map((r) => r.locale);
+    const more = locales.filter((code) => entry.item?.visitorLocales?.some((language) => language.id === code && !isPanelLocale(code))).length;
     return (
       <button
         key={entry.slug}
         type="button"
         data-testid={`email-template-${entry.slug}`}
         aria-current={isSelected ? 'true' : undefined}
-        onClick={() => { if (!isSelected) guarded(() => setSelectedSlug(entry.slug)); }}
+        onClick={() => { if (!isSelected) guarded(() => selectTemplate(entry)); }}
         className={`w-full text-start px-3 py-2.5 rounded-lg transition-colors flex items-center justify-between gap-2 ${isSelected ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'}`}
       >
         <div className="min-w-0">
@@ -343,6 +364,7 @@ export default function EmailTemplatesTab({ onDirtyChange }: Props) {
           {LOCALES.filter((code) => locales.includes(code)).map((code) => (
             <Badge key={code} variant={isSelected ? 'secondary' : 'outline'} className="text-[10px] px-1">{code}</Badge>
           ))}
+          {more > 0 && <Badge variant={isSelected ? 'secondary' : 'outline'} className="text-[10px] px-1" dir="ltr">+{more}</Badge>}
         </div>
       </button>
     );
@@ -386,7 +408,7 @@ export default function EmailTemplatesTab({ onDirtyChange }: Props) {
                 {item && <p className="mt-1 text-sm text-muted-foreground">{t(item.descriptionKey as TranslationKey)}</p>}
               </div>
               <div className="flex flex-wrap items-center gap-3">
-                <div className="flex items-center gap-1" role="group" aria-label={t('admin.brandingPage.emailTemplates.locales.label' as TranslationKey)}>
+                <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t('admin.brandingPage.emailTemplates.locales.label' as TranslationKey)}>
                   {LOCALES.map((code) => {
                     const has = templates.some((r) => r.slug === selectedSlug && r.locale === code);
                     return (
@@ -404,6 +426,21 @@ export default function EmailTemplatesTab({ onDirtyChange }: Props) {
                       </Button>
                     );
                   })}
+                  {moreLocales.length > 0 && (
+                    <Select value={isPanelLocale(selectedLocale) ? '' : selectedLocale} onValueChange={(code) => { if (code && code !== selectedLocale) guarded(() => setSelectedLocale(code)); }}>
+                      <SelectTrigger className="h-7 w-auto min-w-36 gap-1 text-xs" aria-label={t('admin.brandingPage.emailTemplates.visitorLocale.label' as TranslationKey)} data-testid="email-template-more-locales">
+                        <SelectValue placeholder={t('admin.brandingPage.emailTemplates.visitorLocale.more' as TranslationKey)} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {moreLocales.map((language) => (
+                          <SelectItem key={language.id} value={language.id}>
+                            {/* The name kept in its own direction inside the panel's sentence. */}
+                            {language.published ? <bdi lang={language.id}>{language.name}</bdi> : t('admin.brandingPage.emailTemplates.visitorLocale.option' as TranslationKey, { language: `\u2068${language.name}\u2069` })}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
                 </div>
                 {!isSent && (
                   <div className="flex items-center gap-2">

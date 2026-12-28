@@ -52,22 +52,24 @@ const VIEW: WorkspaceWidgetCatalog = {
   canChoose: true,
 };
 
+const EVERY = { quickTopics: true, booking: true, queuePlace: true, flows: true };
+
 describe('effectiveWorkspaceTemplate', () => {
   it('without the catalog (loading, an older backend): the edition default, whatever is stored', () => {
-    expect(effectiveWorkspaceTemplate(undefined, 'iran', 't1', { navMode: 'none' }, true)).toEqual({ id: 'default', options: { csat: true } });
-    expect(effectiveWorkspaceTemplate(undefined, 'international', 't1', {}, true)).toEqual({ id: 'intl', options: { csat: true } });
+    expect(effectiveWorkspaceTemplate(undefined, 'iran', 't1', { navMode: 'none' }, true, EVERY)).toEqual({ id: 'default', options: { csat: true } });
+    expect(effectiveWorkspaceTemplate(undefined, 'international', 't1', {}, true, EVERY)).toEqual({ id: 'intl', options: { csat: true } });
   });
 
   it('the drafted choice while enabled, with the merged options', () => {
-    expect(effectiveWorkspaceTemplate(VIEW, 'iran', 't1', { navMode: 'none', junk: 1 }, true))
+    expect(effectiveWorkspaceTemplate(VIEW, 'iran', 't1', { navMode: 'none', junk: 1 }, true, EVERY))
       .toEqual({ id: 't1', options: { navStyle: 'vc', navMode: 'none', topics: [], prechatMode: 'card', csat: true, transcriptEmail: false } });
-    expect(effectiveWorkspaceTemplate(VIEW, 'iran', null, {}, true).id).toBe('default');
-    expect(effectiveWorkspaceTemplate(VIEW, 'iran', 't2', {}, true).id).toBe('default');
+    expect(effectiveWorkspaceTemplate(VIEW, 'iran', null, {}, true, EVERY).id).toBe('default');
+    expect(effectiveWorkspaceTemplate(VIEW, 'iran', 't2', {}, true, EVERY).id).toBe('default');
   });
 
   it('a plan without widget_appearance previews the default with no workspace options', () => {
-    expect(effectiveWorkspaceTemplate(VIEW, 'iran', 't1', { navMode: 'none', csat: false }, false)).toEqual({ id: 'default', options: { csat: true } });
-    expect(effectiveWorkspaceTemplate({ ...VIEW, defaultId: 't1', planAllowsChoice: false }, 'iran', 'default', { navMode: 'none' }, true))
+    expect(effectiveWorkspaceTemplate(VIEW, 'iran', 't1', { navMode: 'none', csat: false }, false, EVERY)).toEqual({ id: 'default', options: { csat: true } });
+    expect(effectiveWorkspaceTemplate({ ...VIEW, defaultId: 't1', planAllowsChoice: false }, 'iran', 'default', { navMode: 'none' }, true, EVERY))
       .toEqual({ id: 't1', options: { navStyle: 'vc', navMode: 'active', topics: [], prechatMode: 'card', csat: true, transcriptEmail: false } });
   });
 
@@ -107,6 +109,7 @@ async function card(props: Partial<Parameters<typeof TemplateChoiceCard>[0]> = {
         draftId={null}
         draftOptions={{}}
         planAllows
+        plan={EVERY}
         onChoose={onChoose}
         onOptionsChange={onOptionsChange}
         {...props}
@@ -149,11 +152,12 @@ describe('TemplateChoiceCard', () => {
     expect(templateVisitorFeatures('nope')).toEqual([]);
   });
 
-  it('the default template shows its one option, the rating after a chat (on unless turned off)', async () => {
+  it('the default template shows its switches: the rating after a chat (on unless turned off) and the place in the queue (off)', async () => {
     const { onOptionsChange } = await card();
     const sw = document.querySelector('[data-tpl-toggle="csat"] [role="switch"]') as HTMLButtonElement;
     expect(sw.getAttribute('aria-checked')).toBe('true');
-    expect(document.querySelectorAll('[data-tpl-toggle]')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-tpl-toggle]')).toHaveLength(2);
+    expect(document.querySelector('[data-tpl-toggle="queuePlace"] [role="switch"]')!.getAttribute('aria-checked')).toBe('false');
     fireEvent.click(sw);
     expect(onOptionsChange).toHaveBeenCalledWith({ csat: false });
   });
@@ -242,6 +246,7 @@ describe('TemplateChoiceCard', () => {
           draftId={null}
           draftOptions={{}}
           planAllows
+        plan={EVERY}
           onChoose={vi.fn()}
           onOptionsChange={onOptionsChange}
         />

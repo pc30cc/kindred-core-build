@@ -24,6 +24,11 @@
  *       'cameraEnabled'   (bool)
  *       'error'           ({ code, message })
  *   engine.getState()          → snapshot.
+ *   engine.media()             → { sdk, room } of the connected call, else null:
+ *       what runtime-share.js shows and draws a screen with.
+ *
+ * `remote` and `local` are the camera and the microphone, by the source they
+ * were published as: a shown screen is never one of them.
  *
  * Strict rules:
  *   - SDK URL ALWAYS comes from window.__gs_call_sdk_url, which the
@@ -205,6 +210,9 @@
     peerQuiet = false;
   }
 
+  /** A shown screen or its sound: no camera and no microphone (runtime-share.js has it). */
+  function ofScreen(pub) { return /^screen_share/.test(pub.source || ''); }
+
   // What the other side sends, and whether they are there: `peer` is 'none'
   // (not in the room yet), 'in' or 'left'; `muted` their microphone switched
   // off, or never opened in the 6 s it has (as src/features/calls/
@@ -219,6 +227,7 @@
       room.remoteParticipants.forEach(function (p) {
         here += 1;
         p.trackPublications.forEach(function (pub) {
+          if (ofScreen(pub)) return;
           if (pub.kind === LK.Track.Kind.Audio) { mics += 1; if (pub.isMuted) micsOff += 1; }
           if (pub.kind === LK.Track.Kind.Video && !pub.isMuted) camerasOn += 1;
           if (!pub.track) return;
@@ -263,7 +272,7 @@
     var v = null;
     if (room && room.localParticipant) {
       room.localParticipant.trackPublications.forEach(function (pub) {
-        if (pub.kind === LK.Track.Kind.Video && pub.track && pub.track.mediaStreamTrack && !v) {
+        if (pub.kind === LK.Track.Kind.Video && !ofScreen(pub) && pub.track && pub.track.mediaStreamTrack && !v) {
           v = pub.track.mediaStreamTrack;
         }
       });
@@ -530,7 +539,7 @@
           emitRemote(LK);
         })
         .on(LK.RoomEvent.LocalTrackPublished, function (pub) {
-          if (room !== nextRoom) return;
+          if (room !== nextRoom || ofScreen(pub)) return;
           if (pub.kind === LK.Track.Kind.Audio) {
             micEnabled = true;
             emitter.emit('micEnabled', true);
@@ -542,7 +551,7 @@
           }
         })
         .on(LK.RoomEvent.LocalTrackUnpublished, function (pub) {
-          if (room !== nextRoom) return;
+          if (room !== nextRoom || ofScreen(pub)) return;
           if (pub.kind === LK.Track.Kind.Audio) {
             micEnabled = false;
             emitter.emit('micEnabled', false);
@@ -628,7 +637,7 @@
               try {
                 var ms = nextRoom.localParticipant.trackPublications;
                 ms.forEach(function (pub) {
-                  if (pub.kind !== LK.Track.Kind.Video || !pub.track) return;
+                  if (pub.kind !== LK.Track.Kind.Video || ofScreen(pub) || !pub.track) return;
                   var settings = pub.track.mediaStreamTrack && pub.track.mediaStreamTrack.getSettings && pub.track.mediaStreamTrack.getSettings();
                   if (settings) {
                     if (settings.facingMode) currentCameraFacing = settings.facingMode;
@@ -838,7 +847,7 @@
     var current = null;
     try {
       room.localParticipant.trackPublications.forEach(function (pub) {
-        if (pub.kind === 'video' && pub.track && !current) current = pub.track;
+        if (pub.kind === 'video' && !ofScreen(pub) && pub.track && !current) current = pub.track;
       });
     } catch (_) {}
     return current;
@@ -1026,6 +1035,7 @@
         videoQuality: 'auto',
       };
     },
+    media: function () { return room && engineFullyConnected ? { sdk: window.LivekitClient, room: room } : null; },
   };
   /** Convenience: load + warm the SDK before the visitor clicks Join. */
   api.preload = function () {

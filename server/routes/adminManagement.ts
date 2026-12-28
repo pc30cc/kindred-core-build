@@ -22,6 +22,7 @@ import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { boundedArray } from '../lib/boundedZod.js';
+import { PANEL_LOCALES } from '../../shared/panelLanguages.js';
 import type { ServerConfig } from '../config.js';
 import { changedFieldProblems } from '../../shared/platformFields.js';
 import { PLATFORM_FLAG_KEYS } from '../../shared/platformFlags.js';
@@ -54,7 +55,9 @@ import { getPlatformAllowedLocales, getPlatformEdition, invalidatePlatformRegion
 import { respondEditionUnavailable } from '../services/editionSettings.js';
 import type { Edition } from '../../shared/edition.js';
 import { parseEmailAddress } from '../../shared/emailProviders.js';
-import { catalogView, isSentTemplate } from '../services/email/templateCatalog.js';
+import { catalogView, isSentTemplate, templateLocale } from '../services/email/templateCatalog.js';
+import { readEditionVisitorLanguages, readVisitorMailSwitch, visitorPackReview } from '../services/widget/visitorLanguages.js';
+import { VISITOR_LANGUAGES } from '../../shared/visitorLanguages.js';
 import {
   previewPlatformTemplate,
   readPlatformTemplate,
@@ -741,6 +744,9 @@ const emailTemplateSchema = z.object({
   is_active: z.boolean().default(true),
 });
 
+/** A language this template is not kept in: a visitor language for any mail but a visitor's (templateCatalog.ts templateLocale). */
+const TEMPLATE_LOCALE_NOT_SUPPORTED = { error: 'template_locale_not_supported' } as const;
+
 /**
  * A template of a mail the platform sends (templateCatalog.ts, `sent`) is
  * edited, never deleted or switched off: without its row the mail would go
@@ -789,6 +795,9 @@ adminManagementRouter.post('/email-templates', async (req, res) => {
   if (!(await requirePlatformAdmin(req, res))) return;
   const parsed = emailTemplateSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
+  const locale = templateLocale(parsed.data.slug, parsed.data.locale);
+  if (!locale) return res.status(400).json(TEMPLATE_LOCALE_NOT_SUPPORTED);
+  parsed.data.locale = locale;
   if (!parsed.data.is_active && isSentTemplate(parsed.data.slug)) return refuseSentTemplateRemoval(res);
   const config = serverConfigOf(req);
   const sb = getServiceClient(config);
@@ -895,6 +904,29 @@ adminManagementRouter.delete('/email-templates/:id', async (req, res) => {
 // with the catalog's sample values, in the running edition only.
 
 /**
+ * The visitor languages beyond the platform's own, for the reply e-mail's
+ * template, and whether the switch that sends it in them is on
+ * (docs/visitor-widget/P2E.md §8.3). Null when they cannot be read: the tab
+ * then shows the platform's languages, and everything else works.
+ */
+async function visitorMailLanguages(config: ServerConfig, edition: Edition, offered: readonly string[]) {
+  try {
+    const [{ policy }, mail] = await Promise.all([readEditionVisitorLanguages(config, edition), readVisitorMailSwitch(config, edition)]);
+    const locales = VISITOR_LANGUAGES.filter((language) => !offered.includes(language.id)).map((language) => ({
+      id: language.id,
+      name: language.name,
+      dir: language.dir,
+      published: policy.enabled.includes(language.id),
+      review: visitorPackReview(language.id),
+    }));
+    return { locales, mail };
+  } catch (err) {
+    console.warn('[admin] visitor languages of the email templates unreadable:', err instanceof Error ? err.message : String(err));
+    return null;
+  }
+}
+
+/**
  * GET /email-templates/catalog: every slug, and the languages this edition
  * sends. A mail goes out in a language the platform offers, else in the
  * first of them, then in English when that row is missing or switched off
@@ -912,10 +944,12 @@ adminManagementRouter.get('/email-templates/catalog', async (req, res) => {
     return;
   }
   const offered = await getPlatformAllowedLocales(config);
+  const visitor = await visitorMailLanguages(config, edition, offered);
   return res.json({
     edition,
     locales: { offered, fallback: 'en' },
-    templates: catalogView(edition),
+    templates: catalogView(edition, visitor?.locales),
+    ...(visitor ? { visitorMail: visitor.mail } : {}),
   });
 });
 
@@ -926,7 +960,7 @@ adminManagementRouter.get('/email-templates/catalog', async (req, res) => {
  */
 const templateTryFields = {
   slug: z.string().min(1).max(100),
-  locale: z.enum(['fa', 'en', 'tr']),
+  locale: z.string().min(1).max(10),
   subject: z.string().max(2_000).optional(),
   html_body: z.string().max(500_000).optional(),
   text_body: z.string().max(500_000).nullable().optional(),
@@ -935,7 +969,7 @@ const templatePreviewSchema = z.object({ ...templateTryFields, scheme: z.enum(['
 const templateTestSchema = z.object(templateTryFields).strict();
 interface TemplateTry {
   slug: string;
-  locale: 'fa' | 'en' | 'tr';
+  locale: string;
   subject?: string;
   html_body?: string;
   text_body?: string | null;
@@ -958,12 +992,15 @@ adminManagementRouter.post('/email-templates/preview', async (req, res) => {
   const parsed = templatePreviewSchema.safeParse(req.body ?? {});
   if (!parsed.success) return res.status(400).json({ error: 'invalid_request' });
   const body = parsed.data as TemplateTry & { scheme: 'light' | 'dark' };
+  const locale = templateLocale(body.slug, body.locale);
+  if (!locale) return res.status(400).json(TEMPLATE_LOCALE_NOT_SUPPORTED);
+  body.locale = locale;
   const config = serverConfigOf(req);
   try {
     const edition = await getPlatformEdition(config);
     const content = await templateToTry(config, edition, body);
     if (!content) return res.status(404).json({ error: 'template_not_found' });
-    const { slug, locale, scheme } = body;
+    const { slug, scheme } = body;
     return res.json(await previewPlatformTemplate(config, { edition, slug, locale, content, scheme }));
   } catch (e) {
     if (!respondEditionUnavailable(res, e)) {
@@ -991,6 +1028,9 @@ adminManagementRouter.post('/email-templates/test-send', async (req, res) => {
   const parsed = templateTestSchema.safeParse(req.body ?? {});
   if (!parsed.success) return res.status(400).json({ error: 'invalid_request' });
   const body = parsed.data as TemplateTry;
+  const locale = templateLocale(body.slug, body.locale);
+  if (!locale) return res.status(400).json(TEMPLATE_LOCALE_NOT_SUPPORTED);
+  body.locale = locale;
   // A test is of a whole template: its subject and HTML both, or the saved row's.
   if ((body.subject === undefined) !== (body.html_body === undefined)) return res.status(400).json({ error: 'invalid_request' });
   const config = serverConfigOf(req);
@@ -1013,7 +1053,7 @@ adminManagementRouter.post('/email-templates/test-send', async (req, res) => {
       return res.status(429).json({ error: 'test_limit_reached', retry_after_seconds: day.retryAfterSeconds });
     }
 
-    const { slug, locale } = body;
+    const { slug } = body;
     const result = await sendPlatformTemplateTest(config, { edition, slug, locale, content, to });
     return res.status(result.success ? 200 : 502).json({
       success: result.success,
@@ -1057,9 +1097,11 @@ function isKnownTimeZone(zone: string): boolean {
   }
 }
 
+/** A language of the panel, in any letter case. */
+const panelLocaleSchema = z.string().trim().toLowerCase().pipe(z.enum(PANEL_LOCALES));
 const platformSettingsSchema = z.object({
-  default_locale: z.string().min(2).max(10).optional(),
-  active_locales: boundedArray(z.string().min(2).max(10), 50, 1).optional(),
+  default_locale: panelLocaleSchema.optional(),
+  active_locales: boundedArray(panelLocaleSchema, 50, 1).transform((ids) => [...new Set(ids)]).optional(),
   // An IANA zone the runtime knows (Super Admin → Branding → General picks
   // from them); anything else would break the schedules that fall back to it.
   timezone: z.string().min(1).max(100).refine(isKnownTimeZone, 'Unknown time zone').optional(),

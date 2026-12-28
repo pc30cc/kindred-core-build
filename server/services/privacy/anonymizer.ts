@@ -24,6 +24,9 @@
  *   - The visitor's tracking data goes too (anonymizeVisitorTracking): page
  *     history, analytics events, AI nudges, presence, read markers, store
  *     links; Smart Engagement events stay for the counts, without them.
+ *   - What they answered in the widget's forms goes whole.
+ *   - A ticket they opened keeps its reference, its source and its time, as
+ *     its conversation keeps its lines: neither the subject nor who sent it.
  */
 
 import * as crypto from 'crypto';
@@ -43,7 +46,10 @@ import {
   readSubjectCallbacks,
   readSubjectCalls,
   readSubjectConversations,
+  readSubjectFlowRuns,
+  readSubjectFormSubmissions,
   readSubjectSessions,
+  readSubjectTickets,
   relationMissing,
   slices,
   subjectVisitorIds,
@@ -105,6 +111,12 @@ export interface AnonymizeSummary {
   shared_visitor_ids_kept: number;
   /** The rest keyed by the visitor or contact: live presence, read markers, store links, AI intro log, the tokens that recognize them. */
   visitor_links_deleted: number;
+  /** What they answered in the widget's forms (widget_form_submissions). */
+  form_submissions_deleted: number;
+  /** Their ways through the widget's guided flows (widget_flow_runs). */
+  flow_runs_deleted: number;
+  /** The tickets they opened in the widget (visitor_tickets): no subject and no visitor any more. */
+  tickets_anonymized: number;
   /** Operator notification emails (queued or sent) about their conversations. */
   notification_emails_deleted: number;
   /** 1 for a person's own account (subject_type `user`). */
@@ -487,7 +499,8 @@ async function anonymizeCalls(
  * Step 3b: what the AI kept of the conversations. A run stays for the counts
  * and its cost, without the question, the answer and its details; drafts,
  * guidance, learning suggestions and the operators' assist runs (their
- * feedback with them) quote the conversation and go.
+ * feedback with them) quote the conversation and go, and so do its messages'
+ * translations, with the operators' own words behind the sent ones.
  */
 async function anonymizeAiTexts(
   sb: ReturnType<typeof getServiceClient>,
@@ -513,7 +526,7 @@ async function anonymizeAiTexts(
       summary.ai_runs_anonymized += ids.length;
     }
   });
-  for (const table of ['ai_agent_suggestions', 'ai_agent_guidance_requests', 'ai_agent_guidance', 'ai_agent_learning_candidates', 'ai_operator_assist_runs']) {
+  for (const table of ['ai_agent_suggestions', 'ai_agent_guidance_requests', 'ai_agent_guidance', 'ai_agent_learning_candidates', 'ai_operator_assist_runs', 'message_translations']) {
     for (const ids of slices(conversationIds)) {
       const { data, error } = await sb.from(table).delete().eq('workspace_id', wsId).in('conversation_id', ids).select('id');
       check(`deleting ${table}`, error);
@@ -525,6 +538,11 @@ async function anonymizeAiTexts(
     const { data, error } = await sb.from('ai_agent_reply_now_claims').delete().eq('workspace_id', wsId).in('conversation_id', ids).select('claim_key');
     check('deleting ai_agent_reply_now_claims', error);
     summary.ai_texts_deleted += data?.length || 0;
+  }
+  // Which language the visitor writes in (keyed by its conversation).
+  for (const ids of slices(conversationIds)) {
+    const { error } = await sb.from('conversation_translation_settings').delete().eq('workspace_id', wsId).in('conversation_id', ids);
+    check('deleting conversation_translation_settings', error);
   }
 }
 
@@ -561,6 +579,9 @@ export async function runAnonymize(
     ai_nudges_deleted: 0,
     shared_visitor_ids_kept: 0,
     visitor_links_deleted: 0,
+    form_submissions_deleted: 0,
+    flow_runs_deleted: 0,
+    tickets_anonymized: 0,
     notification_emails_deleted: 0,
     accounts_deleted: 0,
   };
@@ -687,6 +708,35 @@ export async function runAnonymize(
 
   // ─── 4c. Their calls and callback requests ─────────────────────
   await anonymizeCalls(sb, wsId, calls, callbacks, summary);
+
+  // ─── 4c-2. Their answers to forms, their ways through guided flows ─
+  // While the conversation, the contact and the visitor id still lead to them.
+  for (const ids of slices((await readSubjectFormSubmissions(sb, wsId, subject, links, 'id,contact_id')).map((row) => String(row.id)))) {
+    const { data: removed, error } = await sb.from('widget_form_submissions').delete().eq('workspace_id', wsId).in('id', ids).select('id');
+    check('deleting widget_form_submissions', error);
+    summary.form_submissions_deleted += removed?.length || 0;
+  }
+  for (const ids of slices((await readSubjectFlowRuns(sb, wsId, links, 'id,conversation_id')).map((row) => String(row.id)))) {
+    const { data: removed, error } = await sb.from('widget_flow_runs').delete().eq('workspace_id', wsId).in('id', ids).select('id');
+    check('deleting widget_flow_runs', error);
+    summary.flow_runs_deleted += removed?.length || 0;
+  }
+
+  // ─── 4c-3. The tickets of their conversations ───────────────────
+  // The reference names nobody. A request sent again finds none of them.
+  for (const ticket of await readSubjectTickets(sb, wsId, links, 'id,visitor_id')) {
+    if (String(ticket.visitor_id).startsWith(ANON_VISITOR_PREFIX)) continue;
+    const { error } = await sb
+      .from('visitor_tickets')
+      .update({
+        subject: ERASED_MESSAGE_BODY, visitor_id: `${ANON_VISITOR_PREFIX}${crypto.randomBytes(12).toString('hex')}`,
+        client_ticket_id: crypto.randomUUID(), request_hash: crypto.randomBytes(32).toString('hex'),
+      })
+      .eq('id', String(ticket.id))
+      .eq('workspace_id', wsId);
+    check('anonymizing a ticket', error);
+    summary.tickets_anonymized++;
+  }
 
   // ─── 4d. The operator notification emails about them ───────────
   // A transcript, a digest's list of subjects, the contact's name: queued or

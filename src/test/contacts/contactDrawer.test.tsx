@@ -30,6 +30,10 @@ vi.mock('@/hooks/useVisitorNetwork', async (importOriginal) => ({
   useVisitorNetwork: () => ({ data: null }),
 }));
 vi.mock('@/components/privacy/ContactPrivacyActions', () => ({ ContactPrivacyActions: () => null }));
+// Reads its own data (src/test/panel/widgetForms/formAnswers.test.tsx); here, whose answers it is asked for.
+vi.mock('@/features/widgetForms/FormAnswersCard', () => ({ FormAnswersCard: (p: { workspaceId: string; contactId: string }) => <div data-testid="answers">{`${p.workspaceId}/${p.contactId}`}</div> }));
+// The same for the guided flows (src/test/panel/widgetFlows/flowStartsAndRuns.test.tsx).
+vi.mock('@/features/widgetFlows/FlowRuns', () => ({ FlowRunsCard: (p: { workspaceId: string; contactId: string }) => <div data-testid="choices">{`${p.workspaceId}/${p.contactId}`}</div> }));
 vi.mock('@/hooks/useContacts', () => ({
   useContact: (id: string | undefined) => ({ data: id ? h.contacts[id] : undefined, isLoading: false, error: h.error, refetch: vi.fn() }),
   useContactConversations: () => ({
@@ -57,6 +61,15 @@ beforeEach(() => {
 });
 
 describe('ContactDrawer', () => {
+  it('shows what the contact on screen answered in the forms and chose in the guided flows', () => {
+    const { rerender } = render(drawer('a'));
+    expect(screen.getByTestId('answers').textContent).toBe('ws-1/a');
+    expect(screen.getByTestId('choices').textContent).toBe('ws-1/a');
+    rerender(drawer('b'));
+    expect(screen.getByTestId('answers').textContent).toBe('ws-1/b');
+    expect(screen.getByTestId('choices').textContent).toBe('ws-1/b');
+  });
+
   it('ends an unsaved edit when it closes: the next contact opens for reading', () => {
     const { rerender } = render(drawer('a'));
     fireEvent.click(screen.getByText('contacts.edit'));

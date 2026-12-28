@@ -171,6 +171,16 @@ function applyRouteBudget(policy: FailoverPolicy, aiConfig: AIConfig): FailoverP
     : { ...policy, deadlineMs: budget.interactive_deadline_ms, maxAttempts: budget.max_attempts };
 }
 
+/** The caller's own, tighter budget (AIRequest.budget): it lowers the route's and never raises it. */
+function applyCallBudget(policy: FailoverPolicy, budget: AIRequest['budget']): FailoverPolicy {
+  if (!budget) return policy;
+  return {
+    ...policy,
+    deadlineMs: Math.min(policy.deadlineMs, budget.deadlineMs),
+    maxAttempts: Math.min(policy.maxAttempts, budget.maxAttempts),
+  };
+}
+
 /**
  * Whether this call's health marks may be persisted and shared (and alerted):
  * only marks earned with the platform's own credential as the shared health
@@ -256,7 +266,8 @@ async function runOneCompletion(
   }
 
   const healthOptsFor = (entry: AIConfig) => ({ persist: healthIsShared(serverConfig, aiConfig, entry) });
-  const policy = applyRouteBudget(failoverPolicyFor(request, ctx?.entryPoint), aiConfig);
+  const { budget, ...wireRequest } = request;
+  const policy = applyCallBudget(applyRouteBudget(failoverPolicyFor(request, ctx?.entryPoint), aiConfig), budget);
   const startedAt = Date.now();
   const deadline = startedAt + policy.deadlineMs;
   const stepSeq = ctx ? allocateStepSeq(ctx) : 0;
@@ -329,7 +340,7 @@ async function runOneCompletion(
         // fields travel (runtimeClient.toWireConfig).
         // The entry's OWN model travels in the request too: the runtime
         // prefers `request.model` over `config.model`.
-        response = await runtimeComplete(serverConfig, entry, { ...request, model: entry.model }, {
+        response = await runtimeComplete(serverConfig, entry, { ...wireRequest, model: entry.model }, {
           timeoutMs: Math.max(MIN_ATTEMPT_MS, deadline - Date.now()),
           longRequest: policy.kind === 'background',
         });
@@ -352,7 +363,10 @@ async function runOneCompletion(
         });
         // A workspace's own key (BYOK) says nothing about the platform's
         // health: never recorded (it would trim every other workspace's chain).
-        if (entry.endpointScope !== 'workspace') recordAiFailure(entry.provider, entry.model, verdict.cls, runtimeErrorDetail(err), Date.now(), healthOptsFor(entry));
+        // Nor does a call that its caller gave less time than the route has:
+        // the model may well have answered within the route's own.
+        const cutShort = !!budget && verdict.cls === 'timeout';
+        if (entry.endpointScope !== 'workspace' && !cutShort) recordAiFailure(entry.provider, entry.model, verdict.cls, runtimeErrorDetail(err), Date.now(), healthOptsFor(entry));
         if (ctx) {
           await recordFailedAttempt(serverConfig, ctx, {
             stepKind: 'COMPLETION',

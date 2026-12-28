@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: WebYar for WooCommerce 1.2.7\n"
+"Project-Id-Version: WebYar for WooCommerce 1.3.0\n"
 "PO-Revision-Date: 2026-12-23 08:00+0000\n"
 "Last-Translator: WebYar\n"
 "Language-Team: Turkish\n"
@@ -97,6 +97,9 @@ msgstr "Mağazanız bu adrese taşındıysa aşağıdan yeniden bağlayın. Bu s
 msgid "Invalid connection callback."
 msgstr "Geçersiz bağlantı yanıtı."
 
+msgid "Let visitors add products to their cart from the chat"
+msgstr "Ziyaretçiler sohbetten sepetlerine ürün ekleyebilsin"
+
 msgid "Manage products, prices, stock, orders, permissions, and sync in WebYar under Integrations > Store."
 msgstr "Ürünleri, fiyatları, stoğu, siparişleri, izinleri ve eşitlemeyi WebYar panelinde Entegrasyonlar > Mağaza bölümünden yönetin."
 
@@ -162,6 +165,9 @@ msgstr "Bağlantı isteği eşleşmedi. Lütfen yeniden deneyin."
 
 msgid "The connection request expired. Please try again."
 msgstr "Bağlantı isteğinin süresi doldu. Lütfen yeniden deneyin."
+
+msgid "The price and stock are checked in your store, and the order is always placed at your own checkout. After you turn it on, save, then press “Test connection” above so WebYar knows."
+msgstr "Fiyat ve stok mağazanızda denetlenir, sipariş her zaman kendi ödeme sayfanızda verilir. Açtıktan sonra kaydedin, ardından WebYar’ın bilmesi için yukarıdaki “Bağlantıyı sına” düğmesine basın."
 
 msgid "The published release is not signed yet; no update is offered"
 msgstr "Yayımlanan sürüm henüz imzalanmadı; güncelleme sunulmuyor"

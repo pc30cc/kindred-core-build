@@ -76,6 +76,15 @@ The export and the search ask WooCommerce for such products only
 (`ProductReader::PUBLIC_ONLY`), so a page of the export that promises more is
 never empty.
 
+A price the shop hides from visitors ("Log in to see prices") leaves it on no
+way since 1.3.0: products, variations, events, availability and price-range
+searches are read as a guest, whoever's request they run in, and carry
+`priceHidden: true` and no amount (`ProductReader::is_price_hidden`; a rule of
+another plugin that fails counts as hidden). A product a plugin keeps to
+members (`woocommerce_product_is_visible`) is not public. A shop with such a
+price filter sends every product once more after the update. Older versions
+cannot tell, so the chat shows no price of theirs on a product card.
+
 A product that stops being public (draft, private, pending, scheduled, hidden,
 password) is reported as `product.deleted` when it is saved, and comes back
 with its next save as a public one. A product is also reported when only its
@@ -150,6 +159,65 @@ already present (detected via a DOM/script-tag scan hook the plugin
 exposes at `wp_footer` priority 5), the plugin skips injection to avoid a
 double-loaded widget.
 
+## The cart in the chat (1.3.0)
+
+A visitor picks a product's options in the chat and puts it in their own
+WooCommerce cart. Off until the owner ticks **Let visitors add products to
+their cart from the chat**, and only while the store is connected. Web Yar
+learns of it at the next connection test (`cart.v1` in the health answer). The
+protocol both stores speak is `docs/visitor-widget/P4.md` §5, its answers
+`shared/widgetShop.ts`.
+
+- **Where.** `src/Cart/CartEndpoint.php` on `?wc-ajax=webyar_cart`: JSON, POST,
+  same origin only, never cached. The loader carries that address while the
+  switch is on, and on a product's page the product's id.
+- **Who.** An authorization Web Yar signs with the store's own secret for one
+  product and two minutes (`CartAuthorization`), and a WordPress nonce bound
+  to the session. A login, a logout or another customer ends it
+  (`session_changed`).
+- **The product and its price** are WooCommerce's own objects, read for this
+  visitor through their own filters (`StoreCart`), so a role's or a sale's
+  price is the one of the page. A price that a plugin raises only inside the
+  cart cannot be told before: the line is taken back and the visitor is sent
+  to the product's page. Where the page shows no price, the answer is
+  `price_hidden`, without the price. A quote holds 10 minutes and is asked
+  again at `add`; another price adds nothing (`price_changed`).
+- **What is sold.** Simple and variable products, "any" attributes included.
+  Grouped, external and other types, and products whose own page needs more
+  than their attributes, are `unsupported_product`. Every combination is a real
+  variation with its own stock; none is inferred. `WC()->cart->add_to_cart()`
+  and `woocommerce_add_to_cart_validation` run as from the shop's own form.
+- **Once.** The key of an `add` is an option row `webyar_cart_<hash>`
+  (`CartLedger`: hashes only, not autoloaded, a day), claimed by the unique
+  option name; the write runs under `GET_LOCK` for the session, on the session
+  as the database has it, and counts as done when it reads back. A failure in
+  between answers `busy` and leaves the key taken: `state` says `pending`,
+  after a minute `unknown`, and the visitor is shown the cart. A key that
+  `state` is asked about before any `add` came with it is withdrawn: `none`
+  is final, and an `add` that arrives late with it is refused.
+- **Never.** No order, coupon, other line or address is touched.
+
+A card in the chat is named in the visitor's language where a multilingual
+plugin says which product is the translation (`ProductReader::in_language`,
+WPML's public hook `wpml_object_id`): its title and its page. The price and
+the stock stay those of the product the assistant named.
+
+These rules are unit-tested on a shop in memory (`tests/unit/StoreCartTest.php`,
+`CartEndpointTest.php`, `ProductLanguageTest.php`: `composer install &&
+vendor/bin/phpunit`), on PHP 7.4 and 8.3 with every push that touches the
+plugin (`.github/workflows/store-plugins.yml`).
+
+Tested as well on a real WordPress and WooCommerce on loopback, with either
+edition's package (`EDITION=respok` before the command is RESPOK's); what was
+added is read back from WooCommerce's own cart in a request of its own:
+
+```
+plugins/webyar-woocommerce/tests/integration/run.sh up     # MariaDB + WordPress + WooCommerce, built package
+plugins/webyar-woocommerce/tests/integration/run.sh test   # cart_checks.py (96 checks)
+plugins/webyar-woocommerce/tests/integration/run.sh browser  # the shipped widget in the shop's pages (e2e/shopRealStore.spec.ts)
+plugins/webyar-woocommerce/tests/integration/run.sh down   # stop everything, delete its folder
+```
+
 ## Uninstall / disconnect
 
 `uninstall.php` removes plugin-owned options (`autoload=no` group),
@@ -218,14 +286,20 @@ recognised.
   plugins, as an admin notice. A staging site may define
   `WEBYAR_UPDATE_PUBLIC_KEY` in `wp-config.php`. Fetches are https-only via
   `wp_safe_remote_get`.
-- **Releasing.** `node scripts/build-woocommerce-plugin-zip.mjs` builds a
-  reproducible zip and manifest; sign on the release host with
-  `openssl pkeyutl -sign -rawin -inkey <key> -in webyar-woocommerce.json | base64 -w0 > webyar-woocommerce.json.sig`
-  and commit the `.sig`. A signed version is frozen on rebuild. Stores on
+- **Releasing.** The source may be ahead of what is published. An ordinary
+  build (`node scripts/build-woocommerce-plugin-zip.mjs`, every image build)
+  then keeps the signed zip and manifest of `public/downloads` byte for byte
+  and says that the new version waits. On the release host
+  `WEBYAR_WOOCOMMERCE_REBUILD=1` builds the new one,
+  `scripts/sign-plugin-releases.mjs` signs it, and the registry's version is
+  raised in the same commit: the exact steps are in
+  `docs/visitor-widget/P4.md` §5.6. Unsigned packages for a test store:
+  `node scripts/build-plugin-test-packages.mjs` (`.plugin-packages/`, not in
+  git). Stores on
   1.2.0–1.2.4 (unsigned-era updater) take 1.2.5 once; after that only signed
   releases install.
-- **1.2.7** is built for both editions and waits for its signatures: until the
-  `.sig` files are committed, connected stores keep the version they have. A
+- **1.2.7** is the published version, signed for both editions; the source is
+  **1.3.0** (the cart in the chat), which waits for its release. On 1.2.7 a
   store presses "Sync products" once after taking it, which removes the
   products a visitor cannot find in the shop that older builds had sent.
 - **Capabilities.** `manage_woocommerce` (shop managers) sees the screen,

@@ -16,6 +16,23 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useIsGlobalAdmin } from '@/hooks/useAdmin';
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
 import { useInboxDepartments } from '@/hooks/useInboxDepartments';
+import { SendFormMenu } from '@/features/widgetForms/SendFormMenu';
+import { FormAnswersCard } from '@/features/widgetForms/FormAnswersCard';
+import { TicketCard, TicketRowLine } from '@/features/widgetTickets/ConversationTicket';
+import { ticketSearchTexts } from '@/features/widgetTickets/words';
+import { FlowRunsCard, FlowSummaryRow } from '@/features/widgetFlows/FlowRuns';
+import { formErrorWords, isFormError } from '@/features/widgetForms/words';
+import { usePlanAccess } from '@/hooks/useEntitlements';
+import { WIDGET_COUPONS_KEY } from '../../../shared/visitorWidgetPlanKeys';
+import type { SendableCoupon } from '@/features/widgetShop/api';
+import { SendCouponMenu } from '@/features/widgetShop/SendCouponMenu';
+import { ShopMessageNote } from '@/features/widgetShop/ShopMessageNote';
+import { useSendableCoupons } from '@/features/widgetShop/useCoupons';
+import { couponErrorWords, isCouponError, shopWords } from '@/features/widgetShop/words';
+import type { WidgetForm } from '@/lib/widget-forms-api';
+import { FLOW_SUMMARY_KIND } from '../../../shared/widgetFlows';
+import { endedByVisitor } from '@/features/chatControls/endedByVisitor';
+import { FORM_ANSWERS_KIND } from '../../../shared/widgetForms';
 import {
   canSeeAllConversations, effectiveInboxScope, isAssignmentConflict, readStoredInboxScope, writeStoredInboxScope, type InboxScope,
 } from '@/lib/inboxAccess';
@@ -49,7 +66,7 @@ import {
   Mail, Globe, User, Eye, ChevronLeft, ChevronRight,
   Loader2, Bot, Copy, CornerUpLeft, Paperclip, RefreshCw,
   Hash, FileText, Download, ImageIcon,
-  Ban, ShieldOff, Users, Play, Pause, Mic, Building2, RotateCcw,
+  Ban, ShieldOff, Users, Languages, Play, Pause, Mic, Building2, RotateCcw,
 } from 'lucide-react';
 import {
   DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem,
@@ -86,6 +103,12 @@ import { nameInitials } from '@/lib/nameInitials';
 import { FileOnTheWay, MessageAttachmentView, humanSize } from '@/components/inbox/MessageAttachmentView';
 import { MessageText } from '@/components/inbox/MessageText';
 import { useReplyBox } from '@/components/inbox/replyBox';
+import { OutgoingPreview } from '@/components/inbox/translation/OutgoingPreview';
+import { ThreadTranslationBar, TranslateThreadButton } from '@/components/inbox/translation/ThreadTranslationBar';
+import { shownText, useOtherTexts, type TextAttributes } from '@/components/inbox/translation/bubbleText';
+import { TranslatedBubble, TranslateMessageButton } from '@/components/inbox/translation/TranslatedBubble';
+import { useThreadTranslation } from '@/hooks/useThreadTranslation';
+import type { TakenTranslation } from '@/hooks/useOutgoingTranslation';
 import { ChannelBadge, ChannelIdentityCard, resolveChannelKey } from '@/components/inbox/ChannelBadge';
 import { ChannelOffNotice, NotDeliveredLine } from '@/components/inbox/ChannelDelivery';
 import { MissingFiles } from '@/components/inbox/MissingFiles';
@@ -110,6 +133,7 @@ import { useLinkedConversation } from '@/hooks/useLinkedConversation';
 import { useLeftConversation } from '@/hooks/useLeftConversation';
 import { usePhoneThreadHistory } from '@/hooks/usePhoneThreadHistory';
 import { useStickToBottom } from '@/hooks/useStickToBottom';
+import { useAutoGrow } from '@/hooks/useAutoGrow';
 import { useKeepScrollOnPrepend } from '@/hooks/useKeepScrollOnPrepend';
 import { usePanelTheme } from '@/themes/usePanelTheme';
 import { isArtFamilyTheme } from '../../../shared/panelThemes';
@@ -178,7 +202,7 @@ interface ConversationMeta {
   ai_handoff_reason?: string;
   channel?: string;
   client_platform?: string;
-  /** Why a closed conversation was closed: 'inactivity' (the timer) or 'operator'. */
+  /** Why a closed conversation was closed: 'inactivity' (the timer), 'operator' or 'visitor' ("End chat"). */
   closed_reason?: string;
   [key: string]: unknown;
 }
@@ -556,6 +580,7 @@ export default function InboxPage() {
     isError: threadFailed,
     refetch: readThreadAgain,
     channelOff,
+    translated: threadTranslated,
   } = useConversationMessages(selectedLocked ? undefined : (selectedId ?? undefined));
   // Reacting to a visitor's message (the server marks which: `can_react`).
   const react = useMessageReaction(selectedId ?? undefined, workspace?.id, () => {
@@ -610,7 +635,7 @@ export default function InboxPage() {
   // the chat on their screen. Only while it is on screen (threadOnScreen):
   // under the Colleagues view, or behind the list on a phone, it stays unread.
   const onScreen = threadOnScreen({ selectedId, view: extraChip, isDesktop: sideBySide, showList: showMobileList });
-  const { takeReply, takeSuggestion } = useReplyBox(composer, selectedId, onScreen);
+  const { takeReply, takeSuggestion, tell } = useReplyBox(composer, selectedId, onScreen);
   const keepSeen = useKeepThreadSeen(onScreen ? selectedId : null, markSeen.mutate);
   // The same thread back on screen: what arrived meanwhile is read once (a
   // new selection is marked by the effect above).
@@ -790,6 +815,9 @@ export default function InboxPage() {
      viewer) exist only while the AI still owns the conversation. */
   /** Where its messages come from (`widget` when nothing says otherwise). */
   const selectedChannel = resolveChannelKey(selected?.metadata);
+  // What "Send a discount code" offers in a chat of the website; asked for only with the plan.
+  const couponsPlanned = usePlanAccess(workspace?.id).feature(WIDGET_COUPONS_KEY);
+  const { data: sendableCoupons, refetch: rereadSendableCoupons } = useSendableCoupons(workspace?.id, couponsPlanned && selectedChannel === 'widget');
   const aiManagedConversation = metaOf(selected).ai_state === 'ai_managed';
   const customer = { name: conversationTitle(selected, t, locale), channel: metaOf(selected).channel };
 
@@ -862,6 +890,10 @@ export default function InboxPage() {
   // The revision is the NEWEST message: an older page put before the rows
   // is no new message (useKeepScrollOnPrepend keeps the reader's place).
   const newestMessage = rawMessages?.[rawMessages.length - 1];
+  /** Changes with every form the visitor fills in, so its card is read again. */
+  const formAnswersToken = rawMessages?.filter((m) => metaOf(m).kind === FORM_ANSWERS_KIND).map((m) => m.id).join();
+  /** While the thread has a guided flow, with every message: the visitor may have gone on in it. */
+  const flowRunsToken = rawMessages?.some((m) => metaOf(m).kind === FLOW_SUMMARY_KIND) ? newestMessage?.id : undefined;
   useStickToBottom(messagesContainerRef, messagesContentRef, {
     conversationKey: selectedId,
     revision: newestMessage?.id,
@@ -919,6 +951,7 @@ export default function InboxPage() {
 
   // Picker state.
   const messageInputRef = useRef<HTMLTextAreaElement | null>(null);
+  useAutoGrow(messageInputRef, message);
   const pickerRef = useRef<CannedPickerHandle | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerSlash, setPickerSlash] = useState(false);
@@ -1133,9 +1166,28 @@ export default function InboxPage() {
     }
   }, [workspace?.id, selectedId, selected, updateConv, qc, t, filter, setFilter, takeOverFailed, movedByMe]);
 
+  // Translation (docs/visitor-widget/P2B.md): while it is on here, a reply is
+  // seen in the visitor's language first, and only then sent.
+  const translation = useThreadTranslation({
+    workspaceId: workspace?.id,
+    conversationId: selectedLocked ? null : selectedId,
+    conversation: selected,
+    messages: rawMessages,
+    translated: threadTranslated,
+    draftKey: composer.key,
+    draftText: message,
+    plan: sections.plan,
+  });
+  const otherTexts = useOtherTexts();
+  const { outgoing } = translation;
+  /** What the Send button does with the words in the box. */
+  const translates = translation.gate !== 'off' && !!message.trim() && outgoing.draftState !== 'skipped';
+  const translationHolds = translates
+    && (translation.gate === 'wait' || outgoing.draftState === 'translating' || outgoing.draftState === 'failed' || outgoing.taking);
+
   // The open conversation's own send; one of another conversation is not waited for.
   const sending = sendMessage.isPending && sendMessage.variables?.conversationId === selectedId;
-  const sendDisabled = sending || reopening || !composer.canSend;
+  const sendDisabled = sending || reopening || !composer.canSend || translationHolds;
 
   const handleSend = async (actionOverride?: PostSendAction) => {
     if (!workspace?.id || !selectedId || !user || reopening || !composer.canSend) return;
@@ -1150,19 +1202,42 @@ export default function InboxPage() {
       });
       return;
     }
+    const action = actionOverride ?? sendAction;
+    if (translates) {
+      // Seen first; the next Enter sends what was seen. While it is being
+      // translated, or could not be, nothing goes by itself.
+      if (outgoing.draftState === 'none' && translation.gate !== 'wait') void outgoing.preview(action);
+      else if (outgoing.draftState === 'ready') await sendTranslatedDraft(actionOverride);
+      return;
+    }
+    // Already in the visitor's language: it goes as it is.
+    if (outgoing.draftState === 'skipped') outgoing.takeOriginal('draft');
+    await sendDraft(action);
+  };
+
+  /** The words in the box in the visitor's language, as they were seen. */
+  const sendTranslatedDraft = async (actionOverride?: PostSendAction) => {
+    if (!workspace?.id || !selectedId || !user || sending || reopening || !composer.canSend) return;
+    const translated = await outgoing.takeForSend('draft');
+    if (translated) await sendDraft(actionOverride ?? translated.action ?? sendAction, translated);
+  };
+
+  /** What stands in the box, or its translation, is sent. */
+  const sendDraft = async (action: PostSendAction, translated?: TakenTranslation) => {
+    if (!workspace?.id) return;
     // Taken out of the composer at once, so the operator can keep typing
     // without waiting on the network round-trip. From here on this message is
     // about the conversation it was written in, whichever is open when the
     // answers come. The realtime publish + React-Query invalidate (in
     // useSendMessage) reconcile it into the thread; if it is refused, it comes
     // back into its box.
-    const action = actionOverride ?? sendAction;
-    const reply = takeReply(customer);
-    if (!reply) return;
+    const reply = takeReply(customer, !!translated);
+    if (!reply) { translated?.putBack(); return; }
     // Reopen a closed conversation before the reply goes in; if that fails
     // (it says so itself) the draft is back where it was.
     if (selectedClosed && !(await reopenSelected())) {
       reply.putBack();
+      translated?.putBack();
       return;
     }
     flushPendingTrackUse(reply.conversationId, reply.body);
@@ -1172,6 +1247,12 @@ export default function InboxPage() {
     const sent = await sendMessage
       .mutateAsync({
         ...reply,
+        ...(translated && {
+          body: translated.body,
+          translationId: translated.translationId,
+          // The operator's own words are back in the box, and what the visitor would have read above it.
+          onFailed: (error: unknown) => { reply.onFailed(error); translated.putBack(error); },
+        }),
         workspaceId: workspace.id,
         // Internal notes never travel through this composer path, and the
         // status transition is applied server-side only after the message row
@@ -1204,14 +1285,80 @@ export default function InboxPage() {
 
   // The suggestion card's "Send now".
   const sendSuggestion = async (text: string, action?: PostSendAction): Promise<boolean> => {
-    if (!workspace?.id || !selectedId || !user) return false;
-    if (selectedClosed && !(await reopenSelected())) return false;
-    const reply = takeSuggestion(text, customer);
-    if (!reply) return false;
+    if (!workspace?.id || !selectedId || !user || translation.gate === 'wait') return false;
+    // The card waits until its translation was sent, or was not.
+    if (translation.gate !== 'off') return outgoing.suggest(text, action ?? sendAction);
+    return deliverSuggestion(text, action ?? sendAction);
+  };
+  const deliverSuggestion = async (text: string, action: PostSendAction, translated?: TakenTranslation): Promise<boolean> => {
+    if (!workspace?.id) return false;
+    const reply = selectedClosed && !(await reopenSelected()) ? null : takeSuggestion(text, customer, !!translated);
+    if (!reply) { translated?.putBack(); return false; }
     movedByMe(reply.conversationId);
     return sendMessage
-      .mutateAsync({ ...reply, workspaceId: workspace.id, postSendAction: action ?? sendAction })
+      .mutateAsync({
+        ...reply,
+        ...(translated && {
+          body: translated.body,
+          translationId: translated.translationId,
+          onFailed: (error: unknown) => { reply.onFailed(error); translated.putBack(error); },
+        }),
+        workspaceId: workspace.id,
+        postSendAction: action,
+      })
+      .then(() => { translated?.sent(); return true; }, () => false);
+  };
+
+  /** One of the workspace's forms, to the visitor of a widget conversation. What stands in the box stays there. */
+  const sendForm = async (form: WidgetForm, clientMessageId: string): Promise<boolean> => {
+    if (!workspace?.id || !selectedId || !user || sending || reopening) return false;
+    const to = customer;
+    if (selectedClosed && !(await reopenSelected())) return false;
+    movedByMe(selectedId);
+    return sendMessage
+      .mutateAsync({
+        workspaceId: workspace.id, conversationId: selectedId, body: '', formId: form.id, clientMessageId,
+        onFailed: (error) => {
+          if (isFormError(error)) toast({ title: t('widgetForms.send.failed'), description: formErrorWords(t, error), variant: 'destructive' });
+          else tell(error, to, []);
+        },
+      })
       .then(() => true, () => false);
+  };
+
+  /** One of the workspace's discount codes, the same way. */
+  const sendCoupon = async (coupon: SendableCoupon, clientMessageId: string): Promise<boolean> => {
+    if (!workspace?.id || !selectedId || !user || sending || reopening) return false;
+    const to = customer;
+    if (selectedClosed && !(await reopenSelected())) return false;
+    movedByMe(selectedId);
+    return sendMessage
+      .mutateAsync({
+        workspaceId: workspace.id, conversationId: selectedId, body: '', couponId: coupon.id, clientMessageId,
+        onFailed: (error) => {
+          const w = shopWords(t, locale);
+          if (isCouponError(error)) toast({ title: w('inbox.failed'), description: couponErrorWords(t, w, error), variant: 'destructive' });
+          else tell(error, to, []);
+          // Ended or turned off meanwhile: it goes from the menu.
+          void rereadSendableCoupons();
+        },
+      })
+      .then(() => true, () => false);
+  };
+
+  // The preview's own buttons, for whichever reply it shows.
+  const sendPreviewed = async () => {
+    if (outgoing.slot === 'draft') { await sendTranslatedDraft(); return; }
+    const translated = await outgoing.takeForSend('suggestion');
+    if (translated) await deliverSuggestion(translated.source, translated.action ?? sendAction, translated);
+  };
+  const sendPreviewedOriginal = async () => {
+    if (outgoing.slot === 'draft' && !composer.canSend) return;
+    const original = outgoing.takeOriginal();
+    if (!original) return;
+    const action = original.action ?? sendAction;
+    if (outgoing.slot === 'draft') await sendDraft(action);
+    else original.settle(await deliverSuggestion(original.text, action));
   };
 
   // Reset the visitor typing indicator and the composer's mode when switching conversations.
@@ -1221,6 +1368,11 @@ export default function InboxPage() {
     setVisitorTypingUntil(0);
     lastTypingSentRef.current = 0;
   }, [selectedId]);
+
+  const sendTitle = translates
+    ? t(translation.gate === 'wait' ? 'messageTranslation.preview.waiting'
+      : outgoing.draftState === 'ready' ? 'messageTranslation.preview.sendTranslation' : 'messageTranslation.preview.preview')
+    : selectedClosed ? t('inbox.reopenAndSend') : sendActionMeta[sendAction].label;
 
   const timeAgo = (date: string) => {
     const diff = Date.now() - new Date(date).getTime();
@@ -1281,7 +1433,7 @@ export default function InboxPage() {
         if (ch !== channelParam) return false;
       }
       if (!matchesDepartmentFilter(c, departmentParam)) return false;
-      return matchesInboxSearch(search, conversationTitle(c, t, locale), c.contacts);
+      return matchesInboxSearch(search, conversationTitle(c, t, locale), c.contacts, ticketSearchTexts(c.ticket));
     });
 
     // Actionable first: threads where the customer is waiting for US
@@ -1969,6 +2121,7 @@ export default function InboxPage() {
                           className="mt-0 mb-1.5"
                         />
                       )}
+                      {conv.ticket && <TicketRowLine ticket={conv.ticket} />}
                       {/* Row 3: Status + meta */}
                       <div data-inbox="row-meta" className="flex items-center gap-1.5 flex-wrap">
                         <span data-inbox="row-status" data-status={conv.status ?? 'open'} className={cn(
@@ -1981,6 +2134,11 @@ export default function InboxPage() {
                         {conv.status === 'closed' && metaOf(conv).closed_reason === 'inactivity' && (
                           <span data-inbox="row-closed-auto" className="text-[11px] px-2 py-0.5 rounded-md font-medium bg-secondary/60 text-muted-foreground">
                             {t('inbox.closedAuto') || 'Automatic'}
+                          </span>
+                        )}
+                        {endedByVisitor(conv) && (
+                          <span data-inbox="row-closed-visitor" className="text-[11px] px-2 py-0.5 rounded-md font-medium bg-secondary/60 text-muted-foreground">
+                            {t('inbox.closedVisitor')}
                           </span>
                         )}
                         {conv.priority && conv.priority !== 'normal' && (
@@ -2365,6 +2523,7 @@ export default function InboxPage() {
                     <Ban className="w-3.5 h-3.5" /> {t('inbox.spam') || 'Spam'}
                   </Badge>
                 )}
+                <TranslateThreadButton key={`desk-${selectedId}`} translation={translation} />
                 <button
                   data-inbox="chat-action"
                   data-active={showSidebar}
@@ -2459,6 +2618,7 @@ export default function InboxPage() {
                   </button>
                 )}
 
+                <TranslateThreadButton key={`phone-${selectedId}`} translation={translation} iconOnly className="rounded-xl [&>svg]:h-5 [&>svg]:w-5" />
                 <button
                   aria-label={showSidebar ? (t('inbox.hideDetails') || 'Hide details') : (t('inbox.showDetails') || 'Show details')}
                   aria-expanded={showSidebar}
@@ -2469,6 +2629,8 @@ export default function InboxPage() {
                 </button>
               </div>
             </div>
+
+            <ThreadTranslationBar translation={translation} />
 
             <ToastsBelow />
             {/* ── Messages Area ──
@@ -2527,10 +2689,13 @@ export default function InboxPage() {
                 // single horizontal strip so they never mix with real messages.
                 const isMenuEvent = (m: { metadata?: unknown } | null | undefined) =>
                   String(metaOf(m).channel_menu_event || '') === 'true';
+                // What a visitor chose in a guided flow: a card of its own, nobody's bubble.
+                const flowRun = (m: { metadata?: unknown }) => (metaOf(m).kind === FLOW_SUMMARY_KIND ? String(metaOf(m).run_id ?? '') : '');
+                const stands = (m: typeof msg) => isMenuEvent(m) || !!flowRun(m);
                 const sameSenderAsPrev = !!prev
                   && !showDaySeparator
-                  && !isMenuEvent(prev)
-                  && !isMenuEvent(msg)
+                  && !stands(prev)
+                  && !stands(msg)
                   && senderKey(prev) === senderKey(msg);
                 const dayLabel = (() => {
                   const d = new Date(msg.created_at);
@@ -2557,8 +2722,8 @@ export default function InboxPage() {
                 const nextStartsNewDay = !!next && dayKey(next.created_at) !== dayKey(msg.created_at);
                 const sameSenderAsNext = !!next
                   && !nextStartsNewDay
-                  && !isMenuEvent(next)
-                  && !isMenuEvent(msg)
+                  && !stands(next)
+                  && !stands(msg)
                   && senderKey(next) === senderKey(msg);
                 const showAvatar = !sameSenderAsNext;
                 const showMeta = !sameSenderAsNext;
@@ -2630,6 +2795,16 @@ export default function InboxPage() {
                     </Fragment>
                   );
                 }
+                if (flowRun(msg) && selectedId) {
+                  return (
+                    <Fragment key={msg.id}>
+                      {daySeparator}
+                      <FlowSummaryRow workspaceId={workspace?.id} conversationId={selectedId} runId={flowRun(msg)} body={msg.body} at={msg.created_at} />
+                    </Fragment>
+                  );
+                }
+                const inbound = translation.inboundOf(msg);
+                const other = otherTexts.has(msg.id);
                 return (
                   <div key={msg.id}>
                   {daySeparator}
@@ -2706,9 +2881,9 @@ export default function InboxPage() {
 
                         <MissingFiles files={msg.missing_files} t={t} locale={locale} dir={dir as 'ltr' | 'rtl'} />
 
-                        {(() => {
+                        <TranslatedBubble message={msg} inbound={inbound} both={otherTexts.both} other={other} onToggle={() => otherTexts.toggle(msg.id)}>
+                        {(raw: string, written: TextAttributes, below: boolean) => {
                           // Quoted replies arrive as leading "> author: text" lines.
-                          const raw = msg.body || '';
                           const lines = raw.split('\n');
                           const quoteLines: string[] = [];
                           let i = 0;
@@ -2723,7 +2898,7 @@ export default function InboxPage() {
                             // interface only (I-04), so an order code «A1234»
                             // stays copyable.
                             return raw ? (
-                              <p dir="auto" data-latin-digits="" className={cn((msg as { attachment?: unknown }).attachment ? 'mt-2' : '', 'whitespace-pre-wrap [overflow-wrap:anywhere]')}><MessageText text={raw} /></p>
+                              <p {...written} data-latin-digits="" className={cn((msg as { attachment?: unknown }).attachment && !below ? 'mt-2' : '', 'whitespace-pre-wrap [overflow-wrap:anywhere]')}><MessageText text={raw} /></p>
                             ) : null;
                           }
                           const qText = quoteLines.join('\n').trim();
@@ -2741,10 +2916,12 @@ export default function InboxPage() {
                                 {qAuthor && <div dir="auto" data-latin-digits="" className="[overflow-wrap:anywhere] font-semibold text-[11px] mb-0.5 opacity-90">{qAuthor}</div>}
                                 <div dir="auto" data-latin-digits="" className="line-clamp-3 whitespace-pre-wrap [overflow-wrap:anywhere]">{qBody}</div>
                               </div>
-                              {rest && <p dir="auto" data-latin-digits="" className="whitespace-pre-wrap [overflow-wrap:anywhere]"><MessageText text={rest} /></p>}
+                              {rest && <p {...written} data-latin-digits="" className="whitespace-pre-wrap [overflow-wrap:anywhere]"><MessageText text={rest} /></p>}
                             </>
                           );
-                        })()}
+                        }}
+                        </TranslatedBubble>
+                        <ShopMessageNote metadata={msg.metadata} coupons={sendableCoupons} />
                       </div>
                       {/* Side actions — hugging the bubble (shown on hover, and
                           while one of them has the keyboard focus) */}
@@ -2775,13 +2952,17 @@ export default function InboxPage() {
                           <CornerUpLeft className="w-3.5 h-3.5" />
                         </button>
                         <button
-                          onClick={() => { void copyWithToast(msg.body, t('inbox.copied'), t('common.copyFailed')); }}
+                          onClick={() => { void copyWithToast(shownText(msg, inbound, other, otherTexts.both).text, t('inbox.copied'), t('common.copyFailed')); }}
                           className="text-muted-foreground hover:text-foreground p-1 rounded hover:bg-muted/60"
                           aria-label={t('inbox.copy') || 'Copy message'}
                           title={t('inbox.copy') || 'Copy message'}
                         >
                           <Copy className="w-3.5 h-3.5" />
                         </button>
+                        <TranslateMessageButton
+                          inbound={inbound}
+                          className="text-muted-foreground hover:text-foreground p-1 rounded hover:bg-muted/60"
+                        />
                       </div>
                       </div>
                       {/* Reactions: the operators' on a visitor's message (each
@@ -2952,6 +3133,15 @@ export default function InboxPage() {
                   dir={dir}
                 />
               )}
+              <OutgoingPreview
+                translation={translation}
+                // A file still uploading, or that failed, holds the box's reply back.
+                disabled={sending || reopening || (outgoing.slot === 'draft' && !composer.canSend)}
+                enterSends
+                onUsed={() => messageInputRef.current?.focus()}
+                onSendTranslation={() => { void sendPreviewed(); }}
+                onSendOriginal={() => { void sendPreviewedOriginal(); }}
+              />
               {/* Pending attachment chip */}
               {att.status !== 'idle' && (
                 <div className="mb-2 flex items-center gap-2 rounded-lg border border-border bg-secondary/40 px-2.5 py-2">
@@ -3046,6 +3236,12 @@ export default function InboxPage() {
                 >
                   <Zap className="w-[18px] h-[18px]" />
                 </button>
+                {selectedChannel === 'widget' && selectedId && (
+                  <SendFormMenu workspaceId={workspace?.id} conversationId={selectedId} disabled={sending || reopening} onSend={sendForm} />
+                )}
+                {selectedChannel === 'widget' && selectedId && (
+                  <SendCouponMenu coupons={sendableCoupons} conversationId={selectedId} disabled={sending || reopening} onSend={sendCoupon} />
+                )}
                 <Textarea
                   ref={messageInputRef}
                   placeholder={t('inbox.typeMessage') || 'Type a message...'}
@@ -3064,6 +3260,10 @@ export default function InboxPage() {
                     }
                   }}
                   onKeyDown={e => {
+                    // Enter that picks a word of an input method (Japanese, Chinese, Korean) is not "send".
+                    if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) return;
+                    // Held down it never sends: what one press translated is seen before another sends it.
+                    if (e.key === 'Enter' && !e.shiftKey && e.repeat) { e.preventDefault(); return; }
                     // Picker key handling takes precedence when open.
                     if (pickerOpen && pickerSlash) {
                       if (e.key === 'ArrowDown') { if (pickerRef.current?.moveHighlight(1)) { e.preventDefault(); return; } }
@@ -3079,23 +3279,28 @@ export default function InboxPage() {
                   }}
                   className="min-h-[36px] max-h-32 resize-none border-0 bg-transparent text-[14px] leading-relaxed placeholder:truncate focus-visible:ring-0 px-1.5 py-1.5"
                   rows={1}
-                  dir={dir}
+                  // Translated: written in the operator's language, whichever way the panel's own runs.
+                  dir={translation.gate === 'on' && message ? 'auto' : dir}
                 />
                 {/* Send — split button: main action + mode chooser. */}
                 <div data-inbox="send-split" className="flex items-stretch shrink-0 rounded-lg overflow-hidden">
                   <Button
                     onClick={() => handleSend()}
                     disabled={sendDisabled}
-                    title={selectedClosed ? t('inbox.reopenAndSend') : sendActionMeta[sendAction].label}
-                    aria-label={selectedClosed ? t('inbox.reopenAndSend') : sendActionMeta[sendAction].label}
+                    title={sendTitle}
+                    aria-label={sendTitle}
                     data-inbox="send"
                     className="h-9 gap-1.5 px-2.5 rounded-none transition-transform active:scale-95"
                   >
                     {sending || reopening
                       ? <Loader2 className="w-4 h-4 animate-spin" />
-                      : <Send className="w-4 h-4 rtl:-scale-x-100" />}
+                      : translates && outgoing.draftState === 'none'
+                        ? <Languages className="w-4 h-4" />
+                        : <Send className="w-4 h-4 rtl:-scale-x-100" />}
                     <span className="hidden md:inline text-[11px] font-medium max-w-[9rem] truncate">
-                      {selectedClosed ? t('inbox.reopenAndSend') : sendActionMeta[sendAction].short}
+                      {translates
+                        ? t(outgoing.draftState === 'ready' ? 'messageTranslation.preview.send' : 'messageTranslation.preview.previewShort')
+                        : selectedClosed ? t('inbox.reopenAndSend') : sendActionMeta[sendAction].short}
                     </span>
 
                   </Button>
@@ -3485,6 +3690,9 @@ export default function InboxPage() {
                   </div>
                 </div>
 
+                {/* The visitor's ticket this conversation is. */}
+                {selected.ticket && <TicketCard ticket={selected.ticket} />}
+
                 {/* Tags */}
                 {selected.tags && selected.tags.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
@@ -3509,6 +3717,14 @@ export default function InboxPage() {
                       setComposerMode('guide');
                     }}
                   />
+                )}
+
+                {/* What the visitor filled in, before the chat and in it. */}
+                {selectedChannel === 'widget' && selectedId && (
+                  <>
+                    <FormAnswersCard key={`answers-${selectedId}`} workspaceId={workspace?.id} conversationId={selectedId} refreshToken={formAnswersToken} />
+                    <FlowRunsCard key={`flows-${selectedId}`} workspaceId={workspace?.id} conversationId={selectedId} refreshToken={flowRunsToken} />
+                  </>
                 )}
 
                 {/* Phase 3 — Editable action panel */}

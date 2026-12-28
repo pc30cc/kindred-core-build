@@ -61,7 +61,7 @@ export function wooRestBase(dialect: Readonly<PluginDialect>): string {
 }
 
 const MAX_PRODUCTS_PER_CALL = 20;
-const MAX_VARIANTS_PER_PRODUCT = 50;
+export const MAX_VARIANTS_PER_PRODUCT = 50;
 const PRODUCT_TYPES: ReadonlyArray<CommerceProduct['type']> = ['simple', 'variable', 'grouped', 'external'];
 
 /**
@@ -189,6 +189,9 @@ export function normalizeWooCommerceProduct(value: unknown): CommerceProduct | n
   const title = sanitizeCommerceText(raw.title, 200);
   if (!title) return null;
 
+  const range = raw.priceRange && typeof raw.priceRange === 'object' ? wire(raw.priceRange) : {};
+  const [min, max] = [toMoney(range.min, currency), toMoney(range.max, currency)];
+
   return {
     externalId: String(raw.externalId),
     type: PRODUCT_TYPES.find((t) => t === raw.type) ?? 'simple',
@@ -201,6 +204,8 @@ export function normalizeWooCommerceProduct(value: unknown): CommerceProduct | n
     regularPrice: toMoney(raw.regularPrice, currency),
     salePrice: toMoney(raw.salePrice, currency),
     effectivePrice: toMoney(raw.effectivePrice, currency),
+    ...(typeof raw.priceHidden === 'boolean' ? { priceHidden: raw.priceHidden } : {}),
+    ...(min && max ? { priceRange: { min, max, regular: toMoney(range.regular, currency) } } : {}),
     stockState: toStockState(raw.stockState),
     stockQuantity: toStockQuantity(raw.stockQuantity),
     categories: wireList(raw.categories, 20).map(normalizeTaxonomy).filter((v): v is CommerceTaxonomy => !!v),
@@ -307,9 +312,10 @@ export class WooCommerceConnector implements CommerceConnector {
     };
   }
 
-  async getProducts(ctx: CommerceConnectorContext, ids: string[]): Promise<CommerceProduct[]> {
+  /** `language`: the name of a shop with a multilingual plugin, from our plugin's 1.3.0 on; an older one does not read it. */
+  async getProducts(ctx: CommerceConnectorContext, ids: string[], opts: { language?: string | null } = {}): Promise<CommerceProduct[]> {
     const bounded = ids.slice(0, MAX_PRODUCTS_PER_CALL);
-    const data = await this.call(ctx, 'POST', '/products/resolve', { ids: bounded });
+    const data = await this.call(ctx, 'POST', '/products/resolve', { ids: bounded, ...(opts.language ? { language: opts.language } : {}) });
     return wireList(data?.products, bounded.length)
       .map(normalizeWooCommerceProduct)
       .filter((p): p is CommerceProduct => !!p);

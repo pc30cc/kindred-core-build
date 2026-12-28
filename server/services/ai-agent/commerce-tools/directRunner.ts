@@ -56,6 +56,7 @@ import { recordLiveRead } from '../../commerce/metrics.js';
 import { STORE_INFO_KEYWORDS, priceLimitsForStore, type CommerceIntent, type FollowUp, type PriceLimits } from './intent.js';
 import { MAX_COMMERCE_CALLS_PER_TURN, COMMERCE_TOOL_DEADLINE_MS, OUTSIDE_PRICE_NOTE } from './limits.js';
 import { orderCardFromDirect, type OrderStatusCard } from './orderCard.js';
+import type { ShopFindings } from './shopCards.js';
 
 /** Hard cap on the evidence bytes one turn adds to the prompt. */
 export const MAX_EVIDENCE_BYTES = 7_000;
@@ -75,6 +76,8 @@ export interface DirectStageInput {
   connection: CommerceConnectionRow;
   intent: CommerceIntent;
   followUp: FollowUp;
+  /** Read this product and nothing else: the one of the page (shopCards.ts pageProductStage). */
+  pageProductId?: string | null;
 }
 
 export interface DirectStageResult {
@@ -88,6 +91,8 @@ export interface DirectStageResult {
   meta: { storeCalls: number; cacheHits: number; evidenceBytes: number; storeQueries: number; responseBytes: number };
   /** The order card, when this turn read exactly one order's detail and no list (orderCard.ts). */
   orderCard?: OrderStatusCard | null;
+  /** The products listed or read this turn, for the answer's cards (shopCards.ts). */
+  shop?: ShopFindings;
 }
 
 /** What one search asks the store; the prices in the currency the store shows. */
@@ -185,6 +190,8 @@ export async function runDirectCommerceStage(config: ServerConfig, input: Direct
   // never added to them.
   const cardOrders: Array<{ detail: DirectOrderDetail; tracking: DirectTrackingResult | null }> = [];
   let orderListRead = false;
+  // The product cards' input, beside `results` as well.
+  const found: ShopFindings['products'] = [];
 
   await assertCommerceModuleEntitled(config, input.workspaceId); // plan gate — throws CommerceError
 
@@ -284,6 +291,7 @@ export async function runDirectCommerceStage(config: ServerConfig, input: Direct
   const addProducts = (tool: string, list: DirectProductSummary[], page: number, startIndex = 0) => {
     list.forEach((p, i) => {
       results.push({ name: tool, data: productData(p, startIndex + i + 1, perms) });
+      found.push({ id: p.externalId, name: p.name, url: p.url });
       if (p.url) allowedUrls.add(p.url);
     });
     refs.products = list.map((p) => p.externalId).slice(0, MAX_REF_IDS);
@@ -293,6 +301,7 @@ export async function runDirectCommerceStage(config: ServerConfig, input: Direct
 
   const addDetail = (p: DirectProductDetail) => {
     results.push({ name: 'commerce.product_details', data: detailData(p, perms) });
+    found.push({ id: p.externalId, name: p.name, url: p.url });
     if (p.url) allowedUrls.add(p.url);
   };
 
@@ -442,7 +451,7 @@ export async function runDirectCommerceStage(config: ServerConfig, input: Direct
   };
 
   try {
-    if (intent.kind === 'store_info' || STORE_INFO_KEYWORDS.test(input.question)) {
+    if (!input.pageProductId && (intent.kind === 'store_info' || STORE_INFO_KEYWORDS.test(input.question))) {
       const info = await publicRead('commerce.get_store_info', 'store.read', undefined, {}, PUBLIC_TTL_MS.categories, false, async (c, ctx) => ({ ...(await c.getStoreInfo(ctx)), context: null }), true);
       if (info) {
         results.push({ name: 'commerce.store', data: { name: info.name, store_url: connection.store_id, name_source: 'store_settings' } });
@@ -452,7 +461,9 @@ export async function runDirectCommerceStage(config: ServerConfig, input: Direct
     const refProduct = refs.last === 'products' ? pick(refs.products, followUp.ordinal) : undefined;
     const refOrder = refs.last === 'orders' ? pick(refs.orders, followUp.ordinal) : undefined;
 
-    if (followUp.more && refs.last === 'products' && refs.search && refs.search.has_more && intent.kind !== 'search_products') {
+    if (input.pageProductId) {
+      if (perms.products === true) await productDetails(input.pageProductId, followUp.wantsFresh);
+    } else if (followUp.more && refs.last === 'products' && refs.search && refs.search.has_more && intent.kind !== 'search_products') {
       const { terms, min_price: minPrice, max_price: maxPrice, page } = refs.search;
       await search({ terms, ...(minPrice ? { minPrice } : {}), ...(maxPrice ? { maxPrice } : {}) }, page + 1);
     } else if (followUp.more && refs.last === 'orders' && refs.orders_has_more) {
@@ -549,7 +560,7 @@ export async function runDirectCommerceStage(config: ServerConfig, input: Direct
       }
     }
 
-    if (followUp.more && !meta.storeCalls && !meta.cacheHits && (refs.last === 'products' || refs.last === 'orders')) {
+    if (!input.pageProductId && followUp.more && !meta.storeCalls && !meta.cacheHits && (refs.last === 'products' || refs.last === 'orders')) {
       results.push({ name: 'commerce.pagination', data: { has_more: false, note: 'all_results_already_shown' } });
     }
   } finally {
@@ -568,7 +579,7 @@ export async function runDirectCommerceStage(config: ServerConfig, input: Direct
   // A card only for a turn about ONE order: a list (even with the first
   // order's detail after it) is a list, and gets the text alone.
   const orderCard = cardOrders.length === 1 && !orderListRead ? orderCardFromDirect(cardOrders[0].detail, cardOrders[0].tracking) : null;
-  return { toolResults: bounded.results, toolsUsed, historyCutoffAt, allowedUrls: [...allowedUrls], meta, ...(orderCard ? { orderCard } : {}) };
+  return { toolResults: bounded.results, toolsUsed, historyCutoffAt, allowedUrls: [...allowedUrls], meta, ...(orderCard ? { orderCard } : {}), ...(found.length ? { shop: { connectionId: connection.id, products: found } } : {}) };
 }
 
 function remedyFor(code: CommerceErrorCode): Record<string, string> {

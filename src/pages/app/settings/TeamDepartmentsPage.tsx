@@ -93,6 +93,7 @@ import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { OperatorAvatar } from '@/components/ui/operator-avatar';
 import { Checkbox } from '@/components/ui/checkbox';
+import { TranslateLink } from '@/features/contentTranslation/TranslateLink';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -343,6 +344,7 @@ export default function TeamDepartmentsPage() {
             <p className="text-xs text-muted-foreground mt-0.5">
               {t('teamDept.departmentsHint')}
             </p>
+            <TranslateLink kind="department" className="mt-1" />
           </div>
           <Button onClick={() => setShowCreateDept(true)} size="sm">
             <Plus className="h-4 w-4 me-2" /> {t('teamDept.newDepartment')}

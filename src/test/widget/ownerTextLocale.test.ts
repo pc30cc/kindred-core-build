@@ -34,12 +34,13 @@ vi.mock('../../../server/supabase.js', () => {
 });
 
 const { pickHandoffAckMessage } = await import('../../../server/services/ai-agent/runtime/templates.js');
+const { aiFixedLine } = await import('../../../server/services/ai-agent/fixedLines.js');
 const { resolveAvailability } = await import('../../../server/services/widget/availability.js');
 
 const CONFIG = { supabaseUrl: 'http://x', supabaseServiceRoleKey: 'k' } as never;
 
 const BUILT_IN_ACK = {
-  fa: 'باشه — همین الان شما را به یک کارشناس انسانی وصل می‌کنم.',
+  fa: 'باشه — شما را به یک کارشناس انسانی وصل می‌کنم.',
   tr: 'Tamam — sizi bir temsilciye bağlıyorum.',
   en: "Sure — I'll connect you with a human agent.",
 };
@@ -60,8 +61,15 @@ describe('the AI\'s hand-over acknowledgement (pickHandoffAckMessage)', () => {
 
   it('a language the built-in lines lack still gets the owner\'s English before the built-in English', () => {
     const settings = { handoff_message_localized: { en: 'Connecting you to our team now.' } };
-    expect(pickHandoffAckMessage(settings, 'de')).toBe('Connecting you to our team now.');
-    expect(pickHandoffAckMessage({}, 'de')).toBe(BUILT_IN_ACK.en);
+    expect(pickHandoffAckMessage(settings, 'sv')).toBe('Connecting you to our team now.');
+    expect(pickHandoffAckMessage({}, 'sv')).toBe(BUILT_IN_ACK.en);
+  });
+
+  it('a visitor language with a built-in line of its own never gets the owner\'s English', () => {
+    const line = aiFixedLine('handoff', 'de');
+    expect(line).not.toBe(BUILT_IN_ACK.en);
+    expect(pickHandoffAckMessage({ handoff_message_localized: { en: 'Connecting you to our team now.' } }, 'de')).toBe(line);
+    expect(pickHandoffAckMessage({ handoff_message_localized: { en: 'Connecting you to our team now.', de: 'Ich hole jemanden.' } }, 'de')).toBe('Ich hole jemanden.');
   });
 });
 

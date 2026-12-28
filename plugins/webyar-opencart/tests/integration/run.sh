@@ -13,10 +13,13 @@
 #   run.sh test   (once per fresh `up`) for each version: install the built package through the
 #                 real admin, seed, pair (test-only record), then the PHP
 #                 scenarios, the TypeScript end-to-end run, SQL measurement,
-#                 the admin checks, the settings page clicked in a real
+#                 the admin checks, the chat's cart (cart_checks.py), the shipped widget
+#                 in the shop's own pages (e2e/shopRealStore.spec.ts), the settings page clicked in a real
 #                 browser (PW_CHROMIUM=<path> if Playwright's own is not
 #                 installed), the upgrade check and the self-update check. Results land in $WYOC/sp/*.json.
 #   run.sh down   stop every process started by `up` and delete $WYOC.
+#
+# `run.sh up respok`, then `run.sh test respok`: the same with RESPOK's package.
 #
 # Nothing listens on anything but 127.0.0.1; nothing here ever talks to a
 # real shop or to a Web Yar deployment. Needs: git, php >= 8.1 (mysqli, curl,
@@ -30,7 +33,29 @@ WYOC=/tmp/wyoc
 SP=$WYOC/sp
 SOCK=$WYOC/my.sock
 HERE=$(cd "$(dirname "$0")" && pwd)
-REPO=$(cd "$HERE/../../../.." && pwd)
+REPO=${OC_REPO:-$(cd "$HERE/../../../.." && pwd)}
+EDITION=${2:-webyar}
+[ "$EDITION" = webyar ] || [ "$EDITION" = respok ] || { echo "no such package: $EDITION (webyar or respok)" >&2; exit 2; }
+
+# RESPOK's package has names of its own (routes, tables, constants, headers), so
+# its run is core/ and this folder rewritten by the rule that makes the package.
+if [ "$EDITION" = respok ] && [ -z "${OC_REPO:-}" ] && [ "${1:-}" != down ]; then
+  AS=$WYOC/respok/plugins/respok-opencart
+  node --input-type=module - "$HERE/../.." "$AS" "$REPO/scripts/build/pluginEdition.mjs" <<'JS'
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+const [from, to, rule] = process.argv.slice(2);
+const { respokName, respokText } = await import(rule);
+for (const dir of ['core', 'tests/integration']) {
+  mkdirSync(`${to}/${dir}`, { recursive: true });
+  for (const { name } of readdirSync(`${from}/${dir}`, { withFileTypes: true }).filter((entry) => entry.isFile())) {
+    const file = `${from}/${dir}/${name}`;
+    writeFileSync(`${to}/${dir}/${respokName(name)}`, respokText(readFileSync(file, 'utf8')), { mode: statSync(file).mode });
+  }
+}
+JS
+  ln -sfn "$REPO/node_modules" "$WYOC/respok/node_modules"
+  OC_REPO=$REPO exec "$AS/tests/integration/run.sh" "$@"
+fi
 
 # name major version storefront-port second-store-port
 SITES=(
@@ -47,11 +72,14 @@ INST1=22222222-2222-4222-8222-222222222222
 sql() { mariadb --socket=$SOCK -uroot "$@"; }
 serve() { # dir port [extra args...]
   local dir=$1 port=$2; shift 2
+  # Several workers, so that two requests of one visitor really meet.
   (cd "$dir" || exit 1
-   php -S 127.0.0.1:$port -d memory_limit=128M "$@" </dev/null >"$SP/php-$port.log" 2>&1 &
+   PHP_CLI_SERVER_WORKERS=5 php -S 127.0.0.1:$port -d memory_limit=128M "$@" </dev/null >"$SP/php-$port.log" 2>&1 &
    echo $! >"$SP/php-$port.pid")
 }
-zip_for() { [ "$1" = 4 ] && echo "$REPO/public/downloads/opencart/4.1/webyar.ocmod.zip" || echo "$REPO/public/downloads/opencart/3.0/webyar-oc3.ocmod.zip"; }
+# The packages this source builds, not the signed release the site serves.
+export PLUGIN_TEST_PACKAGES=$SP/packages
+zip_for() { [ "$1" = 4 ] && echo "$PLUGIN_TEST_PACKAGES/opencart/4.1/webyar.ocmod.zip" || echo "$PLUGIN_TEST_PACKAGES/opencart/3.0/webyar-oc3.ocmod.zip"; }
 secret() { echo "test-secret-oc$1-store$2-$( [ "$2" = 0 ] && echo aaaaaaaaaaaaaaaaaaaa || echo bbbbbbbbbbbbbbbbbbbb )"; }
 pair() { # name major store_id port
   local site=$SP/sites/$1 inst conn
@@ -78,6 +106,7 @@ fresh_data() { # name major second-store-port
 
 up() {
   mkdir -p "$SP/oc" "$SP/sites" "$SP/slow"
+  node "$REPO/scripts/build-plugin-test-packages.mjs" "$PLUGIN_TEST_PACKAGES"
   if [ ! -d "$SP/mysql-data/mysql" ]; then
     mariadb-install-db --user=root --datadir="$SP/mysql-data" --auth-root-authentication-method=normal >"$SP/mysql-init.log" 2>&1
   fi
@@ -117,8 +146,24 @@ PHP
   serve "$SP/release" $RELEASE_PORT
 }
 
+# After `cart_checks.py … shop-on`: the shoe (901), the cap (902), the chat's cart on.
+widget_in_shop() { # name major port
+  local lang='' info='common/cart/info'
+  [ "$2" = 4 ] && { lang='&language=en-gb'; info='common/cart.info'; }
+  local shop; shop=$(python3 -c "
+import json
+page = lambda n: '/index.php?route=product/product&product_id=%d$lang' % n
+print(json.dumps({
+  'kind': 'opencart', 'base': 'http://127.0.0.1:$3', 'web': ['http://127.0.0.1:9999'], 'secret': '$(secret "$2" 0)',
+  'workspace': '$WS', 'installation': '$INST0', 'connection': 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+  'shoe': {'id': '901', 'path': page(901), 'choose': ['Black', '42'], 'refused': [], 'unit': '\$122.00'}, 'plain': {'id': '902', 'path': page(902)},
+  'cart': {'path': '/index.php?route=$info$lang', 'count': '(\\\\d+) item\\\\(s\\\\)', 'none': 'empty'}, 'shown': '#cart',
+}))")
+  (cd "$REPO" && E2E_REAL_STORE=$shop PLAYWRIGHT_CHROMIUM_PATH=${PLAYWRIGHT_CHROMIUM_PATH:-${PW_CHROMIUM:-}} npx playwright test e2e/shopRealStore.spec.ts --trace off)
+}
+
 test_all() {
-  (cd "$REPO" && node scripts/build-opencart-plugin-zip.mjs >/dev/null)
+  node "$REPO/scripts/build-plugin-test-packages.mjs" "$PLUGIN_TEST_PACKAGES" >/dev/null
   local status=0
   for s in "${SITES[@]}"; do
     set -- $s; local name=$1 major=$2 ver=$3 p0=$4 p1=$5 zip; zip=$(zip_for "$major")
@@ -134,7 +179,7 @@ test_all() {
     local r=ok
     (cd "$REPO" && OPENCART_E2E_BASE="http://127.0.0.1:$p0/" OPENCART_E2E_BASE1="http://127.0.0.1:$p1/" OPENCART_E2E_VERSION="$ver" \
       OPENCART_E2E_SECRET0="$(secret "$major" 0)" OPENCART_E2E_SECRET1="$(secret "$major" 1)" \
-      OPENCART_E2E_SLOW_BASE="http://127.0.0.1:$SLOW_PORT/" OPENCART_E2E_REPORT="$SP/final-e2e-$name.json" \
+      OPENCART_E2E_SLOW_BASE="http://127.0.0.1:$SLOW_PORT/" OPENCART_E2E_REPORT="$SP/final-e2e-$name.json" OPENCART_E2E_CODE=webyar \
       node node_modules/vitest/vitest.mjs run src/test/commerce/opencartLive.e2e.test.ts >"$SP/e2e-$name.log" 2>&1) || { r=FAILED; status=1; }
     echo "$ver ts end-to-end: $r $(grep -E 'Tests ' "$SP/e2e-$name.log" | tr -s ' ') (log: $SP/e2e-$name.log)"
 
@@ -145,6 +190,16 @@ test_all() {
     python3 admin_checks.py "$major" "http://127.0.0.1:$p0" "$name" >"$SP/admin-$name.json" || status=1
     echo "$ver admin checks: $(python3 -c "import json;d=json.load(open('$SP/admin-$name.json'));print(d['passed'],'/',d['passed']+d['failed'],'page view SQL',d['pageview_queries'])")"
     pair "$name" "$major" 1 "$p1"   # admin_checks disconnected store 1
+
+    fresh_data "$name" "$major" "$p1"
+    pair "$name" "$major" 0 "$p0"; pair "$name" "$major" 1 "$p1"
+    local C="python3 cart_checks.py $major http://127.0.0.1:$p0/ http://127.0.0.1:$p1/ $name $SP/sites/$name $(secret "$major" 0) $(secret "$major" 1)"
+    $C >"$SP/cart-$name.json" || status=1
+    echo "$ver the chat's cart: $(python3 -c "import json;d=json.load(open('$SP/cart-$name.json'));print(d['passed'],'/',d['passed']+d['failed'])" 2>/dev/null || echo FAILED)"
+    r=ok
+    { $C shop-on && widget_in_shop "$name" "$major" "$p0" && $C shop-off; } >"$SP/widget-$name.log" 2>&1 || { r=FAILED; status=1; }
+    echo "$ver the widget in the shop's pages: $r (log: $SP/widget-$name.log)"
+    fresh_data "$name" "$major" "$p1"
 
     (cd "$REPO" && node "$HERE/browser_checks.mjs" "$major" "http://127.0.0.1:$p0" "$SP/browser-$name.png" >"$SP/browser-$name.json" 2>&1) || status=1
     echo "$ver browser clicks: $(python3 -c "import json;d=json.load(open('$SP/browser-$name.json'));print(d['passed'],'/',d['passed']+d['failed'])" 2>/dev/null || echo FAILED)"
@@ -163,7 +218,7 @@ test_all() {
 }
 
 down() {
-  for f in "$SP"/php-*.pid; do [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null || true; done
+  for f in "$SP"/php-*.pid; do [ -f "$f" ] && { pkill -P "$(cat "$f")"; kill "$(cat "$f")"; } 2>/dev/null || true; done
   [ -f $WYOC/my.pid ] && kill "$(cat $WYOC/my.pid)" 2>/dev/null || true
   for _ in $(seq 20); do [ -f $WYOC/my.pid ] || break; sleep 1; done
   rm -rf "$WYOC"
@@ -174,5 +229,5 @@ case "${1:-}" in
   up) up ;;
   test) test_all ;;
   down) down ;;
-  *) echo "usage: $0 up|test|down" >&2; exit 2 ;;
+  *) echo "usage: $0 up|test|down [webyar|respok]" >&2; exit 2 ;;
 esac

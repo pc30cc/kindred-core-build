@@ -162,3 +162,20 @@ $settingsOf($shop)->set(1, 'conn', Connection::toRecord(1, ['installationId' => 
 $shop->request(0, ['store_id' => '1'])->test();
 $error = (string)($shop->json()['error'] ?? '');
 check('why a check failed is plain text', strpos($error, '127.0.0.1') !== false && html_entity_decode($error, ENT_QUOTES, 'UTF-8') === $error, $error);
+
+// ── the chat's cart is off until the owner turns it on ──────────────
+$shop = new MiniShop();
+$shop->request()->install();
+$shop->request()->index();
+check('installed: the cart is off, and nothing says it was decided', $shop->view['cart'] === 0 && !isset($shop->db->configFor(0)['module_webyar_cart']));
+$shop->request(0, ['module_webyar_status' => '1', 'module_webyar_cart' => '1'])->save();
+$shop->request()->index();
+check('saved on', $shop->view['cart'] === 1);
+$shop->request(0, ['module_webyar_status' => '1', 'module_webyar_cart' => '0'])->save();
+$shop->request()->index();
+check('and off again', $shop->view['cart'] === 0 && $shop->db->configFor(0)['module_webyar_cart'] === '0');
+
+foreach (['en', 'fa', 'tr'] as $language) {
+	$words = I18n::strings($language);
+	check('the switch has its words: ' . $language, !empty($words['entry_cart']) && strpos($words['help_cart'], $words['button_test']) !== false && strpos($words['help_cart'], '{brand}') === false, $words['help_cart'] ?? null);
+}

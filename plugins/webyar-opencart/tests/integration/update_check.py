@@ -23,7 +23,7 @@ oc_admin.log = lambda *a, **k: None
 
 MAJOR, BASE, DB, SITE, RELEASE, RELEASE_URL, SK, INST, SECRET = int(sys.argv[1]), sys.argv[2].rstrip('/'), sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], sys.argv[7], sys.argv[8], sys.argv[9]
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..'))
-REAL_ZIP = os.path.join(REPO, 'public', 'downloads', 'opencart', '4.1/webyar.ocmod.zip' if MAJOR == 4 else '3.0/webyar-oc3.ocmod.zip')
+REAL_ZIP = os.path.join(os.environ.get('PLUGIN_TEST_PACKAGES', os.path.join(REPO, '.plugin-packages')), 'opencart', '4.1/webyar.ocmod.zip' if MAJOR == 4 else '3.0/webyar-oc3.ocmod.zip')
 LINE = '4.1.x' if MAJOR == 4 else '3.0.5.x'
 REL_PATH = '/downloads/opencart/' + ('4.1/webyar.ocmod.zip' if MAJOR == 4 else '3.0/webyar-oc3.ocmod.zip')
 PROTOCOL_IN_ZIP = 'system/library/webyar/Protocol.php' if MAJOR == 4 else 'upload/system/library/webyar/Protocol.php'

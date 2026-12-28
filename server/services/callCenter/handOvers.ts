@@ -23,6 +23,7 @@ import { LIVE_CALL_STATES, closeQueueEntryOfEndedCall, isTerminalCallState, sync
 import { memberParticipantIdentity, parseParticipantIdentity } from '../calls/operatorIdentity.js';
 import { resolveCallProvider } from '../calls/providerResolver.js';
 import type { CallProviderId } from '../calls/providers/types.js';
+import { releaseScreenShare } from '../calls/screenShare.js';
 import { publishQueueEvent } from './realtime.js';
 
 /** One colleague's time to take a call handed to them. */
@@ -103,6 +104,7 @@ async function offerToEveryone(
   await syncAgentActiveCallCount(config, entry.workspace_id, colleague);
   await tell(config, entry, { agent_id: null, previous_agent_id: colleague, reason });
   const callSessionId = entry.call_session_id as string;
+  await releaseScreenShare(config, callSessionId, 'handed_over');
   void cancelRing(config, {
     workspaceId: entry.workspace_id, callSessionId, onlyUserId: colleague, reason: reason === 'transfer_refused' ? 'declined' : 'timeout',
   });
@@ -167,6 +169,7 @@ async function closeOffer(config: ServerConfig, entry: HandedOverEntry, now: num
       .eq('id', entry.id).in('state', ['queued', 'offered']);
     await syncAgentActiveCallCount(config, entry.workspace_id, first);
     await tell(config, entry, { agent_id: first, previous_agent_id: null, reason: UNANSWERED });
+    await releaseScreenShare(config, call.id, 'handed_over');
     void cancelRing(config, { workspaceId: entry.workspace_id, callSessionId: call.id, exceptUserId: first, reason: 'timeout' });
     return true;
   }

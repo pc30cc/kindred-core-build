@@ -19,7 +19,10 @@ import type { MaybeRunResult } from './types.js';
 import { textMatchesLocale } from '../../platformRegion.js';
 import { DEFAULT_AI_FALLBACK_MESSAGE } from '../../../../shared/systemMessages.js';
 import { isBotProvider } from '../../../../shared/channels/botProviders.js';
-import { pickHandoffOfflineMessage, hasOfflineContactCapability } from '../runtime/templates.js';
+import { pickHandoffOfflineMessage, hasOfflineContactCapability, pickTemplate } from '../runtime/templates.js';
+import { aiFixedLine } from '../fixedLines.js';
+import { beyondRules, ownerAiText, publishedAiText, type OwnerAiSettings } from '../ownerText.js';
+import { getOrCreateSettings } from '../settings.js';
 import { evaluateMessageTriggers } from '../runtime/triggerRuntime.js';
 import { evaluateWorkflows, buildWorkflowMetadata } from '../runtime/workflowRuntime.js';
 import { evaluateInternalTools } from '../runtime/toolRuntime.js';
@@ -92,7 +95,7 @@ export async function resolveHandoffAckMessage(
       offline = !(await anyChatOperatorPresent(config, workspaceId));
     } catch { /* keep the availability verdict */ }
   }
-  if (!offline) return onlineMessage;
+  if (!offline) return publishedHandoffLine(config, workspaceId, locale, onlineMessage);
 
   // Messenger conversations speak the operator-authored offline copy of their
   // plugin, so the visitor sees exactly one consistent away message instead of
@@ -115,6 +118,22 @@ export async function resolveHandoffAckMessage(
     );
   } catch {
     return pickHandoffOfflineMessage(locale, true);
+  }
+}
+
+/**
+ * The built-in line stands in for an owner who wrote none in this language;
+ * the translation they published comes first (ownerText.ts).
+ */
+async function publishedHandoffLine(
+  config: ServerConfig, workspaceId: string, locale: string, line: string,
+): Promise<string> {
+  if (line !== aiFixedLine('handoff', locale)) return line;
+  try {
+    const read = beyondRules(locale) ? ownerAiText : publishedAiText;
+    return await read(config, await getOrCreateSettings(config, workspaceId), 'handoff', locale) ?? line;
+  } catch {
+    return line;
   }
 }
 
@@ -148,19 +167,12 @@ async function resolveChannelOfflineBody(
 
 
 
-export function pickHandoffAck(locale: string | undefined, agentName: string): string {
-  const l = (locale || 'en').toLowerCase();
-  if (l.startsWith('fa')) return `باشه — همین الان شما را به یک کارشناس انسانی وصل می‌کنم.`;
-  if (l.startsWith('tr')) return `Tamam — sizi bir temsilciye bağlıyorum.`;
-  return `Sure — I'll connect you with a human agent.`;
+export function pickHandoffAck(locale: string | undefined, _agentName: string): string {
+  return pickTemplate('handoff', locale);
 }
 
 export function pickGreeting(locale: string | undefined, _agentName: string): string {
-  const l = (locale || 'en').toLowerCase();
-  if (l.startsWith('fa')) return 'سلام! چطور می‌توانم کمکتان کنم؟';
-  if (l.startsWith('tr')) return 'Merhaba! Size nasıl yardımcı olabilirim?';
-  if (l.startsWith('ar')) return 'مرحباً! كيف يمكنني مساعدتك؟';
-  return 'Hi! How can I help?';
+  return aiFixedLine('greeting', locale);
 }
 
 /**
@@ -169,10 +181,7 @@ export function pickGreeting(locale: string | undefined, _agentName: string): st
  * sees the page in the AI's run log): what the agent cannot do, and who can.
  */
 export function pickPageNotIndexed(locale: string | undefined): string {
-  const l = (locale || 'en').toLowerCase();
-  if (l.startsWith('fa')) return 'هنوز نمی‌توانم محتوای این صفحه را بخوانم، برای همین درباره‌اش چیزی نمی‌توانم بگویم. اگر بخواهید، بنویسید که با یکی از همکاران صحبت کنید تا کمکتان کند.';
-  if (l.startsWith('tr')) return 'Bu sayfayı henüz okuyamıyorum, bu yüzden hakkında bilgi veremiyorum. İsterseniz bir temsilciyle görüşmek istediğinizi yazın, ekibimizden biri yardımcı olsun.';
-  return "I can't read this page yet, so I can't tell you about it. If you'd like, ask to talk to a person and a teammate will help.";
+  return aiFixedLine('pageNotIndexed', locale);
 }
 
 /**
@@ -180,10 +189,7 @@ export function pickPageNotIndexed(locale: string | undefined): string {
  * did not take: it was not done, and who can help.
  */
 export function pickActionNotDone(locale: string | undefined): string {
-  const l = (locale || 'en').toLowerCase();
-  if (l.startsWith('fa')) return 'این کار را خودم نمی‌توانم انجام بدهم. اگر بخواهید، بنویسید که با یکی از همکاران صحبت کنید تا کمکتان کند.';
-  if (l.startsWith('tr')) return 'Bunu kendim yapamıyorum. İsterseniz bir temsilciyle görüşmek istediğinizi yazın, ekibimizden biri yardımcı olsun.';
-  return "I can't do that myself. If you'd like, ask to talk to a person and a teammate will help.";
+  return aiFixedLine('actionNotDone', locale);
 }
 
 /**
@@ -201,11 +207,17 @@ export function ownerFallbackMessage(text: string | null | undefined, locale: st
   if (t === DEFAULT_AI_FALLBACK_MESSAGE) return base === 'en' ? t : null;
   return textMatchesLocale(t, base) ? t : null;
 }
+
+/** The translation the owner published of that line, else the line itself; null = the built-in line. */
+export async function ownerFallbackLine(
+  config: ServerConfig, settings: OwnerAiSettings, locale: string, answersBeyondRules: boolean,
+): Promise<string | null> {
+  return await ownerAiText(config, settings, 'fallback', locale)
+    ?? (answersBeyondRules ? null : ownerFallbackMessage(settings.fallback_message, locale));
+}
+
 export function pickPageNoUrl(locale: string | undefined): string {
-  const l = (locale || 'en').toLowerCase();
-  if (l.startsWith('fa')) return 'من به آدرس صفحه فعلی دسترسی ندارم. لطفاً لینک صفحه را بفرستید یا ویجت را روی همان صفحه باز کنید.';
-  if (l.startsWith('tr')) return 'Mevcut sayfanın adresine erişimim yok. Lütfen sayfanın bağlantısını gönderin veya widget\u2019ı o sayfada açın.';
-  return 'I do not have the URL of the page you are on. Please share the page link or open the widget on that page.';
+  return aiFixedLine('pageNoUrl', locale);
 }
 
 /** E2C — detect "what is this page" / "what page am I on" style intents. */

@@ -488,7 +488,8 @@ describe('the close markers on the PATCH (shared/inactivityClose.ts)', () => {
     row.status = 'closed';
     patches.length = 0;
     expect((await patch(cid, { workspace_id: WS, status: 'open' })).status).toBe(200);
-    expect(markers()).toEqual([Object.fromEntries(CLOSED_KEYS.map((k) => [k, null]))]);
+    // (With the stamp that its thread had ended, in the same write.)
+    expect(markers()).toEqual([{ ...Object.fromEntries(CLOSED_KEYS.map((k) => [k, null])), routing_thread_ended_at: null }]);
     // A move that never touches closed writes none.
     patches.length = 0;
     const open = conversation();

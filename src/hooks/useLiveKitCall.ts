@@ -33,6 +33,7 @@ import {
 import { computeCanSwitchCamera, enumerateCameras, type CameraDevice, type CameraFacing } from '@/features/calls/cameraFacing';
 import { callRoomOptions, leaveWithPage, precaptureLocalMedia, publishPrecaptured } from '@/lib/livekit-tuning';
 import { remoteDevices, type RemoteDevices } from '@/features/calls/remoteDevices';
+import { trackRole } from '@/features/calls/trackSources';
 
 /**
  * Client-side defensive re-normalization of the LiveKit ws_url.
@@ -118,7 +119,12 @@ export interface RemoteMediaEntry {
   identity: string;
   /** LiveKit track objects — use track.attach(el) / track.detach(el). */
   audioTrack?: RemoteAudioTrack | null;
+  /** Their camera, never the screen they show. */
   videoTrack?: RemoteVideoTrack | null;
+  /** The screen they show in the call: not a camera, so never mirrored, turned or cut. */
+  screenTrack?: RemoteVideoTrack | null;
+  /** What their program says of itself in the room (whether it can show a screen, or share one). */
+  attributes?: Readonly<Record<string, string>>;
   /** Diagnostics only — DO NOT use these to attach to <video> elements.
    *  Use audioTrack/videoTrack with the LiveKit attach/detach API instead. */
   audio?: MediaStreamTrack | null;
@@ -165,6 +171,8 @@ export interface UseLiveKitCallOptions {
 }
 
 export interface UseLiveKitCallApi {
+  /** The room while the call is joined, null before and after: what a shared screen lives in (features/calls/useScreenShare). */
+  room: Room | null;
   state: CallConnState;
   error: string | null;
   remote: RemoteMediaEntry[];
@@ -215,6 +223,7 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
   // CLIENT_REQUEST_LEAVE on the just-joined participant. This was the
   // primary cause of the "join then immediate leave" symptom.
   const connectingRef = useRef(false);
+  const [joinedRoom, setJoinedRoom] = useState<Room | null>(null);
   const [state, setState] = useState<CallConnState>('idle');
   const [error, setError] = useState<string | null>(null);
   const [remote, setRemote] = useState<RemoteMediaEntry[]>([]);
@@ -237,6 +246,7 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
     }
     let next: LocalVideoTrack | null = null;
     room.localParticipant.videoTrackPublications.forEach((pub: LocalTrackPublication) => {
+      if (trackRole(pub) !== 'camera') return;
       const t = pub.track;
       if (t && (t as unknown as { mediaStreamTrack?: MediaStreamTrack }).mediaStreamTrack?.readyState === 'live') next = t as LocalVideoTrack;
     });
@@ -256,21 +266,25 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
         identity: p.identity,
         audioTrack: null,
         videoTrack: null,
+        screenTrack: null,
         audio: null,
         video: null,
         devices: remoteDevices(p.trackPublications),
+        attributes: p.attributes,
       };
       p.trackPublications.forEach((pub: RemoteTrackPublication) => {
         const t = pub.track as RemoteTrack | undefined;
         if (!t || !t.mediaStreamTrack) return;
-        if (pub.kind === Track.Kind.Audio) {
+        const role = trackRole(pub);
+        if (role === 'microphone') {
           entry.audioTrack = t as RemoteAudioTrack;
           entry.audio = t.mediaStreamTrack;
         }
-        if (pub.kind === Track.Kind.Video) {
+        if (role === 'camera') {
           entry.videoTrack = t as RemoteVideoTrack;
           entry.video = t.mediaStreamTrack;
         }
+        if (role === 'screen') entry.screenTrack = t as RemoteVideoTrack;
       });
       list.push(entry);
     });
@@ -331,13 +345,17 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
       // The other side switched a device on or off: what is shown of it follows.
       .on(RoomEvent.TrackPublished, () => refreshRemotes())
       .on(RoomEvent.TrackUnpublished, () => refreshRemotes())
+      .on(RoomEvent.ParticipantAttributesChanged, () => refreshRemotes())
+      // A screen that starts or ends here switches no microphone and no camera.
       .on(RoomEvent.LocalTrackPublished, (pub: LocalTrackPublication) => {
-        if (pub.kind === Track.Kind.Audio) setMicEnabled(true);
-        if (pub.kind === Track.Kind.Video) { setCameraEnabled(true); refreshLocalVideo(); }
+        const role = trackRole(pub);
+        if (role === 'microphone') setMicEnabled(true);
+        if (role === 'camera') { setCameraEnabled(true); refreshLocalVideo(); }
       })
       .on(RoomEvent.LocalTrackUnpublished, (pub: LocalTrackPublication) => {
-        if (pub.kind === Track.Kind.Audio) setMicEnabled(false);
-        if (pub.kind === Track.Kind.Video) { setCameraEnabled(false); refreshLocalVideo(); }
+        const role = trackRole(pub);
+        if (role === 'microphone') setMicEnabled(false);
+        if (role === 'camera') { setCameraEnabled(false); refreshLocalVideo(); }
       })
       .on(RoomEvent.Reconnecting, () => {
         // eslint-disable-next-line no-console
@@ -356,6 +374,7 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
         // eslint-disable-next-line no-console
         console.debug('[livekit] Disconnected');
         setState('disconnected');
+        setJoinedRoom((now) => (now === room ? null : now));
         refreshRemotes();
       });
     // Capture LiveKit's own disconnect reason in addition to the basic
@@ -481,6 +500,7 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
         return;
       }
       setState('connected');
+      setJoinedRoom(room);
       refreshRemotes();
     } catch (e: unknown) {
       precaptured.dispose();
@@ -528,6 +548,7 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
     // its way ends by itself; the next call does not wait for it.
     roomRef.current = null;
     connectingRef.current = false;
+    setJoinedRoom(null);
     try { await room.disconnect(); } catch { /* ignore */ }
     setRemote([]);
     setLocalVideoTrack(null);
@@ -738,7 +759,7 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
   }, [state, refreshRemotes]);
 
   return {
-    state, error, remote, localVideoTrack, micEnabled, cameraEnabled,
+    room: joinedRoom, state, error, remote, localVideoTrack, micEnabled, cameraEnabled,
     connect, disconnect, toggleMic, toggleCamera, stopSending, switchCamera,
     canSwitchCamera, switchingCamera, setVideoQuality, videoQuality,
     setAudioOutput,

@@ -19,6 +19,7 @@ import { ReadPending } from '@/components/common/ReadPending';
 import { LoadFailed } from '@/components/admin/LoadFailed';
 import { Link } from 'react-router-dom';
 import { refusalText } from '@/lib/refusedFields';
+import { visitorLanguageErrorText, visitorLanguageLabel } from '@/hooks/useVisitorLanguages';
 import { sameInput, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 function DiagRow({ label, value, mono, ok }: { label: string; value: string; mono?: boolean; ok?: boolean }) {
@@ -56,15 +57,17 @@ function uploadedFields(kind: 'music' | 'announcement' | 'queue', saved: Setting
 }
 
 export default function AdminCallCenterPage() {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const platform = useCallCenterAdminPlatform();
   const { data } = platform;
   const update = useUpdateCallCenterAdminPlatform();
   const { data: ws, isError: wsFailed, refetch: readWs } = useCallCenterAdminWorkspaces();
-  const WIDGET_LOCALES: Array<{ code: 'en' | 'fa' | 'tr'; label: string; native: string }> = [
+  // English, Persian and Turkish, then the packs of Widget settings → Visitor languages.
+  const WIDGET_LOCALES: Array<{ code: string; label: string; native: string }> = [
     { code: 'en', label: t('callCenter.adminPage.languages.names.en'), native: 'English' },
     { code: 'fa', label: t('callCenter.adminPage.languages.names.fa'), native: 'فارسی' },
     { code: 'tr', label: t('callCenter.adminPage.languages.names.tr'), native: 'Türkçe' },
+    ...(data?.pack_languages ?? []).map((pack) => ({ code: pack.id, label: visitorLanguageLabel(pack.id, locale), native: pack.name })),
   ];
   const DIAGNOSTIC_WARNINGS: Record<string, string> = {
     livekit_disabled: t('callCenter.adminPage.livekit.warnings.disabled'),
@@ -148,7 +151,8 @@ export default function AdminCallCenterPage() {
 
   async function save() {
     const labels = Object.fromEntries([...LIMITS, ...CALLBACK_NUMBERS, ...QUEUE_NUMBERS].map(([field, label]) => [field, label]));
-    const refused = (err: unknown) => toast({ title: t('callCenter.adminPage.toasts.saveFailed'), description: refusalText(err, t, t('settings.errors.generic'), labels), variant: 'destructive' });
+    const refused = (err: unknown) => toast({ title: t('callCenter.adminPage.toasts.saveFailed'), description: visitorLanguageErrorText(t, (err as { code?: unknown } | null)?.code, (err as { body?: { id?: unknown } } | null)?.body?.id)
+      ?? refusalText(err, t, t('settings.errors.generic'), labels), variant: 'destructive' });
     // What was changed here only: another admin may have changed the rest since.
     const changes = unsaved(draft, base.current);
     const empty = Object.keys(labels).filter((field) => field in changes && (changes as Record<string, unknown>)[field] === null);
@@ -188,6 +192,11 @@ export default function AdminCallCenterPage() {
     }
   }
 
+  // The default as the widget reads it: a language taken back since is none.
+  const listed = (draft.widget_available_locales || []).filter((id) => WIDGET_LOCALES.some((l) => l.code === id));
+  const storedDefault = draft.widget_default_locale || 'en';
+  const defaultLocale = WIDGET_LOCALES.some((l) => l.code === storedDefault) ? storedDefault : listed[0] ?? 'en';
+
   const enabledFlag = (on: boolean) => (on
     ? <CheckCircle2 className="h-4 w-4 text-success" aria-label="✓" />
     : <span className="text-muted-foreground">—</span>);
@@ -207,6 +216,7 @@ export default function AdminCallCenterPage() {
         {hint && <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>}
       </div>
       <Switch
+        aria-label={label}
         checked={!!draftFields[k]}
         disabled={disabled}
         onCheckedChange={disabled ? () => {} : (v) => setDraft({ ...draft, [k]: v } as Partial<CallCenterPlatformSettings>)}
@@ -306,11 +316,11 @@ export default function AdminCallCenterPage() {
                 {toggleRow('voice_calls_enabled', t('callCenter.adminPage.featureToggles.voiceCalls'))}
                 {toggleRow('video_calls_enabled', t('callCenter.adminPage.featureToggles.videoCalls'))}
                 {toggleRow('callback_requests_enabled', t('callCenter.adminPage.featureToggles.callbackRequests'))}
+                {toggleRow('screen_share_enabled', t('callCenter.adminPage.featureToggles.screenShare'), t('widgetCalls.adminHint'))}
               </div>
             </AdminPanel>
             <AdminPanel icon={Sparkles} tone="neutral" title={t('callCenter.admin.comingSoon')}>
               <div className="divide-y">
-                {toggleRow('screen_share_enabled', t('callCenter.adminPage.featureToggles.screenShare'), undefined, true, t('callCenter.admin.comingSoon'))}
                 {toggleRow('call_transfer_enabled', t('callCenter.adminPage.featureToggles.callTransfer'), undefined, true, t('callCenter.admin.comingSoon'))}
                 {toggleRow('advanced_routing_enabled', t('callCenter.adminPage.featureToggles.advancedRouting'), undefined, true, t('callCenter.admin.comingSoon'))}
               </div>
@@ -442,9 +452,9 @@ export default function AdminCallCenterPage() {
               <div className="space-y-1.5">
                 <Label>{t('callCenter.adminPage.languages.defaultLabel')}</Label>
                 <Select
-                  value={(draft.widget_default_locale as string) || 'en'}
+                  value={defaultLocale}
                   onValueChange={(v) => {
-                    const next = { ...draft, widget_default_locale: v as CallCenterPlatformSettings['widget_default_locale'] };
+                    const next = { ...draft, widget_default_locale: v };
                     // Auto-include the default in the available set.
                     const avail = (draft.widget_available_locales || []).slice();
                     if (!avail.includes(v)) avail.push(v);
@@ -456,7 +466,7 @@ export default function AdminCallCenterPage() {
                   <SelectContent>
                     {WIDGET_LOCALES.map((l) => (
                       <SelectItem key={l.code} value={l.code}>
-                        {l.label} <span className="ms-1 text-muted-foreground">({l.native})</span>
+                        {l.label} <span className="text-muted-foreground">(<bdi lang={l.code}>{l.native}</bdi>)</span>
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -466,12 +476,12 @@ export default function AdminCallCenterPage() {
 
               <div className="border-t pt-4">
                 <Label>{t('callCenter.adminPage.languages.availableLabel')}</Label>
-                <p className="mb-2 text-xs text-muted-foreground">{t('callCenter.adminPage.languages.availableHint')}</p>
+                <p className="mb-2 text-xs text-muted-foreground">{t('callCenter.adminPage.languages.availableHint')} {t('visitorLanguages.call.note')}</p>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   {WIDGET_LOCALES.map((l) => {
                     const list = (draft.widget_available_locales || []) as string[];
                     const isOn = list.includes(l.code);
-                    const isDefault = (draft.widget_default_locale || 'en') === l.code;
+                    const isDefault = defaultLocale === l.code;
                     return (
                       <label
                         key={l.code}
@@ -479,10 +489,11 @@ export default function AdminCallCenterPage() {
                           isOn ? 'border-primary bg-primary/5' : 'border-input hover:bg-muted/40'
                         } ${isDefault ? 'ring-1 ring-primary' : ''}`}
                       >
-                        <span className="min-w-0 text-sm">
-                          {l.label} <span className="ms-1 text-muted-foreground">{l.native}</span>
+                        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm">
+                          <span>{l.label}</span>
+                          <bdi lang={l.code} className="text-muted-foreground">{l.native}</bdi>
                           {isDefault && (
-                            <span className="ms-2 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">
+                            <span className="inline-block rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">
                               {t('callCenter.adminPage.languages.default')}
                             </span>
                           )}
@@ -497,7 +508,7 @@ export default function AdminCallCenterPage() {
                             } else {
                               next = next.filter((c) => c !== l.code);
                             }
-                            if (next.length === 0) next = [draft.widget_default_locale || 'en'];
+                            if (next.length === 0) next = [defaultLocale];
                             setDraft({ ...draft, widget_available_locales: next });
                           }}
                         />

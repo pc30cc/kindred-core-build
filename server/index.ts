@@ -33,6 +33,10 @@ import { workspacesRouter } from './routes/workspaces.js';
 import { workspaceMembersRouter } from './routes/workspaceMembers.js';
 import { workspaceInvitationsRouter } from './routes/workspaceInvitations.js';
 import { widgetSettingsRouter } from './routes/widgetSettings.js';
+import { contentTranslationsRouter } from './routes/contentTranslations.js';
+import { widgetFormsRouter } from './routes/widgetForms.js';
+import { widgetFlowsRouter } from './routes/widgetFlows.js';
+import { widgetCouponsRouter } from './routes/widgetCoupons.js';
 import { workspaceIntegrationsRouter } from './routes/workspaceIntegrations.js';
 import { notificationsRouter } from './routes/notifications.js';
 import { notificationEmailRouter } from './routes/notificationEmail.js';
@@ -144,6 +148,7 @@ import { startAbandonedOperationsTicker } from './services/channels/operationFai
 import { startNotificationEmailTicker } from './services/notificationEmail/ticker.js';
 import { startChatRoutingTicker } from './services/chatRoutingTicker.js';
 import { startVisitorReplyEmailTicker } from './services/visitorReplyEmail.js';
+import { startVisitorRatingReminderTicker } from './services/visitorRatingReminder.js';
 import { visitorEmailUnsubscribeRouter } from './routes/visitorEmailUnsubscribe.js';
 import { startConversationIdleCloseTicker } from './services/conversationIdleCloseTicker.js';
 import { startAiHealthPersistence } from './services/ai/healthPersistence.js';
@@ -538,6 +543,11 @@ app.use('/api/workspace-members', workspaceMembersRouter);
 // Workspace Invitations v5.1 — canonical invitation API (Express-only).
 app.use('/api/workspace-invitations', workspaceInvitationsRouter);
 app.use('/api/widget-settings', widgetSettingsRouter);
+// The workspace's own texts in several languages (docs/visitor-widget/P2D.md).
+app.use('/api/content-translations', contentTranslationsRouter);
+app.use('/api/widget-forms', widgetFormsRouter);
+app.use('/api/widget-flows', widgetFlowsRouter);
+app.use('/api/widget-coupons', widgetCouponsRouter);
 app.use('/api/workspace-integrations', workspaceIntegrationsRouter);
 // Commerce Integration Platform — pairing (state/PKCE, no workspace in the
 // URL yet) and workspace-scoped connection management. Event ingestion is
@@ -1078,6 +1088,12 @@ const httpServer = app.listen(config.port, () => {
   // reply, five minutes after it, unless they saw it (every 30 s; a no-op
   // before migration 310). See server/services/visitorReplyEmail.ts.
   startVisitorReplyEmailTicker(config);
+
+  // The one reminder to rate a chat the AI solved, a day after it ended
+  // (every 5 min). Not started while the platform sends visitors no such
+  // mail (shared/visitorEmail.ts), which is how it ships. See
+  // server/services/visitorRatingReminder.ts.
+  startVisitorRatingReminderTicker(config);
 
   // AI models (migration 307; docs/operations/AI_MODELS.md): the failover
   // loop's health marks are written to ai_model_health and fanned out on the

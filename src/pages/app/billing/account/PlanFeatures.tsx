@@ -20,6 +20,8 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { useEdition } from '@/hooks/useEdition';
 import { formatMb } from '@/lib/storageUnits';
 import { storageLimitMb } from '../../../../../shared/planLimits';
+import { VISITOR_EMAIL_FEATURES_ENABLED } from '../../../../../shared/visitorEmail';
+import { VISITOR_MAIL_PLAN_KEYS } from '../../../../../shared/visitorWidgetPlanKeys';
 
 const CAP_KEYS = [
   'max_agents',
@@ -51,6 +53,8 @@ const FEATURE_KEYS = [
   'ai_operator_assist',
   'ai_advanced_tools',
   'ai_model_choice',
+  'ai_message_translation',
+  'ai_multilingual_answers',
   'commerce',
   'commerce_orders',
   'commerce_customer_history',
@@ -61,21 +65,57 @@ const FEATURE_KEYS = [
   'call_queue',
   'voice_video',
   'team_calls',
+  'call_screen_share',
+  'widget_call_actions',
   'mobile_app',
   'visitor_tracking',
   'contacts',
   'widget_smart_engagement',
+  'widget_home_cards',
+  'widget_quick_topics',
+  'widget_booking_page',
+  'widget_help_search',
+  'widget_reply_estimate',
+  'widget_queue_place',
+  'advanced_forms',
+  'visitor_flows',
+  'widget_product_cards',
+  'widget_cart',
+  'widget_coupons',
+  'widget_tickets',
+  'widget_chat_menu',
+  'widget_chat_window',
+  'widget_end_chat',
+  'widget_chat_export',
+  'widget_rating_styles',
+  // The chat's two mails: named once the platform sends visitors any.
+  ...(VISITOR_EMAIL_FEATURES_ENABLED ? VISITOR_MAIL_PLAN_KEYS : []),
+  'widget_visitor_languages',
+  'content_translation',
+  'visitor_mail_languages',
   'automation',
   'analytics',
   'audit_logs',
   'priority_support',
 ] as const;
 
-/** What gives nothing without its module: the mailboxes open in the Email Inbox, the rest reads a connected store. */
-const NEEDS_MODULE: Partial<Record<(typeof FEATURE_KEYS)[number], string>> = {
+/** What a product card asks of the plan (server/services/widget/shop/cards.ts), beside the store's catalog, which only an explicit `false` takes away. */
+const PRODUCT_CARD_NEEDS = ['commerce', 'ai_assistant'] as const;
+const READS_CATALOG: readonly string[] = ['widget_product_cards', 'widget_cart'];
+
+/** What gives nothing without its module: the mailboxes open in the Email Inbox, "Book a time" is a quick topic, a product card reads the store's catalog and is the AI's to send, the cart is a product card's, the AI's translations and answers are the assistant's, calls from the chat are the call center's, a screen is shown in a call, the rating reminder is about chats the AI solved, the rest reads a connected store. */
+const NEEDS_MODULE: Partial<Record<(typeof FEATURE_KEYS)[number], string | readonly string[]>> = {
   gmail: 'email_inbox',
   commerce_orders: 'commerce',
   commerce_customer_history: 'commerce',
+  widget_booking_page: 'widget_quick_topics',
+  widget_product_cards: PRODUCT_CARD_NEEDS,
+  widget_cart: [...PRODUCT_CARD_NEEDS, 'widget_product_cards'],
+  ai_message_translation: 'ai_assistant',
+  ai_multilingual_answers: 'ai_assistant',
+  widget_rating_reminder: 'ai_assistant',
+  widget_call_actions: 'call_center',
+  call_screen_share: 'voice_video',
 };
 
 /** The "Powered by" credit's items, after the features (see creditItem). */
@@ -148,8 +188,8 @@ export default function PlanFeatures({
   for (const key of FEATURE_KEYS) {
     if (entitlements[key] !== true) continue;
     if (key === 'bale' && !editionFeatures.bale) continue;
-    const module = NEEDS_MODULE[key];
-    if (module && entitlements[module] !== true) continue;
+    if ([NEEDS_MODULE[key] ?? []].flat().some((module) => entitlements[module] !== true)) continue;
+    if (READS_CATALOG.includes(key) && entitlements.commerce_catalog === false) continue;
     items.push(t(`billing.plans.feat.${key}` as TranslationKey));
   }
   const credit = creditItem(entitlements);

@@ -11,9 +11,13 @@ import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from '@/hooks/use-toast';
 import { sameInput, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
+import { FlowSelect } from '@/features/widgetFlows/FlowSelect';
+import { flowsOffered, type FlowOffer } from '@/features/widgetFlows/flowOffer';
+import { flowErrorWords, flowWord } from '@/features/widgetFlows/words';
+import { widgetFlowsApi } from '@/lib/widget-flows-api';
 import {
   MessageCircleQuestion, Loader2, Plus, Trash2, Pencil, Save, X, Search,
-  GraduationCap, CheckCircle2, HelpCircle,
+  GraduationCap, CheckCircle2, HelpCircle, Waypoints,
 } from 'lucide-react';
 
 /**
@@ -31,6 +35,8 @@ type QnaItem = {
   answer: string;
   locale: string;
   enabled: boolean;
+  /** The guided flow it starts when a visitor presses it in the widget. */
+  flow_id?: string | null;
 };
 
 /** A refused change; the server's reason is in its body. */
@@ -44,7 +50,7 @@ const MAX_PAGE = 500;
 const LOCALE_LABELS: Record<string, string> = { en: 'English', fa: 'فارسی', tr: 'Türkçe' };
 
 export default function KnowledgeQnaTab({ readOnly = false }: { readOnly?: boolean }) {
-  const { t, dir } = useTranslation();
+  const { t, dir, locale: panelLocale } = useTranslation();
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id;
   const { allowedLocales, canSwitchLanguage } = usePlatformRegion();
@@ -71,19 +77,46 @@ export default function KnowledgeQnaTab({ readOnly = false }: { readOnly?: boole
   const [q, setQ] = useState('');
   const [a, setA] = useState('');
   const [locale, setLocale] = useState(activeLocales[0] || 'en');
+  const [flow, setFlow] = useState('');
   const [creating, setCreating] = useState(false);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editQ, setEditQ] = useState('');
   const [editA, setEditA] = useState('');
   const [editLocale, setEditLocale] = useState('en');
+  const [editFlow, setEditFlow] = useState('');
   const [saving, setSaving] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const edited = items.find((it) => it.id === editingId);
-  useUnsavedChanges(!!q.trim() || !!a.trim()
-    || (!!edited && !sameInput([editQ, editA, editLocale], [edited.question, edited.answer, edited.locale || 'en'])));
+  useUnsavedChanges(!!q.trim() || !!a.trim() || !!flow
+    || (!!edited && !sameInput([editQ, editA, editLocale, editFlow], [edited.question, edited.answer, edited.locale || 'en', edited.flow_id ?? ''])));
+
+  /** The workspace's guided flows, which a question may start; undefined while there is nothing to offer them from. */
+  const [flows, setFlows] = useState<FlowOffer>();
+  useEffect(() => {
+    setFlows(undefined);
+    if (!wsId || readOnly) return;
+    let gone = false;
+    widgetFlowsApi.list(wsId).then((read) => { if (!gone && read.available) setFlows(read); }, () => {});
+    return () => { gone = true; };
+  }, [wsId, readOnly]);
+  const flowText = (key: string) => flowWord(t, panelLocale, key);
+  /** The flow of a question, in its form: once there is one to give, and for a question that has one (`saved`). */
+  const flowField = (value: string, saved: string, onPick: (id: string) => void) => flows && (saved || flowsOffered(flows)) && (
+    <div className="space-y-1" data-qna-flow>
+      <FlowSelect offer={flows} value={value} optional={flowText('select.noneQuestion')} notLive={flowText('select.notLiveQuestion')} onPick={onPick} />
+      {value && <p className="text-[11px] leading-relaxed text-muted-foreground">{flowText('select.question')}</p>}
+    </div>
+  );
+  /** Why a save did not work: a question that is there already, or the server's word on its flow. */
+  const refusal = (e: unknown, fallback: string) => {
+    const code = (e as QnaApiError)?.body?.error || (e as QnaApiError)?.message;
+    if (code === 'duplicate_qna') return tr('duplicate', 'A similar question already exists');
+    return code === 'plan_upgrade_required' || code === 'entitlements_unavailable' || code === 'flows_migration_required'
+      ? flowErrorWords(t, flowText, e) : fallback;
+  };
 
   /** The latest read: an answer that comes after a newer question was asked is dropped. */
   const latestRead = useRef(0);
@@ -131,16 +164,12 @@ export default function KnowledgeQnaTab({ readOnly = false }: { readOnly?: boole
     }
     setCreating(true);
     try {
-      await aiAgentApi.createQna(wsId, { question: q.trim(), answer: a.trim(), locale });
-      setQ(''); setA(''); setShowAdd(false);
+      await aiAgentApi.createQna(wsId, { question: q.trim(), answer: a.trim(), locale, ...(flow ? { flow_id: flow } : {}) });
+      setQ(''); setA(''); setFlow(''); setShowAdd(false);
       toast({ title: tr('created', 'Q&A added') });
       refresh();
     } catch (e) {
-      const code = (e as QnaApiError)?.body?.error || (e as QnaApiError)?.message;
-      toast({
-        title: code === 'duplicate_qna' ? tr('duplicate', 'A similar question already exists') : tr('createFailed', 'Could not add the Q&A'),
-        variant: 'destructive',
-      });
+      toast({ title: refusal(e, tr('createFailed', 'Could not add the Q&A')), variant: 'destructive' });
     } finally {
       setCreating(false);
     }
@@ -178,10 +207,11 @@ export default function KnowledgeQnaTab({ readOnly = false }: { readOnly?: boole
     setEditQ(qi.question || '');
     setEditA(qi.answer || '');
     setEditLocale(qi.locale || 'en');
+    setEditFlow(qi.flow_id ?? '');
   }
   function cancelEdit() {
     setEditingId(null);
-    setEditQ(''); setEditA(''); setEditLocale('en');
+    setEditQ(''); setEditA(''); setEditLocale('en'); setEditFlow('');
   }
   async function saveEdit(id: string) {
     if (!editQ.trim() || !editA.trim()) {
@@ -190,16 +220,14 @@ export default function KnowledgeQnaTab({ readOnly = false }: { readOnly?: boole
     }
     setSaving(true);
     try {
-      await aiAgentApi.updateQna(id, { question: editQ.trim(), answer: editA.trim(), locale: editLocale });
+      await aiAgentApi.updateQna(id, {
+        question: editQ.trim(), answer: editA.trim(), locale: editLocale, ...(editFlow === (edited?.flow_id ?? '') ? {} : { flow_id: editFlow || null }),
+      });
       toast({ title: tr('updated', 'Q&A updated') });
       cancelEdit();
       refresh();
     } catch (e) {
-      const code = (e as QnaApiError)?.body?.error || (e as QnaApiError)?.message;
-      toast({
-        title: code === 'duplicate_qna' ? tr('duplicate', 'A similar question already exists') : tr('updateFailed', 'Could not update the Q&A'),
-        variant: 'destructive',
-      });
+      toast({ title: refusal(e, tr('updateFailed', 'Could not update the Q&A')), variant: 'destructive' });
     } finally {
       setSaving(false);
     }
@@ -270,7 +298,8 @@ export default function KnowledgeQnaTab({ readOnly = false }: { readOnly?: boole
           </div>
           <Input placeholder={tr('questionPlaceholder', 'Question')} value={q} onChange={(e) => setQ(e.target.value)} />
           <Textarea placeholder={tr('answerPlaceholder', 'Answer')} value={a} onChange={(e) => setA(e.target.value)} rows={3} />
-          <div className="flex items-center justify-between gap-2">
+          {flowField(flow, '', setFlow)}
+          <div className="flex flex-wrap items-center justify-between gap-2">
             {canSwitchLanguage ? (
               <Select value={locale} onValueChange={setLocale}>
                 <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
@@ -282,7 +311,7 @@ export default function KnowledgeQnaTab({ readOnly = false }: { readOnly?: boole
               </Select>
             ) : <span />}
             <div className="flex items-center gap-2">
-              <Button size="sm" variant="ghost" onClick={() => { setShowAdd(false); setQ(''); setA(''); }}>{tr('cancel', 'Cancel')}</Button>
+              <Button size="sm" variant="ghost" onClick={() => { setShowAdd(false); setQ(''); setA(''); setFlow(''); }}>{tr('cancel', 'Cancel')}</Button>
               <Button size="sm" onClick={createQna} disabled={creating || !q.trim() || !a.trim()}>
                 {creating ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Plus className="h-4 w-4 me-1" />} {tr('add', 'Add')}
               </Button>
@@ -326,7 +355,8 @@ export default function KnowledgeQnaTab({ readOnly = false }: { readOnly?: boole
                   <div className="space-y-2">
                     <Input value={editQ} onChange={(e) => setEditQ(e.target.value)} placeholder={tr('questionPlaceholder', 'Question')} />
                     <Textarea value={editA} onChange={(e) => setEditA(e.target.value)} rows={3} placeholder={tr('answerPlaceholder', 'Answer')} />
-                    <div className="flex items-center justify-between gap-2">
+                    {flowField(editFlow, qi.flow_id ?? '', setEditFlow)}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       {canSwitchLanguage ? (
                         <Select value={editLocale} onValueChange={setEditLocale}>
                           <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
@@ -356,6 +386,12 @@ export default function KnowledgeQnaTab({ readOnly = false }: { readOnly?: boole
                         {qi.enabled === false && (
                           <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-amber-500/40 text-amber-600">
                             {tr('disabled', 'Disabled')}
+                          </Badge>
+                        )}
+                        {qi.flow_id && flows && (
+                          <Badge variant="outline" className="max-w-full gap-1 px-1.5 py-0 text-[10px]">
+                            <Waypoints className="h-3 w-3 shrink-0" aria-hidden />
+                            <span className="truncate">{flowText('select.label')}: <bdi>{flows.flows?.find((f) => f.id === qi.flow_id)?.name ?? flowText('select.gone')}</bdi></span>
                           </Badge>
                         )}
                       </div>

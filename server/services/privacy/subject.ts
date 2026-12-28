@@ -159,3 +159,35 @@ export async function readSubjectCallbacks(sb: ServiceClient, wsId: string, subj
   );
   return found.filter((c) => isOwn(subject, c.contact_id) && isOwn(subject, metadataOf(c).contact_id));
 }
+
+/** What the subject answered in the widget's forms: with their contact, under their visitor id, or in one of their conversations. `columns` includes id and contact_id. */
+export async function readSubjectFormSubmissions(sb: ServiceClient, wsId: string, subject: ResolvedSubject, links: SubjectLinks, columns: string): Promise<Row[]> {
+  const read = (values: string[], where: (q: Query, ids: string[]) => Query) =>
+    readAllBy(sb, 'widget_form_submissions', columns, values, (q, ids) => where(q.eq('workspace_id', wsId), ids));
+  return merge(
+    await read(subject.contact_ids, (q, ids) => q.in('contact_id', ids)),
+    await read(links.visitorIds, (q, ids) => q.filter('visitor_id', 'in', filterValueList(ids))),
+    await read(links.conversationIds, (q, ids) => q.in('conversation_id', ids)),
+  ).filter((s) => isOwn(subject, s.contact_id));
+}
+
+/**
+ * The subject's ways through the widget's guided flows: under their visitor id,
+ * or in one of their conversations. A run names no contact, so one that led to
+ * somebody else's conversation is that person's. `columns` includes id and
+ * conversation_id.
+ */
+export async function readSubjectFlowRuns(sb: ServiceClient, wsId: string, links: SubjectLinks, columns: string): Promise<Row[]> {
+  const read = (values: string[], where: (q: Query, ids: string[]) => Query) =>
+    readAllBy(sb, 'widget_flow_runs', columns, values, (q, ids) => where(q.eq('workspace_id', wsId), ids));
+  const theirs = new Set(links.conversationIds);
+  return merge(
+    (await read(links.visitorIds, (q, ids) => q.filter('visitor_id', 'in', filterValueList(ids))))
+      .filter((run) => !run.conversation_id || theirs.has(String(run.conversation_id))),
+    await read(links.conversationIds, (q, ids) => q.in('conversation_id', ids)),
+  );
+}
+
+/** The tickets of the subject's conversations: whose a ticket is follows from whose the conversation is. `columns` includes id. */
+export const readSubjectTickets = (sb: ServiceClient, wsId: string, links: Pick<SubjectLinks, 'conversationIds'>, columns: string): Promise<Row[]> =>
+  readAllBy(sb, 'visitor_tickets', columns, links.conversationIds, (q, ids) => q.eq('workspace_id', wsId).in('conversation_id', ids));

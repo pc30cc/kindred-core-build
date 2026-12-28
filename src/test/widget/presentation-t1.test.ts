@@ -52,7 +52,7 @@ const FA: Record<string, string> = {
   homeStartChat: 'شروع گفتگو', homeLeaveMessage: 'پیام بگذارید', homeReplySlow: 'به‌محض بازگشت پاسخ می‌دهیم',
   wyStatusOpen: 'باز', wyStatusResolved: 'حل شده', prechatOptional: 'اختیاری', intro: 'سلام! چطور کمکتان کنیم؟',
   msgFailed: 'ارسال نشد', msgSeen: 'دیده شد', msgSent: 'ارسال شد', back: 'بازگشت', close: 'بستن',
-  homeReplyFast: 'معمولاً در چند دقیقه پاسخ می‌دهیم', convLoadError: 'گفتگوها بارگذاری نشد', convRetry: 'تلاش دوباره',
+  convLoadError: 'گفتگوها بارگذاری نشد', convRetry: 'تلاش دوباره',
   csBackToChat: 'بازگشت به گفتگو',
 };
 
@@ -579,11 +579,11 @@ describe('t1: the Core behaviours it declares are the ones it draws', () => {
       // No workspace name, or the same name twice: the operator and the status line, as before.
       for (const workspaceName of ['', 'سارا']) {
         const one = parse(make({ config: { workspaceName } }).chatHeaderHtml({ online: true, operator: { name: 'سارا', online: true }, isNew: false }));
-        expect([one.querySelector('.hn')!.textContent, one.querySelector('.hs')!.textContent], workspaceName).toEqual(['سارا', 'آنلاین · پاسخ در چند دقیقه']);
+        expect([one.querySelector('.hn')!.textContent, one.querySelector('.hs')!.textContent], workspaceName).toEqual(['سارا', 'آنلاین']);
       }
       // Nobody assigned: the workspace and its status line.
       const ws = parse(r().chatHeaderHtml({ online: true, operator: null, isNew: false }));
-      expect([ws.querySelector('.hn')!.textContent, ws.querySelector('.hs')!.textContent]).toEqual(['فروشگاه نیلوفر', 'آنلاین · پاسخ در چند دقیقه']);
+      expect([ws.querySelector('.hn')!.textContent, ws.querySelector('.hs')!.textContent]).toEqual(['فروشگاه نیلوفر', 'آنلاین']);
       const en = parse(make({ locale: 'en', t: (k) => k, config: { workspaceName: 'Nilufar Store' } })
         .chatHeaderHtml({ online: true, operator: { name: 'Sara', online: true }, isNew: false }));
       expect([en.querySelector('.hn')!.textContent, en.querySelector('.hs')!.textContent]).toEqual(['Nilufar Store', 'Sara']);
@@ -613,7 +613,7 @@ describe('t1: the Core behaviours it declares are the ones it draws', () => {
       // new conversation too; away, the store's own tile.
       const pre = parse(r().chatHeaderHtml({ online: true, prechat: true, isNew: true }));
       expect(pre.querySelector('.hn')!.textContent).toBe('فروشگاه نیلوفر');
-      expect(pre.querySelector('.hs')!.textContent).toBe('آنلاین · پاسخ در چند دقیقه');
+      expect(pre.querySelector('.hs')!.textContent).toBe('آنلاین');
       expect(avatarFace(pre.querySelector('.who .av.c1'))).toBe('person');
       expect(pre.querySelector('.who .av .pr:not(.off)')).not.toBeNull();
       const preAway = parse(r().chatHeaderHtml({ online: false, prechat: true, isNew: true }));
@@ -1296,10 +1296,16 @@ describe('t1: the workspace\'s reply-time note', () => {
     expect(ban('معمولاً تا ۲ ساعت', null)).toBe('به‌محض بازگشت پاسخ می‌دهیم · معمولاً تا ۲ ساعت');
   });
 
-  it('a note never written reads the template\'s copy (Core\'s longer one in the welcome)', () => {
-    expect(lines(null)).toEqual({
-      header: 'آنلاین · پاسخ در چند دقیقه', team: 'آنلاین · پاسخ در چند دقیقه', welcome: 'معمولاً در چند دقیقه پاسخ می‌دهیم',
-    });
+  it('a note never written promises no time: "Online" alone', () => {
+    expect(lines(null)).toEqual({ header: 'آنلاین', team: 'آنلاین', welcome: 'آنلاین' });
+  });
+
+  it('a return time that has passed is not said any more', () => {
+    const away = (next: string) => parse(make({ config: { availability: { state: 'offline', next_open_at: next } } })
+      .messagesHtml({ messages: [msg({})] }, '', {})).querySelector('.ban-row small')!.textContent;
+    expect(away(new Date(Date.now() - 60_000).toISOString())).toBe('به‌محض بازگشت پاسخ می‌دهیم');
+    expect(away('not a date')).toBe('به‌محض بازگشت پاسخ می‌دهیم');
+    expect(away(new Date(Date.now() + 3600_000).toISOString())).toMatch(/^از .*پاسخ می‌دهیم$/);
   });
 });
 
@@ -1428,8 +1434,8 @@ describe('t1: stylesheet details', () => {
 
   it('keeps reply and copy (Core\'s quote-reply) reachable on touch screens: shown for the tapped bubble, taps pass through until then', () => {
     expect(T1_CSS).not.toMatch(/\.msg-actions \{ display: none/);
-    expect(T1_CSS).toMatch(/@media \(hover: none\) \{\s*\.msg-actions \{ pointer-events: none; \}\s*\.msg-line:hover \.msg-actions, \.msg-actions:focus-within \{ pointer-events: auto; \}/);
-    expect(T1_CSS).toContain('.msg-line:hover .msg-actions, .msg-actions:focus-within { opacity: 1; }');
+    expect(T1_CSS).toMatch(/@media \(hover: none\) \{\s*\.msg-actions \{ pointer-events: none; \}\s*\.msg-line:hover \.msg-actions, \.is-on > \.msg-actions, \.msg-actions:focus-within \{ pointer-events: auto; \}/);
+    expect(T1_CSS).toContain('.msg-line:hover .msg-actions, .is-on > .msg-actions, .msg-actions:focus-within { opacity: 1; }');
     // Not for a tap on a link or button in the bubble: revealed by it, they
     // made iOS Safari drop its click (the link opened on the second tap).
     expect(T1_CSS).toMatch(/@media \(hover: none\) \{[^}]*\}[^}]*\}[^@]*\.msg-line:has\(> \.msg :is\(a, button\):hover\) \.msg-actions:not\(:focus-within\) \{ opacity: 0; pointer-events: none; \}/);
@@ -1643,15 +1649,15 @@ describe('t1: the rating after a close (t1-x csatHtml, Core\'s `view.csat`)', ()
 
 describe('t1: its extras (presentation-t1-x.js)', () => {
   it('registers as the renderer\'s extras, with the renderer\'s id and contract version', () => {
-    expect(T1_X_SRC).toContain("window.__gs_mod_extras = { id: 't1', v: 4, create: create };");
-    expect(T1_SRC).toContain("mod.id !== 't1' || mod.v !== 4");
+    expect(T1_X_SRC).toContain("window.__gs_mod_extras = { id: 't1', v: 5, create: create };");
+    expect(T1_SRC).toContain("mod.id !== 't1' || mod.v !== 5");
   });
 
   it('takes only its own file: another template\'s, another version or no module is refused', () => {
     const r = make();
     const extend = r.extend as unknown as (m: unknown, dry?: boolean) => number;
     const mod = EXTRAS();
-    for (const bad of [null, {}, { ...mod, id: 't2' }, { ...mod, v: 3 }, { ...mod, v: 5 }, { id: 't1', v: 4 }]) expect(extend(bad)).toBe(0);
+    for (const bad of [null, {}, { ...mod, id: 't2' }, { ...mod, v: 4 }, { ...mod, v: 6 }, { id: 't1', v: 5 }]) expect(extend(bad)).toBe(0);
     // Nothing taken: the grid is still the mark.
     expect(r.emojiPickerHtml()).toBe('<i data-emoji hidden></i>');
     // A dry run says yes and takes nothing.

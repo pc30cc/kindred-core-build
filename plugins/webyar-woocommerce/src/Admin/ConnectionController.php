@@ -262,7 +262,7 @@ final class ConnectionController {
 		$this->require_manage_capability();
 		check_admin_referer( 'webyar_wc_save_settings' );
 
-		// Merge, never replace — this form only carries `auto_widget`, and
+		// Merge, never replace — this form only carries `auto_widget` and `cart`, and
 		// a bare overwrite here would silently erase the saved `app_url`
 		// (and any future setting) every time the widget toggle is saved.
 		$settings = get_option( 'webyar_wc_settings', array() );
@@ -270,6 +270,7 @@ final class ConnectionController {
 			$settings = array();
 		}
 		$settings['auto_widget'] = ! empty( $_POST['auto_widget'] ); // phpcs:ignore
+		$settings['cart']        = ! empty( $_POST['cart'] ); // phpcs:ignore
 		update_option( 'webyar_wc_settings', $settings, false );
 		$this->redirect_with_notice( 'success', __( 'Settings saved.', 'webyar-woocommerce' ) );
 	}

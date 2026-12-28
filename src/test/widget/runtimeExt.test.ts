@@ -36,7 +36,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { boot, click, flush, resetWindow, type BaseRenderer, type Renderer } from './coreFeaturesHarness';
+import { CORE_PARTS, boot, click, flush, resetWindow, type BaseRenderer, type Renderer } from './coreFeaturesHarness';
 import { CHAT_WIDGET_TEMPLATES } from '../../../shared/widgetTemplates';
 import { chatTemplateOptionKeys } from '../../../shared/chatTemplateCatalog';
 
@@ -51,7 +51,8 @@ const names = (list: string) => list.replace(/\/\/[^\n]*/g, '').split(',').map((
 
 describe('runtime.js and runtime-ext.js agree', () => {
   it('every hook Core calls is one the module returns, and none is left over', () => {
-    const called = new Set([...RUNTIME.matchAll(/\bext\('(\w+)'/g)].map((m) => m[1]));
+    // (Core's parts are Core's own code.)
+    const called = new Set([...[RUNTIME, ...CORE_PARTS.map(read)].join('\n').matchAll(/\bext\('(\w+)'/g)].map((m) => m[1]));
     const returned = EXT.slice(EXT.indexOf('// The hooks runtime.js runs'));
     const hooks = new Set([...returned.matchAll(/^ {6}(\w+): /gm)].map((m) => m[1]));
     expect(called.size).toBeGreaterThan(20);
@@ -80,9 +81,11 @@ describe('runtime.js and runtime-ext.js agree', () => {
       'feat(', 'searchCache', 'prechatSummary', 'homeAskDraft', 'paintTabBadges', 'setOperatorTypingVm',
       'paintChatHeader', 'startConversationWith', 'recSendWhenReady', 'data-kb-category', 'data-tab-badge',
       'data-emoji-tab', 'data-prechat-skip', 'data-rec-send', 'data-vn-rate', 'data-home-ask',
-      // The late features (runtime-late.js): reactions, steps, away, queue.
+      // The late features (runtime-late.js): reactions, steps, away. (The place
+      // in the queue is Core's to ask for in a template without features:
+      // runtime-queue.js, queuePlaceCore.test.ts.)
       'data-msg-react', 'toggleReaction', '/reactions', 'data-prechat-step', 'prechatStepsHtml', 'offline-email',
-      'client_message_id: req', 'awayReply', '/api/widget/queue', 'data-ph-away',
+      'client_message_id: req', 'awayReply', 'data-ph-away',
       // Round 4: instant answers, the order card, the emoji search, download progress, the author.
       'kb-suggest', 'suggestArticles', 'data-kb-suggest', 'order_status', 'data-emoji-search', 'runtime-emoji', 'dl-on', 'author_name',
     ]) expect(RUNTIME.includes(name), name).toBe(false);
@@ -141,11 +144,11 @@ describe('which templates build on the module', () => {
     }
   });
 
-  it('the rating is Core\'s, for either flag, in one place; runtime-late.js keeps the transcript only, behind LATE_V 3', () => {
+  it('the rating is Core\'s, for either flag, in one place; runtime-late.js draws the transcript and mails none, behind LATE_V 4', () => {
     // Core reads the renderer's flag, top-level (default) or a feature (t1, t2), once.
     expect(RUNTIME.match(/!!\(p\.csat \|\| f\.csat\)/g)).toHaveLength(1);
     expect(RUNTIME).toContain("((ctx.config || {}).templateOptions || {}).csat !== false");
-    // Its requests, and nothing of the transcript (runtime-late.js's).
+    // Its requests, and nothing of the transcript (runtime-menu.js's).
     expect(RUNTIME).toContain("rateCall(cid, 'csat', null,");
     expect(RUNTIME).toContain("rateCall(cid, 'csat', { closed_id: at, rating: c.rating, comment: c.comment.trim() || null }");
     expect(RUNTIME).not.toContain('/transcript');
@@ -153,11 +156,13 @@ describe('which templates build on the module', () => {
     // The late module no longer rates: no rating request, no rating state of its own.
     const LATE = read('public/widget/runtime-late.js');
     expect(LATE).not.toMatch(/call\(cid, 'csat'|data-csat-rate|data-csat-submit|data-csat-comment|csatVm|feat\('csat'\) &&/);
-    expect(LATE).toContain("call(cid, 'transcript',");
+    // Nor does it mail: runtime-menu.js asks the visitor first, and sends with the confirmation of that address.
+    expect(LATE).not.toMatch(/call\(cid, 'transcript'/);
+    expect(read('public/widget/runtime-menu.js')).toContain("ctx.rating.call(cid, 'transcript', { confirm: ");
     expect(LATE).toContain('var R = ctx.rating;');
-    // One version, both files: an older late module (its own rating) is refused next to this Core.
-    expect(/var LATE_V = (\d+);/.exec(EXT)![1]).toBe('3');
-    expect(LATE).toContain('window.__gs_mod_late = { v: 3, create: create };');
+    // One version, both files: an older late module (a menu that mails what it does not know) is refused next to this Core.
+    expect(/var LATE_V = (\d+);/.exec(EXT)![1]).toBe('4');
+    expect(LATE).toContain('window.__gs_mod_late = { v: 4, create: create };');
   });
 
   it('a descriptor\'s `reactions` (the inbox offers React) is exactly its renderer\'s `features.reactions` with Core\'s capabilities', () => {
@@ -446,7 +451,7 @@ describe('the late pack: applied together, or not at all', () => {
   it('a surface asked for before it was in is drawn by exactly one repaint', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const created: Dict[] = [];
-    const h = pack({ lateModule: { v: 3, create: (api: Dict) => { created.push(api); return {}; } } });
+    const h = pack({ lateModule: { v: 4, create: (api: Dict) => { created.push(api); return {}; } } });
     await vi.advanceTimersByTimeAsync(400);
     expect(h.q('[data-late-slot]')!.innerHTML).toBe('');
     const painted = homeCalls(h);
@@ -479,13 +484,13 @@ describe('the late pack: applied together, or not at all', () => {
     ['extras of another contract version', { extrasModule: { ...EXTRAS, v: 2 } }],
     ['no extras at all (the file defined nothing)', { extrasModule: null }],
     ['a late module of another contract version', { lateModule: { v: 1, create: () => ({}) } }],
-    ['a late module that throws', { lateModule: { v: 3, create: () => { throw new Error('boom'); } } }],
+    ['a late module that throws', { lateModule: { v: 4, create: () => { throw new Error('boom'); } } }],
   ];
   for (const [what, over] of refused) {
     it(`refuses both for ${what}: the late module's handlers never run, nothing is drawn, no repaint`, async () => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       const ran: string[] = [];
-      const lateModule = over.lateModule ?? { v: 3, create: (api: Dict) => { (api.on as (n: string, f: () => void) => boolean)('body', () => { ran.push('body'); }); return {}; } };
+      const lateModule = over.lateModule ?? { v: 4, create: (api: Dict) => { (api.on as (n: string, f: () => void) => boolean)('body', () => { ran.push('body'); }); return {}; } };
       const h = pack({ ...over, lateModule });
       await vi.advanceTimersByTimeAsync(400);
       const painted = homeCalls(h);
@@ -504,7 +509,7 @@ describe('the late pack: applied together, or not at all', () => {
   it('a request that fails (both names) applies neither', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const created: unknown[] = [];
-    const h = pack({ late: 'fail', lateModule: { v: 3, create: () => { created.push(1); return {}; } } });
+    const h = pack({ late: 'fail', lateModule: { v: 4, create: () => { created.push(1); return {}; } } });
     await vi.advanceTimersByTimeAsync(500);
     expect(lateScripts(h)).toEqual([
       EXTRAS_URL, LATE_URL,
@@ -527,7 +532,7 @@ describe('the late pack: one file failing, a hashed URL failing', () => {
       const created: unknown[] = [];
       const h = boot({
         renderer: withExtras({ ask: true }), extras: 'presentation-tx-x.js', extrasModule: EXTRAS, config: lateConfig, late,
-        lateModule: { v: 3, create: () => { created.push(1); return {}; } },
+        lateModule: { v: 4, create: () => { created.push(1); return {}; } },
       });
       await vi.advanceTimersByTimeAsync(500);
       expect(lateScripts(h)).toEqual([EXTRAS_URL, LATE_URL, CANONICAL[which]]);
@@ -554,7 +559,7 @@ describe('the late module\'s handlers', () => {
     const seen: unknown[] = [];
     const taken: boolean[] = [];
     const lateModule = {
-      v: 3,
+      v: 4,
       create: (api: Dict) => {
         const on = api.on as (n: string, f: (...a: unknown[]) => unknown) => boolean;
         taken.push(on('noSuchHook', () => true));
@@ -636,7 +641,7 @@ describe('t1: the emoji grid comes with its extras', () => {
   });
 
   it('extras without a grid: the button goes too', async () => {
-    const h = boot({ renderer: 't1', extrasModule: { id: 't1', v: 4, create: () => ({}) } });
+    const h = boot({ renderer: 't1', extrasModule: { id: 't1', v: 5, create: () => ({}) } });
     await flush(20);
     await toChat(h);
     await flush(20);
@@ -648,7 +653,7 @@ describe('t1: the emoji grid comes with its extras', () => {
   it('a pack already on the page (an earlier instance\'s) is applied before the first paint and asked for no more', async () => {
     new Function(read('public/widget/presentation-t1-x.js')).call(window);
     const created: unknown[] = [];
-    (window as unknown as Dict).__gs_mod_late = { v: 3, create: () => { created.push(1); return {}; } };
+    (window as unknown as Dict).__gs_mod_late = { v: 4, create: () => { created.push(1); return {}; } };
     const h = boot({ renderer: 't1' });
     await flush(20);
     expect(created).toHaveLength(1);

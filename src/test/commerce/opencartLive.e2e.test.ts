@@ -17,6 +17,7 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { writeFileSync } from 'node:fs';
 import { createCountingSupabase } from './helpers/countingSupabase';
+import { LEGACY_DIALECT, NEUTRAL_DIALECT } from '../../../server/services/commerce/pluginDialect.js';
 import type { ServerConfig } from '../../../server/config.js';
 
 const BASE = process.env.OPENCART_E2E_BASE || '';
@@ -26,6 +27,9 @@ const SECRET0 = process.env.OPENCART_E2E_SECRET0 || '';
 const SECRET1 = process.env.OPENCART_E2E_SECRET1 || '';
 const SLOW_BASE = process.env.OPENCART_E2E_SLOW_BASE || '';
 const REPORT = process.env.OPENCART_E2E_REPORT || '';
+/** The package in the store: the Iran region's, or RESPOK's (`run.sh test respok`). */
+const DIALECT = process.env.OPENCART_E2E_CODE === NEUTRAL_DIALECT.moduleCode ? NEUTRAL_DIALECT : LEGACY_DIALECT;
+const CODE = DIALECT.moduleCode;
 const run = BASE ? describe : describe.skip;
 
 const WS = '00000000-0000-4000-8000-0000000000a1';
@@ -63,7 +67,7 @@ const PERMISSIONS = { products: true, prices: true, stock: true, orders: true, o
 function connection(id: string, inst: string, base: string, storeId: string) {
   return {
     id, workspace_id: WS, installation_id: inst, provider_type: 'opencart', store_id: base, approved_origin: new URL(base).origin,
-    external_store_id: storeId, platform_version: VERSION, protocol_version: 'webyar-commerce/1',
+    external_store_id: storeId, platform_version: VERSION, protocol_version: DIALECT.protocol,
     capabilities: [], permissions: PERMISSIONS, health: 'reconnecting', catalog_ready: false, revoked_at: null,
     created_at: id === CONN0 ? '2026-09-02T00:00:00Z' : '2026-09-01T00:00:00Z',
   };
@@ -94,7 +98,7 @@ async function storefrontLogout(base: string, cookie: string) {
 }
 
 async function contextAssertion(base: string, cookie: string): Promise<{ assertion: string | null; bytes: number }> {
-  const route = /^3\./.test(VERSION) ? 'extension/module/webyar/context' : 'extension/webyar/module/webyar.context';
+  const route = /^3\./.test(VERSION) ? `extension/module/${CODE}/context` : `extension/${CODE}/module/${CODE}.context`;
   const res = await realFetch(`${base}index.php?route=${route}`, { headers: { cookie, 'sec-fetch-site': 'same-origin' } });
   const text = await res.text();
   return { assertion: JSON.parse(text).assertion, bytes: Buffer.byteLength(text) };
@@ -114,7 +118,7 @@ run('OpenCart live store, end to end', () => {
   beforeAll(async () => {
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (url.includes('webyar') && url.includes('api')) storeCalls += 1;
+      if (url.includes(CODE) && url.includes('api')) storeCalls += 1;
       const res = await realFetch(input, init);
       return res;
     }) as typeof fetch;
@@ -326,9 +330,9 @@ run('OpenCart live store, end to end', () => {
     guard.publicCache.clear();
     const r = await measure('product search (guest), workspace with one store', () => runStage(CONFIG, { workspaceId: WS, conversationId: CONV_SINGLE, question: 'do you have iphone?', locale: 'en' }));
     expect(r.toolsUsed).toContain('commerce.search_products');
-    const db = report[report.length - 1].webyarDb as { select: number; insert: number; update: number };
-    // connection row · conversation · link lookup · refs re-read ; audit ; refs
-    expect(db).toMatchObject({ select: 4, insert: 1, update: 1 });
+    // connection row · conversation · link lookup ; audit ; the refs, merged by one call of
+    // patch_conversation_metadata (057), which neither reads the row first nor writes it whole.
+    expect(fake.total()).toMatchObject({ select: 3, insert: 1, update: 0, rpc: 1 });
   });
 
   it('the cache stays bounded under many distinct questions', async () => {

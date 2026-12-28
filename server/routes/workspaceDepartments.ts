@@ -388,10 +388,13 @@ workspaceDepartmentsRouter.put('/:workspaceId/:id/members', async (req, res) => 
       if (insErr) {
         // The delete above stands: routing must not keep the old members.
         invalidateDepartmentCache(workspaceId);
+        publishCacheInvalidation([`widget:${workspaceId}`]);
         return res.status(500).json({ error: insErr.message });
       }
     }
     invalidateDepartmentCache(workspaceId);
+    // A department is offered to visitors while somebody in it takes chats.
+    publishCacheInvalidation([`widget:${workspaceId}`]);
     res.json({ ok: true, count: body.user_ids.length });
   } catch (err: unknown) {
     answerWriteFailure(res, err, 'department_members_update_failed');

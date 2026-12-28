@@ -66,7 +66,7 @@ vi.mock('@/hooks/useStickToBottom', () => ({ useStickToBottom: () => undefined }
 vi.mock('@/themes/usePanelTheme', () => ({ usePanelTheme: () => ({ theme: 'default' }) }));
 vi.mock('@/hooks/use-toast', () => ({ toast: toastSpy, useToast: () => ({ toast: toastSpy, toasts: [] }) }));
 vi.mock('@/hooks/useWorkspaceSections', () => ({
-  useWorkspaceSections: () => ({ ready: true, plan: { status: 'ready', feature: () => true }, visible: () => true }),
+  useWorkspaceSections: () => ({ ready: true, plan: { status: 'ready', feature: () => true, module: () => false }, visible: () => true }),
 }));
 vi.mock('@/components/inbox/ConversationAssignee', () => ({ ConversationAssignee: () => null }));
 vi.mock('@/components/inbox/TimelineSection', () => ({ TimelineSection: () => null }));

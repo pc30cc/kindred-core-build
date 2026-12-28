@@ -33,8 +33,6 @@
   /* @intl-kit:end */
 
   var SVG_NS = 'http://www.w3.org/2000/svg';
-  var SHORT = { en: 'EN', fa: 'فا', tr: 'TR' };
-  var NAMES = { en: 'English', fa: 'فارسی', tr: 'Türkçe' };
   /** The form's own fields, each with the most the server takes of it. */
   var BUILT_IN = { name: 120, email: 200, phone: 40, subject: 500 };
   var FAIL = {
@@ -94,7 +92,6 @@
     function rec() { return boot().recording || {}; }
     function fd() { return C.formData || (C.formData = {}); }
     function id(prefix) { uid += 1; return 'ccw-' + prefix + uid; }
-    function fa() { return C.locale === 'fa'; }
     /** The visitor's own initial (their contact card); people on the team and the business never get a letter. */
     function initial(name) {
       var ch = Array.from(String(name || '').trim())[0] || '';
@@ -182,10 +179,10 @@
       var locs = ctrl.availableLocales || [];
       if (locs.length <= 1) return null;
       var sel = el('select', { 'aria-label': t('widget_language'), 'data-action': 'lang' }, locs.map(function (code) {
-        return el('option', { value: code, selected: code === ctrl.locale }, [NAMES[code] || code]);
+        return el('option', { value: code, selected: code === ctrl.locale }, [H.langOf(code).name || code]);
       }));
       sel.addEventListener('change', function () { C.setLocale(sel.value); });
-      return el('label', { class: 'lang' }, [svg('globe', 15, 1.8), el('span', {}, [SHORT[ctrl.locale] || String(ctrl.locale).toUpperCase()]), sel]);
+      return el('label', { class: 'lang' }, [svg('globe', 15, 1.8), el('span', {}, [H.langOf(ctrl.locale).short || String(ctrl.locale).toUpperCase()]), sel]);
     }
 
     function svgRaw(attrs, kids) {
@@ -716,7 +713,7 @@
     }
 
     function whenText(at) {
-      return at ? H.fmtDay(at) + (fa() ? '، ' : ', ') + H.fmtTime(at) : t('asap_option');
+      return at ? H.fmtDay(at) + (/^(fa|ar|ur)$/.test(C.locale) ? '، ' : ', ') + H.fmtTime(at) : t('asap_option');
     }
     function scheduledAt(f) {
       return f.callback_when === 'later' && f.callback_scheduled_for && !isNaN(Date.parse(f.callback_scheduled_for)) ? f.callback_scheduled_for : null;
@@ -763,7 +760,7 @@
       try {
         // The device's clock is another one: the times' zone, by its name.
         if (wall(Date.now(), zone) !== wall(Date.now())) {
-          tz = el('p', { class: 'note tz', id: id('d') }, [svg('clock', 14, 2), new Intl.DateTimeFormat(C.locale, { timeZone: zone, timeZoneName: 'long' })
+          tz = el('p', { class: 'note tz', id: id('d') }, [svg('clock', 14, 2), new Intl.DateTimeFormat(H.langOf(C.locale).intl || C.locale, { timeZone: zone, timeZoneName: 'long' })
             .formatToParts(Date.now()).filter(function (q) { return q.type === 'timeZoneName'; })[0].value]);
         }
       } catch (_) { zone = undefined; /* a zone the browser does not know: the device's, as the texts (fmtIn) */ }
@@ -994,7 +991,7 @@
     function picture(c) { var r = remote(c); return !!r && !r.off; }
     function failTitle(c) {
       // The room's failure names its error below the title, not in it.
-      if (c.connectStatus === 'room_connect_failed') return t('room_failed', { error: '' }).replace(/[\s:،]+$/, '');
+      if (c.connectStatus === 'room_connect_failed') return t('room_failed', { error: '' }).replace(/[\s:：،]+$/, '');
       return t(FAIL_KEY[c.connectStatus] || c.connectStatus);
     }
     function host() { try { return String(global.location.hostname || ''); } catch (_) { return ''; } }

@@ -201,6 +201,18 @@ describe('review fixes (verify round 4)', () => {
     ['no platform languages', { widget_available_locales: [], widget_default_locale: 'fa' }, { widget_default_locale: null, widget_enabled_locales: null }],
   ];
 
+  const WITH_PACKS = { widget_available_locales: ['de', 'fa', 'ja'], widget_default_locale: 'de' };
+  it.each([
+    ['offered', ['de'], null, null], ['none offered any more', [], null, null], ['the workspace\'s own', ['de', 'ja'], 'ja', ['ja', 'fa']],
+    ['all of the workspace\'s taken back', [], 'ja', ['ja']], ['not the platform\'s', ['ar'], 'ar', ['ar', 'fa']],
+  ] as Array<[string, string[], string | null, string[] | null]>)('visitor language packs, %s: as the bootstrap', (_name, packs, def, enabled) => {
+    const workspace = { widget_default_locale: def, widget_enabled_locales: enabled };
+    const server = computeEffectiveCallCenterLocales(WITH_PACKS as never, workspace as never, packs);
+    expect(effectiveCallWidgetLocales(WITH_PACKS, workspace, packs)).toEqual({ default_locale: server.default_locale, available: server.available });
+    expect(server.available).toContain('fa');
+    for (const id of server.available) expect(['fa', ...packs]).toContain(id);
+  });
+
   it.each(localeCases)('the preview speaks the languages the bootstrap would (%s)', (_name, platform, workspace) => {
     const server = computeEffectiveCallCenterLocales(platform as never, workspace as never);
     expect(effectiveCallWidgetLocales(platform, workspace)).toEqual({ default_locale: server.default_locale, available: server.available });

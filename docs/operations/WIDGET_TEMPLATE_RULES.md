@@ -203,8 +203,9 @@ templates: `docs/operations/EDITIONS.md`.
   A renderer only draws `view.csat` (`default`'s `csatHtml`, t1's and t2's
   extras) and never fetches or wires the rating. runtime-late.js keeps the
   card's transcript link and the ⋯, reading Core's answer; its `v` and
-  runtime-ext's `LATE_V` are 3, so a late module that still runs a rating
-  of its own is refused with its extras. Sizes on 2026-10-26 (gzip 5, as
+  runtime-ext's `LATE_V` are 4 (4 with P6: the ⋯ runs an item by its id,
+  and the transcript is sent by runtime-menu.js after it asked), so an older
+  late module is refused with its extras. Sizes on 2026-10-26 (gzip 5, as
   shipped, both brands): runtime.js 66,188 → 67,720 B (no budget),
   runtime-late.js 10,783 → 9,687 B, presentation-t1-x.js 5,364 → 6,387 B
   (extras contract v4), t1 19,420 / 19,340 B, `default` 15,410 B; t2's
@@ -218,6 +219,16 @@ templates: `docs/operations/EDITIONS.md`.
   search field's first use only, so a visitor who never searches never
   downloads it; 3.8 KB of a 4 KB budget. An emoji added to a picker gets
   its words there too (`emojiSearch.test.ts` checks every one).
+- The home screen's cards (`public/widget/runtime-home.js` and
+  `runtime-home.css`, `shared/widgetHomeCards.ts`, P1 of the visitor widget
+  brief): one markup for every template, coloured by the template's own
+  properties, put by Core at the end of `.wy-home-scroll` (every renderer's
+  home has that scroller). /config names them (`modules.home`,
+  `homeStyleUrl`) only for a workspace with cards. Renderer rules apply.
+- The place in the queue for a template without Core features
+  (`public/widget/runtime-queue.js`, `modules.queue`): only while the
+  template's `queuePlace` option is on, asked for by Core when the thread
+  holds the queue's line. Contract of both: `docs/visitor-widget/P1.md`.
 - The launcher's styles (`public/widget/runtime-fab.css`, issue #340: the
   pill with the launcher text inside, the classic bubble, two bubbles, the
   agent's face; `fab.shape` / `fab.icon` in `shared/launcherStyles.ts`):
@@ -238,6 +249,116 @@ templates: `docs/operations/EDITIONS.md`.
   frame; `launcherLogoBootstrap.test.ts` follows a style from the
   dashboard's tile through the settings PATCH and /config to each brand's
   built loader and the hashed file it requests.
+- Visitor languages (`docs/visitor-widget/P2A.md`; registry
+  `shared/visitorLanguages.ts`, words `shared/visitorPacks/<file>.json`,
+  checked by `node scripts/widget-packs.mjs check`). Every language is its own
+  file: `runtime-<file>.js` (the runtime with that language's words) for a
+  first paint, `runtime-i18n-<file>.js` (the words alone) for a switch in the
+  page. A visitor downloads the one they read and no other. The selector is
+  Core's (`runtime-lang.js`, `runtime-lang.css`, `config.modules.lang` and
+  `config.language.styleUrl`), one markup for every template, put at the end
+  of `.wy-home-scroll`; /config names it only when there are two languages or
+  more and the workspace has not fixed one. `ctx.language` (`options`,
+  `current`, `open()`, `pick(id)`) offers it elsewhere. A renderer never
+  compares a locale with `'fa'` for a direction, a date or a font: it reads
+  the direction and the Intl tag it is given (Persian digits are the one
+  exception, Persian only). Language files are also written by their plain
+  names, for the canonical-name retry. The call widget's packs share one hash
+  (`packs` in the build object, "<hash> ar de …"), so l.js carries ids, not
+  seventeen names.
+- A form of the workspace's own (`runtime-form.js`, `runtime-form.css`,
+  `config.modules.form`, `config.forms`; `docs/visitor-widget/P3A.md` §5) is
+  Core's in every template, `default` included, and downloaded only where one
+  is asked. The module (`create(options)`, documented at the top of the file)
+  draws and checks the fields and touches neither network nor storage: Core
+  mounts it in a `[data-gs-form]` host inside the pre-chat form (`prechat`),
+  the leave-a-message form (`offline`) or a thread's `form_request` row
+  (`chat`), sends the answers, uploads the file and keeps the draft. A
+  renderer draws nothing for it and is not told of it. Its colours come from the template's own properties (`--a`, `--ink`,
+  `--line-2`, or `--wy-*`), read once at the top of the stylesheet: a new
+  template needs one of the two sets there. It must fit at 320 px in every
+  language, so a narrow field's name stands over it, never in it as a hint.
+- A guided flow (`runtime-flow.js`, `runtime-flow.css`, `config.modules.flow`,
+  `config.flows`; `docs/visitor-widget/P3B.md` §5) is Core's in every template
+  too, and downloaded only once a visitor starts one. The module draws the
+  steps the server says and reports what was pressed; it touches neither
+  network nor storage. A form in a step is `runtime-form.js`'s, mounted by
+  Core. No renderer is told of it, and its colours follow the forms' rule.
+- Product cards, the cart and the coupon card (`runtime-shop.js`,
+  `runtime-shop.css`, `config.modules.shop`, `config.shop`;
+  `docs/visitor-widget/P4.md` §6) are Core's in every template too, and
+  downloaded only once a message has a card. The module draws what the server
+  and the store say and reports what was pressed; Core makes every request.
+  The message's own text stays in its bubble. No renderer is told of it, and
+  its colours follow the forms' rule.
+- A visitor's tickets (`runtime-ticket.js`, `runtime-ticket.css`,
+  `config.modules.ticket`, `config.tickets`; `docs/visitor-widget/P5.md` §7)
+  are Core's in every template too, and downloaded only once the visitor opens
+  them or a conversation that is one. The module draws the list, the form's
+  frame and the bar above such a thread; the form's fields are
+  `runtime-form.js`'s and the thread is the template's own. No renderer is told
+  of it, and its colours follow the forms' rule.
+- The chat's ⋯ menu (`docs/visitor-widget/P6.md` §6) is one list for every
+  template: a part of the widget pushes a provider on `ctx.menuItems`, and
+  never draws a menu of its own. `t1` and `t2` draw it in `runtime-late.js`
+  and their extras, as before; the others get it from `runtime-menu.js`
+  (`runtime-menu.css`, `config.modules.menu`), which also draws the question
+  before an end and the rating's look (stars, faces, numbers) in all of them.
+  The window of its own (`runtime-window.js`) and the printed chat
+  (`runtime-print.js`, `runtime-print.css`: a document, not the widget) are
+  Core's too. All four exist only with `config.controls`, load when the panel
+  opens or an item is pressed, and make no request; a menu's words are the
+  visitor's language, its icons constants of the module.
+- The call center's calls in the chat (`runtime-calls.js`, `runtime-calls.css`,
+  `config.modules.calls`) and a screen shown in a call (`runtime-share.js`,
+  `runtime-share.css`, `config.modules.share`; `config.calls` names what is on;
+  `docs/visitor-widget/P7.md` §7) are Core's in every template too. The first
+  is a bridge to the call widget of the same page and draws one row above the
+  composer. The second is one file for both widgets: the call widget gets its
+  name from the bootstrap (`assets.share_script_url`), never from `l.js`. No
+  renderer is told of either; the row's colours follow the forms' rule, the
+  shown screen's are the call's own dark ones.
+- Core's parts (`public/widget/runtime-part-<id>.js`): Core's own side of each
+  of these options. **A feature's code never goes into `runtime.js`**, which
+  everyone who opens the chat downloads and which has a limit of its own (§5);
+  what a feature needs of Core goes in a part, and Core keeps a small seam.
+
+  | Part | /config names it (`modules['part-…']`) with |
+  | --- | --- |
+  | `forms` | `config.forms` or `config.tickets` |
+  | `flows` | `config.flows` |
+  | `tickets` | `config.tickets` |
+  | `shop` | `config.shop` |
+  | `controls` (the menu's items, End chat, the tabs) | `config.controls` or `config.tickets`; `config.calls` in a template with a menu of its own |
+  | `lang` (the selector and the switch) | `config.language.options` |
+  | `home` (the cards) | `config.homeCards` |
+  | `calls` (the row, the menu's calls, a shown screen) | `config.calls` |
+
+  With an option off its part is not named and never asked for. The loader
+  brings every `part-…` with the files of the first open and starts Core once
+  all the rest is in, 1.5 s later at most, so the first paint has what it
+  asks for. Core's seam is `corePart(ctx, id, stamp, on, api, make)`: `api` is the
+  object the rest of the widget calls (`ctx.flows`, `ctx.tickets`,
+  `chatUI.forms`, …), always the same one. It answers "nothing" where the
+  option is off; while the file is late (`api.due`, 8 s at most, asked for
+  again by `ModuleLoader` with the canonical-name retry) it holds back what
+  must not go without it (`api.later`: a pre-chat form's send, a flow's start,
+  a ticket's form in the place of the leave-a-message form); and it falls
+  back as for the feature's own module when the file does not come. A file
+  that comes after those 8 s is left alone: the page goes on as it began to
+  without it, until the next page. A late one never rebuilds a pre-chat form
+  on screen. The part's `create()` names Core's variables it uses, in Core's
+  order; what changes under it, it reads from `core` (getters in `init`). Its
+  `v` is a stamp of those names, the same in Core's call: a file another
+  build left in a cache, whose list is another one, counts as not come. The
+  test below says the new stamp when a list changes.
+  `src/test/widget/runtimeParts.test.ts` holds all of this. The queue's place
+  and the topics stay in Core (0.4 KB and 0.7 KB).
+- A language runs longer than the three the designs were drawn with (up to a
+  half again in German or Russian). A line that must stay one line in `en` and
+  `fa` is let wrap in the others (`:not(:lang(en), :lang(fa))`), never cut.
+  `e2e/widgetLanguages.spec.ts` and `e2e/callWidgetLanguages.spec.ts` look for
+  cut-off words in all twenty languages, every template, at 320 px.
 - A feature's server data is sent on request only, so the API serves
   `default` as before: the thread list's and a history's assigned operator
   (`operator=1`, which runtime.js `operatorQ()` adds only for a renderer
@@ -347,6 +468,14 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
   fonts, an English or Turkish one 50 KB. Older loaders pass no context:
   behave as Persian. The loader runs prepare() once the fonts stylesheet has
   loaded (or failed, or 800 ms passed).
+
+- Faces of the visitor languages: IRANSans is for Persian only. Arabic, Urdu,
+  Hebrew, Hindi, Chinese, Japanese and Korean read in the visitor's own system
+  faces (`:lang()` stacks in each template stylesheet: `--wy-script`, with
+  `--wy-latin` before it for Latin words and digits), so they download no
+  font. IRANSans must never be in such a stack, even last: it holds most
+  Arabic letters and not all, and a word would mix two faces
+  (`templateRules.test.ts`, "a language IRANSans is not for").
 
 ## 4. Renderers are pure presentation
 
@@ -523,7 +652,32 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
     with `subject: 'ai'` the card names nobody and, where it has a face,
     wears the workspace mark (never a letter, §4 avatars);
   - a menu that draws the history item declares `features.pastChats`
-    (t1, t2: runtime-late.js reads it; `default` has no menu).
+    (t1, t2: runtime-late.js reads it; `default` declares none, its ⋯ is
+    runtime-menu.js's own).
+- The first impression (P1 of the visitor widget brief,
+  `docs/visitor-widget/P1.md`; `presentationFirstImpression.test.ts`):
+  - the workspace's topics are `[data-topic]` buttons, only while a chat can
+    be started, and none leaves a view exactly as it was. `default` and
+    `intl` draw them on home and in the empty thread from
+    `config.templateOptions.topics`; t1 in its thread, and on home through
+    its extras; t2 under its ask field;
+  - two surfaces have no room in t1's and t2's full renderers, so Core calls
+    them on the extras MODULE after a paint: `placeHomeTopics(scroller,
+    topics)` (t1) and `placeQueue(thread, q)` (t2). The late
+    module looks for them before the renderer takes the extras, so they are
+    on the module from its load and draw once `create(H)` ran; they are not
+    among the surfaces it returns, and leave `v` alone. Both can be called again at any time and
+    take their own markup away (`[]`, `null`);
+  - the place in the queue (`queuePlace`): `default` and `intl` from
+    `view.queue` under the queued line, t1 in that line, t2 by `placeQueue`.
+    No minutes while the team is away;
+  - Help says `vm.emptyText` when Core gives one (a failed load or search is
+    not «no articles»). `default` and `intl` have a search field from the
+    seventh article on. Core puts `kb-none` on the panel when nothing is
+    published: t1 then takes Help out of its menu;
+  - kept apart on purpose: t2's ask field and its examples, reactions,
+    instant answers and order row, and t1's stepped pre-chat. Each needs the
+    lazy pack, which `default` and `intl` never download.
 - Call widget: the presentation (the core and the panel module) never calls
   the network or storage; the runtime never touches the DOM
   (`src/test/callWidgetPresentationContract.test.ts`).
@@ -545,6 +699,8 @@ one is a decision, with the reason in the commit and here.
 | File | Budget | Paid on |
 | --- | --- | --- |
 | chat `loader.js` | 24 KB | every page view of every site |
+| chat Core (`runtime.js` as `runtime-<id>.js`, its largest language) | 81.9 KB | first open |
+| chat Core's parts (`runtime-part-<id>.js`): `forms` 5 KB, `flows` 4.7 KB, `tickets` 4.6 KB, `lang` 3.9 KB, `controls` 3.7 KB, `shop` 3.3 KB, `home` 1.8 KB, `calls` 2.9 KB | each its own | first open, only with its option (§2, "Core's parts") |
 | chat renderer | 20 KB | first open |
 | chat stylesheet | 18 KB | first open |
 | chat skin | 6 KB | first open |
@@ -555,7 +711,21 @@ one is a decision, with the reason in the commit and here.
 | chat renderer extras (each `presentation-<renderer>-x.js`; not in the template total) | 12 KB | after the first paint |
 | chat `runtime-fab.css` | 2 KB | page views of a workspace wearing a launcher style |
 | chat `runtime-emoji.js` | 4 KB | the emoji search's first use |
+| chat `runtime-home.js` / `runtime-home.css` | 2 KB / 1.5 KB | the first open of a workspace with home cards |
+| chat `runtime-queue.js` | 1.5 KB | a `default`/`intl` visitor waiting in the queue, its option on |
+| chat `runtime-lang.js` / `runtime-lang.css` | 2 KB / 1.2 KB | the first open of a visitor with languages to choose from |
+| chat `runtime-form.js` / `runtime-form.css` | 7 KB / 2 KB | a form of the workspace's own about to be asked |
+| chat `runtime-flow.js` / `runtime-flow.css` | 7 KB / 2 KB | a guided flow the visitor started |
+| chat `runtime-shop.js` / `runtime-shop.css` | 9 KB / 2 KB | a message with a product or a coupon card |
+| chat `runtime-ticket.js` / `runtime-ticket.css` | 7 KB / 2 KB | the visitor opens their tickets, the ticket form or a ticket's thread |
+| chat `runtime-menu.js` / `runtime-menu.css` | 6 KB / 1.8 KB | the panel opens in a workspace with a control of the chat on (`config.controls`) |
+| chat `runtime-window.js` | 5 KB | the panel opens, or a reply or a call to tell the other tabs of (`controls.window`) |
+| chat `runtime-print.js` / `runtime-print.css` | 4.2 KB / 0.8 KB | the visitor prints the chat |
+| chat `runtime-calls.js` / `runtime-calls.css` | 2.5 KB / 0.85 KB | the panel's first open in a workspace that offers the call center's calls in the chat |
+| `runtime-share.js` / `runtime-share.css`, both widgets | 5 KB / 1.4 KB | a call of a workspace whose calls may show a screen |
+| one language's words (`runtime-i18n-<file>.js`) | 9 KB | a switch of language in the page (a pack language's first paint: the same words inside its `runtime-<file>.js`) |
 | call `l.js` (built) | 2.6 KB | every page view |
+| call `runtime-i18n-content.js` (the workspace's own texts on a switch) | 1 KB | page views of a workspace with published translations only |
 | call engine (built: `runtime-core.js` + one `runtime-i18n-<id>.js`; `runtime.js` whole) | 21.1 KB | first page view |
 | call core presentation | 10.5 KB | first page view |
 | call `runtime.css` | 4.9 KB | first page view |
@@ -566,6 +736,14 @@ one is a decision, with the reason in the commit and here.
 | call first-open total (panel module + its stylesheet) | 29.3 KB | the visitor's first intent |
 | one font file | 45 KB | when its text is on screen |
 | Persian first-paint fonts / English or Turkish | 120 KB / 50 KB | first open |
+
+Core's limit (2026-12-27): `runtime-fa.js` was 68.0 KB before the visitor
+widget brief and 95.5 KB with every feature's code in it; with that code in
+the parts it is 78.8 KB. The largest language is Russian, 80.9 KB (97.6 KB
+before), and the limit 81.9 KB. What is left of the
+growth is Core for every visitor (failed loads said and retried, one ring per
+message, held messages, reply times, languages' plurals and numbers, topics),
+the seams, and the places in the chat, home and Help the options stand in.
 
 Each brand's build is measured as it ships: the loader in both (the RESPOK
 build leaves out the Iran region's kit), each chat template in the brand of
@@ -634,6 +812,14 @@ largest language, and `runtime.js` whole.
 
 The International skins on 2026-10-18: `presentation-t1-intl.css` 2.1 KB
 and `presentation-t2-intl.css` 2.0 KB (of 6), in both builds.
+
+After P1 (2026-12-25, gzip 5, larger of both builds):
+`presentation-default.js` 16,420 B and `.css`
+13,210 B; `presentation-t1.css` 15,421 B, `presentation-t2.css`
+16,158 B; `presentation-t1-x.js` 6,732 B, `presentation-t2-x.js` 6,787 B;
+`runtime-home.js` 985 B and `.css` 778 B. `presentation-t1.js`
+(19,590 B) and `presentation-t2.js` (19,945 B) are full: new markup goes to
+their extras.
 
 A launcher look belongs to `loader.js` (every page view): a template that
 wants its own launcher must fit the loader budget, or take its look from

@@ -17,12 +17,15 @@ import type { RetrievedSource } from './retrieval.js';
 import { decideStrategy, type StrategyDecision } from './answerStrategy.js';
 import { decideHandoff, resolveHandoffPolicy, resolveMaxAssistAttempts } from './handoffPolicy.js';
 import { isHumanRequest } from './runtimePolicy.js';
+import { resolveHumanRequestInAnyLanguage } from './humanRequest.js';
 import { detectInputLanguage } from './language.js';
 import { getPlatformAllowedLocales } from '../platformRegion.js';
 import { detectTopics, expandQuery } from './queryExpansion.js';
 import { decideKnowledgeRetrieval, isBusinessEvidenceReason } from './retrievalDecision.js';
 import { isPlainSmallTalk } from './smallTalk.js';
 import { retrieveKnowledgeForRuntime } from './runtimeRetrieval.js';
+import type { MultilingualTurn } from './answerLanguages.js';
+import { textForRules } from './messageLanguage.js';
 
 export type PreviewAction = 'answer' | 'handoff' | 'no_answer' | 'blocked';
 
@@ -33,9 +36,9 @@ export interface PreviewSources {
 
 export async function loadPreviewSources(
   config: ServerConfig,
-  input: { workspaceId: string; question: string; locale: string; pageUrl?: string | null },
+  input: { workspaceId: string; question: string; locale: string; pageUrl?: string | null; multilingual?: MultilingualTurn | null },
 ): Promise<PreviewSources> {
-  if (isPlainSmallTalk(input.question)) return { sources: [], hybridUsed: false };
+  if (isPlainSmallTalk(textForRules(input.question, input.multilingual))) return { sources: [], hybridUsed: false };
   const { expanded } = expandQuery(input.question);
   const found = await retrieveKnowledgeForRuntime(config, {
     workspaceId: input.workspaceId,
@@ -45,6 +48,7 @@ export async function loadPreviewSources(
     responseLanguage: input.locale,
     inputLanguage: detectInputLanguage(input.question, { allowedLocales: await getPlatformAllowedLocales(config) }),
     limit: 5,
+    ...(input.multilingual ? { glossQueries: Object.values(input.multilingual.understanding.search) } : {}),
     pageContext: input.pageUrl ? { currentPageUrl: input.pageUrl } : null,
   });
   return { sources: found.sources, hybridUsed: found.hybridUsed };
@@ -84,14 +88,22 @@ export function decidePreview(input: {
   hybridUsed: boolean;
   /** The question matched one of the workspace's topics (retrievalDecision.ts: evidence that it is about the business). */
   topicMatched?: boolean;
+  /** The AI answers in every visitor language: the rules read what the message says in English. */
+  multilingual?: MultilingualTurn | null;
 }): PreviewDecision {
-  const { settings, question } = input;
+  const { settings } = input;
+  const question = textForRules(input.question, input.multilingual);
   // A request for a person, as the runtime decides a conversation's first
   // one (handoffPolicy.ts): 'immediate' hands over; 'assist_first' and
   // 'adaptive' make one attempt instead, unless the visitor rejects the AI
   // or no attempt is allowed. The strategy then only grades the evidence.
+  const asksForPerson = input.multilingual
+    ? resolveHumanRequestInAnyLanguage({
+      text: input.question, configuredKeywords: settings.handoff_keywords || [], understood: input.multilingual.understanding,
+    }).explicit
+    : isHumanRequest(question, settings.handoff_keywords || []);
   const assistFirst = settings.handoff_on_human_request
-    && isHumanRequest(question, settings.handoff_keywords || [])
+    && asksForPerson
     && decideHandoff({
       policy: resolveHandoffPolicy(settings),
       explicitHumanRequest: true,
@@ -107,6 +119,10 @@ export function decidePreview(input: {
     hybridUsed: input.hybridUsed,
     ...firstTurnSignals(question, input.topicMatched === true),
   });
+  // Asked for in a language the strategy's own words do not know.
+  if (input.multilingual && asksForPerson && settings.handoff_on_human_request && !assistFirst && !strategy.handoffRequired) {
+    return { action: 'handoff', reason: 'human_request', confidence: strategy.confidence, strategy };
+  }
   return {
     action: strategy.handoffRequired ? 'handoff' : strategy.decisionType === 'no_answer_silent' ? 'no_answer' : 'answer',
     reason: strategy.reason,

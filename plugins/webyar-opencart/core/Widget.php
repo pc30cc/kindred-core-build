@@ -16,9 +16,13 @@ final class Widget {
 	 * Built from the stored connection record's PUBLIC fields only — no
 	 * secret is decrypted (or even read from disk) on a page view.
 	 *
+	 * Where the chat may ask for a cart, and which product the page is about,
+	 * are hints only and both safe in a cached page: what may be sold, and to
+	 * whom, the shop decides when it is asked (Cart).
+	 *
 	 * @param array<string,mixed> $record
 	 */
-	public static function snippet(array $record, string $contextUrl): string {
+	public static function snippet(array $record, string $contextUrl, string $cartUrl = '', int $productId = 0): string {
 		$workspaceId = (string)($record['workspace_id'] ?? '');
 		$apiBase = rtrim((string)($record['api_base'] ?? ''), '/');
 		$appBase = rtrim((string)($record['app_base'] ?? ''), '/');
@@ -34,6 +38,14 @@ final class Widget {
 
 		if ($connectionId !== '') {
 			$attrs['commerce-connection'] = $connectionId;
+		}
+
+		if ($productId > 0) {
+			$attrs['commerce-product'] = (string)$productId;
+		}
+
+		if ($cartUrl !== '') {
+			$attrs['commerce-cart-url'] = $cartUrl;
 		}
 
 		$set = '';

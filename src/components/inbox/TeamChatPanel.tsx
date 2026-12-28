@@ -24,6 +24,7 @@ import { MessageAttachmentView, humanSize } from '@/components/inbox/MessageAtta
 import { useVoiceRecorder } from '@/hooks/useVoiceRecorder';
 import { toastSendFailed, useComposerDraft } from '@/hooks/useComposerDraft';
 import { useStickToBottom } from '@/hooks/useStickToBottom';
+import { useAutoGrow } from '@/hooks/useAutoGrow';
 import { useKeepScrollOnPrepend } from '@/hooks/useKeepScrollOnPrepend';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -110,6 +111,7 @@ export default function TeamChatPanel({ openPeerId, onPeerOpened }: {
   // The message being written, with its file: each colleague has their own.
   const composer = useComposerDraft({ box: 'team', workspaceId: workspace?.id, threadId: peerId, allowedMimes: ALLOWED_TEAM_MIMES });
   const { text: draft, setText: setDraft, attachment: att } = composer;
+  useAutoGrow(inputRef, draft);
 
   const roleLabel = useRoleLabel();
   useEffect(() => {

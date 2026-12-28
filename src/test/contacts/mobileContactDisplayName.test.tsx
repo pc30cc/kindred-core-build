@@ -40,6 +40,7 @@ vi.mock('@/hooks/useContacts', () => ({
   useContact: () => ({ data: contact, isLoading: false }),
   useContactConversations: () => ({ data: [] }),
 }));
+vi.mock('@/features/widgetForms/FormAnswersCard', () => ({ FormAnswersCard: (p: { workspaceId: string; contactId: string }) => <div data-testid="answers">{`${p.workspaceId}/${p.contactId}`}</div> }));
 const member = vi.hoisted(() => ({ role: 'agent' }));
 vi.mock('@/hooks/useWorkspaceRole', () => ({ useWorkspaceRole: () => ({ data: member.role }) }));
 
@@ -59,7 +60,7 @@ describe('the mobile contact profile', () => {
     expect(title).not.toMatch(/\ben\b/);
   });
 
-  it('keeps the chats for the members with an Inbox', () => {
+  it('keeps the chats, and what the visitor filled in, for the members with an Inbox', () => {
     const page = () => render(
       <MemoryRouter initialEntries={['/shop/contacts/c-1']}>
         <Routes><Route path="/:slug/contacts/:id" element={<MobileContactDetailPage />} /></Routes>
@@ -67,9 +68,12 @@ describe('the mobile contact profile', () => {
     );
     const shown = page();
     expect(shown.queryByText(en.contacts.conversationHistory)).toBeTruthy();
+    expect(shown.getByTestId('answers').textContent).toBe('ws-1/c-1');
     shown.unmount();
     member.role = 'viewer';
-    expect(page().queryByText(en.contacts.conversationHistory)).toBeNull();
+    const kept = page();
+    expect(kept.queryByText(en.contacts.conversationHistory)).toBeNull();
+    expect(kept.queryByTestId('answers')).toBeNull();
     member.role = 'agent';
   });
 });

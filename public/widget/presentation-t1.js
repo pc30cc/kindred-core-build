@@ -32,11 +32,11 @@
 
   // Copy this template adds (Core's own keys are read through `t`): one
   // '|'-separated string per language, in the order of COPY_KEYS.
-  var COPY_KEYS = 'msgs help nav all hi hiBack q team online reply away backAt note search searchAway recent type typing typingNow delivered retry b kb mb now teamOf connect introT introX priv privShort details locked saved edit skip phone mob awayEmail awayT helpQ count popular readT updated helpful yes no still talk at'.split(' ');
+  var COPY_KEYS = 'msgs help nav all hi hiBack q team online away backAt note search searchAway recent type typing typingNow delivered retry b kb mb now teamOf connect introT introX priv privShort details locked saved edit skip phone mob awayEmail awayT helpQ count popular readT updated helpful yes no still talk at'.split(' ');
   var DICT = {
-    fa: 'گفتگو|راهنما|بخش‌های ویجت|گفتگوهای قبلی|سلام، خوش آمدید|سلام دوباره، {name}|چطور می‌توانیم کمکتان کنیم؟|گفتگو با تیم پشتیبانی|آنلاین|پاسخ در چند دقیقه|الان آفلاین هستیم|از {time} پاسخ می‌دهیم|پیامتان را بگذارید؛ پاسخ را همین‌جا در گفتگو می‌بینید.|جستجو در راهنما|جوابتان شاید در راهنما باشد|گفتگوی شما|پیام خود را بنویسید…|{name} در حال نوشتن…|در حال نوشتن…|تحویل شد|تلاش دوباره|بایت|کیلوبایت|مگابایت|همین حالا|تیم پشتیبانی {name}|اتصال به پشتیبان|قبل از شروع، خودتان را معرفی کنید|تا تیم ما بداند با چه کسی گفتگو می‌کند.|اطلاعات شما فقط برای پاسخگویی استفاده می‌شود.|فقط برای پاسخگویی استفاده می‌شود|مشخصات شما|اول فرم بالا را تکمیل کنید|مشخصات شما ثبت شد|ویرایش|رد کردن|شماره موبایل|موبایل|آفلاین · پاسخ همین‌جا|تیم ما الان آفلاین است|سؤالتان را بنویسید…|{n} مقاله|پربازدیدترین‌ها|{n} دقیقه مطالعه|به‌روز شده {time}|این مقاله مفید بود؟|بله|نه|هنوز سؤال دارید؟|با تیم پشتیبانی گفتگو کنید|{d} ساعت {time}',
-    en: 'Chat|Help|Widget sections|Previous conversations|Hi, welcome|Welcome back, {name}|How can we help you?|Chat with our support team|Online|Replies in a few minutes|We are offline right now|We reply from {time}|Leave a message; you will see the reply here, in this chat.|Search help|Your answer may be in our help|Your conversation|Write your message…|{name} is typing…|typing…|Delivered|Try again|B|KB|MB|Just now|{name} support team|Connect to support|Before we start, introduce yourself|So our team knows who they are talking to.|Your details are used only to reply to you.|Used only to reply to you|Your details|Fill in the form above first|Your details are saved|Edit|Skip|Mobile number|Mobile|Offline · reply here|Our team is offline right now|Type your question…|Articles: {n}|Most viewed|{n} min read|Updated {time}|Was this article helpful?|Yes|No|Still have a question?|Chat with our support team|{time} {d}',
-    tr: 'Sohbet|Yardım|Widget bölümleri|Önceki sohbetler|Merhaba, hoş geldiniz|Tekrar merhaba, {name}|Size nasıl yardımcı olabiliriz?|Destek ekibiyle sohbet edin|Çevrimiçi|Birkaç dakika içinde yanıt|Şu an çevrimdışıyız|{time} itibarıyla yanıt veriyoruz|Mesajınızı bırakın; yanıtı burada, bu sohbette göreceksiniz.|Yardımda ara|Yanıtınız yardımda olabilir|Sohbetiniz|Mesajınızı yazın…|{name} yazıyor…|yazıyor…|İletildi|Tekrar dene|B|KB|MB|Şimdi|{name} destek ekibi|Destekle bağlanın|Başlamadan önce kendinizi tanıtın|Ekibimiz kiminle konuştuğunu bilsin diye.|Bilgileriniz yalnızca size yanıt vermek için kullanılır.|Yalnızca yanıt için kullanılır|Bilgileriniz|Önce yukarıdaki formu doldurun|Bilgileriniz kaydedildi|Düzenle|Atla|Cep telefonu|Cep|Çevrimdışı · yanıt burada|Ekibimiz şu an çevrimdışı|Sorunuzu yazın…|{n} makale|En çok görüntülenen|{n} dk okuma|{time} güncellendi|Bu makale yardımcı oldu mu?|Evet|Hayır|Hâlâ sorunuz mu var?|Destek ekibimizle konuşun|{d} {time}',
+    fa: 'گفتگو|راهنما|بخش‌های ویجت|گفتگوهای قبلی|سلام، خوش آمدید|سلام دوباره، {name}|چطور می‌توانیم کمکتان کنیم؟|گفتگو با تیم پشتیبانی|آنلاین|الان آفلاین هستیم|از {time} پاسخ می‌دهیم|پیامتان را بگذارید؛ پاسخ را همین‌جا در گفتگو می‌بینید.|جستجو در راهنما|جوابتان شاید در راهنما باشد|گفتگوی شما|پیام خود را بنویسید…|{name} در حال نوشتن…|در حال نوشتن…|تحویل شد|تلاش دوباره|بایت|کیلوبایت|مگابایت|همین حالا|تیم پشتیبانی {name}|اتصال به پشتیبان|قبل از شروع، خودتان را معرفی کنید|تا تیم ما بداند با چه کسی گفتگو می‌کند.|اطلاعات شما فقط برای پاسخگویی استفاده می‌شود.|فقط برای پاسخگویی استفاده می‌شود|مشخصات شما|اول فرم بالا را تکمیل کنید|مشخصات شما ثبت شد|ویرایش|رد کردن|شماره موبایل|موبایل|آفلاین · پاسخ همین‌جا|تیم ما الان آفلاین است|سؤالتان را بنویسید…|{n} مقاله|پربازدیدترین‌ها|{n} دقیقه مطالعه|به‌روز شده {time}|این مقاله مفید بود؟|بله|نه|هنوز سؤال دارید؟|با تیم پشتیبانی گفتگو کنید|{d} ساعت {time}',
+    en: 'Chat|Help|Widget sections|Previous conversations|Hi, welcome|Welcome back, {name}|How can we help you?|Chat with our support team|Online|We are offline right now|We reply from {time}|Leave a message; you will see the reply here, in this chat.|Search help|Find an answer in Help|Your conversation|Write your message…|{name} is typing…|typing…|Delivered|Try again|B|KB|MB|Just now|{name} support team|Connect to support|Before we start, introduce yourself|So our team knows who they are talking to.|Your details are used only to reply to you.|Used only to reply to you|Your details|Fill in the form above first|Your details are saved|Edit|Skip|Mobile number|Mobile|Offline · reply here|Our team is offline right now|Type your question…|Articles: {n}|Most viewed|{n} min read|Updated {time}|Was this article helpful?|Yes|No|Still have a question?|Chat with our support team|{time} {d}',
+    tr: 'Sohbet|Yardım|Widget bölümleri|Önceki sohbetler|Merhaba, hoş geldiniz|Tekrar merhaba, {name}|Size nasıl yardımcı olabiliriz?|Destek ekibiyle sohbet edin|Çevrimiçi|Şu an çevrimdışıyız|{time} itibarıyla yanıt veriyoruz|Mesajınızı bırakın; yanıtı burada, bu sohbette göreceksiniz.|Yardımda ara|Yanıtınız yardımda olabilir|Sohbetiniz|Mesajınızı yazın…|{name} yazıyor…|yazıyor…|İletildi|Tekrar dene|B|KB|MB|Şimdi|{name} destek ekibi|Destekle bağlanın|Başlamadan önce kendinizi tanıtın|Ekibimiz kiminle konuştuğunu bilsin diye.|Bilgileriniz yalnızca size yanıt vermek için kullanılır.|Yalnızca yanıt için kullanılır|Bilgileriniz|Önce yukarıdaki formu doldurun|Bilgileriniz kaydedildi|Düzenle|Atla|Cep telefonu|Cep|Çevrimdışı · yanıt burada|Ekibimiz şu an çevrimdışı|Sorunuzu yazın…|{n} makale|En çok görüntülenen|{n} dk okuma|{time} güncellendi|Bu makale yardımcı oldu mu?|Evet|Hayır|Hâlâ sorunuz mu var?|Destek ekibimizle konuşun|{d} {time}',
   };
 
 
@@ -172,7 +172,12 @@
     var ctx = { config: config, locale: env.locale, primaryColor: env.primaryColor };
     var lang = String(ctx.locale || 'en').toLowerCase().split('-')[0];
     var fa = lang === 'fa';
-    var DIR = fa ? 'rtl' : 'ltr';
+    // How the language is written: Core's (`config.dir`, `config.intl`, from the
+    // language's own pack); a fallback for whoever creates this without Core.
+    var DIR = config.dir || (fa ? 'rtl' : 'ltr');
+    var TAG = config.intl || (lang === 'tr' ? 'tr-TR' : 'en-US');
+    var PACK = !DICT[lang];
+    var POINT = fa ? '٫' : config.point || '.';
     // A string or English: a locale 'constructor' must not reach Object.prototype (and throw).
     var COPY = (typeof DICT[lang] == 'string' ? DICT[lang] : DICT.en).split('|');
     var COPY_EN = DICT.en.split('|');
@@ -201,11 +206,11 @@
       var av = config.availability || {};
       return (av.offlineMode || av.offline_mode) === 'show_offline_message';
     }
-    /** This template's own copy (fa / en / tr; English otherwise). */
+    /** This template's own copy: fa, en and tr here, any other language from its pack (Core's `config.words`). */
     function L(key) {
       if (key === 'awayEmail' && noticeOnly()) key = 'away';
       var i = COPY_KEYS.indexOf(key);
-      // The owner's own word first (Core's `config.words`).
+      // The owner's own word first (`config.words` too).
       return (config.words || {})[key] || COPY[i] || COPY_EN[i] || '';
     }
     function fill(s, map) {
@@ -222,12 +227,12 @@
       var s = Math.max(0, Math.floor(Number(sec) || 0));
       return digits(Math.floor(s / 60) + ':' + (s % 60 < 10 ? '0' : '') + (s % 60));
     }
-    function fmtRate(r) { return digits(String(Number(r) || 1)).replace('.', fa ? '٫' : '.') + '×'; }
+    function fmtRate(r) { return digits(String(Number(r) || 1)).replace('.', POINT) + '×'; }
     function humanSize(bytes) {
       var n = Number(bytes) || 0;
       var u = n < 1024 ? 0 : n < 1048576 ? 1 : 2;
       var v = n / Math.pow(1024, u);
-      return digits(v.toFixed(u && v < 10 ? 1 : 0)).replace('.', fa ? '٫' : '.') + ' ' + L(['b', 'kb', 'mb'][u]);
+      return digits(v.toFixed(u && v < 10 ? 1 : 0)).replace('.', POINT) + ' ' + L(['b', 'kb', 'mb'][u]);
     }
 
     /** A URL that may be printed: web, protocol-relative, same-origin path, blob or inline image. */
@@ -286,13 +291,14 @@
     /**
      * The workspace's reply-time note. A string is authoritative, '' too:
      * the workspace cleared it, so the line is left out (migration 069);
-     * only a note never written falls back to this template's copy.
+     * only a note never written falls back to the caller's line (or none:
+     * a time nobody measured is not promised).
      */
     function replyText(fallback) {
-      return typeof config.replyTimeText === 'string' ? config.replyTimeText.trim() : fallback || L('reply');
+      return typeof config.replyTimeText === 'string' ? config.replyTimeText.trim() : fallback || '';
     }
-    /** «Online · {note}», or «Online» alone when the note is cleared. */
-    function onlineLine() { return [L('online'), replyText()].filter(Boolean).join(' · '); }
+    /** «Online · {note}», or «Online» alone without one. */
+    function onlineLine() { return [L('online'), replyText(tf('homeReplyFast', ''))].filter(Boolean).join(' · '); }
     function configOnline() {
       var av = config.availability || {};
       return av.state ? av.state === 'online' : true;
@@ -302,7 +308,7 @@
     // (config.calendar / timeZone) say Gregorian in the visitor's zone. ──
     var GREG = config.calendar === 'gregorian';
     var TZ = !GREG ? 'Asia/Tehran' : (typeof config.timeZone === 'string' && config.timeZone) || undefined;
-    var DATE_TAG = fa ? (GREG ? 'fa-IR-u-ca-gregory' : 'fa-IR-u-ca-persian') : lang === 'tr' ? 'tr-TR' : 'en-US';
+    var DATE_TAG = fa ? (GREG ? 'fa-IR-u-ca-gregory' : 'fa-IR-u-ca-persian') : TAG;
     function fmtDate(d, o, tag) {
       var x = d instanceof Date ? d : new Date(d);
       if (isNaN(x.getTime())) return '';
@@ -313,13 +319,12 @@
     }
     function dayKeyOf(d) { return fmtDate(d, { year: 'numeric', month: '2-digit', day: '2-digit' }, 'en-CA'); }
     function rel(n, unit) {
-      try { return new Intl.RelativeTimeFormat(fa ? 'fa' : lang, { numeric: 'auto' }).format(n, unit); } catch (_) { return ''; }
+      try { return new Intl.RelativeTimeFormat(fa ? 'fa' : TAG, { numeric: 'auto' }).format(n, unit); } catch (_) { return ''; }
     }
     function dayLabelOf(d) {
       var key = dayKeyOf(d);
       var back = [0, 1].filter(function (i) { return key && key === dayKeyOf(Date.now() - i * 864e5); })[0];
-      var r = back == null ? '' : rel(-back, 'day');
-      return r ? r.charAt(0).toUpperCase() + r.slice(1) : key && fmtDate(d, { year: 'numeric', month: 'long', day: 'numeric' });
+      return back != null ? tf(back ? 'dayYesterday' : 'dayToday', rel(-back, 'day')) : key && fmtDate(d, { year: 'numeric', month: 'long', day: 'numeric' });
     }
     function dayDividerHtml(d) {
       var label = dayLabelOf(d);
@@ -330,7 +335,7 @@
         var date = (d instanceof Date) ? d : new Date(d);
         if (!date || isNaN(date.getTime())) return '';
         // Persian in the day dividers' zone, so a time and its day agree.
-        return date.toLocaleTimeString(ctx.locale || undefined, { hour: '2-digit', minute: '2-digit', timeZone: fa ? TZ : undefined });
+        return date.toLocaleTimeString(config.intl || ctx.locale || undefined, { hour: '2-digit', minute: '2-digit', timeZone: fa ? TZ : undefined });
       } catch (_) { return ''; }
     }
     /**
@@ -339,7 +344,9 @@
      * weekday: «از فردا ساعت ۹ صبح»).
      */
     function awayLine(iso) {
-      var time = iso ? fmtDate(iso, { hour: 'numeric', minute: '2-digit', hour12: true, dayPeriod: 'short' }).replace(/:(00|۰۰)/, '') : '';
+      // (A pack's language writes the hour its own way, whole: 09:00, 오전 9:00.)
+      var time = !(new Date(iso) > Date.now()) ? '' : PACK ? fmtDate(iso, { hour: 'numeric', minute: '2-digit' })
+        : fmtDate(iso, { hour: 'numeric', minute: '2-digit', hour12: true, dayPeriod: 'short' }).replace(/:(00|۰۰)/, '');
       var k = time && dayKeyOf(iso);
       var day = !k || k === dayKeyOf(Date.now()) ? '' : k === dayKeyOf(Date.now() + 864e5) ? rel(1, 'day') : fmtDate(iso, { weekday: 'long' });
       return time ? fill(L('backAt'), { time: fill(L('at'), { d: day, time: time }).trim() }) : noticeOnly() ? L('away') : tf('homeReplySlow', L('away'));
@@ -852,14 +859,13 @@
       contact = contact || {};
       var fieldsHtml = askedFields(identity, contact, 1);
       var any = ['name', 'email', 'phone'].some(function (k) { return identity.isAsked(k) && identity.isRequired(k); });
-      var dir = String(locale || '').toLowerCase().split('-')[0] === 'fa' ? 'rtl' : 'ltr';
       var who = lead();
       return '<div class="msg-row operator is-first is-last hc-row">' + (who ? avatarHtml(who, 's28 msg-avatar') : wsAvatar('s28 msg-avatar')) +
         '<div class="msg-col">' +
           (animateSubtitle
             ? '<div class="msg operator hc-subtitle" data-typing-host data-typing-active="1" data-typing-id="hc-subtitle"></div>'
             : (subtitle ? '<div class="msg operator hc-subtitle">' + esc(subtitle) + '</div>' : '')) +
-          '<div class="hc-card fcard" dir="' + dir + '" role="group" aria-label="' + esc(L('details')) + '">' +
+          '<div class="hc-card fcard" dir="' + DIR + '" role="group" aria-label="' + esc(L('details')) + '">' +
             '<h4 class="hc-title"><span class="lt">' + svg(D.person, 15, 1.9) + '</span>' + esc(L('details')) + '</h4>' +
             '<div class="prechat-fields">' + fieldsHtml + '</div>' +
             '<button type="button" class="btn btn-p sm hc-submit" data-prechat-submit>' + esc(tf('homeStartChat', t('continue'))) + SEND + '</button>' +
@@ -1432,7 +1438,7 @@
     }
     /** 0: refused; 1: taken (with `dry`: would be); 2: taken, and a surface was asked for before. */
     function extend(mod, dry) {
-      if (!mod || mod.id !== 't1' || mod.v !== 4 || typeof mod.create !== 'function') return 0;
+      if (!mod || mod.id !== 't1' || mod.v !== 5 || typeof mod.create !== 'function') return 0;
       if (dry) return 1;
       X = X || mod.create(H);
       var m = missed;
@@ -1524,7 +1530,7 @@
     var persian = lang === 'fa';
     var latin = /-intl$/.test(c.templateId) ? ' 16px FigtreeWY' : ' 16px InterWY';
     var loads = (persian ? ['400', '500', '600'] : ['500']).map(function (w) {
-      return document.fonts.load(w + (persian ? ' 16px IRANSansWY' : latin), persian ? 'سلام دنیا' : lang === 'tr' ? 'Aaş' : 'Aa').catch(function () {});
+      return document.fonts.load(w + (persian ? ' 16px IRANSansWY' : latin), persian ? 'سلام دنیا' : /^(tr|pl)$/.test(lang) ? 'Aaş' : 'Aa').catch(function () {});
     });
     return Promise.race([
       Promise.all(loads).then(function () {}),

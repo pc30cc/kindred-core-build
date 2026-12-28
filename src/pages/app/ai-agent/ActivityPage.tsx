@@ -33,6 +33,8 @@ interface ActivityRun {
   /** Why the run ended as it did, and the model's error of a failed one. */
   skip_reason?: string | null;
   error_message?: string | null;
+  /** The message triggers and workflows whose text was not sent, because it is not in the visitor's language. */
+  unsent_for_language?: string[];
   created_at?: string | null;
 }
 
@@ -46,10 +48,10 @@ function describeKey(run: ActivityRun): { key: 'suggested' | 'handoff' | 'no_ans
   return { key: 'unknown', tone: 'bg-muted text-muted-foreground border-border' };
 }
 
-const RunRow = memo(function RunRow({ run, label, reason }: { run: ActivityRun; label: string; reason?: string }) {
+const RunRow = memo(function RunRow({ run, label, reason, unsent }: { run: ActivityRun; label: string; reason?: string; unsent?: string }) {
   const d = describeKey(run);
   return (
-    <div className="flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-1 py-2.5 px-2 -mx-2 rounded-md border-b border-border/40 last:border-b-0 hover:bg-accent/30 transition-colors">
+    <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 px-2 -mx-2 rounded-md border-b border-border/40 last:border-b-0 hover:bg-accent/30 transition-colors', !unsent && 'sm:flex-nowrap')}>
       <Badge variant="outline" className={`text-[10px] shrink-0 ${d.tone}`}>{label}</Badge>
       <span className="text-[11px] text-muted-foreground tabular-nums shrink-0 ms-auto sm:order-last">
         {run.created_at ? formatDateTime(run.created_at) : ''}
@@ -57,6 +59,7 @@ const RunRow = memo(function RunRow({ run, label, reason }: { run: ActivityRun; 
       {/* On a phone the reason and the question have lines of their own. */}
       {reason && <span className="text-xs basis-full sm:basis-auto sm:shrink-0 sm:max-w-[45%] sm:truncate text-foreground/80" title={reason}>{reason}</span>}
       {run.input_text && <span className="text-sm min-w-0 basis-full sm:basis-0 sm:grow line-clamp-2 sm:line-clamp-1 break-words text-muted-foreground">{run.input_text}</span>}
+      {unsent && <span className="text-xs basis-full sm:order-last break-words text-amber-700 dark:text-amber-300">{unsent}</span>}
     </div>
   );
 });
@@ -206,7 +209,9 @@ export default function ActivityPage() {
             <div className={cn('space-y-1 transition-opacity', runs.isFetching && 'opacity-60')}>
               {items.map((r: ActivityRun) => {
                 const why = runWhyKey(r);
-                return <RunRow key={r.id} run={r} label={labels[describeKey(r).key]} reason={why && t(why)} />;
+                const names = r.unsent_for_language?.join(dir === 'rtl' ? '، ' : ', ');
+                const unsent = names && tr('notSentForLanguage', names, { names });
+                return <RunRow key={r.id} run={r} label={labels[describeKey(r).key]} reason={why && t(why)} unsent={unsent} />;
               })}
             </div>
           )}

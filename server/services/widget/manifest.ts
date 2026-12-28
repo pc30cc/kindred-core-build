@@ -21,6 +21,7 @@
 import { createHash } from 'crypto';
 import { readFileSync, existsSync } from 'fs';
 import { resolve, join } from 'path';
+import { visitorLanguage } from '../../../shared/visitorLanguages.js';
 
 export interface WidgetManifest {
   'runtime.js'?: string;
@@ -37,7 +38,46 @@ export interface WidgetManifest {
   'runtime-emoji.js'?: string;
   // The launcher styles (loaded by the loader only for a workspace wearing one).
   'runtime-fab.css'?: string;
+  // The home screen's cards (loaded by Core only for a workspace with some).
+  'runtime-home.js'?: string;
+  'runtime-home.css'?: string;
+  // The place in the queue, for a template without Core features (its option on).
+  'runtime-queue.js'?: string;
+  // The visitor's language selector (only while there is something to choose).
+  'runtime-lang.js'?: string;
+  'runtime-lang.css'?: string;
+  // The workspace's own forms (only where one is asked).
+  'runtime-form.js'?: string;
+  'runtime-form.css'?: string;
+  'runtime-flow.js'?: string;
+  'runtime-flow.css'?: string;
+  'runtime-shop.js'?: string;
+  'runtime-shop.css'?: string;
+  'runtime-ticket.js'?: string;
+  'runtime-ticket.css'?: string;
+  // What a visitor can do with their chat (docs/visitor-widget/P6.md): the
+  // menu, the separate window and the tabs beside it, the printout.
+  'runtime-menu.js'?: string;
+  'runtime-menu.css'?: string;
+  'runtime-window.js'?: string;
+  'runtime-print.js'?: string;
+  'runtime-print.css'?: string;
+  // Core's parts, each only with its option (runtime.js corePart).
+  'runtime-part-forms.js'?: string;
+  'runtime-part-flows.js'?: string;
+  'runtime-part-tickets.js'?: string;
+  'runtime-part-shop.js'?: string;
+  'runtime-part-controls.js'?: string;
+  'runtime-part-lang.js'?: string;
+  'runtime-part-home.js'?: string;
+  'runtime-part-calls.js'?: string;
   'runtime-call.js'?: string;
+  // The call center's calls offered in the chat, and a screen shown in a call
+  // (the call widget's bootstrap names the second pair too).
+  'runtime-calls.js'?: string;
+  'runtime-calls.css'?: string;
+  'runtime-share.js'?: string;
+  'runtime-share.css'?: string;
   'runtime-rt-centrifugo.js'?: string;
   'runtime-rt-supabase.js'?: string;
   'runtime-rt-resolver.js'?: string;
@@ -45,6 +85,10 @@ export interface WidgetManifest {
   'runtime-en.js'?: string;
   'runtime-fa.js'?: string;
   'runtime-tr.js'?: string;
+  // The visitor languages (scripts/build/widgetLocales.mjs): the runtime of
+  // a pack language (`runtime-de.js`), and every language on its own for a
+  // switch in the page (`runtime-i18n-de.js`).
+  [visitorLanguageAsset: `runtime-${string}.js`]: string | undefined;
   // Self-hosted vendor assets (Pass 1: LiveKit JS SDK).
   'vendor/livekit-client.umd.min.js'?: string;
   'loader.js'?: string;
@@ -66,7 +110,37 @@ type WidgetCoreAssetKey =
   | 'runtime-late.js'
   | 'runtime-emoji.js'
   | 'runtime-fab.css'
+  | 'runtime-home.js'
+  | 'runtime-home.css'
+  | 'runtime-queue.js'
+  | 'runtime-lang.js'
+  | 'runtime-lang.css'
+  | 'runtime-form.js'
+  | 'runtime-form.css'
+  | 'runtime-flow.js'
+  | 'runtime-flow.css'
+  | 'runtime-shop.js'
+  | 'runtime-shop.css'
+  | 'runtime-ticket.js'
+  | 'runtime-ticket.css'
+  | 'runtime-menu.js'
+  | 'runtime-menu.css'
+  | 'runtime-window.js'
+  | 'runtime-print.js'
+  | 'runtime-print.css'
+  | 'runtime-part-forms.js'
+  | 'runtime-part-flows.js'
+  | 'runtime-part-tickets.js'
+  | 'runtime-part-shop.js'
+  | 'runtime-part-controls.js'
+  | 'runtime-part-lang.js'
+  | 'runtime-part-home.js'
+  | 'runtime-part-calls.js'
   | 'runtime-call.js'
+  | 'runtime-calls.js'
+  | 'runtime-calls.css'
+  | 'runtime-share.js'
+  | 'runtime-share.css'
   | 'runtime-rt-centrifugo.js'
   | 'runtime-rt-supabase.js'
   | 'runtime-rt-resolver.js'
@@ -280,7 +354,37 @@ function fallbackManifest(): WidgetManifest {
     'runtime-late.js': 'runtime-late.js',
     'runtime-emoji.js': 'runtime-emoji.js',
     'runtime-fab.css': 'runtime-fab.css',
+    'runtime-home.js': 'runtime-home.js',
+    'runtime-home.css': 'runtime-home.css',
+    'runtime-queue.js': 'runtime-queue.js',
+    'runtime-lang.js': 'runtime-lang.js',
+    'runtime-lang.css': 'runtime-lang.css',
+    'runtime-form.js': 'runtime-form.js',
+    'runtime-form.css': 'runtime-form.css',
+    'runtime-flow.js': 'runtime-flow.js',
+    'runtime-flow.css': 'runtime-flow.css',
+    'runtime-shop.js': 'runtime-shop.js',
+    'runtime-shop.css': 'runtime-shop.css',
+    'runtime-ticket.js': 'runtime-ticket.js',
+    'runtime-ticket.css': 'runtime-ticket.css',
+    'runtime-menu.js': 'runtime-menu.js',
+    'runtime-menu.css': 'runtime-menu.css',
+    'runtime-window.js': 'runtime-window.js',
+    'runtime-print.js': 'runtime-print.js',
+    'runtime-print.css': 'runtime-print.css',
+    'runtime-part-forms.js': 'runtime-part-forms.js',
+    'runtime-part-flows.js': 'runtime-part-flows.js',
+    'runtime-part-tickets.js': 'runtime-part-tickets.js',
+    'runtime-part-shop.js': 'runtime-part-shop.js',
+    'runtime-part-controls.js': 'runtime-part-controls.js',
+    'runtime-part-lang.js': 'runtime-part-lang.js',
+    'runtime-part-home.js': 'runtime-part-home.js',
+    'runtime-part-calls.js': 'runtime-part-calls.js',
     'runtime-call.js': 'runtime-call.js',
+    'runtime-calls.js': 'runtime-calls.js',
+    'runtime-calls.css': 'runtime-calls.css',
+    'runtime-share.js': 'runtime-share.js',
+    'runtime-share.css': 'runtime-share.css',
     'runtime-rt-centrifugo.js': 'runtime-rt-centrifugo.js',
     'runtime-rt-supabase.js': 'runtime-rt-supabase.js',
     'runtime-rt-resolver.js': 'runtime-rt-resolver.js',
@@ -449,6 +553,24 @@ export function runtimeAssetNameFor(manifest: WidgetManifest, locale: RuntimeLoc
 /** runtimeAssetNameFor over the manifest this backend serves. */
 export function getRuntimeAssetName(locale: RuntimeLocale): string {
   return runtimeAssetNameFor(syncLoadManifest(), locale);
+}
+
+/**
+ * The build's files of a visitor language (shared/visitorLanguages.ts), each
+ * by its content-hashed name or null: `runtime`, the chat runtime in it, and
+ * `pack`, the language on its own. Null for an id the registry has not. An
+ * unhashed build (a dev server, an unreachable manifest) has neither: its
+ * full runtime.js speaks the built-in languages only.
+ */
+export function visitorLanguageAssets(id: string): { runtime: string | null; pack: string | null } | null {
+  const language = visitorLanguage(id);
+  if (!language) return null;
+  const manifest = syncLoadManifest();
+  const hashed = (name: string | undefined) => (name && isContentHashedAssetName(name) ? name : null);
+  return {
+    runtime: hashed(manifest[`runtime-${language.file}.js`]),
+    pack: hashed(manifest[`runtime-i18n-${language.file}.js`]),
+  };
 }
 
 /**

@@ -16,6 +16,7 @@ import { maybeQueueTelegramOfflineScreen } from '../channels/telegram/offlineDel
 import { resolveWorkspaceAgentLogoUrl, type AgentSettings } from './settings.js';
 import { isHandoffOfflineMessage } from './runtime/templates.js';
 import type { OrderStatusCard } from './commerce-tools/orderCard.js';
+import { SHOP_META_KEY, type ShopMeta } from '../../../shared/widgetShop.js';
 
 export interface InsertAiMessageInput {
   workspaceId: string;
@@ -43,6 +44,8 @@ export interface InsertAiMessageInput {
    * metadata is exactly what it always was.
    */
   orderCard?: OrderStatusCard | null;
+  /** The products and the coupon this reply names (commerce-tools/shopCards.ts), as `metadata.shop`; beside any `kind`. */
+  shop?: ShopMeta | null;
   /** The client's id for the request behind this message; unique in its conversation (migration 070). */
   clientMessageId?: string | null;
 }
@@ -101,6 +104,7 @@ export async function insertAiMessage(
     // Only templates that draw the card read these; every other reader (the
     // default widget, the inbox, channels, the apps) shows the body.
     ...(input.orderCard ? { kind: 'order_status', order: input.orderCard } : {}),
+    ...(input.shop ? { [SHOP_META_KEY]: input.shop } : {}),
     ...(input.clientMessageId ? { client_message_id: input.clientMessageId } : {}),
   };
 

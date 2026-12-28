@@ -27,7 +27,8 @@ import { JSDOM } from 'jsdom';
 import postcss from 'postcss';
 import { CALL_WIDGET_TEMPLATES, CHAT_WIDGET_TEMPLATES, EDITION_CALL_WIDGET_TEMPLATES, EDITION_CHAT_WIDGET_TEMPLATES } from '../../../shared/widgetTemplates';
 import { transformWidgetAsset } from '../../../scripts/build/widgetBrand.mjs';
-import { callRuntimeFiles } from '../../../scripts/build/runtimeLocales.mjs';
+import { callRuntimeFiles, runtimeForLocale } from '../../../scripts/build/runtimeLocales.mjs';
+import { callPackFiles, chatLanguageFiles } from '../../../scripts/build/widgetLocales.mjs';
 import { buildCallWidget } from './callWidgetBuildFixture';
 
 const ROOT = process.cwd();
@@ -59,8 +60,79 @@ export const BUDGETS = {
     extras: 12_000,
     /** The launcher styles' stylesheet (runtime-fab.css), only for a workspace wearing one. */
     fab: 2_000,
+    /** The home screen's cards (runtime-home.js), only for a workspace with some. */
+    home: 2_000,
+    /** Their stylesheet (runtime-home.css), likewise. */
+    homeCss: 1_500,
+    /** The place in the queue without Core features (runtime-queue.js), only while its option is on and the visitor waits. */
+    queue: 1_500,
     /** The emoji search's keywords (runtime-emoji.js), on the search's first use (issue #340). */
     emoji: 4_000,
+    /** The language selector (runtime-lang.js), only for a visitor with languages to choose from, once home is drawn. */
+    lang: 2_000,
+    /** Its stylesheet (runtime-lang.css), likewise. */
+    langCss: 1_200,
+    /** The workspace's own forms (runtime-form.js), only where one is asked: with the pre-chat or leave-a-message form, or a form in the thread. */
+    form: 7_000,
+    /** Their stylesheet (runtime-form.css), likewise. */
+    formCss: 2_000,
+    /** A guided flow (runtime-flow.js), only once a visitor starts one. */
+    flow: 7_000,
+    /** Its stylesheet (runtime-flow.css), likewise. */
+    flowCss: 2_000,
+    /** Product and coupon cards (runtime-shop.js), only once a message has one. */
+    shop: 9_000,
+    /** Their stylesheet (runtime-shop.css), likewise. */
+    shopCss: 2_000,
+    /** A visitor's tickets (runtime-ticket.js), only once they open them; the form in it is runtime-form.js's. */
+    ticket: 7_000,
+    /** Their stylesheet (runtime-ticket.css), likewise. */
+    ticketCss: 2_000,
+    /** The chat's menu, its questions and the rating's scale (runtime-menu.js), only for a workspace with `config.controls`, on the first open. */
+    menu: 6_000,
+    /** Their stylesheet (runtime-menu.css), likewise. */
+    menuCss: 1_800,
+    /** The separate window and the tabs in step (runtime-window.js), only where `controls.window` is on, once a tab has something to share. */
+    window: 5_000,
+    /** The printed conversation (runtime-print.js), only once a visitor asks for it. */
+    print: 4_200,
+    /** Its document's stylesheet (runtime-print.css), likewise. */
+    printCss: 800,
+    /**
+     * Core itself (runtime.js as shipped: runtime-<id>.js), in its largest
+     * language: everyone who opens the chat. Measured 80,901 (ru, both brands;
+     * fa 78,838, which was 68,002 before the visitor widget brief and 95,538
+     * with every feature's code still in it), rounded up by about 1 KB. A feature's code
+     * goes in a part of its own (below), never in Core.
+     */
+    core: 81_900,
+    /** Core's parts (runtime-part-<id>.js), each only where its option is on, with the first open's files. */
+    /** Core's part for forms or tickets. */
+    partForms: 5_000,
+    /** Core's part for guided flows. */
+    partFlows: 4_700,
+    /** Core's part for tickets. */
+    partTickets: 4_600,
+    /** Core's part for the shop. */
+    partShop: 3_300,
+    /** Core's part for the chat controls or tickets. */
+    partControls: 3_700,
+    /** Core's part for languages to choose from. */
+    partLang: 3_900,
+    /** Core's part for home cards. */
+    partHome: 1_800,
+    /** Core's part for the call center's calls and a shown screen. */
+    partCalls: 2_900,
+    /** One language on its own (runtime-i18n-<file>.js), on a switch in the page; a pack language's first paint carries the same bytes in its runtime-<file>.js. */
+    languagePack: 9_000,
+    /** The call center's calls in the chat (runtime-calls.js), at the first open of a workspace that turned them on. */
+    calls: 2_500,
+    /** Their stylesheet (runtime-calls.css), likewise. */
+    callsCss: 850,
+    /** A screen shown in a call (runtime-share.js), in both widgets: only for a call of a workspace that shares them. */
+    share: 5_000,
+    /** Its stylesheet (runtime-share.css), likewise. */
+    shareCss: 1_400,
   },
   /**
    * The call widget, after its 2026-10 redesign (the owner approved raising
@@ -94,6 +166,8 @@ export const BUDGETS = {
     pageLoadTotal: 42_200,
     /** Panel module + its stylesheet. Measured 27,612 (intl; default 27,191). */
     firstOpenTotal: 29_300,
+    /** The workspace's own texts on a switch (runtime-i18n-content.js), only where some are published in another language. */
+    content: 1_000,
   },
   fonts: {
     file: 45_000,
@@ -214,6 +288,17 @@ describe('template stylesheets carry no fonts and fetch nothing', () => {
     `${CHAT_DIR}/runtime.css`,
     // The launcher styles (the loader's shadow root, like runtime.css).
     FAB,
+    // The call center's calls in the chat, and a screen shown in a call of either widget.
+    `${CHAT_DIR}/runtime-calls.css`,
+    `${CHAT_DIR}/runtime-share.css`,
+    // The home cards' (Core links it into the same root) and the forms'.
+    `${CHAT_DIR}/runtime-home.css`,
+    `${CHAT_DIR}/runtime-form.css`,
+    `${CHAT_DIR}/runtime-flow.css`,
+    `${CHAT_DIR}/runtime-shop.css`,
+    `${CHAT_DIR}/runtime-ticket.css`,
+    `${CHAT_DIR}/runtime-menu.css`,
+    `${CHAT_DIR}/runtime-print.css`,
   ]);
   for (const sheet of sheets) {
     it(sheet, () => {
@@ -275,7 +360,16 @@ describe('template stylesheets: a :has() selector never shares a rule with other
     ...callTemplates.flatMap((t) => [`${CALL_DIR}/${t.style}`, `${CALL_DIR}/${t.panel.style}`]),
     `${CALL_DIR}/runtime.css`,
     `${CHAT_DIR}/runtime.css`,
+    `${CHAT_DIR}/runtime-calls.css`,
+    `${CHAT_DIR}/runtime-share.css`,
     `${CHAT_DIR}/runtime-fab.css`,
+    `${CHAT_DIR}/runtime-home.css`,
+    `${CHAT_DIR}/runtime-form.css`,
+    `${CHAT_DIR}/runtime-flow.css`,
+    `${CHAT_DIR}/runtime-shop.css`,
+    `${CHAT_DIR}/runtime-ticket.css`,
+    `${CHAT_DIR}/runtime-menu.css`,
+    `${CHAT_DIR}/runtime-print.css`,
   ]);
   for (const sheet of sheets) {
     it(sheet, () => {
@@ -288,6 +382,41 @@ describe('template stylesheets: a :has() selector never shares a rule with other
       expect(mixed).toEqual([]);
     });
   }
+});
+
+// A box that scrolls and has round corners of its own left the open panel's own
+// corners unpainted in one Chromium build (headless-shell 159, 2026-12): the
+// round corners go on a wrapper that clips (`overflow: hidden`), and what is
+// inside it scrolls. `.gs-lang-frame` and `.gs-lang-list` are the pattern.
+describe('stylesheets of the chat widget: what scrolls has no round corners of its own', () => {
+  /** Older than the rule, never seen with the fault. */
+  const BEFORE = ['presentation-default.css .emoji-picker'];
+  const scrolls = (decls: Record<string, string>) => Object.entries(decls).some(([prop, value]) => /^overflow(?:-[xy]|-block|-inline)?$/.test(prop) && /\b(?:auto|scroll)\b/.test(value));
+  const round = (decls: Record<string, string>) => Object.entries(decls).some(([prop, value]) => /^border-(?:[a-z]+-){0,2}radius$/.test(prop) && !/^0(?:[a-z%]*)?(?:\s+0(?:[a-z%]*)?)*$/.test(value));
+  /** What each selector gets from the whole stylesheet, wherever its rules are. */
+  function roundScrollers(css: string): string[] {
+    const bySelector = new Map<string, Record<string, string>>();
+    postcss.parse(css).walkRules((rule) => {
+      for (const selector of rule.selectors) {
+        const decls = bySelector.get(selector) ?? {};
+        rule.walkDecls((d) => { decls[d.prop] = d.value; });
+        bySelector.set(selector, decls);
+      }
+    });
+    return [...bySelector].filter(([, decls]) => scrolls(decls) && round(decls)).map(([selector]) => selector);
+  }
+
+  it('no selector gets both', () => {
+    const sheets = readdirSync(resolve(ROOT, CHAT_DIR)).filter((f) => f.endsWith('.css'));
+    expect(sheets.flatMap((f) => roundScrollers(read(`${CHAT_DIR}/${f}`)).map((s) => `${f} ${s}`))).toEqual(BEFORE);
+  });
+
+  it('the rule sees the fault: in one rule, in two, and one corner alone', () => {
+    expect(roundScrollers('.a { border-radius: 12px; overflow-y: auto; }')).toEqual(['.a']);
+    expect(roundScrollers('.a, .b { border-radius: 12px; } @media (max-width: 9px) { .b { overflow: hidden auto; } }')).toEqual(['.b']);
+    expect(roundScrollers('.a { border-top-left-radius: 4px; overflow: scroll; }')).toEqual(['.a']);
+    expect(roundScrollers('.f { border-radius: 12px; overflow: hidden; } .l { overflow-y: auto; border-radius: 0; }')).toEqual([]);
+  });
 });
 
 describe('fonts: one document-level stylesheet per template, each face fetched only when its text is on screen', () => {
@@ -335,16 +464,24 @@ describe('fonts: one document-level stylesheet per template, each face fetched o
     const families = new Set(fontsStylesheets.flatMap((s) => parseFaces(read(`${CHAT_DIR}/${s}`))).map((f) => f.family));
     expect(families.size).toBeGreaterThan(0);
     for (const f of families) expect(f, `"${f}" may be the site's own family`).toMatch(/WY$/);
-    const SYSTEM = new Set(['Segoe UI', 'SF Mono']);
+    const SYSTEM = new Set(['Segoe UI', 'SF Mono', 'Noto Sans', 'Noto Sans Arabic', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Noto Sans CJK SC',
+      'Hiragino Sans', 'Yu Gothic UI', 'Noto Sans JP', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR']);
     const sheets = unique([
       ...fontsStylesheets.map((s) => `${CHAT_DIR}/${s}`),
       ...chatTemplates.flatMap((t) => [t.style, t.skin].filter(Boolean).map((f) => `${CHAT_DIR}/${f}`)),
       ...callTemplates.flatMap((t) => [`${CALL_DIR}/${t.style}`, `${CALL_DIR}/${t.panel.style}`]),
-      `${CALL_DIR}/runtime.css`, `${CHAT_DIR}/runtime.css`, `${CHAT_DIR}/runtime-fab.css`,
+      `${CHAT_DIR}/runtime-calls.css`, `${CHAT_DIR}/runtime-share.css`,
+      `${CALL_DIR}/runtime.css`, `${CHAT_DIR}/runtime.css`, `${CHAT_DIR}/runtime-fab.css`, `${CHAT_DIR}/runtime-home.css`, `${CHAT_DIR}/runtime-lang.css`,
+      `${CHAT_DIR}/runtime-form.css`,
+      `${CHAT_DIR}/runtime-flow.css`,
+      `${CHAT_DIR}/runtime-shop.css`,
+      `${CHAT_DIR}/runtime-ticket.css`,
+      `${CHAT_DIR}/runtime-menu.css`,
+      `${CHAT_DIR}/runtime-print.css`,
     ]);
     let named = 0;
     for (const sheet of sheets) {
-      postcss.parse(read(sheet)).walkDecls(/^(?:font|font-family|--font|--gs-presentation-font)$/, (decl) => {
+      postcss.parse(read(sheet)).walkDecls(/^(?:font|font-family|--font|--wy-latin|--wy-script|--gs-presentation-font(?:-system)?)$/, (decl) => {
         for (const [, family] of decl.value.matchAll(/['"]([^'"]+)['"]/g)) {
           if (SYSTEM.has(family)) continue;
           named += 1;
@@ -353,6 +490,29 @@ describe('fonts: one document-level stylesheet per template, each face fetched o
       });
     }
     expect(named).toBeGreaterThan(0);
+  });
+
+  // IRANSans has part of the Arabic script (its unicode-range says all of
+  // it): a sentence of these would be drawn half in it (P2A.md §6.6).
+  it('a language IRANSans is not for never has it in its stack, in every template of both widgets', () => {
+    const LANGS = ['ar', 'ur', 'he', 'hi', 'zh', 'ja', 'ko'];
+    for (const file of unique([
+      ...chatTemplates.map((t) => `${CHAT_DIR}/${t.style}`), ...callTemplates.map((t) => `${CALL_DIR}/${t.style}`),
+    ])) {
+      const stacks: string[] = [];
+      postcss.parse(read(file)).walkRules(/:lang\(ar\)/, (rule) => {
+        for (const lang of LANGS) expect(rule.selector, `${file}: ${lang}`).toContain(`:lang(${lang})`);
+        rule.walkDecls(/^(?:font-family|--font)$/, (decl) => { stacks.push(decl.value); });
+      });
+      expect(stacks, file).toHaveLength(1);
+      expect(stacks[0], file).not.toContain('IRANSans');
+      expect(stacks[0], file).toContain('system-ui');
+    }
+    for (const sheet of fontsStylesheets) {
+      const system = /--gs-presentation-font-system:([^;]+);/.exec(read(`${CHAT_DIR}/${sheet}`));
+      expect(system?.[1], sheet).toBeTruthy();
+      expect(system![1]).not.toContain('IRANSans');
+    }
   });
 
   it('every font file is named by a fonts stylesheet, and no two files are the same bytes', () => {
@@ -486,6 +646,23 @@ describe('renderers reach no network, no storage and no other host', () => {
     `${CALL_DIR}/presentation-registry.js`,
     // Core's emoji keywords: pure data, held to the same rules.
     `${CHAT_DIR}/runtime-emoji.js`,
+    // The bridge to the call widget of the page, and a shown screen (the host asks the server).
+    `${CHAT_DIR}/runtime-calls.js`,
+    `${CHAT_DIR}/runtime-share.js`,
+    // The home cards' markup, and the queue's place (Core asks for it).
+    `${CHAT_DIR}/runtime-home.js`,
+    `${CHAT_DIR}/runtime-queue.js`,
+    // The language selector (Core asks for the language and keeps the choice).
+    `${CHAT_DIR}/runtime-lang.js`,
+    // The workspace's forms (Core asks, keeps and sends).
+    `${CHAT_DIR}/runtime-form.js`,
+    `${CHAT_DIR}/runtime-flow.js`,
+    `${CHAT_DIR}/runtime-shop.js`,
+    `${CHAT_DIR}/runtime-ticket.js`,
+    // The chat's menu, the separate window and the printout (Core asks, keeps and sends).
+    `${CHAT_DIR}/runtime-menu.js`,
+    `${CHAT_DIR}/runtime-window.js`,
+    `${CHAT_DIR}/runtime-print.js`,
   ]);
   for (const script of scripts) {
     it(script, () => {
@@ -553,6 +730,108 @@ describe('size budgets (minified as shipped, gzip level 5)', () => {
     }
   });
 
+  // Calls: the bridge for the workspaces that offer them in the chat, the shown screen for a live call that may share one (both widgets).
+  it(`chat runtime-calls.js ≤ ${BUDGETS.chat.calls} B and .css ≤ ${BUDGETS.chat.callsCss} B, runtime-share.js ≤ ${BUDGETS.chat.share} B and .css ≤ ${BUDGETS.chat.shareCss} B, in both builds`, () => {
+    for (const brand of ['iran', 'respok'] as const) {
+      expect(shippedGzip(`${CHAT_DIR}/runtime-calls.js`, brand), `runtime-calls.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.calls);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-calls.css`, brand), `runtime-calls.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.callsCss);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-share.js`, brand), `runtime-share.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.share);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-share.css`, brand), `runtime-share.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.shareCss);
+    }
+  });
+
+  // The workspace's forms: only the visitors who are asked download them.
+  it(`chat runtime-form.js ≤ ${BUDGETS.chat.form} B and .css ≤ ${BUDGETS.chat.formCss} B, in both builds`, () => {
+    for (const brand of ['iran', 'respok'] as const) {
+      expect(shippedGzip(`${CHAT_DIR}/runtime-form.js`, brand), `runtime-form.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.form);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-form.css`, brand), `runtime-form.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.formCss);
+    }
+  });
+
+  // Shopping cards: only the visitors whose chat has one download them.
+  it(`chat runtime-shop.js ≤ ${BUDGETS.chat.shop} B and .css ≤ ${BUDGETS.chat.shopCss} B, in both builds`, () => {
+    for (const brand of ['iran', 'respok'] as const) {
+      expect(shippedGzip(`${CHAT_DIR}/runtime-shop.js`, brand), `runtime-shop.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.shop);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-shop.css`, brand), `runtime-shop.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.shopCss);
+    }
+  });
+
+  // Tickets: only the visitors who open them download them.
+  it(`chat runtime-ticket.js ≤ ${BUDGETS.chat.ticket} B and .css ≤ ${BUDGETS.chat.ticketCss} B, in both builds`, () => {
+    for (const brand of ['iran', 'respok'] as const) {
+      expect(shippedGzip(`${CHAT_DIR}/runtime-ticket.js`, brand), `runtime-ticket.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.ticket);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-ticket.css`, brand), `runtime-ticket.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.ticketCss);
+    }
+  });
+
+  // What a visitor can do with their chat: only the workspaces that turned a part of it on.
+  it(`chat runtime-menu.js ≤ ${BUDGETS.chat.menu} B and .css ≤ ${BUDGETS.chat.menuCss} B, runtime-window.js ≤ ${BUDGETS.chat.window} B, runtime-print.js ≤ ${BUDGETS.chat.print} B and .css ≤ ${BUDGETS.chat.printCss} B, in both builds`, () => {
+    for (const brand of ['iran', 'respok'] as const) {
+      expect(shippedGzip(`${CHAT_DIR}/runtime-menu.js`, brand), `runtime-menu.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.menu);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-menu.css`, brand), `runtime-menu.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.menuCss);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-window.js`, brand), `runtime-window.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.window);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-print.js`, brand), `runtime-print.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.print);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-print.css`, brand), `runtime-print.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.printCss);
+    }
+  });
+
+  // Core: everyone who opens the chat. Its languages are cut from the one
+  // runtime.js; a pack's carries that pack.
+  const cores: Array<[string, string]> = [
+    ...['fa', 'en', 'tr'].map((id): [string, string] => [`runtime-${id}.js`, runtimeForLocale(read(`${CHAT_DIR}/runtime.js`), id)]),
+    ...chatLanguageFiles(ROOT).filter(([name]) => !name.startsWith('runtime-i18n-')),
+  ];
+  it(`chat runtime.js, as runtime-<id>.js, ≤ ${BUDGETS.chat.core} B in every language, in both builds`, () => {
+    for (const brand of ['iran', 'respok'] as const) {
+      for (const [name, source] of cores) {
+        expect(gzipSync(Buffer.from(transformWidgetAsset('runtime.js', source, brand), 'utf8'), { level: 5 }).length, `${name} (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.core);
+      }
+    }
+  }, 60_000);
+
+  // Core's parts: only the workspaces with the option, on the first open.
+  const { partForms, partFlows, partTickets, partShop, partControls, partLang, partHome, partCalls } = BUDGETS.chat;
+  const parts = { forms: partForms, flows: partFlows, tickets: partTickets, shop: partShop, controls: partControls, lang: partLang, home: partHome, calls: partCalls };
+  it('every runtime-part-*.js has its budget', () => {
+    expect(readdirSync(CHAT_DIR).filter((f) => f.startsWith('runtime-part-')).sort()).toEqual(Object.keys(parts).map((id) => `runtime-part-${id}.js`).sort());
+  });
+  for (const [id, max] of Object.entries(parts)) {
+    it(`chat runtime-part-${id}.js ≤ ${max} B, in both builds`, () => {
+      for (const brand of ['iran', 'respok'] as const) expect(shippedGzip(`${CHAT_DIR}/runtime-part-${id}.js`, brand), `runtime-part-${id}.js (${brand})`).toBeLessThanOrEqual(max);
+    });
+  }
+
+  // A guided flow: only the visitors who start one download it.
+  it(`chat runtime-flow.js ≤ ${BUDGETS.chat.flow} B and .css ≤ ${BUDGETS.chat.flowCss} B, in both builds`, () => {
+    for (const brand of ['iran', 'respok'] as const) {
+      expect(shippedGzip(`${CHAT_DIR}/runtime-flow.js`, brand), `runtime-flow.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.flow);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-flow.css`, brand), `runtime-flow.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.flowCss);
+    }
+  });
+
+  // The home cards and the queue's place: only the workspaces that use them download them.
+  it(`chat runtime-home.js ≤ ${BUDGETS.chat.home} B, runtime-home.css ≤ ${BUDGETS.chat.homeCss} B and runtime-queue.js ≤ ${BUDGETS.chat.queue} B, in both builds`, () => {
+    for (const brand of ['iran', 'respok'] as const) {
+      expect(shippedGzip(`${CHAT_DIR}/runtime-home.js`, brand), `runtime-home.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.home);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-home.css`, brand), `runtime-home.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.homeCss);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-queue.js`, brand), `runtime-queue.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.queue);
+    }
+  });
+
+  // The visitor languages: only where the Super Admin has set some up.
+  it(`chat runtime-lang.js ≤ ${BUDGETS.chat.lang} B, runtime-lang.css ≤ ${BUDGETS.chat.langCss} B and every language's file ≤ ${BUDGETS.chat.languagePack} B, in both builds`, () => {
+    const languages = chatLanguageFiles(ROOT).filter(([name]) => name.startsWith('runtime-i18n-'));
+    expect(languages.length).toBeGreaterThanOrEqual(3);
+    for (const brand of ['iran', 'respok'] as const) {
+      expect(shippedGzip(`${CHAT_DIR}/runtime-lang.js`, brand), `runtime-lang.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.lang);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-lang.css`, brand), `runtime-lang.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.langCss);
+      for (const [name, source] of languages) {
+        const out = transformWidgetAsset('runtime.js', Buffer.from(source, 'utf8'), brand);
+        expect(gzipSync(Buffer.from(out, 'utf8'), { level: 5 }).length, `${name} (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.languagePack);
+      }
+    }
+  });
+
   // The call widget. l.js as a build ships it: with that build's own names in
   // it, made as scripts/call-widget-hash.js makes them (in its order, each
   // file's shipped bytes' sha256, 12 hex) and the chat build's names for the
@@ -572,10 +851,14 @@ describe('size budgets (minified as shipped, gzip level 5)', () => {
   const builtEngine = (brand: Brand) => callGzip('runtime-core.js', brand)
     + Math.max(...[...callGenerated.keys()].filter((n) => n.startsWith('runtime-i18n-')).map((n) => callGzip(n, brand)));
   const hex = (algorithm: 'sha256' | 'md5', bytes: Buffer, length: number) => createHash(algorithm).update(bytes).digest('hex').slice(0, length);
-  const callBuilds = new Map<Brand, { files: Record<string, string>; livekit: string; fonts: string }>();
+  const callBuilds = new Map<Brand, { files: Record<string, string>; packs?: string; livekit: string; fonts: string }>();
   const callBuild = (brand: Brand) => {
     if (!callBuilds.has(brand)) {
+      // The visitor languages' one hash, of every file's name and bytes.
+      const languages = callPackFiles(ROOT);
+      const whole = languages.map(([name, text]) => `${name}\n${transformWidgetAsset(name, Buffer.from(text, 'utf8'), brand)}`).join('');
       callBuilds.set(brand, {
+        ...(whole ? { packs: [hex('sha256', Buffer.from(whole, 'utf8'), 12), ...languages.map(([name]) => name.slice('runtime-i18n-'.length, -3))].join(' ') } : {}),
         files: Object.fromEntries(callFiles.map((f) => [f, f.replace(/\.(js|css)$/, `.${hex('sha256', shippedBytes(`${CALL_DIR}/${f}`, brand), 12)}.$1`)])),
         livekit: `/widget/vendor/livekit-client.umd.min.${hex('md5', readFileSync(resolve(ROOT, CHAT_DIR, 'vendor/livekit-client.umd.min.js')), 8)}.js`,
         fonts: `/widget/presentation-default-fonts.${hex('md5', shippedBytes(`${CHAT_DIR}/presentation-default-fonts.css`, brand), 8)}.css`,
@@ -585,9 +868,9 @@ describe('size budgets (minified as shipped, gzip level 5)', () => {
   };
   /** l.js with this build's names in it; `chat` replaces the chat build's two names. */
   const builtLoaderSource = (brand: Brand, chat?: { livekit: string; fonts: string }) => {
-    const { files, livekit, fonts } = callBuild(brand);
+    const { files, packs, livekit, fonts } = callBuild(brand);
     return transformWidgetAsset('l.js', readFileSync(resolve(ROOT, CALL_DIR, 'l.js')), brand, {
-      define: { __CALL_WIDGET_BUILD__: JSON.stringify(JSON.stringify({ files, livekit: chat?.livekit ?? livekit, fonts: chat?.fonts ?? fonts })) },
+      define: { __CALL_WIDGET_BUILD__: JSON.stringify(JSON.stringify({ files, ...(packs ? { packs } : {}), livekit: chat?.livekit ?? livekit, fonts: chat?.fonts ?? fonts })) },
     });
   };
   const builtLoader = (brand: Brand) => gzipSync(Buffer.from(builtLoaderSource(brand), 'utf8'), { level: 5 }).length;
@@ -620,6 +903,7 @@ describe('size budgets (minified as shipped, gzip level 5)', () => {
     for (const brand of CALL_BRANDS) expect(builtEngine(brand), `runtime-core.js + runtime-i18n (${brand})`).toBeLessThanOrEqual(BUDGETS.call.engine);
     expect(both(`${CALL_DIR}/runtime.js`)).toBeLessThanOrEqual(BUDGETS.call.engine);
     expect(both(`${CALL_DIR}/runtime.css`)).toBeLessThanOrEqual(BUDGETS.call.runtimeCss);
+    expect(both(`${CALL_DIR}/runtime-i18n-content.js`)).toBeLessThanOrEqual(BUDGETS.call.content);
   });
 
   for (const t of callTemplates) {

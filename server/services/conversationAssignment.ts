@@ -93,7 +93,9 @@ export async function checkAssignmentTarget(
  * Moves the conversation to `to` only while it is still with `from` (the
  * holder the caller saw). Returns the updated row, or `conflict` with the
  * holder now when somebody else moved it first. `extra`: other columns the
- * same write changes (the PATCH's status, priority, tags).
+ * same write changes (the PATCH's status, priority, tags). `unlessEnded`: only
+ * while the conversation is not closed either; one that is, still with `from`,
+ * answers `conflict` with `ended`.
  */
 export async function compareAndAssign(
   config: ServerConfig,
@@ -104,8 +106,9 @@ export async function compareAndAssign(
     to: string | null;
     extra?: Record<string, unknown>;
     columns?: string;
+    unlessEnded?: boolean;
   },
-): Promise<{ row: Record<string, unknown> } | { conflict: true; assignedTo: string | null } | { error: string }> {
+): Promise<{ row: Record<string, unknown> } | { conflict: true; assignedTo: string | null; ended?: true } | { error: string }> {
   const sb = getServiceClient(config);
   let q = sb
     .from('conversations')
@@ -113,6 +116,7 @@ export async function compareAndAssign(
     .eq('id', a.conversationId)
     .eq('workspace_id', a.workspaceId);
   q = a.from ? q.eq('assigned_to', a.from) : q.is('assigned_to', null);
+  if (a.unlessEnded) q = q.neq('status', 'closed');
   const { data, error } = await q
     .select(a.columns || 'id, workspace_id, status, priority, assigned_to, tags, updated_at')
     .maybeSingle();
@@ -120,11 +124,14 @@ export async function compareAndAssign(
   if (data) return { row: data as unknown as Record<string, unknown> };
   const { data: now } = await sb
     .from('conversations')
-    .select('assigned_to')
+    .select('assigned_to, status')
     .eq('id', a.conversationId)
     .eq('workspace_id', a.workspaceId)
     .maybeSingle();
-  return { conflict: true, assignedTo: (now as { assigned_to?: string | null } | null)?.assigned_to ?? null };
+  const found = now as { assigned_to?: string | null; status?: string | null } | null;
+  const assignedTo = found?.assigned_to ?? null;
+  const ended = a.unlessEnded === true && found?.status === 'closed' && assignedTo === a.from;
+  return { conflict: true, assignedTo, ...(ended ? { ended } : {}) };
 }
 
 /**

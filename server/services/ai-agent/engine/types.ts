@@ -16,6 +16,12 @@ export interface MaybeRunInput {
   /** The language the visitor's widget shows: followed when the message does not say its own. */
   shownLocale?: string | null;
   /**
+   * That language as the widget reported it, a pack language included
+   * (`shownLocale` knows the region's only). A hint, read only while the AI
+   * answers in more than those (docs/visitor-widget/P2E.md §3).
+   */
+  uiLanguage?: string | null;
+  /**
    * The visitor tapped the bot's /start and `question` is the greeting line
    * that stands for it: they asked nothing, so the question before it keeps
    * its own turn, and whatever they send next takes the greeting's place.
@@ -29,6 +35,8 @@ export interface MaybeRunInput {
     currentPageTitle?: string | null;
     referrer?: string | null;
     source?: string;
+    /** The product the page says it is of: a hint, read again from the store connected to that page (P4.md §6.3). */
+    productId?: string | null;
   } | null;
   /**
    * AI Proactive Nudge continuity — set only when this visitor message

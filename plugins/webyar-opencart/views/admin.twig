@@ -187,6 +187,10 @@
             <label class="wy-switch"><input type="hidden" name="module_webyar_reviews" value="0" form="wy-settings"><input type="checkbox" name="module_webyar_reviews" value="1" form="wy-settings"{{ reviews ? ' checked' : '' }}><span></span></label>
           </div>
           <div class="wy-row">
+            <div class="wy-row-text"><strong>{{ t.entry_cart|e }}</strong><span>{{ t.help_cart|e }}</span></div>
+            <label class="wy-switch"><input type="hidden" name="module_webyar_cart" value="0" form="wy-settings"><input type="checkbox" name="module_webyar_cart" value="1" form="wy-settings"{{ cart ? ' checked' : '' }}><span></span></label>
+          </div>
+          <div class="wy-row">
             <div class="wy-row-text"><strong>{{ t.entry_customer_scope|e }}</strong><span>{{ t.help_customer_scope|e }}</span>
               <select name="module_webyar_customer_scope" form="wy-settings" class="wy-select">
                 <option value="installation"{{ customer_scope == 'installation' ? ' selected' : '' }}>{{ t.text_scope_installation|e }}</option>

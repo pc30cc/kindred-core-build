@@ -1,3 +1,4 @@
+import { asciiDigits } from '../../../../shared/asciiDigits.js';
 import type { WhmcsPublicResource } from '../../../../shared/commerce/whmcs.js';
 import { lowerCaseText } from '../../../lib/lowerCase.js';
 /**
@@ -53,9 +54,7 @@ export type WhmcsIntent =
 // ── Normalisation ────────────────────────────────────────────────────────
 
 export function normalizeForIntent(input: string): string {
-  return lowerCaseText(input)
-    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
-    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+  return asciiDigits(lowerCaseText(input))
     .replace(/[يى]/g, 'ی')
     .replace(/ك/g, 'ک')
     // The marks over a letter, the «ٔ» of «دامنهٔ من» with them, whichever way it is typed.

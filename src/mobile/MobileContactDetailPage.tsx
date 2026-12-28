@@ -10,6 +10,7 @@ import { useContact, useContactConversations } from '@/hooks/useContacts';
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
 import { inboxAllowed } from '@/lib/inboxAccess';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
+import { FormAnswersCard } from '@/features/widgetForms/FormAnswersCard';
 import { getDisplayName, getCompanyFromMetadata, getLocalizedLocation, getUnconfirmedIdentifier } from '@/features/contacts/utils';
 import { formatDate, formatRelative } from '@/lib/date';
 import { isPlaceholderSubject } from '../../shared/conversationSubject';
@@ -111,6 +112,8 @@ export default function MobileContactDetailPage() {
               value={formatDate(contact.created_at)}
             />
           </MobileGroup>
+
+          {mayReadChats && !roleLoading && <FormAnswersCard workspaceId={contact.workspace_id} contactId={contact.id} className="mx-4 mt-4 rounded-2xl bg-card p-4 [&_dd]:text-[15px]/snug [&_dt]:text-[13px] [&_p]:text-[14px]/snug [&_time]:text-[12px]" />}
 
           {mayReadChats && <MobileGroup title={t('contacts.conversationHistory')}>
             {(conversations ?? []).length === 0 ? (

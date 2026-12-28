@@ -95,6 +95,7 @@ export async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): P
   const refusal = Object.keys(api.refuse).find((end) => path.endsWith(end));
   if (refusal) return json(api.refuse[refusal].body, api.refuse[refusal].status);
   if (path === '/api/plans') return json({ plans: PLANS });
+  if (path.endsWith('/effective')) return json({ modules: {}, channels: {}, limits: {}, features: {} });
   if (path === '/api/plugins/catalog') return json({ items: api.plugins });
   if (path === '/api/plugins/logs') return json({ items: api.logs });
 

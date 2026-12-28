@@ -46,6 +46,9 @@ export type BridgeAllowedProvider = typeof bridgeProviders[number] | typeof resp
 /** Only named third-party adapters may connect in the international app.
  * Discovery also records providers without a supported adapter. */
 export const internationalBridgeProviders = ['crisp', 'chatwoot', 'tawk-to', 'smartsupp', ...respokOnlyBridgeProviders] as const satisfies readonly BridgeAllowedProvider[];
+/** Browser-safe subset for displaying already validated international destinations. */
+export const internationalProviderDomains = ['crisp.chat', 'chatwoot.com', 'tawk.to', 'smartsupp.com', 'respok.app',
+  'livechat.com', 'livechatinc.com', 'text.com', 'tidio.com', 'tidio.co', 'jivochat.com', 'jivosite.com', 'jivo.ru', 'jivochat.de', 'jivochat.com.br', 'jivochat.es'] as const;
 const internationalDirectoryKeys = new Set<string>([
   ...internationalBridgeProviders, 'zendesk',
   'zoho-salesiq', 'intercom', 'liveagent', 'drift', 'freshchat', 'olark',

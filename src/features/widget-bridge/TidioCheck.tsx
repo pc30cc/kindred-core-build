@@ -1,6 +1,6 @@
 import { useTranslation } from '@/i18n';
 import { SHIPS_IRAN_KIT } from '../../../shared/buildBrand';
-import { isBridgeProviderSite } from '../../../shared/widgetBridgeTargets';
+import { internationalProviderDomains } from '../../../shared/widgetBridge';
 
 // Use only the site's HTTPS home page. Never forward a draft, path, token or referrer.
 function homePage(value: string) {
@@ -8,7 +8,8 @@ function homePage(value: string) {
   try {
     const url = new URL(value);
     const host = url.hostname;
-    if (url.username || url.password || url.port || isBridgeProviderSite(url.href) ||
+    if (url.username || url.password || url.port ||
+        internationalProviderDomains.some(domain => host === domain || host.endsWith('.' + domain)) ||
         /(?:^|\.)tidiochat\.com$/.test(host) || host.length > 253 ||
         !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host) ||
         /\.(?:localhost|local|internal|lan|home|arpa|onion|test|invalid|example)$/.test(host)) return null;

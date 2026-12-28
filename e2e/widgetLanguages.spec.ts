@@ -92,7 +92,7 @@ for (const template of TEMPLATES) {
           if (view === 'languages') await expect(s.page.locator('gs-widget .gs-lang-list')).toBeVisible();
           // The panel, and what stands beside it over the page.
           for (const frame of ['.panel', ...beside]) {
-            cut.push(...(await cutWords(s.page, view, ['gs-widget', frame])).filter((c) => !OWN_TEXT.test(c.text) && !DESIGNED(view, c.what))
+            cut.push(...(await cutWords(s.page, view, ['gs-widget', frame])).filter((c) => !OWN_TEXT.test(c.text))
               .map(({ text, over, what }) => ({ lang: id, where: `${view} · ${width}`, text, over, what })));
           }
         });

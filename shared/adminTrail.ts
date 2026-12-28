@@ -223,6 +223,8 @@ export const NOT_A_CHANGE: ReadonlySet<string> = new Set([
   'POST /api/admin/notifications/test-ring',
   'POST /api/admin/widget/test-url',
   'POST /api/admin/widget-bridge/contacts/:id/check',
+  'POST /api/admin/widget-bridge/previews',
+  'DELETE /api/admin/widget-bridge/previews/:id',
   'POST /api/admin/calls/livekit/test',
   'POST /api/admin/calls/recordings/:id/playback-token',
   'POST /api/admin/map-geo/test-resolve',

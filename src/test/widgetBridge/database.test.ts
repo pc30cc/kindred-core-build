@@ -859,6 +859,60 @@ describe('imported directory lists', () => {
 });
 
 describe('the inbox list', () => {
+  it.each(['sent', 'uncertain', 'failed'] as const)(
+    'discards a scoped Respok browser session after %s without discarding its audit or another conversation',
+    async delivery => {
+      vi.stubEnv('WIDGET_BRIDGE_APP_ID', 'respok');
+      await request(app).put(api('/settings')).send({ enabled: true, identity, allowedProviders: ['crisp'] }).expect(200);
+      await db.exec(`INSERT INTO widget_bridge_directory_sites(app_id,list_key,list_label,domain,url)
+        VALUES ('respok','crisp','Crisp','private.example.com','https://private.example.com/')`);
+      // Seed synthetic visit results in PGlite only. No adapter or browser is involved.
+      const visit = async (host: string, discard: boolean, result: typeof delivery) => {
+        const id = randomUUID();
+        const url = 'https://' + host + '.example.com/';
+        await request(app).post(api('/batches')).send({ clientBatchId: id, urls: [url], provider: 'crisp', body: 'Fixture' }).expect(202);
+        if (discard) await db.query('UPDATE widget_bridge_batches SET discard_session=true WHERE id=$1', [id]);
+        const contact = (await store().claim())!;
+        expect(contact.url).toBe(url);
+        await db.query('UPDATE widget_bridge_contacts SET session_envelope=$1 WHERE id=$2', [{ ciphertext: host }, contact.id]);
+        if (result !== 'failed') {
+          const message = (await store().next(contact))!;
+          await store().finish(contact, message, result, result === 'uncertain' ? 'send_not_confirmed' : null);
+        }
+        // On an early failure, the result is recorded by release itself.
+        await store().release(contact, result === 'failed' ? 'widget_offline' : null);
+        await store().reap();
+        return id;
+      };
+      await visit('kept', false, 'sent');
+      const privateBatch = await visit('private', true, delivery);
+      const audit = await db.query(`SELECT c.url, c.session_envelope, m.delivery
+        FROM widget_bridge_contacts c JOIN widget_bridge_messages m ON m.contact_id=c.id ORDER BY c.url`);
+      expect(audit.rows).toEqual([
+        { url: 'https://kept.example.com/', session_envelope: { ciphertext: 'kept' }, delivery: 'sent' },
+        { url: 'https://private.example.com/', session_envelope: null, delivery },
+      ]);
+      const inbox = (await request(app).get(api('/inbox')).expect(200)).body;
+      expect(inbox.counts).toEqual({ all: 1, replied: 0, unanswered: 1, clicked: 0, ai: 0 });
+      expect(inbox.sites).toMatchObject([{ url: 'https://kept.example.com/', sent: 1 }]);
+      expect((await request(app).get(api('/inbox?q=private')).expect(200)).body.sites).toEqual([]);
+      expect((await request(app).get(api('/batches/' + privateBatch)).expect(200)).body.items)
+        .toMatchObject([{ url: 'https://private.example.com/', delivery }]);
+      expect((await request(app).get(api('/directory/crisp')).expect(200)).body.sites)
+        .toMatchObject([{ domain: 'private.example.com', last_delivery: delivery }]);
+      // A separate conversation on this domain must not inherit this batch's policy.
+      const separate = randomUUID();
+      await db.query(`INSERT INTO widget_bridge_messages (contact_id,direction,body,delivery,dedupe_key)
+        SELECT id,'outbound','Independent fixture','sent',$1 FROM widget_bridge_contacts WHERE url='https://private.example.com/'`, [separate]);
+      await db.query(`UPDATE widget_bridge_contacts SET lease_owner=$1, lease_until=now()+interval '30 seconds',
+        session_envelope=$2 WHERE url='https://private.example.com/'`, [randomUUID(),{ciphertext:'independent'}]);
+      await db.exec("UPDATE widget_bridge_contacts SET lease_owner=NULL,lease_until=NULL WHERE url='https://private.example.com/'");
+      expect((await db.query("SELECT session_envelope FROM widget_bridge_contacts WHERE url='https://private.example.com/'")).rows)
+        .toEqual([{session_envelope:{ciphertext:'independent'}}]);
+      expect((await request(app).get(api('/inbox?q=private')).expect(200)).body.sites)
+        .toMatchObject([{sent:1, uncertain:0, last_body:'Independent fixture'}]);
+    },
+  );
   it('lists only messaged sites, newest activity first, with exact send and reply times', async () => {
     await request(app).put(api('/settings')).send({ enabled: true, identity }).expect(200);
     const urls = ['https://sent.ir/', 'https://replied.ir/', 'https://queued.ir/', 'https://failed.ir/', 'https://unknown.ir/'];

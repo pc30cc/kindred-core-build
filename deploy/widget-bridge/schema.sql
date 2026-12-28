@@ -302,3 +302,39 @@ CREATE INDEX IF NOT EXISTS widget_bridge_preview_queue ON widget_bridge_previews
 ALTER TABLE widget_bridge_previews ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON widget_bridge_previews FROM PUBLIC;
 COMMIT;
+
+-- Optional Respok batch privacy. This affects browser state and inbox
+-- membership only. Message outcomes remain available for audit and deduplication.
+BEGIN;
+ALTER TABLE widget_bridge_batches ADD COLUMN IF NOT EXISTS discard_session boolean NOT NULL DEFAULT false;
+
+-- Erase the encrypted browser state on release, including expired leases
+-- recovered by the worker. Keep it during an active visit for crash recovery.
+-- A release may precede the final message update within the same statement.
+CREATE OR REPLACE FUNCTION public.widget_bridge_forget_batch_session()
+RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $privacy$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM public.widget_bridge_messages m
+    JOIN public.widget_bridge_batches b ON b.id=m.batch_id
+    WHERE m.contact_id=NEW.id AND m.direction='outbound' AND b.discard_session
+      AND b.app_id=NEW.app_id AND b.owner_id=NEW.owner_id AND b.workspace_id=NEW.workspace_id
+      AND (NEW.check_requested_at IS NULL OR NEW.check_requested_at<b.created_at)
+      AND NOT EXISTS (
+        SELECT 1 FROM public.widget_bridge_messages other
+        WHERE other.contact_id=NEW.id AND other.batch_id IS DISTINCT FROM b.id
+          AND (other.created_at>=b.created_at OR other.delivery NOT IN ('cancelled','failed'))
+      )
+  ) THEN
+    NEW.session_envelope := NULL;
+  END IF;
+  RETURN NEW;
+END;
+$privacy$;
+REVOKE ALL ON FUNCTION public.widget_bridge_forget_batch_session() FROM PUBLIC;
+CREATE OR REPLACE TRIGGER widget_bridge_forget_batch_session
+  BEFORE UPDATE OF lease_owner,status ON public.widget_bridge_contacts
+  FOR EACH ROW WHEN (NEW.app_id='respok' AND NEW.session_envelope IS NOT NULL
+    AND OLD.lease_owner IS NOT NULL AND (NEW.lease_owner IS NULL OR NEW.lease_until<=now()))
+  EXECUTE FUNCTION public.widget_bridge_forget_batch_session();
+COMMIT;

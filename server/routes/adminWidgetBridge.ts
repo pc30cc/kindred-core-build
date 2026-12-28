@@ -420,7 +420,13 @@ adminWidgetBridgeRouter.get('/inbox', handle(async (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
   const offset = Number(req.query.offset ?? 0);
   if (!filter || q.length > 100 || !Number.isInteger(offset) || offset < 0 || offset > 100000) { res.status(400).json({ error: 'invalid_cursor' }); return; }
-  const sites = `WITH s AS (
+  // Archive only this campaign's entries. Keep unrelated conversations at
+  // the same site, and keep outcomes in campaign history and discovery.
+  const archived = isRespok(res) ? `archived AS (
+    SELECT id FROM widget_bridge_batches WHERE app_id=$1 AND owner_id=$2 AND workspace_id=$3 AND discard_session
+  ),` : '';
+  const inInbox = archived ? 'AND NOT EXISTS (SELECT 1 FROM archived a WHERE a.id=m.batch_id)' : '';
+  const sites = `WITH ${archived} s AS (
     SELECT c.id,c.name,c.url,c.enabled,c.deleting,c.last_error,c.ai_replied_at,c.ai_reply_label,
       o.first_sent_at,o.last_sent_at,o.sent::int,o.uncertain::int,i.replies::int,i.last_reply_at,
       l.direction AS last_direction,l.body AS last_body,l.delivery AS last_delivery,l.created_at AS last_at,
@@ -428,15 +434,15 @@ adminWidgetBridgeRouter.get('/inbox', handle(async (req, res) => {
     FROM widget_bridge_contacts c
     CROSS JOIN LATERAL (SELECT min(COALESCE(m.delivered_at,m.created_at)) AS first_sent_at,max(COALESCE(m.delivered_at,m.created_at)) AS last_sent_at,
         count(*) FILTER (WHERE m.delivery='sent') AS sent,count(*) FILTER (WHERE m.delivery='uncertain') AS uncertain
-      FROM widget_bridge_messages m WHERE m.contact_id=c.id AND m.direction='outbound' AND m.delivery IN ('sent','uncertain')) o
+      FROM widget_bridge_messages m WHERE m.contact_id=c.id AND m.direction='outbound' AND m.delivery IN ('sent','uncertain') ${inInbox}) o
     CROSS JOIN LATERAL (SELECT count(*) AS replies,max(m.created_at) AS last_reply_at
       FROM widget_bridge_messages m WHERE m.contact_id=c.id AND m.direction='inbound') i
     CROSS JOIN LATERAL (SELECT m.direction,left(m.body,160) AS body,m.delivery,COALESCE(m.delivered_at,m.created_at) AS created_at
-      FROM widget_bridge_messages m WHERE m.contact_id=c.id AND (m.direction='inbound' OR m.delivery IN ('sent','uncertain'))
+      FROM widget_bridge_messages m WHERE m.contact_id=c.id AND (m.direction='inbound' OR m.delivery IN ('sent','uncertain')) ${inInbox}
       ORDER BY COALESCE(m.delivered_at,m.created_at) DESC,m.id DESC LIMIT 1) l
     CROSS JOIN LATERAL (SELECT COALESCE(sum(k.clicks),0) AS clicks,min(k.first_click_at) AS first_click_at
       FROM widget_bridge_messages m JOIN widget_bridge_links k ON k.batch_id=m.batch_id AND k.batch_position=m.batch_position
-      WHERE m.contact_id=c.id AND m.batch_id IS NOT NULL) k
+      WHERE m.contact_id=c.id AND m.batch_id IS NOT NULL ${inInbox}) k
     WHERE c.app_id=$1 AND c.owner_id=$2 AND c.workspace_id=$3 AND NOT c.deleting
   )`;
   const [list, counts] = await Promise.all([

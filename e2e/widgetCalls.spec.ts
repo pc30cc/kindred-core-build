@@ -393,6 +393,8 @@ test('the operator would like to see the visitor\'s screen: a question over the 
     await s.room((room) => room.stopNatively());
     await expect(bar).toBeHidden();
     await expect.poll(() => s.own.calls('POST', /^\/screen-share\/stop$/).map((c) => (c.body as { reason: string }).reason)).toEqual(['source_ended']);
+    // The right goes with that stop, a moment later: a share begun before it does would be taken back with it.
+    await expect.poll(() => s.room((room) => room.mayShow())).toBe(false);
     // Answered with the keyboard, and stopped with it: the bar goes, and the keyboard stands at the call's own button to share.
     const start = s.chat('[data-gs-share] [data-share-start]');
     for (const answer of ['decline', 'accept', 'stop']) {

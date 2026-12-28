@@ -45,6 +45,8 @@ export interface RoomControls {
   hide(): void;
   /** The room service gives the visitor the right to publish a screen, or takes it back. */
   right(given: boolean): void;
+  /** Whether the visitor has it now. */
+  mayShow(): boolean;
   /** The operator would like to see the visitor's screen. */
   ask(): void;
   /** The room is being recorded, or not any more. */
@@ -185,6 +187,7 @@ function installRoom(init: { video: boolean; picks: ScreenPick }): void {
     },
     stopNatively() { for (const { track } of shown()) { track.stop(); track.mediaStreamTrack.dispatchEvent(new Event('ended')); } },
     asked: [],
+    mayShow: () => room.localParticipant.permissions.canPublishSources.includes(3),
     screens: () => ({ captured: captures.filter((t) => t.readyState === 'live').length, shown: shown().length }),
     attached,
   };

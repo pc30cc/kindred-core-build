@@ -8,6 +8,7 @@
  *
  * Send only: replies are read by the team on that site, so receive() is empty.
  */
+import { prepareRespokTawk, type WidgetVisitOptions } from './respokTawk.js';
 import type { Frame, Locator, Page } from '@playwright/test';
 import type { BridgeIdentity } from '../../shared/widgetBridge.js';
 import { goftinoFieldValue, pickDepartments, pressCovered, type BridgeAdapter } from './adapters.js';
@@ -101,7 +102,8 @@ export class FrameWidgetAdapter implements BridgeAdapter {
   private composer: Locator | undefined;
   /** A first form that asks for the message itself: it leaves with the form. */
   private messageForm: { field: Locator; submit: Locator } | undefined;
-  constructor(private readonly page: Page, private readonly kind: FrameWidgetProvider) {}
+  constructor(private readonly page: Page, private readonly kind: FrameWidgetProvider,
+    private readonly options: WidgetVisitOptions = {}) {}
 
   private async open() {
     await this.page.evaluate(kind => {
@@ -144,6 +146,10 @@ export class FrameWidgetAdapter implements BridgeAdapter {
 
   async prepare(identity: BridgeIdentity) {
     if (this.composer || this.messageForm) return;
+    if (this.kind === 'tawk-to' && this.options.respok) {
+      this.composer = await prepareRespokTawk(this.page, identity, this.options);
+      return;
+    }
     const { frame: holds, composer } = widgets[this.kind];
     await this.identify(identity);
     let submitted = false;

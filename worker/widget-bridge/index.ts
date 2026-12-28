@@ -26,7 +26,8 @@ export const DATABASE_WAIT_MS = 2 * 60_000;
 const LEASE_WAIT_MS = 30_000;
 
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-const SAFE_ERRORS = new Set(['unsupported_widget','widget_not_found','ambiguous_widget','identity_required',
+const SAFE_ERRORS = new Set(['tawk_offline','widget_provider_mismatch','widget_load_timeout','manual_action_required','prechat_incomplete',
+  'unsupported_widget','widget_not_found','ambiguous_widget','identity_required',
   'composer_unavailable','send_unavailable','connection_stopped','provider_not_allowed','provider_site_blocked','message_too_long','widget_offline','widget_disabled','verification_required']);
 const safeError = (err: unknown, contactId?: string) => {
   if (err instanceof Error && SAFE_ERRORS.has(err.message)) return err.message;
@@ -198,8 +199,15 @@ export async function startWidgetBridgeWorker() {
           catch (err) { guard(); throw err; }
           guard();
           live.mark('connecting');
-          const adapter = new SessionRelay(await makeAdapter(page, contact.provider, contact.selectors, contact.allowed_providers), guard);
+          const provider = config.appId === 'respok' ? await store.visitProvider(contact) : contact.provider;
+          const adapter = new SessionRelay(await makeAdapter(page, provider, contact.selectors, contact.allowed_providers,
+            { respok: config.appId === 'respok', beforeAction: async () => {
+              guard();
+              if (stopped || stopping || provider !== await store.visitProvider(contact)) throw new Error('connection_stopped');
+              guard();
+            } }), guard);
           guard();
+          if (config.appId === 'respok') live.mark('filling');
           await adapter.prepare(contact.identity);
           const persist = async () => {
             guard();

@@ -6,6 +6,7 @@ import { AiReplyPanel } from './AiReplyPanel';
 import { SiteListsPanel } from './SiteListsPanel';
 import { DirectoryPanel } from './DirectoryPanel';
 import type { BridgeBatchDraft } from '../../../shared/widgetBridge';
+import { SingleSitePanel, type SingleSiteDraft } from './SingleSitePanel';
 import { BatchPanel } from './BatchPanel';
 import { LivePanel } from './LivePanel';
 import { RoutePanel } from './RoutePanel';
@@ -48,7 +49,14 @@ export function WidgetBridgeSettingsPanel({ workspaceId, slug }: { workspaceId: 
   const [followup, setFollowup] = useState<BridgeBatchDraft | null>(null);
   const [advanced, setAdvanced] = useState(false);
   const [tab, setTab] = useState<string | null>(null);
-  const prepareDraft = (draft: BridgeBatchDraft) => { setFollowup(draft); setTab('send'); };
+  const [single, setSingle] = useState<SingleSiteDraft | null>(null);
+  const controls = useRef<HTMLDivElement>(null);
+  const viewer = useRef<HTMLDivElement>(null);
+  const showBatches = () => { setSingle(null); setTab('send'); };
+  const prepareDraft = (draft: BridgeBatchDraft) => { setFollowup(draft); showBatches(); };
+  useEffect(() => {
+    if (single && tab === 'send') controls.current?.scrollIntoView?.({ block: 'start' });
+  }, [single, tab]);
   useEffect(() => {
     if (settings.data && !dirty) setForm({
       enabled: settings.data.settings.enabled,
@@ -108,16 +116,29 @@ export function WidgetBridgeSettingsPanel({ workspaceId, slug }: { workspaceId: 
       </TabsList>
       {/* Every tab stays mounted (forceMount), so drafts survive switching tabs. */}
       <TabsContent value="lists" forceMount className="mt-4 space-y-6 data-[state=inactive]:hidden">
-        <DirectoryPanel workspaceId={workspaceId} onPrepare={prepareDraft} onStarted={() => setTab('send')} />
+        <DirectoryPanel workspaceId={workspaceId} onPrepare={prepareDraft} onStarted={showBatches}
+          onReview={SHIPS_IRAN_KIT ? undefined : draft => { setSingle(draft); setTab('send'); }} />
         <SiteListsPanel workspaceId={workspaceId} onPrepare={prepareDraft} />
         <AiReplyPanel workspaceId={workspaceId} onPrepare={urls => prepareDraft({ urls })} />
       </TabsContent>
       <TabsContent value="send" forceMount className="mt-4 grid gap-6 data-[state=inactive]:hidden xl:grid-cols-2">
-        <div className="space-y-6">
-          <RoutePanel workspaceId={workspaceId} />
-          <BatchPanel followup={followup} workspaceId={workspaceId} enabled={!dirty && !!settings.data?.settings.enabled && form.allowedProviders.length>0} />
+        <div ref={controls} className="min-w-0 scroll-mt-20 space-y-4">
+          {!SHIPS_IRAN_KIT && single && <>
+            <SingleSitePanel key={single.provider + single.url} workspaceId={workspaceId} draft={single}
+              settings={settings.data.settings} dirty={dirty} onSettings={() => setTab('settings')}
+              onBack={() => { setSingle(null); setTab('lists'); }}
+              onWatch={() => viewer.current?.scrollIntoView?.({ block: 'nearest' })} />
+            <Button type="button" variant="ghost" size="sm" onClick={showBatches}>{t('widgetBridge.single.history')}</Button>
+          </>}
+          <div hidden={!!single} className="space-y-6">
+            {!SHIPS_IRAN_KIT && <Button type="button" variant="outline" onClick={() => setTab('lists')}>{t('widgetBridge.single.choose')}</Button>}
+            <RoutePanel workspaceId={workspaceId} />
+            <BatchPanel followup={followup} workspaceId={workspaceId} enabled={!dirty && !!settings.data?.settings.enabled && form.allowedProviders.length>0} />
+          </div>
         </div>
-        <LivePanel workspaceId={workspaceId} active={current === 'send'} />
+        <div ref={viewer} className={SHIPS_IRAN_KIT ? 'contents' : 'min-w-0 scroll-mt-20 self-start xl:sticky xl:top-20'}>
+          <LivePanel workspaceId={workspaceId} active={current === 'send'} />
+        </div>
       </TabsContent>
       <TabsContent value="sites" forceMount className="mt-4 space-y-6 data-[state=inactive]:hidden">
         <form className="space-y-4 rounded-xl border p-5" onSubmit={event => { event.preventDefault(); create.mutate(); }}>
@@ -201,6 +222,7 @@ export function WidgetBridgeSettingsPanel({ workspaceId, slug }: { workspaceId: 
           <p className="mt-3 text-sm text-muted-foreground">{t('widgetBridge.pacing.help')}</p>
           <p className="mt-3 text-xs text-muted-foreground">{t('widgetBridge.settingsChangeNotice')}</p>
           <Button className="mt-4" disabled={save.isPending || !form.identity.name.trim() || !Number.isInteger(form.roundSize) || form.roundSize<1 || form.roundSize>50 || !Number.isInteger(form.intervalSeconds) || form.intervalSeconds<0 || form.intervalSeconds>3600} onClick={() => save.mutate(form)}>{t('widgetBridge.save')}</Button>
+          {single && <Button type="button" variant="outline" className="ms-2 mt-4" onClick={() => setTab('send')}>{t('widgetBridge.single.back')}</Button>}
           {save.isSuccess && !dirty && <p role="status" className="mt-2 text-sm text-success">{t('widgetBridge.saved')}</p>}
           {save.error && <BridgeErrorNotice error={save.error} />}
         </div>

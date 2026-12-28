@@ -6,9 +6,11 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { randomUuid } from '@/lib/uuid';
 import { bridgeRequest } from './api';
+import { SHIPS_IRAN_KIT } from '../../../shared/buildBrand';
 import { bridgeProviders } from './providers';
 import { type BridgeBatchDraft, type BridgeProvider, type BridgeBatch, type BridgeBatchItem } from '../../../shared/widgetBridge';
 import { bridgeProviderLabel } from './providerLabel';
+import { deliveryReason } from './deliveryReason';
 
 export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: string; enabled: boolean; followup?: BridgeBatchDraft | null }) {
   const { t } = useTranslation();
@@ -19,6 +21,8 @@ export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: st
   const [body, setBody] = useState('');
   const [auto, setAuto] = useState(true);
   const [selected, setSelected] = useState<string | null>(null);
+  const [failuresOnly, setFailuresOnly] = useState(false);
+  const selectBatch = (id: string, failed = false) => { setSelected(id); setFailuresOnly(failed); };
   const requestId = useRef<string | null>(null);
   useEffect(() => { if (followup) { setSites(followup.urls.join('\n')); setProvider(followup.provider || 'auto'); if (followup.body) setBody(followup.body); requestId.current = null; } }, [followup]);
   const urls = [...new Set(sites.split(/\r?\n/).map(url => url.trim()).filter(Boolean).map(url => {
@@ -31,11 +35,13 @@ export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: st
   const items = useInfiniteQuery({ queryKey: [...queryKey, selected], enabled: !!selected, initialPageParam: 0,
     queryFn: ({ pageParam }) => bridgeRequest<{ items: BridgeBatchItem[]; hasMore?: boolean }>(workspaceId, `/batches/${selected}?offset=${pageParam}`),
     getNextPageParam: last => last.hasMore && last.items.length ? last.items[last.items.length - 1].position : undefined, refetchInterval: 5000 });
+  const rows = items.data?.pages.flatMap(page => page.items) ?? [];
+  const visibleRows = failuresOnly ? rows.filter(item => item.delivery === 'failed') : rows;
   const invalidate = () => { void qc.invalidateQueries({ queryKey }); void qc.invalidateQueries({ queryKey: ['widget-bridge-contacts'] }); };
   const start = useMutation({ mutationFn: () => {
     requestId.current ||= randomUuid();
     return bridgeRequest<{ batch: { id: string } }>(workspaceId, '/batches', 'POST', { urls, body, ...(provider === 'auto' ? {} : { provider }), ...(auto ? { auto } : {}), clientBatchId: requestId.current });
-  }, onSuccess: result => { setSelected(result.batch.id); setSites(''); requestId.current = null; invalidate(); } });
+  }, onSuccess: result => { selectBatch(result.batch.id); setSites(''); requestId.current = null; invalidate(); } });
   const stop = useMutation({ mutationFn: (id: string) => bridgeRequest(workspaceId, `/batches/${id}`, 'DELETE'), onSuccess: invalidate });
   const resume = useMutation({ mutationFn: ({ batch, auto: all }: { batch: BridgeBatch; auto?: boolean }) => bridgeRequest(workspaceId, `/batches/${batch.id}/continue`, 'POST',
     { reviewVersion: batch.review_version, ...(all ? { auto: true } : {}) }), onSuccess: invalidate });
@@ -68,13 +74,17 @@ export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: st
     <Button disabled={!enabled || active || start.isPending || !urls.length || urls.length>500 || !body.trim()}
       onClick={() => start.mutate()}>{t('widgetBridge.batch.start')}</Button>
     {active && <p className="text-sm text-muted-foreground">{t('widgetBridge.batch.activeNotice')}</p>}
-    {error && <p role="alert" className="text-sm text-destructive">{t('widgetBridge.batch.error')}</p>}
+    {error && <p role="alert" className="text-sm text-destructive">{t(!SHIPS_IRAN_KIT && (items.error || batches.error || stop.error) ? 'widgetBridge.outcomes.readError' : 'widgetBridge.batch.error')}</p>}
     <div className="space-y-3">
       {batches.data?.batches.map(batch => <div key={batch.id} className="rounded-lg border p-3">
         <div className="flex flex-wrap items-center gap-3">
-          <Button variant="ghost" className="max-w-full truncate" onClick={() => setSelected(batch.id)}>{batch.body.slice(0,60)}</Button>
+          <Button variant="ghost" className="max-w-full truncate" onClick={() => selectBatch(batch.id)}>{batch.body.slice(0,60)}</Button>
           <span className="text-sm">{t(`widgetBridge.batch.${batch.status}`)}</span>
-          {batch.round_size >= batch.total && <span className="rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary">{t('widgetBridge.batch.auto')}</span>}
+          {batch.round_size >= batch.total && <span className="rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary">{t(!SHIPS_IRAN_KIT && batch.total === 1 ? 'widgetBridge.single.title' : 'widgetBridge.batch.auto')}</span>}
+          {!SHIPS_IRAN_KIT && batch.failed > 0 && <Button type="button" size="sm" variant="outline"
+            onClick={() => selectBatch(batch.id, !(selected === batch.id && failuresOnly))}>
+            {t(selected === batch.id && failuresOnly ? 'widgetBridge.outcomes.showAll' : 'widgetBridge.outcomes.showFailures')}
+          </Button>}
           {batch.status==='paused' && <Button disabled={resume.isPending || !enabled} onClick={() => resume.mutate({ batch, auto: true })}>{t('widgetBridge.batch.continueAuto')}</Button>}
           {batch.status==='paused' && batch.round_size < batch.total && <Button variant="outline" disabled={resume.isPending || !enabled} onClick={() => resume.mutate({ batch })}>{t('widgetBridge.pacing.continue')}</Button>}
           {(batch.status==='running' || batch.status==='paused') && <Button variant="destructive" disabled={stop.isPending} onClick={() => stop.mutate(batch.id)}>{t('widgetBridge.batch.stop')}</Button>}
@@ -84,13 +94,19 @@ export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: st
         <p className="text-xs text-muted-foreground">{t('widgetBridge.batch.count')}: {batch.total} · {t('widgetBridge.delivery.sent')}: {batch.sent} · {t('widgetBridge.delivery.queued')}: {batch.pending} · {t('widgetBridge.delivery.failed')}: {batch.failed} · {t('widgetBridge.delivery.uncertain')}: {batch.uncertain} · {t('widgetBridge.batch.skipped')}: {batch.skipped} · {t('widgetBridge.batch.clicked')}: {batch.clicked ?? 0}</p>
       </div>)}
     </div>
-    {selected && <div className="max-h-80 overflow-auto rounded-lg border">
-      {items.data?.pages.flatMap(page => page.items).map(item => <div key={item.position} className="flex flex-wrap justify-between gap-2 border-b p-3 text-xs">
-        <span dir="ltr" data-latin-digits>{item.position}. {item.url}</span>
-        <span>{t((item.delivery==='skipped' ? 'widgetBridge.batch.skipped' : `widgetBridge.delivery.${item.delivery}`) as TranslationKey)}</span>
-        {(item.clicks ?? 0)>0 && <span className="rounded bg-emerald-100 px-1.5 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">{t('widgetBridge.inbox.clicked')} · <span dir="ltr" data-latin-digits>{item.clicks}</span></span>}
-        {item.error && <span>{t('widgetBridge.batch.review')}</span>}
-      </div>)}
+    {selected && <div key={selected} className="max-h-80 overflow-auto rounded-lg border">
+      {failuresOnly && <p role="status" className="sticky top-0 border-b bg-background p-3 text-xs font-medium">
+        {items.isPending ? t('widgetBridge.loading') : t('widgetBridge.outcomes.loaded', { count: visibleRows.length, total: rows.length })}
+      </p>}
+      {visibleRows.map(item => {
+        const reason = SHIPS_IRAN_KIT ? (item.error ? 'widgetBridge.batch.review' : null) : deliveryReason(item);
+        return <div key={item.position} className="flex flex-wrap justify-between gap-2 border-b p-3 text-xs">
+          <span dir="ltr" data-latin-digits className="break-all">{item.position}. {item.url}</span>
+          <span>{t((item.delivery==='skipped' ? 'widgetBridge.batch.skipped' : `widgetBridge.delivery.${item.delivery}`) as TranslationKey)}</span>
+          {(item.clicks ?? 0)>0 && <span className="rounded bg-emerald-100 px-1.5 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">{t('widgetBridge.inbox.clicked')} · <span dir="ltr" data-latin-digits>{item.clicks}</span></span>}
+          {reason && <span className="basis-full text-muted-foreground">{t(reason)}</span>}
+        </div>;
+      })}
       {items.hasNextPage && <div className="p-2 text-center"><Button variant="ghost" disabled={items.isFetchingNextPage} onClick={() => void items.fetchNextPage()}>{t('widgetBridge.batch.more')}</Button></div>}
     </div>}
   </section>;

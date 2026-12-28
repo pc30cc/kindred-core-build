@@ -8,14 +8,15 @@ import { Label } from '@/components/ui/label';
 import { randomUuid } from '@/lib/uuid';
 import { bridgeRequest } from './api';
 import { SHIPS_IRAN_KIT } from '../../../shared/buildBrand';
-import { isInternationalBridgeDirectory, bridgeDirectoryFilters, type BridgeBatchDraft, type BridgeDirectoryFilter, type BridgeDirectoryList, type BridgeDirectorySite } from '../../../shared/widgetBridge';
+import type { SingleSiteDraft } from './SingleSitePanel';
+import { isInternationalBridgeProvider, isInternationalBridgeDirectory, bridgeDirectoryFilters, type BridgeBatchDraft, type BridgeDirectoryFilter, type BridgeDirectoryList, type BridgeDirectorySite } from '../../../shared/widgetBridge';
 
 /**
  * Imported directories (e.g. Enamad), one list per widget found on each site,
  * with each site's send state in this workspace. Reading never sends: the
  * prepare button only fills the batch draft, which the Super Admin starts.
  */
-export function DirectoryPanel({ workspaceId, onPrepare, onStarted }: { workspaceId: string; onPrepare: (draft: BridgeBatchDraft) => void; onStarted?: () => void }) {
+export function DirectoryPanel({ workspaceId, onPrepare, onStarted, onReview }: { workspaceId: string; onPrepare: (draft: BridgeBatchDraft) => void; onStarted?: () => void; onReview?: (draft: SingleSiteDraft) => void }) {
   const { t, locale } = useTranslation();
   const { user } = useAuth();
   const lists = useQuery({
@@ -73,6 +74,8 @@ export function DirectoryPanel({ workspaceId, onPrepare, onStarted }: { workspac
   });
   const number = (value: number) => value.toLocaleString(locale);
   const rows = sites.data?.pages.flatMap(page => page.sites) || [];
+  const provider = list?.provider;
+  const singleProvider = !SHIPS_IRAN_KIT && provider && isInternationalBridgeProvider(provider) ? provider : null;
   const stateOf = (site: BridgeDirectorySite): TranslationKey => site.replied ? 'widgetBridge.directory.replied'
     : site.last_delivery ? `widgetBridge.delivery.${site.last_delivery}` as TranslationKey : 'widgetBridge.directory.new';
   return <section className="space-y-4 rounded-xl border p-5">
@@ -98,12 +101,17 @@ export function DirectoryPanel({ workspaceId, onPrepare, onStarted }: { workspac
       <p className="text-sm">{t('widgetBridge.directory.total')}: {number(list.total)} · {t('widgetBridge.directory.messaged')}: {number(list.messaged)} · {t('widgetBridge.directory.filters.new')}: {number(list.total - list.messaged)} · {t('widgetBridge.directory.failed')}: {number(list.failed ?? 0)}</p>
       <div className="space-y-2"><Label htmlFor="bridge-directory-search">{t('widgetBridge.directory.search')}</Label>
         <Input id="bridge-directory-search" dir="ltr" data-latin-digits value={search} maxLength={100} onChange={event => setSearch(event.target.value)} /></div>
+      {!SHIPS_IRAN_KIT && !list.provider && <p className="text-sm text-muted-foreground">{t('widgetBridge.directory.noAdapter')}</p>}
       <div className="max-h-96 overflow-auto rounded-lg border">
         {rows.map(site => <div key={site.domain} className="flex flex-wrap items-center justify-between gap-2 border-b p-3 text-sm">
-          <span dir="ltr" data-latin-digits className="truncate">{site.domain}</span>
+          <span dir="ltr" data-latin-digits className="min-w-0 flex-1 basis-32 truncate" title={site.domain}>{site.domain}</span>
           <span className="text-xs text-muted-foreground">{t(stateOf(site))}
             {site.clicks>0 && <> · <span className="text-emerald-700 dark:text-emerald-300">{t('widgetBridge.directory.clicked')}</span></>}
             {site.last_message_at && <> · <span dir="ltr" data-latin-digits>{new Date(site.last_message_at).toLocaleString(locale)}</span></>}</span>
+          {singleProvider && onReview && <Button type="button" size="sm" variant="outline" disabled={send.isPending}
+            onClick={() => onReview({ url: site.url, provider: singleProvider, body })}>
+            {t('widgetBridge.single.review')}<span className="sr-only"> {site.domain}</span>
+          </Button>}
         </div>)}
         {sites.data && !rows.length && <p className="p-3 text-sm text-muted-foreground">{t('widgetBridge.directory.none')}</p>}
       </div>
@@ -135,7 +143,7 @@ export function DirectoryPanel({ workspaceId, onPrepare, onStarted }: { workspac
             onChange={event => setCount(Number(event.target.value))} /></div>
         <Button variant="outline" disabled={prepare.isPending || bodyDirty || !Number.isInteger(count) || count < 1 || count > 500 || list.total === list.messaged}
           onClick={() => prepare.mutate()}>{t('widgetBridge.directory.prepare')}</Button>
-      </div> : <p className="text-sm text-muted-foreground">{t('widgetBridge.directory.noAdapter')}</p>}
+      </div> : SHIPS_IRAN_KIT && <p className="text-sm text-muted-foreground">{t('widgetBridge.directory.noAdapter')}</p>}
       <p className="text-xs text-muted-foreground">{t('widgetBridge.directory.review')}</p>
       {prepare.isSuccess && <p role="status" className="text-sm">{t('widgetBridge.directory.prepared')}: {number(prepare.data.draft.urls.length)}</p>}
       {(sites.error || prepare.error) && <p role="alert" className="text-sm text-destructive">{t('widgetBridge.directory.error')}</p>}

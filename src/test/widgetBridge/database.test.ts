@@ -624,6 +624,34 @@ describe('provider website lists', () => {
     await request(app).get(api('/site-lists')).expect(403);
     await request(app).put(api('/site-lists/goftino')).send({urls:[]}).expect(403);
   });
+  it('resolves the requested provider before preparing an existing Respok auto contact', async () => {
+    vi.stubEnv('WIDGET_BRIDGE_APP_ID','respok');
+    const contact = await connected();
+    expect(contact.provider).toBe('auto');
+    const id = randomUUID();
+    await request(app).post(api('/batches')).send({ clientBatchId:id, body:'Test', urls:[contact.url], provider:'tawk-to' }).expect(202);
+    expect(await store().visitProvider(contact)).toBe('tawk-to');
+    await expect(store().visitProvider({ ...contact, provider:'crisp' })).rejects.toThrow('widget_provider_mismatch');
+    await request(app).delete(api(`/batches/${id}`)).expect(200);
+    await expect(store().visitProvider(contact)).rejects.toThrow('connection_stopped');
+    expect(await store().next(contact)).toBeNull();
+  });
+  it.each(['tawk_offline','widget_provider_mismatch','widget_load_timeout','prechat_incomplete','manual_action_required'])(
+    'keeps the precise Respok failure %s without dispatching a message', async error => {
+      vi.stubEnv('WIDGET_BRIDGE_APP_ID','respok');
+      await request(app).put(api('/settings')).send({ enabled:true, identity, allowedProviders:['tawk-to'] }).expect(200);
+      const id = randomUUID();
+      await request(app).post(api('/batches')).send({ clientBatchId:id, body:'Test', urls:['https://shop.example.com/'], provider:'tawk-to' }).expect(202);
+      const contact = (await store().claim())!;
+      const remote = Object.assign(adapter(), { provider:'tawk-to' as const });
+      remote.prepare = async () => { throw new Error(error); };
+      await sendNext(store(), contact, remote, async () => {});
+      expect(remote.send).not.toHaveBeenCalled();
+      const result = await request(app).get(api(`/batches/${id}`)).expect(200);
+      expect(result.body.items).toMatchObject([{ delivery:'failed', error }]);
+      expect(await store().next(contact)).toBeNull();
+    },
+  );
   it('binds provider batches and refuses a different adapter even for an already connected auto contact', async () => {
     const contact=await connected(); const id=randomUUID();
     const payload={clientBatchId:id,body:'سلام',urls:[contact.url],provider:'goftino'};

@@ -11,6 +11,7 @@ import { bridgeProviders } from './providers';
 import { type BridgeBatchDraft, type BridgeProvider, type BridgeBatch, type BridgeBatchItem } from '../../../shared/widgetBridge';
 import { bridgeProviderLabel } from './providerLabel';
 import { deliveryReason } from './deliveryReason';
+import { TidioCheck } from './TidioCheck';
 
 export function BatchPanel({ workspaceId, enabled, followup, sendBlock }: {
   workspaceId: string; enabled: boolean; followup?: BridgeBatchDraft | null;
@@ -110,6 +111,7 @@ export function BatchPanel({ workspaceId, enabled, followup, sendBlock }: {
           <span>{t((item.delivery==='skipped' ? 'widgetBridge.batch.skipped' : `widgetBridge.delivery.${item.delivery}`) as TranslationKey)}</span>
           {(item.clicks ?? 0)>0 && <span className="rounded bg-emerald-100 px-1.5 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">{t('widgetBridge.inbox.clicked')} · <span dir="ltr" data-latin-digits>{item.clicks}</span></span>}
           {reason && <span className="basis-full text-muted-foreground">{t(reason)}</span>}
+          {!SHIPS_IRAN_KIT && item.delivery === 'failed' && item.error === 'tidio_no_panel' && <TidioCheck url={item.url} />}
         </div>;
       })}
       {items.hasNextPage && <div className="p-2 text-center"><Button variant="ghost" disabled={items.isFetchingNextPage} onClick={() => void items.fetchNextPage()}>{t('widgetBridge.batch.more')}</Button></div>}

@@ -121,7 +121,7 @@ async function run(){
     const probeOpts = {respok:true, timeoutMs:200};
     for (const [status, message] of [
       [404,'tidio_script_missing'], [410,'tidio_script_missing'],
-      [503,'tidio_script_failed'], ['abort','tidio_script_failed'], [200,'tidio_not_ready'],
+      [503,'tidio_script_failed'], ['abort','tidio_script_failed'], [200,'tidio_no_panel'],
     ] as const) {
       const page = await context.newPage();
       try {
@@ -149,6 +149,15 @@ async function run(){
         }
         if (status === 200) {
           assert.deepEqual(await page.evaluate('[opened,sent]'),[0,[]]);
+          // A mounted UI with a slow SDK is a distinct state. Neither that
+          // nor a throwing status method authorizes an open or a submission.
+          await page.evaluate('document.body.insertAdjacentHTML("beforeend",\'<div id="tidio-chat"></div>\')');
+          await assert.rejects(makeAdapter(page,'tidio',{},['tidio'],probeOpts),{message:'tidio_not_ready'});
+          passed++;
+          await page.evaluate('document.querySelector("#tidio-chat").remove();window.previousStatus=tidioChatApi.getStatus;tidioChatApi.getStatus=()=>{throw Error()}');
+          await assert.rejects(makeAdapter(page,'tidio',{},['tidio'],probeOpts),{message:'tidio_not_ready'});
+          passed++;
+          await page.evaluate('tidioChatApi.getStatus=previousStatus');
           await page.evaluate('mode="online"');
           for (const key of ['tidio','auto'] as const) {
             await assert.rejects(makeAdapter(page,key,{},['crisp'],probeOpts),{message:'provider_not_allowed'});

@@ -4,6 +4,7 @@ type Loader = 'tidio_script_missing' | 'tidio_script_failed' | 'tidio_not_ready'
 // Keep a state code only. Neither project identifiers nor request bodies are logged.
 const boot = new WeakMap<Page, Loader>();
 const requests = new WeakMap<Page, WeakSet<Request>>();
+const loaded = new WeakSet<Page>();
 
 export function watchTidioLoader(page: Page) {
   if (requests.has(page)) return;
@@ -11,6 +12,7 @@ export function watchTidioLoader(page: Page) {
   page.on('request', request => {
     if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
       boot.delete(page);
+      loaded.delete(page);
       requests.set(page, new WeakSet());
       return;
     }
@@ -20,7 +22,16 @@ export function watchTidioLoader(page: Page) {
     if (u.origin !== 'https://code.tidio.co' ||
         (!/^\/[a-z0-9_-]+\.js$/i.test(u.pathname) && !(previous && requests.get(page)?.has(previous)))) return;
     requests.set(page, new WeakSet([request]));
+    loaded.delete(page);
     boot.set(page, 'tidio_not_ready');
+  });
+  page.on('requestfinished', request => {
+    // The final loader can redirect to a versioned asset. Do not mark a
+    // redirect, HTTP error or an incomplete download as a loaded script.
+    if (!requests.get(page)?.has(request)) return;
+    void request.response().then(response => {
+      if (response?.ok() && requests.get(page)?.has(request)) loaded.add(page);
+    }).catch(() => {});
   });
   page.on('response', response => {
     if (!requests.get(page)?.has(response.request())) return;
@@ -37,12 +48,24 @@ export function watchTidioLoader(page: Page) {
 }
 
 /** Only for errors after the readiness deadline. A loader is never a chat panel. */
-export async function tidioLoadIssue(page: Page): Promise<Loader | undefined> {
+export async function tidioLoadIssue(page: Page): Promise<Loader | 'tidio_no_panel' | undefined> {
   const trace = await page.evaluate(() => {
-    const doc = (globalThis as unknown as {document:{querySelector(selector:string):unknown}}).document;
-    if ('tidioChatApi' in globalThis || doc.querySelector('#tidio-chat-code,#tidio-chat,#tidio-chat-iframe')) return 'sdk';
+    const w = globalThis as unknown as {
+      document:{readyState:string;querySelector(selector:string):unknown};
+      tidioChatApi?:{getStatus?():unknown};
+    };
+    const doc = w.document;
+    const loader = doc.querySelector('iframe#tidio-chat-code') as {contentDocument?:{readyState:string}} | null;
+    const panel = doc.querySelector('#tidio-chat,#tidio-chat-iframe');
+    try {
+      if (!panel && doc.readyState === 'complete' && loader?.contentDocument?.readyState === 'complete'
+          && w.tidioChatApi?.getStatus?.() === null) return 'no_panel';
+    } catch { /* Inaccessible frame or incomplete API. Keep the generic timeout. */ }
+    if ('tidioChatApi' in w || loader || panel) return 'sdk';
     return doc.querySelector('script[src^="https://code.tidio.co/"],script[src^="//code.tidio.co/"]') ? 'script' : null;
   });
+  // This is an observed UI state, not proof of an automation block or offline status.
+  if (trace === 'no_panel' && loaded.has(page) && boot.get(page) === 'tidio_not_ready') return 'tidio_no_panel';
   return boot.get(page) ?? (trace ? 'tidio_not_ready' : undefined);
 }
 

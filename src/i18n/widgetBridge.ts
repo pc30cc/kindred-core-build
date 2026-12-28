@@ -31,6 +31,8 @@ export const widgetBridgeEn = {
     readError: 'Could not confirm the current status. Check the history before taking another action.',
   },
   single: {
+    checkTidio: 'Open site to check Tidio',
+    checkTidioHint: 'Opens the home page in a new browser tab. This sends no message and does not confirm delivery.',
     title: 'One site', review: 'Review & send', send: 'Send once & watch', message: 'Message for this site',
     hint: 'This sends one real message with your saved sender details. Editing it here leaves the list template unchanged.',
     watch: 'Watch live', expand: 'Expand live view', collapse: 'Close expanded view',
@@ -75,6 +77,7 @@ export const widgetBridgeEn = {
     tidio_script_missing: 'The Tidio script was not found (HTTP 404 or 410). Check the script URL on this site.',
     tidio_script_failed: 'The Tidio script failed to load. Check the network and site restrictions.',
     tidio_not_ready: 'Tidio was detected, but the chat did not become ready in time.',
+    tidio_no_panel: 'The Tidio script loaded, but no chat window appeared. Tidio may stay hidden in automated browsers.',
     provider_site_blocked: 'Messages to widget-provider websites are blocked.', provider_not_allowed: 'Widget provider is not selected in settings.', message_too_long: 'Message exceeds the widget limit.', unsupported_widget: 'This widget needs a supported adapter or custom configuration.', widget_not_found: 'The configured widget was not found.', ambiguous_widget: 'More than one widget matched the configuration.', identity_required: 'The widget needs default contact details.', composer_unavailable: 'The message input is unavailable; check required forms or verification.', send_unavailable: 'The send button is unavailable.', connection_stopped: 'The connection was stopped.', widget_offline: SHIPS_IRAN_KIT ? 'No one is online on this widget: it only takes a call-back number, with no message box. Try again later.' : 'Live chat was unavailable on this site.', verification_required: SHIPS_IRAN_KIT ? 'The widget checks the visitor’s mobile number with an SMS code, which cannot be received here.' : 'This widget requires visitor verification.', widget_disabled: SHIPS_IRAN_KIT ? 'This site’s chat widget is switched off by its provider (inactive account), so nothing can be sent.' : 'This widget is hidden or disabled on this site.', widget_connection_failed: 'The site could not be connected. Check its widget, verification and availability.' },
 };
 
@@ -109,6 +112,8 @@ export const widgetBridgeFa: typeof widgetBridgeEn = {
     readError: 'وضعیت فعلی تأیید نشد. پیش از اقدام بعدی، سوابق را بررسی کنید.',
   },
   single: {
+    checkTidio: 'باز کردن سایت برای بررسی Tidio',
+    checkTidioHint: 'صفحهٔ اصلی سایت در زبانهٔ جدید مرورگر باز می‌شود. این کار پیامی نمی‌فرستد و تحویل پیام را تأیید نمی‌کند.',
     title: 'ارسال به یک سایت', review: 'بررسی و ارسال', send: 'یک بار ارسال و مشاهدهٔ زنده', message: 'پیام برای این سایت',
     hint: 'یک پیام واقعی با مشخصات ذخیره‌شدهٔ فرستنده ارسال می‌شود. ویرایش این پیام متن پیش‌فرض فهرست را تغییر نمی‌دهد.',
     watch: 'مشاهدهٔ زنده', expand: 'بزرگ کردن نمای زنده', collapse: 'بستن نمای بزرگ',
@@ -153,6 +158,7 @@ export const widgetBridgeFa: typeof widgetBridgeEn = {
     tidio_script_missing: 'اسکریپت Tidio پیدا نشد (خطای 404 یا 410). نشانی اسکریپت را در سایت بررسی کنید.',
     tidio_script_failed: 'اسکریپت Tidio بارگذاری نشد. اتصال شبکه و محدودیت‌های سایت را بررسی کنید.',
     tidio_not_ready: 'ویجت Tidio شناسایی شد، اما چت در زمان تعیین‌شده آماده نشد.',
+    tidio_no_panel: 'اسکریپت Tidio بارگذاری شد، اما پنجرهٔ چت ظاهر نشد. ممکن است Tidio در مرورگرهای خودکار نمایش داده نشود.',
     provider_site_blocked: 'ارسال پیام به سایت اصلی سازندهٔ ویجت مجاز نیست.', provider_not_allowed: 'این سرویس ویجت در تنظیمات مجاز نشده است.', message_too_long: 'متن پیام از محدودیت ویجت طولانی‌تر است.', unsupported_widget: 'این ویجت به رابط پشتیبانی‌شده یا تنظیم اختصاصی نیاز دارد.', widget_not_found: 'ویجت تنظیم‌شده پیدا نشد.', ambiguous_widget: 'بیش از یک ویجت با تنظیمات مطابقت دارد.', identity_required: 'ویجت به مشخصات پیش‌فرض نیاز دارد.', composer_unavailable: 'کادر پیام در دسترس نیست؛ فرم اجباری یا تأیید هویت را بررسی کنید.', send_unavailable: 'دکمه ارسال در دسترس نیست.', connection_stopped: 'ارتباط متوقف شد.', widget_offline: SHIPS_IRAN_KIT ? 'کسی در این ویجت آنلاین نیست و فقط شمارهٔ تماس برای تماس بعدی می‌گیرد؛ کادر پیام ندارد. بعداً دوباره امتحان کنید.' : 'گفت‌وگوی زنده در این سایت در دسترس نبود.', verification_required: SHIPS_IRAN_KIT ? 'ویجت شمارهٔ موبایل بازدیدکننده را با کد پیامکی تأیید می‌کند و این کد اینجا قابل دریافت نیست.' : 'این ویجت به تأیید هویت بازدیدکننده نیاز دارد.', widget_disabled: SHIPS_IRAN_KIT ? 'ویجت چت این سایت از طرف سرویس‌دهنده غیرفعال است (حساب غیرفعال)؛ چیزی نمی‌شود فرستاد.' : 'ویجت این سایت مخفی یا غیرفعال است.', widget_connection_failed: 'اتصال به سایت انجام نشد. ویجت، تأیید هویت و دسترسی سایت را بررسی کنید.' },
 };
 
@@ -187,6 +193,8 @@ export const widgetBridgeTr: typeof widgetBridgeEn = {
     readError: 'Güncel durum doğrulanamadı. Başka bir işlem yapmadan önce geçmişi kontrol edin.',
   },
   single: {
+    checkTidio: 'Tidio’yu kontrol etmek için siteyi aç',
+    checkTidioHint: 'Ana sayfa tarayıcıda yeni bir sekmede açılır. Bu işlem mesaj göndermez ve teslimatı doğrulamaz.',
     title: 'Tek site', review: 'İncele ve gönder', send: 'Bir kez gönder ve izle', message: 'Bu siteye gönderilecek mesaj',
     hint: 'Kayıtlı gönderen bilgilerinizle tek bir gerçek mesaj gönderilir. Buradaki değişiklikler liste şablonunu etkilemez.',
     watch: 'Canlı izle', expand: 'Canlı görünümü büyüt', collapse: 'Büyük görünümü kapat',
@@ -231,5 +239,6 @@ export const widgetBridgeTr: typeof widgetBridgeEn = {
     tidio_script_missing: 'Tidio betiği bulunamadı (HTTP 404 veya 410). Sitedeki betik adresini kontrol edin.',
     tidio_script_failed: 'Tidio betiği yüklenemedi. Ağ bağlantısını ve site kısıtlamalarını kontrol edin.',
     tidio_not_ready: 'Tidio algılandı ancak sohbet zamanında hazır olmadı.',
+    tidio_no_panel: 'Tidio betiği yüklendi ancak sohbet penceresi açılmadı. Tidio otomatik tarayıcılarda görünmeyebilir.',
     provider_site_blocked: 'Widget sağlayıcısının kendi sitesine mesaj gönderilemez.', provider_not_allowed: 'Bu widget hizmetine ayarlarda izin verilmedi.', message_too_long: 'Mesaj widget sınırını aşıyor.', unsupported_widget: 'Bu widget desteklenen bir bağdaştırıcı veya özel yapılandırma gerektiriyor.', widget_not_found: 'Yapılandırılan widget bulunamadı.', ambiguous_widget: 'Yapılandırmayla birden fazla widget eşleşti.', identity_required: 'Widget varsayılan kişi bilgilerini gerektiriyor.', composer_unavailable: 'Mesaj alanı kullanılamıyor; zorunlu formları veya doğrulamayı kontrol edin.', send_unavailable: 'Gönder düğmesi kullanılamıyor.', connection_stopped: 'Bağlantı durduruldu.', widget_offline: SHIPS_IRAN_KIT ? 'Bu widgetta çevrimiçi kimse yok: yalnızca geri arama numarası alıyor, mesaj kutusu yok. Daha sonra tekrar deneyin.' : 'Bu sitede canlı sohbet kullanılamıyordu.', verification_required: SHIPS_IRAN_KIT ? 'Widget ziyaretçinin cep numarasını SMS koduyla doğruluyor; bu kod burada alınamaz.' : 'Bu widget ziyaretçi doğrulaması gerektiriyor.', widget_disabled: SHIPS_IRAN_KIT ? 'Bu sitenin sohbet widget’ı sağlayıcısı tarafından kapatılmış (etkin olmayan hesap); hiçbir şey gönderilemez.' : 'Bu sitedeki widget gizli veya devre dışı.', widget_connection_failed: 'Siteye bağlanılamadı. Widget’ı, doğrulamayı ve erişilebilirliği kontrol edin.' },
 };

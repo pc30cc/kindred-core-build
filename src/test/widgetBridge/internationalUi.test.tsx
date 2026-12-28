@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { BatchPanel } from '../../features/widget-bridge/BatchPanel';
+import { TidioCheck } from '../../features/widget-bridge/TidioCheck';
 import { deliveryReason } from '../../features/widget-bridge/deliveryReason';
 import { WidgetBridgeSettingsPanel } from '../../features/widget-bridge/SettingsPanel';
 import { widgetBridgeEn, widgetBridgeFa, widgetBridgeTr } from '../../i18n/widgetBridge';
@@ -30,7 +31,7 @@ const imported = [
 ];
 const hidden = ['goftino', 'raychat', 'gapify', 'muchat', 'platform', 'custom'];
 
-const exampleSites = ['first.example', 'second.example'].map(domain => ({
+const exampleSites = ['first.example', 'second.example.org'].map(domain => ({
   domain, url: `https://${domain}/`, last_delivery: null, replied: false, clicks: 0,
 }));
 
@@ -164,7 +165,7 @@ it.each([
   { key: 'jivochat', adapter: 'goftino' },
 ])('omits send controls when directory $key has missing or mismatched adapter $adapter', async ({ key, adapter }) => {
   mount([key], { enabled: true, adapter });
-  await screen.findByText('second.example');
+  await screen.findByText(exampleSites[1].domain);
   expect(screen.queryByText('widgetBridge.single.review')).toBeNull();
   expect(screen.queryByText('widgetBridge.directory.sendAll')).toBeNull();
   expect(screen.queryByText('widgetBridge.directory.prepare')).toBeNull();
@@ -224,6 +225,7 @@ it.each(reviewed)('reviews one $label site, starts live capture before sending o
   const review = within(message.closest('section')!);
   expect(review.getByText(exampleSites[1].url)).toBeTruthy();
   expect(review.getByText(label)).toBeTruthy();
+  expect(!!review.queryByText('widgetBridge.single.checkTidio')).toBe(provider === 'tidio');
   expect(message.value).toBe('Saved draft');
   const send = screen.getByRole<HTMLButtonElement>('button', { name: 'widgetBridge.single.send' });
   fireEvent.change(message, { target: { value: '  ' } });
@@ -308,7 +310,58 @@ it('maps only public failure codes and gives precedence to delivery status', () 
   expect(reason('widget_offline', 'sent')).toBeNull();
 });
 
-it.each(['tidio_script_missing', 'tidio_script_failed', 'tidio_not_ready'] as const)(
+it('offers a read-only Tidio check before a send and after a missing panel', async () => {
+  mount(['tidio'], { enabled: true, selected: ['tidio'], singleFailure: 'tidio_no_panel' });
+  fireEvent.click((await screen.findAllByText('widgetBridge.single.review'))[1]);
+  const send = await screen.findByRole<HTMLButtonElement>('button', { name: 'widgetBridge.single.send' });
+  const review = within(send.closest('section')!);
+  await waitFor(() => expect(send.disabled).toBe(false));
+  const check = () => {
+    const link = review.getByRole<HTMLAnchorElement>('link', { name: /widgetBridge.single.checkTidio/ });
+    expect(link.href).toBe(exampleSites[1].url);
+    expect(link.target).toBe('_blank');
+    expect(link.rel).toBe('noopener noreferrer');
+    expect(link.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(review.getByText('widgetBridge.single.checkTidioHint')).toBeTruthy();
+    const count = request.mock.calls.length;
+    link.addEventListener('click', e => e.preventDefault(), { once: true });
+    fireEvent.click(link);
+    expect(request.mock.calls).toHaveLength(count);
+  };
+  check();
+  fireEvent.click(send);
+  await review.findByText('widgetBridge.remoteErrors.tidio_no_panel');
+  check();
+  expect(request.mock.calls.filter(([, , method]) => method === 'POST')).toHaveLength(1);
+});
+
+it('shows the clean site root only for a failed Tidio panel in history', async () => {
+  request.mockReset().mockImplementation(async (_workspace: string, path: string) => {
+    if (path === '/batches') return { batches: [{ id: 'one', body: 'History', status: 'completed', failed: 2 }] };
+    if (path === '/batches/one?offset=0') return { items: [
+      { position: 1, delivery: 'failed', error: 'tidio_no_panel', url: 'https://shop.example.org/path?token=secret#hash' },
+      { position: 2, delivery: 'uncertain', error: 'tidio_no_panel', url: 'https://other.example.org/' },
+      { position: 3, delivery: 'failed', error: 'widget_offline', url: 'https://offline.example.org/' },
+    ] };
+    throw new Error('Unexpected request');
+  });
+  renderBridge(<BatchPanel workspaceId="workspace" enabled={false} />);
+  fireEvent.click(await screen.findByText('History'));
+  expect((await screen.findByRole<HTMLAnchorElement>('link')).href).toBe('https://shop.example.org/');
+  expect(request.mock.calls.every(([, , method = 'GET']) => method === 'GET')).toBe(true);
+});
+
+it('rejects unsafe and provider destinations for manual checks', () => {
+  for (const url of ['javascript:alert(1)', 'http://shop.example.org/', 'https://sub.tidio.co/', 'https://respok.app/',
+    'https://me:password@shop.example.org/', 'https://shop.example.org:8080/', 'https://0x7f000001/', 'https://[::1]/',
+    'https://localhost/', 'https://host.local/', 'https://metadata.google.internal/', 'https://shop.example.org\\@localhost/']) {
+    const view = render(<TidioCheck url={url} />);
+    expect(view.container.childElementCount).toBe(0);
+    view.unmount();
+  }
+});
+
+it.each(['tidio_script_missing', 'tidio_script_failed', 'tidio_not_ready', 'tidio_no_panel'] as const)(
   'explains %s in each locale without exposing arbitrary worker messages', error => {
     expect(deliveryReason({ delivery: 'failed', error })).toBe(`widgetBridge.remoteErrors.${error}`);
     expect(deliveryReason({ delivery: 'failed', error: error + ': private' })).toBe('widgetBridge.outcomes.unknown');

@@ -29,7 +29,7 @@ const LEASE_WAIT_MS = 30_000;
 
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const SAFE_ERRORS = new Set(['tawk_offline','widget_provider_mismatch','widget_load_timeout','manual_action_required','prechat_incomplete',
-  'tidio_not_ready','tidio_script_missing','tidio_script_failed',
+  'tidio_not_ready','tidio_no_panel','tidio_script_missing','tidio_script_failed',
   'unsupported_widget','widget_not_found','ambiguous_widget','identity_required',
   'composer_unavailable','send_unavailable','connection_stopped','provider_not_allowed','provider_site_blocked','message_too_long','widget_offline','widget_disabled','verification_required']);
 const safeError = (err: unknown, contactId?: string) => {

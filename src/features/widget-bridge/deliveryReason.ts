@@ -10,6 +10,7 @@ const reasonKeys = new Map<string, TranslationKey>([
   ['tidio_script_missing', 'widgetBridge.remoteErrors.tidio_script_missing'],
   ['tidio_script_failed', 'widgetBridge.remoteErrors.tidio_script_failed'],
   ['tidio_not_ready', 'widgetBridge.remoteErrors.tidio_not_ready'],
+  ['tidio_no_panel', 'widgetBridge.remoteErrors.tidio_no_panel'],
   ['ambiguous_widget', 'widgetBridge.outcomes.ambiguous'],
   ['tawk_offline', 'widgetBridge.outcomes.tawkOffline'],
   ['widget_offline', 'widgetBridge.outcomes.offline'],

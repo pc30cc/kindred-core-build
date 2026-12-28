@@ -9,6 +9,7 @@ import { randomUuid } from '@/lib/uuid';
 import { bridgeRequest, type BridgeSettings } from './api';
 import { bridgeProviderLabel } from './providerLabel';
 import { deliveryReason } from './deliveryReason';
+import { TidioCheck } from './TidioCheck';
 import { isInternationalBridgeProvider, type BridgeBatch, type BridgeBatchItem, type BridgeLiveCampaign, type BridgeLiveFrame, type BridgeAllowedProvider } from '../../../shared/widgetBridge';
 
 export interface SingleSiteDraft {
@@ -94,6 +95,8 @@ export function SingleSitePanel({ workspaceId, draft, settings, dirty, onSetting
     <div className="space-y-1 rounded-lg bg-muted p-3 text-sm">
       <span className="font-medium">{bridgeProviderLabel(draft.provider, t)}</span>
       <p dir="ltr" data-latin-digits className="break-all">{draft.url}</p>
+      {draft.provider === 'tidio' && !send.isPending && (!id ||
+        (item?.delivery === 'failed' && item.error === 'tidio_no_panel')) && <TidioCheck url={draft.url} />}
     </div>
     <div className="space-y-2">
       <Label htmlFor="bridge-single-body">{t('widgetBridge.single.message')}</Label>

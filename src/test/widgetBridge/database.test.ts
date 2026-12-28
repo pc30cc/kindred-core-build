@@ -683,7 +683,7 @@ describe('provider website lists', () => {
     expect(await store().next(contact)).toBeNull();
   });
   it.each(['tawk_offline','widget_provider_mismatch','widget_load_timeout','prechat_incomplete','manual_action_required',
-    'tidio_script_missing','tidio_script_failed','tidio_not_ready'])(
+    'tidio_script_missing','tidio_script_failed','tidio_not_ready','tidio_no_panel'])(
     'keeps the precise Respok failure %s without dispatching a message', async error => {
       vi.stubEnv('WIDGET_BRIDGE_APP_ID','respok');
       const provider = error.startsWith('tidio_') ? 'tidio' : 'tawk-to';

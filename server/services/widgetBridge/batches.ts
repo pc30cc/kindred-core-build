@@ -25,6 +25,18 @@ export interface BridgeBatchInput {
 
 export type BridgeBatchResult = { created: true; id: string } | { created: false; reason: 'batch_conflict' };
 
+// A preview and a real campaign share the live view but never share work.
+// Compare against the revision seen at the start of this statement. If
+// concurrent starts both saw an empty inbox, only one can advance it.
+export const reserveRespokVisit = `UPDATE widget_bridge_settings SET visit_revision=visit_revision+1
+  WHERE app_id=$1 AND owner_id=$2 AND workspace_id=$3 AND enabled AND NOT deleting
+    AND visit_revision=(SELECT prior.visit_revision FROM widget_bridge_settings prior
+      WHERE prior.app_id=$1 AND prior.owner_id=$2 AND prior.workspace_id=$3)
+    AND NOT EXISTS(SELECT 1 FROM widget_bridge_previews WHERE app_id=$1 AND owner_id=$2 AND workspace_id=$3
+      AND status IN ('queued','running') AND expires_at>now())
+    AND NOT EXISTS(SELECT 1 FROM widget_bridge_batches WHERE app_id=$1 AND owner_id=$2 AND workspace_id=$3
+      AND status IN ('running','paused'))`;
+
 /**
  * Creates a campaign in one atomic statement: an active-scope unique index
  * keeps one running campaign per inbox, and a retry cannot duplicate a
@@ -45,15 +57,19 @@ export async function createBridgeBatch(pool: Queryable, input: BridgeBatchInput
   const tracked = urls.map(() => base ? trackBridgeLinks(body, base, () => bridgeLinkToken(randomBytes)) : { body, links: [] });
   const bodies = tracked.map(item => item.body);
   const links = tracked.flatMap((item, index) => item.links.map(link => ({ p: index + 1, ...link })));
-  const { rows } = await pool.query<{ id: string }>(`WITH batch AS (
+  const respok = appId === 'respok';
+  const { rows } = await pool.query<{ id: string }>(`WITH
+    ${respok ? `slot AS (${reserveRespokVisit} RETURNING *),` : ''} batch AS (
     INSERT INTO widget_bridge_batches(id,app_id,owner_id,workspace_id,body,sites,request_hash,round_size,interval_seconds,approved_through,auto)
     SELECT $4,$1,$2,$3,$5,$6::jsonb,$7,
       CASE WHEN $12 THEN jsonb_array_length($6::jsonb) ELSE round_size END,interval_seconds,
-      CASE WHEN $12 THEN jsonb_array_length($6::jsonb) ELSE round_size END,$12::boolean FROM widget_bridge_settings
+      CASE WHEN $12 THEN jsonb_array_length($6::jsonb) ELSE round_size END,$12::boolean FROM ${respok ? 'slot' : 'widget_bridge_settings'}
     WHERE app_id=$1 AND owner_id=$2 AND workspace_id=$3 AND enabled AND NOT deleting AND jsonb_array_length(allowed_providers)>0
       AND ($9::text IS NULL OR allowed_providers ? $9::text)
     ON CONFLICT DO NOTHING RETURNING *
-  ), sites AS (
+  ), ${respok ? `clear_preview AS (
+    DELETE FROM widget_bridge_previews WHERE app_id=$1 AND owner_id=$2 AND workspace_id=$3 AND EXISTS(SELECT 1 FROM batch)
+  ),` : ''} sites AS (
     SELECT site.url,site.position FROM batch CROSS JOIN LATERAL jsonb_array_elements_text(batch.sites) WITH ORDINALITY site(url,position)
   ), contacts AS (
     INSERT INTO widget_bridge_contacts(app_id,owner_id,workspace_id,name,url,provider,enabled)

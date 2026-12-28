@@ -205,7 +205,7 @@ async function startLiveChat(page: Page, profile: NonNullable<Awaited<ReturnType
   await action.click({timeout:3000});
 }
 
-async function findComposer(page: Page, provider: Brand): Promise<Composer | undefined> {
+export async function findComposer(page: Page, provider: Brand): Promise<Composer | undefined> {
   const found: Composer[] = [];
   for (const root of await panels(page, provider)) {
     if (await root.locator(unsafe).count()) throw new Error('verification_required');
@@ -233,7 +233,7 @@ async function findComposer(page: Page, provider: Brand): Promise<Composer | und
   return found[0];
 }
 
-async function navigateTidio(page: Page, before: () => Promise<void>) {
+export async function navigateTidio(page: Page, before: () => Promise<void>) {
   const [root] = await tidioPanels(page);
   if (!root) return false;
   const target = await tidioNavigation(root);

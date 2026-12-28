@@ -108,8 +108,17 @@ export interface BridgeInboxCounts { all: number; replied: number; unanswered: n
 export interface BridgeReplyCheck { check_requested_at: string | null; checked_at: string | null; checking: boolean }
 
 /** What the worker's browser is doing right now for this inbox, while the panel watches. */
-export const bridgeLiveSteps = ['opening', 'connecting', 'filling', 'sending', 'sent', 'failed', 'listening', 'reading'] as const;
+export const bridgeLiveSteps = ['opening', 'connecting', 'checking', 'ready', 'stopped', 'filling', 'sending', 'sent', 'failed', 'listening', 'reading'] as const;
 export type BridgeLiveStep = typeof bridgeLiveSteps[number];
+/** A preview is a browser-only check. It never has a message or a contact. */
+export interface BridgePreview {
+  id: string;
+  status: 'queued' | 'running' | 'ready' | 'failed' | 'stopped';
+  provider: BridgeAllowedProvider;
+  url: string;
+  step: BridgeLiveStep;
+  error: string | null;
+}
 export interface BridgeLiveFrame {
   /** True while the worker has a session for this inbox and wrote a frame in the last few seconds. */
   live: boolean;

@@ -18,6 +18,7 @@ import { guardBridgePage } from './targetGuard.js';
 import { bridgeUserAgent } from './userAgent.js';
 import { SessionRelay } from './sessionRelay.js';
 import { LiveView, type BridgeLiveStep } from './live.js';
+import { PreviewStore, runPreview } from './preview.js';
 
 /**
  * A database that restarts or drops a connection is waited out this long; one
@@ -104,6 +105,7 @@ export async function syncReplies(store: BridgeStore, contact: LeasedContact, ad
 export async function startWidgetBridgeWorker() {
   const config = bridgeConfig();
   const store = new BridgeStore(bridgePool(), config.appId, randomUUID());
+  const previews = config.appId === 'respok' ? new PreviewStore(bridgePool()) : null;
   // WebYar only: RESPOK's worker has no Iran relay configured.
   const iran = iranRouteConfig();
   const egress = await startBridgeEgress({ iran, onIranHost: host => console.log(`[widget-bridge] ${host} goes through the Iran route`) });
@@ -250,12 +252,12 @@ export async function startWidgetBridgeWorker() {
           if (await routeLost()) {
             routes.mac = false; error = null;
             console.log(`[widget-bridge] contact ${contact.id} waits: the Mac went away during the visit`);
-          } else await live?.capture(true);
+          }
         }
       }
       finally {
         if (heartbeat) clearInterval(heartbeat);
-        await live?.stop(error === null);
+        if (live) await live.stop(error === null && !(config.appId === 'respok' && !cutShort && live.terminal));
         unwatch?.();
         // Dropping the connection closes the Mac's pages; never wait on it.
         if (remote) remote.close(); else await context?.close().catch(() => {});
@@ -285,7 +287,21 @@ export async function startWidgetBridgeWorker() {
       // What failed is asked again at the next turn: after a failure one of the
       // two always is, so getting to the end means the database answers.
       try {
-        if (Date.now() - lastReap > 10000) { await store.reap(); lastReap = Date.now(); }
+        if (Date.now() - lastReap > 10000) {
+          await store.reap();
+          await previews?.reap();
+          lastReap = Date.now();
+        }
+        if (previews && active.size < maxContexts) {
+          const preview = await previews.claim();
+          if (preview) {
+            const job = runPreview(browser, egress.url, previews, preview, () => stopping,
+              err => err instanceof Error && SAFE_ERRORS.has(err.message) ? err.message : 'widget_connection_failed')
+              .catch(() => { console.warn('[widget-bridge] Preview ended without a final frame'); })
+              .finally(() => active.delete(preview.id));
+            active.set(preview.id, job);
+          }
+        }
         if (active.size < maxContexts) {
           const contact = await store.claim(routes);
           if (contact) {

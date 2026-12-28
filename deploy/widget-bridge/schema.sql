@@ -273,3 +273,32 @@ ALTER TABLE widget_bridge_messages ADD CONSTRAINT widget_bridge_messages_require
 ALTER TABLE widget_bridge_settings ALTER COLUMN allowed_providers
   SET DEFAULT '["webyar","crisp","raychat","goftino","gapify","chatwoot","muchat","tawk-to","smartsupp","custom"]';
 COMMIT;
+
+-- Respok read-only browser previews. One short-lived frame per inbox,
+-- separate from contacts, visitor sessions and outbound messages.
+BEGIN;
+ALTER TABLE widget_bridge_settings ADD COLUMN IF NOT EXISTS visit_revision bigint NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS widget_bridge_previews (
+  app_id text NOT NULL CHECK (app_id='respok'),
+  owner_id uuid NOT NULL,
+  workspace_id uuid NOT NULL,
+  id uuid NOT NULL,
+  provider text NOT NULL CHECK (provider IN ('crisp','chatwoot','tawk-to','smartsupp','livechat','tidio','jivochat')),
+  url text NOT NULL CHECK (url ~ '^https://[a-z0-9.-]+/$' AND length(url) <= 2048),
+  status text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','ready','failed','stopped')),
+  step text NOT NULL DEFAULT 'opening' CHECK (step IN ('opening','connecting','checking','ready','failed','stopped')),
+  frame bytea CHECK (octet_length(frame) <= 1500000),
+  captured_at timestamptz,
+  error text CHECK (error ~ '^[a-z_]{1,64}$'),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL DEFAULT now()+interval '90 seconds',
+  worker_id text,
+  PRIMARY KEY (app_id,owner_id,workspace_id),
+  FOREIGN KEY (app_id,owner_id,workspace_id)
+    REFERENCES widget_bridge_settings(app_id,owner_id,workspace_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS widget_bridge_preview_queue ON widget_bridge_previews(app_id,created_at) WHERE status='queued';
+ALTER TABLE widget_bridge_previews ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON widget_bridge_previews FROM PUBLIC;
+COMMIT;

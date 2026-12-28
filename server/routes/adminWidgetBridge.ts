@@ -1,6 +1,7 @@
 import { internationalBridgeProviders, respokOnlyBridgeProviders, isInternationalBridgeDirectory, isInternationalBridgeProvider, bridgeEgressRoutes, type BridgeRouteState, bridgeDirectoryFilters, bridgeInboxFilters, type BridgeBatchItem, type BridgeInboxCounts, type BridgeInboxSite, type BridgeDirectorySite, type BridgeLiveCampaign, type BridgeLiveFrame, type BridgeLiveStep } from '../../shared/widgetBridge.js';
 import { isBridgeProviderSite } from '../../shared/widgetBridgeTargets.js';
-import { createBridgeBatch, MAX_BATCH_SITES } from '../services/widgetBridge/batches.js';
+import type { BridgePreview } from '../../shared/widgetBridge.js';
+import { createBridgeBatch, MAX_BATCH_SITES, reserveRespokVisit } from '../services/widgetBridge/batches.js';
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
@@ -8,7 +9,7 @@ import { mutationOrigins } from '../services/platformOrigins.js';
 import { directPool } from '../db/index.js';
 import { BridgeError, bridgeConfig, bridgePool } from '../services/widgetBridge/config.js';
 import { bridgeSiteListSchema, bridgeSettingsSchema, bridgeContactSchema, bridgeMessageSchema, bridgeBatchSchema } from '../services/widgetBridge/validation.js';
-import { checkOutboundUrl } from '../../shared/net/hostGuard.js';
+import { checkOutboundUrl, isSafeOutboundUrl } from '../../shared/net/hostGuard.js';
 import { acceptedBridgeProviders, apiBridgeContact, apiBridgeSettings, apiBridgeSiteLists, storedBridgeProviders, toApiProvider, toStoredProvider, type StoredBridgeAllowedProvider } from '../services/widgetBridge/providerIds.js';
 
 export const adminWidgetBridgeRouter = Router();
@@ -266,6 +267,74 @@ adminWidgetBridgeRouter.put('/directory/:key/message', handle(async (req, res) =
   res.json({ body: body.data.body });
 }));
 
+// A browser preview has no outbound path. Only a directory URL + provider
+// may be requested; never accept identity, selectors or a message payload.
+const previewInput = z.object({
+  provider: z.enum(internationalBridgeProviders), url: z.string().max(2048), clientPreviewId: uuid,
+}).strict();
+const previewFields = 'id,status,url,provider,step,error';
+adminWidgetBridgeRouter.post('/previews', handle(async (req, res) => {
+  if (!isRespok(res)) { res.status(403).json({ error: 'provider_not_allowed' }); return; }
+  const parsed = previewInput.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: 'invalid_preview' }); return; }
+  const { provider, url, clientPreviewId } = parsed.data;
+  if (!/^https:\/\/[a-z0-9.-]+\/$/.test(url) || !isSafeOutboundUrl(url) || new URL(url).href !== url) {
+    res.status(400).json({ error: 'public_https_required' }); return;
+  }
+  if (isBridgeProviderSite(url)) { res.status(400).json({ error: 'provider_site_blocked' }); return; }
+  const scope = params(res);
+  const retry = async () => {
+    const { rows } = await bridgePool().query<BridgePreview>(`SELECT ${previewFields} FROM widget_bridge_previews
+      WHERE ${scoped} AND id=$4`, [...scope, clientPreviewId]);
+    if (!rows.length) return false;
+    const existing = rows[0];
+    if (existing.provider !== provider || existing.url !== url) res.status(409).json({ error: 'preview_conflict' });
+    else res.status(202).json({ preview: existing });
+    return true;
+  };
+  if (await retry()) return;
+  // Check directory membership before DNS and again atomically at admission.
+  const domain = new URL(url).hostname;
+  const exists = await bridgePool().query(`SELECT 1 FROM widget_bridge_directory_sites
+    WHERE app_id=$1 AND list_key=$2 AND domain=$3 AND url=$4`, [scope[0],provider,domain,url]);
+  if (!exists.rows.length) { res.status(400).json({ error: 'invalid_preview' }); return; }
+  if (!(await checkOutboundUrl(url)).ok) { res.status(400).json({ error: 'public_https_required' }); return; }
+  const { rows } = await bridgePool().query<BridgePreview>(`WITH slot AS (
+    ${reserveRespokVisit}
+      AND egress_route='auto' AND allowed_providers ? $5::text
+      AND EXISTS(SELECT 1 FROM widget_bridge_directory_sites WHERE app_id=$1 AND list_key=$5 AND domain=$7 AND url=$6)
+    RETURNING app_id,owner_id,workspace_id
+  ), started AS (
+    INSERT INTO widget_bridge_previews(app_id,owner_id,workspace_id,id,provider,url)
+    SELECT app_id,owner_id,workspace_id,$4,$5,$6 FROM slot
+    ON CONFLICT(app_id,owner_id,workspace_id) DO UPDATE SET id=EXCLUDED.id,provider=EXCLUDED.provider,url=EXCLUDED.url,
+      status='queued',step='opening',created_at=now(),updated_at=now(),expires_at=EXCLUDED.expires_at,
+      captured_at=NULL,frame=NULL,error=NULL,worker_id=NULL
+    WHERE widget_bridge_previews.id<>EXCLUDED.id AND (widget_bridge_previews.status NOT IN ('queued','running')
+      OR widget_bridge_previews.expires_at<=now())
+    RETURNING *
+  ), watching AS (
+    INSERT INTO widget_bridge_live(app_id,owner_id,workspace_id,watch_until)
+    SELECT app_id,owner_id,workspace_id,now()+interval '20 seconds' FROM started
+    ON CONFLICT(app_id,owner_id,workspace_id) DO UPDATE SET watch_until=EXCLUDED.watch_until,
+      contact_id=NULL,url=NULL,step=NULL,captured_at=NULL,frame=NULL
+  ) SELECT ${previewFields} FROM started`, [...scope,clientPreviewId,provider,url,domain]);
+  if (rows.length) { res.status(202).json({ preview: rows[0] }); return; }
+  if (!(await retry())) res.status(409).json({ error: 'preview_conflict' });
+}));
+
+adminWidgetBridgeRouter.delete('/previews/:id', handle(async (req, res) => {
+  if (!isRespok(res)) { res.status(403).json({ error: 'provider_not_allowed' }); return; }
+  const id = uuid.safeParse(req.params.id);
+  if (!id.success) { res.status(400).json({ error: 'invalid_preview' }); return; }
+  const { rows } = await bridgePool().query(`UPDATE widget_bridge_previews SET
+    status='stopped',step='stopped',updated_at=now(),expires_at=now()+interval '60 seconds',
+    captured_at=NULL,frame=NULL,error=NULL,worker_id=NULL
+    WHERE ${scoped} AND id=$4 AND status IN ('queued','running') AND expires_at>now() RETURNING id`,
+    [...params(res),id.data]);
+  res.json({ stopped: !!rows.length });
+}));
+
 // Live view: each read renews "someone is watching" for 20 s, which is the only
 // time the worker captures; it answers the inbox's one latest frame. A frame
 // older than 10 s is no longer live (the session ended or the worker stopped).
@@ -306,7 +375,22 @@ adminWidgetBridgeRouter.get('/live', handle(async (_req, res) => {
     WHERE b.app_id=$1 AND b.owner_id=$2 AND b.workspace_id=$3 AND b.status IN ('running','paused')
     ORDER BY b.created_at DESC LIMIT 1`, params(res));
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ frame, campaign: campaign.rows[0] ?? null });
+  if (isRespok(res) && !campaign.rows.length) {
+    const result = await bridgePool().query<BridgePreview & { frame: Buffer | null; captured_at: string | null }>(
+      `SELECT ${previewFields},frame,captured_at FROM widget_bridge_previews
+        WHERE ${scoped} AND expires_at>now()`, params(res));
+    if (result.rows.length) {
+      const { frame: jpeg, captured_at: capturedAt, ...preview } = result.rows[0];
+      const snapshot: BridgeLiveFrame = {
+        live: preview.status === 'queued' || preview.status === 'running', contactId: null,
+        url: preview.url, step: preview.step, capturedAt,
+        image: jpeg && preview.status !== 'stopped' ? `data:image/jpeg;base64,${Buffer.from(jpeg).toString('base64')}` : null,
+      };
+      res.json({ frame: snapshot, campaign: null, preview });
+      return;
+    }
+  }
+  res.json({ frame, campaign: campaign.rows[0] ?? null, ...(isRespok(res) ? { preview: null } : {}) });
 }));
 
 adminWidgetBridgeRouter.get('/contacts', handle(async (req, res) => {

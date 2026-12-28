@@ -9,6 +9,7 @@ import { BridgeStore, type LeasedContact } from '../../../worker/widget-bridge/s
 import { sendNext, syncReplies } from '../../../worker/widget-bridge/index.js';
 import { LiveView } from '../../../worker/widget-bridge/live.js';
 import { PreviewStore } from '../../../worker/widget-bridge/preview.js';
+import { internationalBridgeProviders } from '../../../shared/widgetBridge.js';
 import type { BridgeAdapter } from '../../../worker/widget-bridge/adapters.js';
 import type { Queryable } from '../../../server/db/postgrest/types.js';
 
@@ -859,6 +860,20 @@ describe('imported directory lists', () => {
 });
 
 describe('the inbox list', () => {
+  it.each([...internationalBridgeProviders])('archives new Respok batches for %s, independent of the widget', async provider => {
+    vi.stubEnv('WIDGET_BRIDGE_APP_ID','respok');
+    await request(app).put(api('/settings')).send({enabled:true,identity,allowedProviders:[provider]}).expect(200);
+    const id = randomUUID();
+    await request(app).post(api('/batches')).send({clientBatchId:id,provider,body:'Fixture',urls:['https://private.example.com/']}).expect(202);
+    expect((await db.query('SELECT discard_session FROM widget_bridge_batches WHERE id=$1',[id])).rows)
+      .toEqual([{discard_session:true}]);
+  });
+  it('leaves the default retention for other apps unchanged', async () => {
+    vi.stubEnv('WIDGET_BRIDGE_APP_ID','webyar');
+    await request(app).put(api('/settings')).send({enabled:true,identity,allowedProviders:['crisp']}).expect(200);
+    await request(app).post(api('/batches')).send({clientBatchId:randomUUID(),provider:'crisp',body:'Fixture',urls:['https://other.example.com/']}).expect(202);
+    expect((await db.query('SELECT discard_session FROM widget_bridge_batches')).rows).toEqual([{discard_session:false}]);
+  });
   it.each(['sent', 'uncertain', 'failed'] as const)(
     'discards a scoped Respok browser session after %s without discarding its audit or another conversation',
     async delivery => {
@@ -871,7 +886,8 @@ describe('the inbox list', () => {
         const id = randomUUID();
         const url = 'https://' + host + '.example.com/';
         await request(app).post(api('/batches')).send({ clientBatchId: id, urls: [url], provider: 'crisp', body: 'Fixture' }).expect(202);
-        if (discard) await db.query('UPDATE widget_bridge_batches SET discard_session=true WHERE id=$1', [id]);
+        // Simulate a historical batch which predates the new retention default.
+        if (!discard) await db.query('UPDATE widget_bridge_batches SET discard_session=false WHERE id=$1', [id]);
         const contact = (await store().claim())!;
         expect(contact.url).toBe(url);
         await db.query('UPDATE widget_bridge_contacts SET session_envelope=$1 WHERE id=$2', [{ ciphertext: host }, contact.id]);

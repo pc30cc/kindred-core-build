@@ -322,8 +322,11 @@ BEGIN
       AND (NEW.check_requested_at IS NULL OR NEW.check_requested_at<b.created_at)
       AND NOT EXISTS (
         SELECT 1 FROM public.widget_bridge_messages other
+        LEFT JOIN public.widget_bridge_batches prior ON prior.id=other.batch_id
+          AND prior.app_id=NEW.app_id AND prior.owner_id=NEW.owner_id AND prior.workspace_id=NEW.workspace_id
         WHERE other.contact_id=NEW.id AND other.batch_id IS DISTINCT FROM b.id
-          AND (other.created_at>=b.created_at OR other.delivery NOT IN ('cancelled','failed'))
+          AND (other.created_at>=b.created_at OR
+            (other.delivery NOT IN ('cancelled','failed') AND NOT COALESCE(prior.discard_session,false)))
       )
   ) THEN
     NEW.session_envelope := NULL;
@@ -337,4 +340,21 @@ CREATE OR REPLACE TRIGGER widget_bridge_forget_batch_session
   FOR EACH ROW WHEN (NEW.app_id='respok' AND NEW.session_envelope IS NOT NULL
     AND OLD.lease_owner IS NOT NULL AND (NEW.lease_owner IS NULL OR NEW.lease_until<=now()))
   EXECUTE FUNCTION public.widget_bridge_forget_batch_session();
+COMMIT;
+
+-- Only new Respok campaigns use the no-inbox policy. Direct conversations
+-- and past batches keep their original retention settings.
+BEGIN;
+CREATE OR REPLACE FUNCTION public.widget_bridge_new_batch_privacy()
+RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $privacy$
+BEGIN
+  NEW.discard_session := true;
+  RETURN NEW;
+END;
+$privacy$;
+REVOKE ALL ON FUNCTION public.widget_bridge_new_batch_privacy() FROM PUBLIC;
+CREATE OR REPLACE TRIGGER widget_bridge_new_batch_privacy
+  BEFORE INSERT ON public.widget_bridge_batches
+  FOR EACH ROW WHEN (NEW.app_id='respok')
+  EXECUTE FUNCTION public.widget_bridge_new_batch_privacy();
 COMMIT;

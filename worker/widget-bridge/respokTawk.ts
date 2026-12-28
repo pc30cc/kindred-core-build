@@ -36,7 +36,9 @@ const otherWidget = [
 
 export async function hasOtherChat(page: Page) {
   if (await page.locator(otherWidget).count()) return true;
-  if (await page.locator('iframe#chat-widget:visible').count() &&
+  // LiveChat can keep its full frame hidden while the local preview shows a form.
+  const liveChat = 'iframe#chat-widget:visible, #chat-widget-container iframe#chat-widget-minimized:visible';
+  if (await page.locator(liveChat).count() &&
       await page.evaluate(() => !!(globalThis as unknown as { LiveChatWidget?: unknown }).LiveChatWidget)) return true;
   for (const frame of page.frames()) {
     if (frame === page.mainFrame()) continue;

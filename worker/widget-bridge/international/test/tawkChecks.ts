@@ -41,6 +41,10 @@ interface Sample {
   changes?: boolean;
 }
 
+const minimizedLiveChat = '<div id="chat-widget-container"><div hidden>' + frame('chat-widget', '') +
+  '</div>' + frame('chat-widget-minimized', '<form><input name="name"><button>Chat now</button></form>') + '</div>';
+const dualSdk = sdk() + 'window.LiveChatWidget={};';
+
 const samples: Sample[] = [
   { name: 'ready even with unrelated forms', widget: composer },
   { name: 'late initialization', scripts: `setTimeout(()=>{${sdk()}},125)`, widget: composer },
@@ -53,6 +57,12 @@ const samples: Sample[] = [
   { name: 'Text is not Tawk even with a Tawk SDK', scripts: sdk() + 'window.LiveChatWidget={};',
     other: frame('chat-widget', '<button>Chat ngay bây giờ</button><p>Powered by Text</p>'),
     error: /^widget_provider_mismatch$/ },
+  { name: 'LiveChat preview when its full panel is hidden', scripts: dualSdk,
+    other: minimizedLiveChat, error: /^widget_provider_mismatch$/ },
+  { name: 'preview ID without LiveChat SDK is inconclusive', other: minimizedLiveChat, error: /^composer_unavailable$/ },
+  { name: 'hidden LiveChat preview is inconclusive', scripts: dualSdk,
+    other: '<div hidden>' + minimizedLiveChat + '</div>', error: /^composer_unavailable$/ },
+  { name: 'usable Tawk editor alongside LiveChat preview', scripts: dualSdk, other: minimizedLiveChat, widget: composer },
   { name: 'offline status', scripts: sdk('offline'), widget: prechat(contactFields), error: /^tawk_offline$/ },
   { name: 'other provider even without SDK', scripts: '', other: frame('chat-widget','Powered by Text'), error: /^widget_provider_mismatch$/ },
   { name: 'offline hint with Text frame', scripts: sdk('offline'), other: frame('chat-widget','Powered by Text'), error: /^widget_provider_mismatch$/ },

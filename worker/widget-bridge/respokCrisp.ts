@@ -2,6 +2,7 @@ import type { JSHandle, Page } from '@playwright/test';
 import type { BridgeIdentity } from '../../shared/widgetBridge.js';
 import type { BridgeAdapter, RemoteMessage } from './adapters.js';
 import type { WidgetVisitOptions } from './respokTawk.js';
+import { expectSend } from './sendReceipt.js';
 
 type CrispWindow = {
   CRISP_WEBSITE_ID?: string;
@@ -23,42 +24,6 @@ export async function hasRespokCrisp(page: Page): Promise<boolean> {
   return (await page.evaluate(probe)).ready;
 }
 
-type Packet = { event: string; data: Record<string, unknown> };
-type Listen = (outgoing: boolean, packet: Packet) => void;
-const observers = new WeakMap<Page, Set<Listen>>();
-
-/** Register before navigation since the relay socket often opens before chat:open.
- * Ignore all other sockets and retain neither packet bodies nor chat history. */
-export function watchCrispSockets(page: Page): void {
-  if (observers.has(page)) return;
-  const active = new Set<Listen>();
-  observers.set(page, active);
-  page.on('websocket', socket => {
-    const url = new URL(socket.url());
-    if (url.protocol !== 'wss:' || url.port || !/(^|\.)relay\.crisp\.chat$/.test(url.hostname)) return;
-    const notify = (outgoing: boolean, payload: string | Buffer) => {
-      if (!active.size || typeof payload !== 'string' || payload.length > 65536) return;
-      // Only Socket.IO event packets. Never treat a generic acknowledgement,
-      // a reconnect transcript or a message echoed on an unrelated socket as a send.
-      const head = /^42(?:\/[^,]*,)?\d*(?=\[)/.exec(payload);
-      if (!head) return;
-      let packet: unknown;
-      try { packet = JSON.parse(payload.slice(head[0].length)); } catch { return; }
-      if (!Array.isArray(packet)) return;
-      const [event, data] = packet;
-      if (event !== 'message:send' && event !== 'message:acknowledge:delivered') return;
-      if (!data || typeof data !== 'object' || Array.isArray(data)) return;
-      for (const observe of active) observe(outgoing, { event, data });
-    };
-    socket.on('framesent', f => notify(true, f.payload));
-    socket.on('framereceived', f => notify(false, f.payload));
-  });
-}
-
-const fingerprint = (v: unknown) =>
-  (typeof v === 'number' && Number.isSafeInteger(v) && v > 0) ||
-  (typeof v === 'string' && /^[1-9]\d{0,19}$/.test(v)) ? String(v) : '';
-
 /** Keep the handle tied to this document and the exact SDK instance. Nothing
  * is exposed to other frames via a page-global Playwright binding. */
 function bindVisitor() {
@@ -67,20 +32,16 @@ function bindVisitor() {
   const site = w.CRISP_WEBSITE_ID!;
   let initial = sdk.get('session:identifier');
   const replies: RemoteMessage[] = [];
-  const seen = new Set<string>();
   let pending: string | undefined;
-  let sentId = '';
+  let took!: () => void;
+  const taken = new Promise<void>(resolve => { took = resolve; });
   const { state, check } = {
     state() {
       if (w.$crisp !== sdk || w.CRISP_WEBSITE_ID !== site) throw new Error('connection_stopped');
       const session = sdk.get('session:identifier');
       if (initial && initial !== session) throw new Error('connection_stopped');
       if (!initial && typeof session === 'string' && session) initial = session;
-      return {
-        site, session: typeof session === 'string' ? session : '',
-        hidden: sdk.is('chat:hidden'), open: sdk.is('chat:opened'), visible: sdk.is('chat:visible'),
-        sentId,
-      };
+      return { hidden: sdk.is('chat:hidden'), open: sdk.is('chat:opened'), visible: sdk.is('chat:visible') };
     },
     check() {
       const s = state();
@@ -94,17 +55,12 @@ function bindVisitor() {
     if (typeof id !== 'string' && typeof id !== 'number') return;
     if (String(id).trim()) replies.push({ key: 'crisp:' + String(id).slice(0, 200), body: msg.content.trim().slice(0, 4000) });
   }]);
+  // Not the bubble: the SDK says so once Crisp's server has the message.
   sdk.push(['on', 'message:sent', (msg: Record<string, unknown>) => {
-    if (!msg || (typeof msg.fingerprint !== 'number' && typeof msg.fingerprint !== 'string')) return;
-    const id = String(msg.fingerprint);
-    if (seen.has(id) || seen.size >= 200) return;
-    seen.add(id);
-    if (pending && msg.type === 'text' && msg.content === pending &&
-        (msg.from === undefined || msg.from === 'user') && (!msg.website_id || msg.website_id === site) &&
-        (!msg.session_id || msg.session_id === sdk.get('session:identifier'))) sentId = id;
+    if (pending !== undefined && msg?.type === 'text' && msg.content === pending) took();
   }]);
   return {
-    state,
+    state, taken,
     open() {
       const s = state();
       if (s.hidden) throw new Error('widget_disabled');
@@ -211,46 +167,12 @@ class RespokCrisp implements BridgeAdapter<'crisp'> {
     if (!c.editable || c.email || c.phone || c.names) throw new Error('composer_unavailable');
     const max = Number(await this.page.locator(editor).getAttribute('maxlength', { timeout: 800 }));
     if (max > 0 && body.length > max) throw new Error('message_too_long');
-    const before = await visitor.evaluate(v => v.state());
-    const sent = new Set<string>();
-    const confirmed = new Map<string, string>();
-    // A local message:sent event can be optimistic. Match the outgoing visitor
-    // fingerprint against a server echo or delivery acknowledgement, scoped to
-    // this same site and session. Zero evidence always remains uncertain.
-    const listen: Listen = (outgoing, { event, data }) => {
-      if (data.website_id !== before.site || typeof data.session_id !== 'string' || !data.session_id ||
-          (before.session && before.session !== data.session_id) || (data.origin && data.origin !== 'chat')) return;
-      if (event === 'message:send' && data.type === 'text' && data.content === body) {
-        const id = fingerprint(data.fingerprint);
-        if (!id) return;
-        if (outgoing && (!data.from || data.from === 'user') && sent.size < 20) sent.add(id);
-        if (!outgoing && data.from === 'user' && confirmed.size < 100) confirmed.set(id, data.session_id);
-      } else if (!outgoing && event === 'message:acknowledge:delivered' && Array.isArray(data.fingerprints)) {
-        for (const item of data.fingerprints.slice(0, 100)) {
-          const id = fingerprint(item);
-          if (id && confirmed.size < 100) confirmed.set(id, data.session_id);
-        }
-      }
-    };
-    const active = observers.get(this.page);
-    active?.add(listen);
+    const receipt = expectSend(this.page, 'crisp', body, this.options.timeoutMs);
     try {
       await visitor.evaluate((v, text) => v.send(text), body);
-      const deadline = Date.now() + Math.min(this.options.timeoutMs ?? 10000, 10000);
-      do {
-        if (confirmed.size) {
-          const s = await visitor.evaluate(v => v.state());
-          if (s.session) {
-            const local = fingerprint(s.sentId);
-            for (const [id, session] of confirmed) {
-              if (session === s.session && (sent.has(id) || id === local)) return true;
-            }
-          }
-        }
-        await wait(100);
-      } while (Date.now() < deadline);
-      return false;
-    } finally { active?.delete(listen); }
+      void visitor.evaluate(v => v.taken).then(() => receipt.tell('taken')).catch(() => {});
+      return await receipt.settled();
+    } finally { receipt.stop(); }
   }
 
   async receive() {

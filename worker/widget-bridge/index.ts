@@ -10,8 +10,8 @@ import { connectMacBrowser, macReaches, macReachHost, macReady, watchMac, type M
 import { BridgeStore, replyCheckPending, type LeasedContact, type RouteAvailability } from './store.js';
 import { makeAdapter, type BridgeAdapter } from './adapters.js';
 import { watchPageSockets } from './frameWidgets.js';
-import { watchCrispSockets } from './respokCrisp.js';
-import { watchInternationalSockets } from './international/workerAdapter.js';
+import { watchWidgetSockets } from './sendReceipt.js';
+import { watchTidioLoader } from './international/tidio.js';
 
 import { assertBridgeTarget } from '../../shared/widgetBridgeTargets.js';
 import { guardBridgePage } from './targetGuard.js';
@@ -62,10 +62,13 @@ export function withSiteDeadline<T>(work: Promise<T>, ms: number, onTimeout: () 
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }
 
-/** The irreversible step is fenced and marked before touching the widget. */
+/**
+ * The irreversible step is fenced and marked before touching the widget.
+ * Returns the message it dealt with, if one was due.
+ */
 export async function sendNext(store: BridgeStore, contact: LeasedContact, adapter: BridgeAdapter, persist: () => Promise<void>, guard: () => void = () => assertBridgeTarget(contact.url), onStep: (step: BridgeLiveStep) => void = () => {}, cutShort: () => Promise<boolean> = async () => false) {
   const message = await store.next(contact);
-  if (!message) return;
+  if (!message) return null;
   let dispatching = false;
   try {
     guard();
@@ -74,12 +77,13 @@ export async function sendNext(store: BridgeStore, contact: LeasedContact, adapt
     await adapter.prepare(contact.identity);
     // Save the visitor identity BEFORE any message can leave the process.
     await persist();
-    if (!await store.dispatch(contact, message)) return;
+    if (!await store.dispatch(contact, message)) return message;
     dispatching = true;
     guard();
     onStep('sending');
     const posted = await adapter.send(message.body);
-    await persist();
+    // Straight on when the visit's end drops the session anyway.
+    if (!message.discard_session) await persist();
     await store.finish(contact, message, posted ? 'sent' : 'uncertain', posted ? null : 'send_not_confirmed');
     onStep(posted ? 'sent' : 'failed');
   } catch (err) {
@@ -90,6 +94,7 @@ export async function sendNext(store: BridgeStore, contact: LeasedContact, adapt
     await store.finish(contact, message, dispatching ? 'uncertain' : 'failed', safeError(err, contact.id));
     onStep('failed');
   }
+  return message;
 }
 
 /** Bound DB batches without marking unpersisted replies as already received. */
@@ -192,8 +197,8 @@ export async function startWidgetBridgeWorker() {
           page.setDefaultTimeout(10000);
           watchPageSockets(page);
           if (config.appId === 'respok') {
-            watchCrispSockets(page);
-            watchInternationalSockets(page);
+            watchWidgetSockets(page);
+            watchTidioLoader(page);
           }
           const guard = await guardBridgePage(page, { sitePictures: contact.provider === 'custom' });
           live = new LiveView(store, contact, page);
@@ -240,8 +245,8 @@ export async function startWidgetBridgeWorker() {
             await syncReplies(store, contact, adapter, received);
             repliesRead = true;
           }
-          await sendNext(store, contact, adapter, persist, guard, step => live?.mark(step), async () => cutShort || await routeLost());
-          if (!stopped && !stopping && await store.alive(contact)) await persist();
+          const message = await sendNext(store, contact, adapter, persist, guard, step => live?.mark(step), async () => cutShort || await routeLost());
+          if (!message?.discard_session && !stopped && !stopping && await store.alive(contact)) await persist();
         })(), SITE_BUDGET_MS, () => { stopped = true; void context?.close().catch(() => {}); });
       } catch (err) {
         // A stop closes the browser under the visit: the site is neither failed

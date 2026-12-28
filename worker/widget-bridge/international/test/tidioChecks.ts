@@ -1,8 +1,10 @@
 // Offline v4 layouts observed in the public widget. All controls and events
 // belong to this fixture. No project IDs, user data or provider code required.
 import { strict as assert } from 'node:assert';
+import { EventEmitter } from 'node:events';
 import { chromium } from '@playwright/test';
 import { makeAdapter } from '../../adapters.js';
+import { watchWidgetSockets } from '../../sendReceipt.js';
 
 const origin = 'https://widget.example.test/';
 const editor = '<div class="footer-input-wrapper"><textarea id="new-message-textarea" ' +
@@ -50,6 +52,14 @@ async function run() {
       const page = await context.newPage();
       page.on('pageerror', err => unexpected.push(err.message));
       try {
+        watchWidgetSockets(page);
+        const socket = new EventEmitter();
+        (page as unknown as EventEmitter).emit('websocket', socket);
+        await page.exposeFunction('onSend', (message: string) => {
+          if (kind !== 'receipt') return;
+          socket.emit('framesent', {payload:'427' + JSON.stringify(['visitorNewMessage', {message, messageId:'m1'}])});
+          socket.emit('framereceived', {payload:'437[true,{}]'});
+        });
         await page.goto(origin);
         await page.addScriptTag({content:`
           const kind=${JSON.stringify(kind)}, UI=${JSON.stringify(markup)};
@@ -76,9 +86,7 @@ async function run() {
             on(name,f){if(name==='messageFromVisitor')this.callback=f},
             messageFromVisitor(message){
               sent.push(message);this.callback({type:'text',message});
-              const row=document.createElement('div');row.dataset.sender='visitor';
-              row.dataset.messageId='new';row.dataset.status=kind==='receipt'?'delivered':'pending';
-              row.textContent=message;panel.appendChild(row);
+              onSend(message);
             }
           };
         `});

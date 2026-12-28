@@ -13,6 +13,8 @@ const world = vi.hoisted(() => ({
   beforeQuery: (_sql: string) => {},
   crash: () => {},
   open: async (_url: string) => {},
+  /** The browser's storage, read each time a visit saves its session. */
+  storage: async () => ({ cookies: [], origins: [] }),
   adapter: null as unknown as { prepare: () => Promise<void>; send: (body: string) => Promise<boolean>; receive: () => Promise<Array<{ key: string; body: string }>> },
 }));
 vi.mock('@playwright/test', () => ({ chromium: { launch: async () => {
@@ -28,7 +30,7 @@ vi.mock('@playwright/test', () => ({ chromium: { launch: async () => {
       closed.catch(() => {}); pages.add(end);
       return {
         on: () => {}, close: async () => { end(new Error('Target page, context or browser has been closed')); pages.delete(end); },
-        storageState: async () => ({ cookies: [], origins: [] }),
+        storageState: () => world.storage(),
         newPage: async () => ({ on: () => {}, setDefaultTimeout: () => {}, isClosed: () => false, waitForLoadState: async () => {},
           goto: (url: string) => Promise.race([world.open(url), closed]) }),
       };
@@ -86,12 +88,12 @@ beforeEach(async () => {
 afterEach(async () => { stop(); await ended?.catch(() => {}); stop = () => {}; ended = undefined; vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 /** One site with one queued message: a campaign's, or one written in the inbox. */
-async function site(kind: 'campaign' | 'written') {
+async function site(kind: 'campaign' | 'written', app = 'webyar') {
   const [contact, batch] = [randomUUID(), randomUUID()];
   await db.query('INSERT INTO widget_bridge_contacts(id,app_id,owner_id,workspace_id,name,url,enabled) VALUES($1,$2,$3,$4,$5,$6,true)',
-    [contact, 'webyar', owner, workspace, 'shop.example.com', 'https://shop.example.com/']);
+    [contact, app, owner, workspace, 'shop.example.com', 'https://shop.example.com/']);
   if (kind === 'campaign') await db.query(`INSERT INTO widget_bridge_batches(id,app_id,owner_id,workspace_id,body,sites,request_hash,interval_seconds,auto)
-    VALUES($1,$2,$3,$4,'Hi','["https://shop.example.com/"]','h',0,true)`, [batch, 'webyar', owner, workspace]);
+    VALUES($1,$2,$3,$4,'Hi','["https://shop.example.com/"]','h',0,true)`, [batch, app, owner, workspace]);
   await db.query(`INSERT INTO widget_bridge_messages(contact_id,direction,body,delivery,dedupe_key,batch_id,batch_position)
     VALUES($1,'outbound','Hi','queued','k',$2,$3)`, [contact, kind === 'campaign' ? batch : null, kind === 'campaign' ? 1 : null]);
   return contact;
@@ -143,6 +145,29 @@ describe('stopping the bridge worker during a visit', () => {
     world.open = async () => { throw new Error('net::ERR_NAME_NOT_RESOLVED'); };
     void start();
     await vi.waitFor(async () => expect(await message()).toEqual({ delivery: 'failed', error: 'widget_connection_failed' }), 15000);
+  });
+});
+
+describe('once the message is in the widget', () => {
+  // RESPOK's campaigns drop each site's session at the end of its visit, so
+  // reading the browser's storage again only keeps the next site waiting.
+  it.each([
+    ['respok', 'campaign', 0], ['respok', 'written', 2], ['webyar', 'campaign', 2],
+  ] as const)('%s, a %s message: the session is read %i more times', async (app, kind, reads) => {
+    vi.stubEnv('WIDGET_BRIDGE_APP_ID', app);
+    if (app !== 'webyar') await db.query('INSERT INTO widget_bridge_settings(app_id,owner_id,workspace_id,enabled,interval_seconds) VALUES($1,$2,$3,true,0)', [app, owner, workspace]);
+    await site(kind, app);
+    world.storage = vi.fn(async () => ({ cookies: [], origins: [] }));
+    let before = -1;
+    world.adapter.send = vi.fn(async () => { before = vi.mocked(world.storage).mock.calls.length; return true; });
+    void start();
+    await vi.waitFor(async () => {
+      expect(await message()).toEqual({ delivery: 'sent', error: null });
+      expect((await contactRow()).lease_owner).toBeNull();
+    }, 15000);
+    // Whatever happens afterwards, the visitor was saved before the message could leave.
+    expect(before).toBeGreaterThan(0);
+    expect(vi.mocked(world.storage).mock.calls.length - before).toBe(reads);
   });
 });
 

@@ -1125,6 +1125,16 @@ describe('live view of the worker browser', () => {
       step:'sent', image:'data:image/jpeg;base64,' + Buffer.from('jpeg-bytes').toString('base64')
     });
   });
+  it('takes one picture of the last step, not a second one while the next site waits', async () => {
+    const contact = await connected();
+    await request(app).get(api('/live')).expect(200);
+    const shots: string[] = [];
+    const live = new LiveView(store(), contact, page(shots) as never, 60000);
+    live.mark('sent');
+    await live.stop(false);
+    expect(shots).toHaveLength(1);
+    expect((await request(app).get(api('/live')).expect(200)).body.frame).toMatchObject({ step: 'sent' });
+  });
   it('keeps a failed session’s last frame for the watcher and never another inbox’s', async () => {
     const contact = await connected();
     await request(app).get(api('/live')).expect(200);

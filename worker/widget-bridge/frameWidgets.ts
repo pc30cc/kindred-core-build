@@ -5,6 +5,7 @@
  * in the widget's own box, like a visitor, and counts as sent only when the
  * widget's server took it: the POST that carried it was accepted, or the
  * server echoed it on the widget's socket. Checked on live sites, 2026-12-24.
+ * RESPOK goes on sooner, once the message left the browser (sendReceipt.ts).
  *
  * Send only: replies are read by the team on that site, so receive() is empty.
  */
@@ -12,6 +13,7 @@ import { prepareRespokTawk, type WidgetVisitOptions } from './respokTawk.js';
 import type { Frame, Locator, Page } from '@playwright/test';
 import type { BridgeIdentity } from '../../shared/widgetBridge.js';
 import { goftinoFieldValue, pickDepartments, pressCovered, type BridgeAdapter } from './adapters.js';
+import { expectSend } from './sendReceipt.js';
 
 export type FrameWidgetProvider = 'gapify' | 'chatwoot' | 'muchat' | 'tawk-to' | 'smartsupp';
 
@@ -228,13 +230,17 @@ export class FrameWidgetAdapter implements BridgeAdapter {
     if (limit > 0 && body.length > limit) throw new Error('message_too_long');
     let confirm!: (value: boolean) => void;
     const receipt = new Promise<boolean>(resolve => { confirm = resolve; });
+    const respok = this.options.respok ? expectSend(this.page, this.kind, body, this.options.timeoutMs) : undefined;
     const onResponse = (response: { ok(): boolean; url(): string; request(): { method(): string; postData(): string | null } }) => {
-      if (response.ok() && response.request().method() === 'POST' && postedMessage(this.kind, response.url(), response.request().postData(), body)) confirm(true);
+      if (response.request().method() !== 'POST' || !postedMessage(this.kind, response.url(), response.request().postData(), body)) return;
+      if (response.ok()) confirm(true); else respok?.tell('refused');
     };
     const onSocket = (payload: string) => { if (echoedMessage(this.kind, payload, body)) confirm(true); };
     let requested = false;
     const onRequest = (request: { method(): string; url(): string; postData(): string | null }) => {
-      if (request.method() === 'POST' && postedMessage(this.kind, request.url(), request.postData(), body)) requested = true;
+      if (request.method() !== 'POST' || !postedMessage(this.kind, request.url(), request.postData(), body)) return;
+      requested = true;
+      respok?.tell('left');
     };
     this.page.on('request', onRequest);
     this.page.on('response', onResponse);
@@ -250,9 +256,11 @@ export class FrameWidgetAdapter implements BridgeAdapter {
           for (let i = 0; i < 6 && !requested; i++) await settle(500);
         }
       } else await field.press('Enter', { timeout: 5000 });
+      void respok?.settled().then(confirm);
       return await receipt;
     } finally {
       clearTimeout(timer);
+      respok?.stop();
       this.page.off('request', onRequest);
       this.page.off('response', onResponse);
       listeners.get(this.page)?.delete(onSocket);

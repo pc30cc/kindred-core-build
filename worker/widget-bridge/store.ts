@@ -8,6 +8,8 @@ import type { RemoteMessage } from './adapters.js';
 /** Rows as stored: provider ids are the stored ones (providerIds.ts), not the API's. */
 export interface StoredBridgeMessage extends Omit<BridgeMessage, 'required_provider'> {
   required_provider?: StoredBridgeAllowedProvider | null;
+  /** A campaign whose sites' sessions are dropped at the end of each visit (RESPOK's). */
+  discard_session?: boolean | null;
 }
 
 export interface LeasedContact extends Omit<BridgeContact, 'provider'> {
@@ -169,7 +171,8 @@ export class BridgeStore {
         AND c.generation=$4 AND c.lease_until>now() AND c.enabled AND s.enabled AND NOT c.deleting
         AND ${batchEligible}
       ORDER BY m.created_at,m.id FOR UPDATE OF m SKIP LOCKED LIMIT 1
-    ) UPDATE widget_bridge_messages m SET delivery='preparing' FROM pending WHERE m.id=pending.id RETURNING m.*`,
+    ) UPDATE widget_bridge_messages m SET delivery='preparing' FROM pending WHERE m.id=pending.id
+      RETURNING m.*,(SELECT b.discard_session FROM widget_bridge_batches b WHERE b.id=m.batch_id) AS discard_session`,
     [contact.id, this.appId, this.workerId, contact.generation]);
     return rows[0] || null;
   }

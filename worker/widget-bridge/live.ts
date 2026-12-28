@@ -13,6 +13,8 @@ export type { BridgeLiveStep };
  */
 export class LiveView {
   private step: BridgeLiveStep = 'opening';
+  /** The step of the last frame saved. */
+  private saved: BridgeLiveStep | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
   private pending: Promise<void> | undefined;
   private closed = false;
@@ -59,6 +61,7 @@ export class LiveView {
       const frame = await this.page.screenshot({ type: 'jpeg', quality: 55, scale: 'css', timeout: 4000, animations: 'allow' })
         .catch(() => null);
       await this.store.saveFrame(this.contact, step, frame && frame.length <= 1500000 ? frame : null);
+      this.saved = step;
     } catch { /* the live view is best effort */ }
   }
 
@@ -66,7 +69,11 @@ export class LiveView {
    * screenshot was still in flight when the session ended. */
   async stop(clear = true) {
     if (this.timer) clearInterval(this.timer);
-    if (!clear && this.terminal) await this.capture(true);
+    if (!clear && this.terminal) {
+      // Usually on its way already: the next site does not wait for a second one.
+      while (this.pending) await this.pending;
+      if (this.saved !== this.step) await this.capture(true);
+    }
     this.closed = true;
     await this.pending;
     if (clear) await this.store.clearFrame(this.contact).catch(() => {});

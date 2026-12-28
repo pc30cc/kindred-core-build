@@ -6,7 +6,7 @@ import { isInternationalBridgeProvider, type BridgePreview } from '../../shared/
 import { assertBridgeTarget } from '../../shared/widgetBridgeTargets.js';
 import { guardBridgePage } from './targetGuard.js';
 import { bridgeUserAgent } from './userAgent.js';
-import { watchInternationalSockets } from './international/workerAdapter.js';
+import { watchTidioLoader } from './international/tidio.js';
 import { preparePreview } from './previewAdapter.js';
 
 export interface PreviewJob extends Pick<BridgePreview,'id'|'provider'|'url'> {
@@ -114,7 +114,7 @@ export async function runPreview(browser:Browser, proxy:string, store:PreviewSto
     page=await context.newPage();
     context.on('page',extra=>{if(extra!==page)void extra.close().catch(()=>{});});
     page.setDefaultTimeout(4000);
-    watchInternationalSockets(page);
+    watchTidioLoader(page);
     guard=await guardBridgePage(page);
     // Empty isolated browser, no saved sender data and no HTML form submissions.
     await page.addInitScript(()=>{

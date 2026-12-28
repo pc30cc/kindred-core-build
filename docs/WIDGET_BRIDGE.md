@@ -179,7 +179,9 @@ backfill of replies received while the worker was offline are not guaranteed.
 own box (or in the first form's message field), and is `sent` only when the
 widget's server accepted the POST that carried it, or echoed it on the widget's
 socket (Tawk.to, Smartsupp). Replies to them are not read into the inbox.
-Tidio has no adapter.
+RESPOK's worker has its own adapters for Crisp, Tawk.to, LiveChat, Tidio and
+JivoChat, and its own rule for when a message counts as sent ("RESPOK goes on
+once the message is in the chat box" below); WebYar has none for Tidio.
 
 Other widgets (older Raychat versions etc.) use the custom scoped DOM
 adapter after their selectors are configured and tested for the particular
@@ -652,4 +654,37 @@ worker (43) has no Iran route.
 Rollout: apply the `brake_from` block of `deploy/widget-bridge/schema.sql` to the
 bridge database before the merge (the backend's "continue" and live view read
 it; a running worker of before does not mind it), then deploy workers 42 and 43
+by hand.
+
+## RESPOK goes on once the message is in the chat box (2026-12-28)
+
+The owner: as soon as the message is sent in the chat box it is confirmed, and
+the next site starts. Until then a Crisp site took about 47 s: 10 s for a
+confirmation RESPOK's worker looked for in a form Crisp never uses (every one
+of 40 messages ended `uncertain`), 30 s of the wait between sites, and about
+7 s of work.
+
+- `worker/widget-bridge/sendReceipt.ts` listens to the widget's own socket, in
+  the format of each vendor's public client file (read that day): Crisp,
+  Tawk.to, LiveChat, Tidio, JivoChat, Smartsupp. The server's answer confirms
+  at once. A message that left the browser is confirmed 3 s later without one,
+  unless the server refuses it or drops the connection in between. Crisp's SDK
+  event `message:sent` (fired once its server has the message) and an accepted
+  POST (Chatwoot) count the same way.
+- `uncertain` is left for a message that was refused or did not leave the
+  browser in 10 s. The bubble alone never counts: Crisp and JivoChat draw it
+  first. The worker's log says why
+  (`[widget-bridge] crisp message not confirmed: …`), never the text.
+- The browser's storage is not saved again after the send for a campaign whose
+  sessions are dropped at the end of each visit (`discard_session`, every
+  RESPOK campaign). It is still saved before the send; messages written in the
+  inbox are saved as before.
+- The live view takes one picture of a visit's last step, not two.
+- "Wait between sites" is 0 for RESPOK as it is for WebYar, saved by hand that
+  day (`widget_bridge_settings.interval_seconds`, 30 before). New campaigns
+  copy it when they start. All sites of the Mac route leave from one home
+  address, and Goftino blocked it on 2026-12-21 after about 90 sites in half an
+  hour: if a provider starts refusing, raise the wait in the panel.
+
+WebYar's worker keeps its own rules. Rollout: no schema change; deploy worker 43
 by hand.

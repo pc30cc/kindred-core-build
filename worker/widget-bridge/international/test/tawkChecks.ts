@@ -2,6 +2,7 @@
 // The only dispatch is into the local mock editor with an in-memory socket.
 import { EventEmitter } from 'node:events';
 import { watchPageSockets } from '../../frameWidgets.js';
+import { watchWidgetSockets } from '../../sendReceipt.js';
 import { strict as assert } from 'node:assert';
 import { chromium } from '@playwright/test';
 import { makeAdapter } from '../../adapters.js';
@@ -140,28 +141,35 @@ async function run() {
         await page.close();
       }
     }
-    const local = await context.newPage();
-    const socket = new EventEmitter();
-    const submitted: string[] = [];
-    watchPageSockets(local);
-    // Simulate a Playwright socket solely in memory. Chromium stays offline.
-    (local as unknown as EventEmitter).emit('websocket', socket);
-    await local.exposeFunction('recordTestMessage', (message: string) => {
-      submitted.push(message);
-      socket.emit('framereceived', { payload: JSON.stringify({ event: 'visitorMessage', ut: 'v', message }) });
-    });
-    const fakeEditor = composer.replace('<textarea ', `<textarea onkeydown="if(event.key==='Enter'){event.preventDefault();window.recordTestMessage(this.value)}" `);
-    await local.setContent('<!doctype html><script>' + sdk() + '</script>' + frame('login', login) + frame('chat', panel(fakeEditor)));
-    const adapter = await makeAdapter(local, 'tawk-to', {}, ['tawk-to'], { respok: true, timeoutMs: 1400 });
-    await adapter.prepare(identity);
-    const text = 'Offline test only — پیام آزمایشی';
-    assert.equal(await adapter.send(text), true);
-    assert.deepEqual(submitted, [text]);
-    assert.equal(await local.frameLocator('#login').locator('html').getAttribute('data-input'), null);
-    assert.deepEqual(unexpected, []);
-    await local.close();
-    console.log('PASS local editor and simulated receipt');
-    console.log(JSON.stringify({ passed: samples.length + 1, chromium: browser.version(), externalRequests: unexpected.length }));
+    // Tawk.to's server answers the call that carried the message, then echoes it.
+    for (const [receipt, sent] of [['echo', true], ['answer', true], ['refusal', false], ['nothing', false]] as const) {
+      const local = await context.newPage();
+      const socket = new EventEmitter();
+      const submitted: string[] = [];
+      watchPageSockets(local);
+      watchWidgetSockets(local);
+      // Simulate a Playwright socket solely in memory. Chromium stays offline.
+      (local as unknown as EventEmitter).emit('websocket', socket);
+      await local.exposeFunction('recordTestMessage', (message: string) => {
+        submitted.push(message);
+        if (receipt === 'echo') socket.emit('framereceived', { payload: JSON.stringify({ event: 'visitorMessage', ut: 'v', message }) });
+        if (receipt !== 'answer' && receipt !== 'refusal') return;
+        socket.emit('framesent', { payload: '4' + JSON.stringify({ c: 'service', cb: 7, p: ['visitor-chat', '/v1/message/visitor', { message }] }) });
+        socket.emit('framereceived', { payload: '4' + JSON.stringify({ c: '__callback__', cb: 7, p: [receipt === 'refusal' ? { code: 400 } : null] }) });
+      });
+      const fakeEditor = composer.replace('<textarea ', `<textarea onkeydown="if(event.key==='Enter'){event.preventDefault();window.recordTestMessage(this.value)}" `);
+      await local.setContent('<!doctype html><script>' + sdk() + '</script>' + frame('login', login) + frame('chat', panel(fakeEditor)));
+      const adapter = await makeAdapter(local, 'tawk-to', {}, ['tawk-to'], { respok: true, timeoutMs: 1400 });
+      await adapter.prepare(identity);
+      const text = 'Offline test only — پیام آزمایشی';
+      assert.equal(await adapter.send(text), sent);
+      assert.deepEqual(submitted, [text]);
+      assert.equal(await local.frameLocator('#login').locator('html').getAttribute('data-input'), null);
+      assert.deepEqual(unexpected, []);
+      await local.close();
+      console.log('PASS local editor and simulated ' + receipt);
+    }
+    console.log(JSON.stringify({ passed: samples.length + 4, chromium: browser.version(), externalRequests: unexpected.length }));
   } finally {
     await browser.close();
   }

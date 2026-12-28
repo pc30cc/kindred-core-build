@@ -1,10 +1,11 @@
-import type { Frame, Locator, Page, WebSocket } from '@playwright/test';
+import type { Frame, Locator, Page } from '@playwright/test';
 import type { BridgeAdapter } from '../adapters.js';
 import type { WidgetVisitOptions } from '../respokTawk.js';
+import { expectSend } from '../sendReceipt.js';
 import type { BridgeIdentity } from '../../../shared/widgetBridge.js';
 import { assertBridgeTarget } from '../../../shared/widgetBridgeTargets.js';
 import { VisitorSession } from './session.js';
-import { checkTidioPanel, tidioLoadIssue, tidioNavigation, tidioPanels, watchTidioLoader } from './tidio.js';
+import { checkTidioPanel, tidioLoadIssue, tidioNavigation, tidioPanels } from './tidio.js';
 
 type Brand = 'tidio' | 'livechat' | 'jivochat';
 export function isInternationalWorkerProvider(value: string): value is Brand {
@@ -35,56 +36,6 @@ export function detectInternationalProviders(): Brand[] {
     if (typeof w.jivo_api?.open === 'function' && ['online', 'offline'].includes(w.jivo_api.chatMode())) ready.push('jivochat');
   } catch { /* still loading */ }
   return ready;
-}
-
-// LiveChat Customer Chat RTM. Observe only the exact outgoing message and its
-// correlated server response. Neither a draft nor a new chat ID is a receipt.
-// https://platform.text.com/docs/messaging/customer-chat-api/v3.5/rtm-reference
-type Receipt = { body: string; accepted: boolean; pending?: {
-  socket: WebSocket; requestId: string; action: string; index: number;
-} };
-const active = new WeakMap<Page, Receipt>();
-const watching = new WeakSet<Page>();
-function validId(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 256 && !!value.trim();
-}
-function observe(receipt: Receipt | undefined, socket: WebSocket, raw: string | Buffer, outbound: boolean) {
-  if (!receipt || receipt.accepted || raw.length > 128_000) return;
-  type Event = {type?: string; text?: string};
-  let packet: {action?: string; request_id?: string; success?: boolean; type?: string; payload?: {
-    event?: Event; chat?: {thread?: {events?: Event[]}}; event_ids?: unknown[]; event_id?: unknown;
-  }};
-  try { packet = JSON.parse(String(raw)); } catch { return; }
-  if (!validId(packet?.request_id) || !packet.payload) return;
-  const {action, request_id: requestId, payload} = packet;
-  if (outbound) {
-    if (receipt.pending || !(action === 'send_event' || action === 'start_chat' || action === 'resume_chat')) return;
-    const events = action === 'send_event' ? [payload.event] : payload.chat?.thread?.events;
-    if (!Array.isArray(events)) return;
-    const index = events.findIndex(e => e?.type === 'message' && e.text === receipt.body);
-    if (index >= 0) receipt.pending = {socket, requestId, action, index};
-    return;
-  }
-  const sent = receipt.pending;
-  if (!sent || socket !== sent.socket || requestId !== sent.requestId || action !== sent.action || packet.type !== 'response') return;
-  receipt.pending = undefined;
-  if (packet.success !== true) return;
-  receipt.accepted = action === 'send_event' ? validId(payload.event_id)
-    : Array.isArray(payload.event_ids) && validId(payload.event_ids[sent.index]);
-}
-
-export function watchInternationalSockets(page: Page) {
-  if (watching.has(page)) return;
-  watching.add(page);
-  watchTidioLoader(page);
-  page.on('websocket', socket => {
-    let u: URL;
-    try { u = new URL(socket.url()); } catch { return; }
-    if (u.protocol !== 'wss:' || u.port || !/^(?:[a-z0-9-]+\.)*api\.livechatinc\.com$/.test(u.hostname)
-        || !/^\/v\d+\.\d+\/customer\/rtm\/ws\/?$/.test(u.pathname)) return;
-    socket.on('framesent', frame => observe(active.get(page), socket, frame.payload, true));
-    socket.on('framereceived', frame => observe(active.get(page), socket, frame.payload, false));
-  });
 }
 
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -252,29 +203,6 @@ export async function navigateTidio(page: Page, before: () => Promise<void>) {
   } finally { await button.dispose(); }
 }
 
-// A site may display messages optimistically. Only a new, identified visitor
-// message with this exact text and an explicit delivered/read state qualifies.
-// Unrecognised widget versions stay uncertain. Never replay a submission.
-async function receiptIds(root: Locator, body: string, confirmed: boolean) {
-  return root.locator('[data-message-id]').evaluateAll((nodes, spec) => {
-    const ids: string[] = [];
-    for (const node of nodes) {
-      const m = node as unknown as {getAttribute(key: string): string | null; textContent: string;
-        querySelector(q: string): {textContent: string} | null; getClientRects(): ArrayLike<unknown>};
-      const id = m.getAttribute('data-message-id');
-      if (!id?.trim()) continue;
-      if (spec.confirmed) {
-        const sender = m.getAttribute('data-author-type') ?? m.getAttribute('data-sender');
-        const status = m.getAttribute('data-delivery-status') ?? m.getAttribute('data-status');
-        if (!m.getClientRects().length || !['customer','visitor'].includes(sender ?? '') || !['delivered','read'].includes(status ?? '')) continue;
-        if ((m.querySelector('[data-message-text]')?.textContent ?? m.textContent) !== spec.body) continue;
-      }
-      ids.push(id);
-    }
-    return ids;
-  }, {body, confirmed});
-}
-
 export async function makeInternationalAdapter(page: Page, provider: Brand, options: WidgetVisitOptions):
     Promise<BridgeAdapter<Brand> & {provider: Brand}> {
   if (!options.respok || !isInternationalWorkerProvider(provider)) throw new Error('provider_not_allowed');
@@ -359,12 +287,12 @@ export async function makeInternationalAdapter(page: Page, provider: Brand, opti
       if (!prepared || attempted) throw new Error('connection_stopped');
       if (!body.trim() || body.length > 2000 || body.includes('\0')) throw new Error('send_unavailable');
       attempted = true;
-      const receipt: Receipt = {body, accepted: false};
+      const receipt = expectSend(page, provider, body, options.timeoutMs);
       try {
         await check();
         const composer = await findComposer(page, provider);
         if (!composer) throw new Error('composer_unavailable');
-        const {field, root} = composer;
+        const {field} = composer;
         await field.click({trial: true, timeout: Math.min(timeout, 1800)});
         const element = await field.elementHandle({timeout: 1000});
         if (!element) throw new Error('composer_unavailable');
@@ -375,7 +303,6 @@ export async function makeInternationalAdapter(page: Page, provider: Brand, opti
         const max = Number(await element.getAttribute('maxlength'));
         if (max > 0 && body.length > max) throw new Error('message_too_long');
         if (await content()) throw new Error('manual_action_required');
-        const seen = new Set(await receiptIds(root, body, false));
         await options.beforeAction?.();
         guard();
         if (provider !== 'tidio') {
@@ -387,7 +314,6 @@ export async function makeInternationalAdapter(page: Page, provider: Brand, opti
           await options.beforeAction?.();
         }
         guard();
-        if (provider === 'livechat') active.set(page, receipt);
         if (provider === 'tidio') {
           await check();
           const current = await findComposer(page, provider);
@@ -399,20 +325,15 @@ export async function makeInternationalAdapter(page: Page, provider: Brand, opti
           const limit = Number(await element.getAttribute('maxlength'));
           if (limit > 0 && body.length > limit) throw new Error('message_too_long');
           guard();
+          // `uncertain`: the SDK did not echo the message, its socket still may.
           const result = await session.submit(body);
-          if (result.status !== 'submitted') return false;
+          if (result.status !== 'submitted' && result.status !== 'uncertain') return false;
         } else {
           await element.press('Enter', {timeout: 3000});
         }
-        const until = Date.now() + timeout;
-        do {
-          guard();
-          if (receipt.accepted || (await receiptIds(root, body, true)).some(id => !seen.has(id))) return true;
-          await delay(Math.min(200, Math.max(0, until - Date.now())));
-        } while (Date.now() < until);
-        return receipt.accepted;
+        return await receipt.settled();
       } finally {
-        active.delete(page);
+        receipt.stop();
         session.dispose();
       }
     },

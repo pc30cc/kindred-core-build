@@ -4,16 +4,13 @@ import { EventEmitter } from 'node:events';
 import { strict as assert } from 'node:assert';
 import { chromium, type Page } from '@playwright/test';
 import { makeAdapter } from '../../adapters.js';
-import { hasRespokCrisp, makeRespokCrispAdapter, watchCrispSockets } from '../../respokCrisp.js';
+import { hasRespokCrisp, makeRespokCrispAdapter } from '../../respokCrisp.js';
+import { watchWidgetSockets } from '../../sendReceipt.js';
 
 const identity = { name: 'Tester', email: 'test@example.invalid', phone: '' };
 const empty = { name: '', email: '', phone: '' };
 const body = 'سلام 👋\nA test & <text>';
 const editor = '<textarea aria-label="Chat message"></textarea>';
-const origin = 'wss://client.relay.crisp.chat/w/1/?EIO=4&transport=websocket';
-const session = { session_id: 'session_test', website_id: 'site1', origin: 'chat' };
-const echo = { ...session, fingerprint: 101, type: 'text', content: body, from: 'user' };
-const ack = { ...session, fingerprints: [101] };
 type History = { actions: string[]; posted: string[] };
 type Fixture = typeof globalThis & {
   historyLog: History; callbacks: Record<string, (m: unknown) => void>;
@@ -44,7 +41,6 @@ function setup(content: string, setupScript = 'mount()') {
             if (key === 'user:email') panel.querySelector('[data-valid]')?.remove();
             if (key === 'message:send') {
               historyLog.posted.push(payload[1]);
-              if (!window.quiet) callbacks['message:sent']({type:payload[0],content:payload[1],fingerprint:101,from:'user'});
             }
           }
         };
@@ -63,7 +59,7 @@ async function run() {
     const p = await ctx.newPage();
     try {
       p.on('pageerror', err => errors.push(err.message));
-      watchCrispSockets(p);
+      watchWidgetSockets(p);
       await p.setContent(html);
       await work(p);
       assert.deepEqual(errors, []);
@@ -197,34 +193,39 @@ async function run() {
       assert.deepEqual(await a.receive(), []);
     });
 
-    const sent = 'message:send';
-    const delivered = 'message:acknowledge:delivered';
-    interface Sample { name: string; event: string; data: object; ok?: boolean; socket?: string; wire?: boolean; early?: boolean }
-    const cases: Sample[] = [
-      { name: 'matching echo', event: sent, data: echo, ok: true },
-      { name: 'delivered receipt', event: delivered, data: ack, ok: true },
-      { name: 'wire fingerprint with silent SDK', event: delivered, data: ack, wire: true, ok: true },
-      { name: 'local callback only', event: 'noop', data: echo },
-      { name: 'wrong host', socket: origin.replace('.chat/', '.chat.example.invalid/'), event: sent, data: echo },
-      { name: 'wrong text', event: sent, data: { ...echo, content: 'other' } },
-      { name: 'other sender', event: sent, data: { ...echo, from: 'operator' } },
-      { name: 'different session', event: delivered, data: { ...ack, session_id: 'other' } },
-      { name: 'different website', event: sent, data: { ...echo, website_id: 'site2' } },
-      { name: 'different fingerprint', event: delivered, data: { ...ack, fingerprints: [200] } },
-      { name: 'replayed receipt', event: sent, data: echo, early: true },
+    // What Crisp's client puts on its relay socket and hears there, and when its
+    // SDK says message:sent: once the server has the message, never before.
+    const frame = (event: string, data: object) => '42' + JSON.stringify([event, data]);
+    const message = { type: 'text', origin: 'chat', content: body, timestamp: 1, fingerprint: 101 };
+    const left = ['framesent', frame('message:send', message)];
+    const answer = (event: string, fingerprint = 101) => ['framereceived', frame(event, { session_id: 'session_test', fingerprint })];
+    const cases: { name: string; wire?: string[][]; sdk?: object; early?: boolean; ok?: boolean }[] = [
+      { name: 'the SDK says the server has it', sdk: message, ok: true },
+      { name: 'the server says so, silent SDK', wire: [left, answer('message:sent')], ok: true },
+      { name: 'left without an answer', wire: [left], ok: true },
+      { name: 'another message refused', wire: [left, answer('message:error:rejected', 5)], ok: true },
+      { name: 'refused', wire: [left, answer('message:error:rejected')] },
+      { name: 'connection closed under it', wire: [left, ['close']] },
+      { name: 'still in the browser' },
+      { name: 'typing preview', wire: [['framesent', frame('message:compose:send', { type: 'start', excerpt: body, fingerprint: 101 })]] },
+      { name: 'another text', wire: [['framesent', frame('message:send', { ...message, content: 'other' })]] },
+      { name: 'the SDK about another message', sdk: { ...message, content: 'other' } },
+      { name: 'the SDK before the send', sdk: message, early: true },
     ];
     for (const sample of cases) {
-      await test(sample.name, setup(editor, sample.wire ? 'window.quiet=true;mount()' : 'mount()'), async p => {
-        const socket = Object.assign(new EventEmitter(), { url: () => sample.socket ?? origin });
+      await test(sample.name, setup(editor), async p => {
+        const socket = new EventEmitter();
         (p as unknown as EventEmitter).emit('websocket', socket);
         const a = await makeRespokCrispAdapter(p, options);
         await a.prepare(empty);
-        const deliver = () => socket.emit('framereceived', { payload: '42' + JSON.stringify([sample.event, sample.data]) });
-        if (sample.early) deliver();
+        const happen = async () => {
+          for (const [event, payload] of sample.wire ?? []) socket.emit(event, { payload });
+          if (sample.sdk) await p.evaluate(data => (globalThis as Fixture).callbacks['message:sent'](data), sample.sdk);
+        };
+        if (sample.early) await happen();
         const result = a.send(body);
         await p.waitForFunction(() => (globalThis as Fixture).historyLog.posted.length === 1, undefined, { timeout: 2000 });
-        if (sample.wire) socket.emit('framesent', { payload: '42' + JSON.stringify([sent, echo]) });
-        if (!sample.early) deliver();
+        if (!sample.early) await happen();
         assert.equal(await result, !!sample.ok, sample.name);
         await assert.rejects(a.send(body), /connection_stopped/);
         assert.deepEqual((await read(p)).posted, [body]);

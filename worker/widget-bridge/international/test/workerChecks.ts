@@ -4,7 +4,9 @@ import { makeAdapter } from '../../adapters.js';
 import { strict as assert } from 'node:assert';
 import { EventEmitter } from 'node:events';
 import { chromium, type Page } from '@playwright/test';
-import { detectInternationalProviders, makeInternationalAdapter, watchInternationalSockets } from '../workerAdapter.js';
+import { detectInternationalProviders, makeInternationalAdapter } from '../workerAdapter.js';
+import { watchTidioLoader } from '../tidio.js';
+import { watchWidgetSockets } from '../../sendReceipt.js';
 
 const brands = ['tidio', 'livechat', 'jivochat'] as const;
 type Brand = typeof brands[number];
@@ -12,7 +14,6 @@ const text = 'Widget check <test> 👋\nتست محلی';
 const identity = { name: 'Example', email: 'test@example.invalid', phone: '' };
 const testOrigin = 'https://local.example.test/';
 const opts = {respok: true, timeoutMs: 580};
-const socketUrl = 'wss://api.livechatinc.com/v3.5/customer/rtm/ws';
 const mockOrigin = 'https://secure.livechatinc.com';
 const field = '<textarea id="message-input" placeholder="Message"></textarea>';
 const cta = '<button type="submit">Start chat</button>';
@@ -28,25 +29,35 @@ const wrap = (p:Brand, markup:string) => p === 'jivochat'
     (p === 'livechat' ? 'chat-widget' : 'tidio-chat-iframe') + '" srcdoc="' +
     markup.replace(/"/g,'&quot;') + '"></iframe></div>';
 
-function socket(page: Page, url = socketUrl) {
-  const s = Object.assign(new EventEmitter(), {url: () => url});
-  (page as unknown as EventEmitter).emit('websocket', s);
-  return s;
-}
-
-function transaction(s: EventEmitter, variant:string) {
-  const action = variant === 'start' ? 'start_chat' : 'send_event';
-  const event = {type:'message', text:variant === 'wrongText' ? text + 'x' : text};
-  const request_id = 'req-1';
-  const request = {action,request_id,payload:action === 'send_event' ? {chat_id: 'chat-1',event}
-    : {chat:{thread:{events:[event]}}}};
-  const response = {type:'response',success: variant !== 'failed',action,
-    request_id:variant === 'wrongId' ? 'req-2' : request_id,
-    payload:variant === 'noId' ? {} : action === 'send_event' ? {event_id:'abc'} : {event_ids:['abc']}};
-  const emit = (direction:string, value:unknown) => s.emit(direction, {payload:JSON.stringify(value)});
-  if (variant === 'early') emit('framereceived',response);
-  emit('framesent',request);
-  if (variant !== 'early') emit('framereceived',response);
+/** One message on each widget's own socket, as its public client file has it. */
+const event = {type:'message',text};
+const wires: Record<Brand, Record<'sent'|'taken'|'refused'|'typing', unknown>> = {
+  tidio: {
+    sent:'427' + JSON.stringify(['visitorNewMessage',{message:text,messageId:'m1'}]),
+    taken:'437[true,{}]', refused:'437[false,{}]',
+    typing:'42' + JSON.stringify(['visitorIsTyping',{message:text}]),
+  },
+  livechat: {
+    sent:{action:'send_event',request_id:'r1',payload:{chat_id:'c1',event}},
+    taken:{type:'response',action:'send_event',request_id:'r1',success:true,payload:{event_id:'e1'}},
+    refused:{type:'response',action:'send_event',request_id:'r1',success:false,payload:{error:{type:'validation'}}},
+    typing:{action:'send_sneak_peek',request_id:'r0',payload:{chat_id:'c1',sneak_peek_text:text}},
+  },
+  jivochat: {
+    sent:{name:'client_message',message:text,private_id:'p1'},
+    taken:{name:'message_state',private_id:'p1',status:'sent'}, refused:{name:'client_message_error',error:'spam'},
+    typing:{name:'client_typing',message:text},
+  },
+};
+function transaction(s: EventEmitter, p: Brand, variant: string) {
+  const emit = (direction: string, value: unknown) => s.emit(direction, {payload:typeof value === 'string' ? value : JSON.stringify(value)});
+  if (variant === 'silent') return;
+  if (variant === 'typing') { emit('framesent',wires[p].typing); return; }
+  emit('framesent',variant === 'start'
+    ? {action:'start_chat',request_id:'r1',payload:{chat:{thread:{events:[event]}}}} : wires[p].sent);
+  if (variant === 'closed') s.emit('close');
+  if (variant === 'refused') emit('framereceived',wires[p].refused);
+  if (variant === 'taken' || variant === 'start') emit('framereceived',wires[p].taken);
 }
 
 async function fixture(page: Page, p:Brand, variant: string) {
@@ -66,17 +77,10 @@ async function fixture(page: Page, p:Brand, variant: string) {
     document.addEventListener('submit',e=>{ e.preventDefault();throw Error('host form submitted'); });
     const root=document.querySelector('jdiv') || document.querySelector('div iframe').contentDocument.body;
     const editor=root.querySelector('textarea');
-    function receipt(body){
-      const row=document.createElement('div');
-      row.dataset.sender='${variant==='agent'?'agent':'visitor'}';
-      row.dataset.messageId='m123';
-      row.dataset.status='${variant==='optimistic'?'pending':'delivered'}';
-      row.textContent=body;root.appendChild(row);
-    }
-    if ('${variant}'==='stale')receipt(${JSON.stringify(text)});
     window.post=body=>{
       sent.push(body);
-      if (['ok','optimistic','agent','stale'].includes('${variant}'))receipt(body);
+      const bubble=document.createElement('div');
+      bubble.textContent=body;root.appendChild(bubble);
       onPost();
     };
     editor.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();post(editor.value);editor.value=''}});
@@ -125,7 +129,7 @@ async function run(){
     ] as const) {
       const page = await context.newPage();
       try {
-        watchInternationalSockets(page);
+        watchTidioLoader(page);
         await page.route(loader, route => status === 'abort' ? route.abort() : route.fulfill({
           status, contentType:'application/javascript',
           body:status !== 200 ? '' : `
@@ -220,16 +224,17 @@ async function run(){
       } finally {await page.close()}
     }
     for(const p of brands) {
-      const variants = ['ok','wrong','verify','offline','form','search','two','cancel','navigated','optimistic','agent','stale','silent'];
-      if(p === 'livechat') variants.push('preview','response','start','wrongText','wrongId','failed','noId','early','foreign');
+      const variants = ['taken','left','refused','closed','typing','silent','wrong','verify','offline','form','search','two','cancel','navigated'];
+      if(p === 'livechat') variants.push('preview','start');
       if(p === 'jivochat') variants.push('nativeClass');
       for (const v of variants) {
         const page = await context.newPage();
         page.on('pageerror',e=>unexpected.push(e.message));
         try {
-          watchInternationalSockets(page);
-          const wire = socket(page,v==='foreign'?'wss://api.livechatinc.com.example.test/v3.5/customer/rtm/ws':socketUrl);
-          await page.exposeFunction('onPost',()=>{if(['response','start','wrongText','wrongId','failed','noId','early','foreign'].includes(v)) transaction(wire,v)});
+          watchWidgetSockets(page);
+          const wire = new EventEmitter();
+          (page as unknown as EventEmitter).emit('websocket',wire);
+          await page.exposeFunction('onPost',()=>transaction(wire,p,v));
           await fixture(page,p,v);
           assert.equal((await page.evaluate(detectInternationalProviders)).includes(p),v!=='wrong');
           const setup = () => makeInternationalAdapter(page,p,{...opts,beforeAction: async()=>{if(v==='cancel')throw Error('connection_stopped')}});
@@ -248,7 +253,7 @@ async function run(){
               if(v==='navigated') await page.evaluate("history.pushState({},'', '/different')");
               if(v==='cancel' || v==='navigated') await assert.rejects(()=>adapter.send(text),{message:'connection_stopped'});
               else {
-                assert.equal(await adapter.send(text),['ok','response','start'].includes(v));
+                assert.equal(await adapter.send(text),['taken','left','start','nativeClass'].includes(v));
                 await assert.rejects(()=>adapter.send(text),{message:'connection_stopped'});
                 assert.deepEqual(await page.evaluate('sent'),[text]);
               }

@@ -97,7 +97,7 @@ export function BatchPanel({ workspaceId, enabled, followup, sendBlock }: {
         </div>
         <p className="text-xs text-muted-foreground">{t('widgetBridge.pacing.roundSize')}: {batch.round_size} · {t('widgetBridge.pacing.interval')}: {batch.interval_seconds}</p>
         {batch.status==='paused' && <p className="my-2 text-sm">{t('widgetBridge.pacing.review')}</p>}
-        <p className="text-xs text-muted-foreground">{t('widgetBridge.batch.count')}: {batch.total} · {t('widgetBridge.delivery.sent')}: {batch.sent} · {t('widgetBridge.delivery.queued')}: {batch.pending} · {t('widgetBridge.delivery.failed')}: {batch.failed} · {t('widgetBridge.delivery.uncertain')}: {batch.uncertain} · {t('widgetBridge.batch.skipped')}: {batch.skipped} · {t('widgetBridge.batch.clicked')}: {batch.clicked ?? 0}</p>
+        <p className="text-xs text-muted-foreground">{t('widgetBridge.batch.count')}: {batch.total} · {t('widgetBridge.delivery.sent')}: {batch.sent} · {t('widgetBridge.delivery.queued')}: {batch.pending} · {t('widgetBridge.delivery.failed')}: {batch.failed} · {t('widgetBridge.delivery.uncertain')}: {batch.uncertain} · {t('widgetBridge.batch.skipped')}: {batch.skipped}{(SHIPS_IRAN_KIT || !!batch.clicked) && <> · {t('widgetBridge.batch.clicked')}: {batch.clicked ?? 0}</>}</p>
       </div>)}
     </div>
     {selected && <div key={selected} className="max-h-80 overflow-auto rounded-lg border">

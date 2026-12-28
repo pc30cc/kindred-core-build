@@ -528,6 +528,11 @@ scripts, HEAD and requests without a browser user agent count as
   "Link clicked" badge, the "Clicked a link" filter, first click time) and
   the imported lists (a "Link clicked" mark).
 - Messages queued before this change keep their plain links.
+- WebYar only since 2026-12-28 (owner: the message shows the site's own
+  address, not a counting link). RESPOK's campaigns send every link as written
+  (`linkBase` in `server/routes/adminWidgetBridge.ts`), so their clicks are not
+  counted. A campaign that had started before keeps the links it was made with,
+  and those links still open.
 
 Rollout: apply the `widget_bridge_links` block of
 `deploy/widget-bridge/schema.sql` to the bridge database before the merge

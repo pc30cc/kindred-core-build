@@ -1229,6 +1229,21 @@ describe('tracked campaign links', () => {
       SELECT 'BBBBBBBBBBBB','respok',owner_id,workspace_id,id,1,'https://respok.app' FROM widget_bridge_batches LIMIT 1`);
     await request(app).get('/r/BBBBBBBBBBBB').set('User-Agent', browser).expect(404);
   });
+  it('sends RESPOK’s message with the site’s own address, as written, however its campaign starts', async () => {
+    vi.stubEnv('WIDGET_BRIDGE_APP_ID', 'respok');
+    const text = 'Start with free live chat → https://respok.app';
+    await request(app).put(api('/settings')).send({ enabled: true, identity }).expect(200);
+    await request(app).post(api('/batches')).set('Origin', 'https://app.example.com')
+      .send({ clientBatchId: randomUUID(), body: text, urls: ['https://one.example/'] }).expect(202);
+    await db.query("UPDATE widget_bridge_batches SET status='completed'");
+    await db.query(`INSERT INTO widget_bridge_directory_sites(app_id,list_key,list_label,domain,url)
+      VALUES('respok','crisp','Crisp','two.example','https://two.example/')`);
+    await request(app).put(api('/directory/crisp/message')).send({ body: text }).expect(200);
+    await request(app).post(api('/directory/crisp/send')).set('Origin', 'https://app.example.com')
+      .send({ mode: 'new', clientBatchId: randomUUID() }).expect(202);
+    expect((await db.query<{ body: string }>('SELECT body FROM widget_bridge_messages')).rows.map(row => row.body)).toEqual([text, text]);
+    expect((await db.query('SELECT 1 FROM widget_bridge_links')).rows).toHaveLength(0);
+  });
 });
 
 describe('replies on demand', () => {

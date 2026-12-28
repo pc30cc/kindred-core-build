@@ -445,6 +445,24 @@ it('shows the clean site root only for a failed Tidio panel in history', async (
   expect(request.mock.calls.every(([, , method = 'GET']) => method === 'GET')).toBe(true);
 });
 
+it('says links go as written, and counts clicks only for a campaign that has some', async () => {
+  for (const { batch } of [widgetBridgeEn, widgetBridgeFa, widgetBridgeTr]) {
+    expect(batch.links).not.toMatch(/tracked|قابل پیگیری|izlenen/);
+    expect(batch.links).toMatch(/as you write them|همان‌طور که می‌نویسید|yazdığınız gibi/);
+  }
+  request.mockReset().mockImplementation(async (_workspace: string, path: string) => {
+    if (path === '/batches') return { batches: [
+      { id: 'new', body: 'Plain link', status: 'completed', failed: 0, clicked: 0 },
+      { id: 'old', body: 'Counted link', status: 'completed', failed: 0, clicked: 3 },
+    ] };
+    throw new Error('Unexpected request');
+  });
+  renderBridge(<BatchPanel workspaceId="workspace" enabled={false} />);
+  await screen.findByText('Plain link');
+  expect(screen.getAllByText(/widgetBridge\.batch\.clicked/)).toHaveLength(1);
+  expect(screen.getByText(/widgetBridge\.batch\.clicked: 3/)).toBeTruthy();
+});
+
 it('rejects unsafe and provider destinations for manual checks', () => {
   for (const url of ['javascript:alert(1)', 'http://shop.example.org/', 'https://sub.tidio.co/', 'https://respok.app/',
     'https://me:password@shop.example.org/', 'https://shop.example.org:8080/', 'https://0x7f000001/', 'https://[::1]/',

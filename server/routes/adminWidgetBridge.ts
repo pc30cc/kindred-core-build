@@ -27,8 +27,13 @@ const defaultsFor = (res: Response) => isRespok(res) ? internationalBridgeProvid
 const permitsProvider = (res: Response, id: string) => isRespok(res) ? isInternationalBridgeProvider(id)
   : !respokOnlyBridgeProviders.some(key => key === id);
 const permitsDirectory = (res: Response, key: string) => !isRespok(res) || isInternationalBridgeDirectory(key);
-/** The panel's https origin for campaign tracking links, or null. */
-function linkBase(req: Request): string | null {
+/**
+ * The panel's https origin for campaign tracking links, or null: the links go
+ * as written. Always so for RESPOK, whose messages show the site's own address
+ * (owner, 2026-12-28).
+ */
+function linkBase(req: Request, res: Response): string | null {
+  if (isRespok(res)) return null;
   const origin = req.get('origin');
   if (!origin) return null;
   try {
@@ -246,7 +251,7 @@ adminWidgetBridgeRouter.post('/directory/:key/send', handle(async (req, res) => 
   const urls = rows.map(row => row.url).filter(url => !isBridgeProviderSite(url));
   if (!urls.length) { res.status(409).json({ error: 'directory_nothing_to_send' }); return; }
   const result = await createBridgeBatch(bridgePool(), { appId, ownerId, workspaceId, id: body.data.clientBatchId, body: message.rows[0].body,
-    urls, provider: toStoredProvider(provider), auto: true, reenable: body.data.mode === 'failed', linkBase: linkBase(req) });
+    urls, provider: toStoredProvider(provider), auto: true, reenable: body.data.mode === 'failed', linkBase: linkBase(req, res) });
   if ('reason' in result) { res.status(409).json({ error: result.reason }); return; }
   res.status(202).json({ batch: { id: result.id }, count: urls.length });
 }));
@@ -623,9 +628,9 @@ adminWidgetBridgeRouter.post('/batches', handle(async (req, res) => {
   const [appId, ownerId, workspaceId] = params(res);
   // Links are tracked under the panel's own origin: the browser's Origin,
   // already checked against the dashboard's origins for this cookie mutation,
-  // and checked again here. Without one (a script, a test) they stay as written.
+  // and checked again here. Without one (a script, a test), and for RESPOK, they stay as written.
   const result = await createBridgeBatch(bridgePool(), { appId, ownerId, workspaceId, id: clientBatchId, body, urls,
-    provider: provider || null, auto: parsed.data.auto === true, linkBase: linkBase(req) });
+    provider: provider || null, auto: parsed.data.auto === true, linkBase: linkBase(req, res) });
   if ('reason' in result) { res.status(409).json({ error: result.reason }); return; }
   res.status(202).json({ batch: { id: result.id } });
 }));

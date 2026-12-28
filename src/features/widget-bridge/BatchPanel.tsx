@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { randomUuid } from '@/lib/uuid';
 import { bridgeRequest } from './api';
+import { SHIPS_IRAN_KIT } from '../../../shared/buildBrand';
 import { bridgeProviders } from './providers';
 import { type BridgeBatchDraft, type BridgeProvider, type BridgeBatch, type BridgeBatchItem } from '../../../shared/widgetBridge';
 import { bridgeProviderLabel } from './providerLabel';
@@ -74,7 +75,7 @@ export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: st
         <div className="flex flex-wrap items-center gap-3">
           <Button variant="ghost" className="max-w-full truncate" onClick={() => setSelected(batch.id)}>{batch.body.slice(0,60)}</Button>
           <span className="text-sm">{t(`widgetBridge.batch.${batch.status}`)}</span>
-          {batch.round_size >= batch.total && <span className="rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary">{t('widgetBridge.batch.auto')}</span>}
+          {batch.round_size >= batch.total && <span className="rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary">{t(!SHIPS_IRAN_KIT && batch.total === 1 ? 'widgetBridge.single.title' : 'widgetBridge.batch.auto')}</span>}
           {batch.status==='paused' && <Button disabled={resume.isPending || !enabled} onClick={() => resume.mutate({ batch, auto: true })}>{t('widgetBridge.batch.continueAuto')}</Button>}
           {batch.status==='paused' && batch.round_size < batch.total && <Button variant="outline" disabled={resume.isPending || !enabled} onClick={() => resume.mutate({ batch })}>{t('widgetBridge.pacing.continue')}</Button>}
           {(batch.status==='running' || batch.status==='paused') && <Button variant="destructive" disabled={stop.isPending} onClick={() => stop.mutate(batch.id)}>{t('widgetBridge.batch.stop')}</Button>}

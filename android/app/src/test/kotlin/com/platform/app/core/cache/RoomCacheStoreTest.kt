@@ -4,8 +4,13 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.platform.app.core.Diag
+import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -127,10 +132,44 @@ class CacheDatabaseRecoveryTest {
 
     @Test
     fun `every migration there is, is registered`() {
-        // Version 1 is the first schema; there is nothing to migrate from
-        // yet. When VERSION moves, a migration (or a deliberate rebuild) is
-        // owed, and this is where the test for it goes.
-        assertEquals(1, CacheDatabase.VERSION)
-        assertTrue(CacheDatabase.MIGRATIONS.all { it.endVersion <= CacheDatabase.VERSION })
+        assertEquals(
+            (1 until CacheDatabase.VERSION).map { it to it + 1 },
+            CacheDatabase.MIGRATIONS.map { it.startVersion to it.endVersion },
+        )
+    }
+
+    /** From version 1, as the committed schema describes it: the outbox stays, and every list is read again. */
+    @Test
+    fun `an update keeps what has not been sent`() = runBlocking {
+        val schema = Json.parseToJsonElement(
+            File("schemas/com.platform.app.core.cache.CacheDatabase/1.json").readText(),
+        ).jsonObject.getValue("database").jsonObject
+        val path = context.getDatabasePath(name)
+        path.parentFile?.mkdirs()
+        SQLiteDatabase.openOrCreateDatabase(path, null).use { db ->
+            for (entity in schema.getValue("entities").jsonArray.map { it.jsonObject }) {
+                val table = entity.getValue("tableName").jsonPrimitive.content
+                val indices = entity["indices"]?.jsonArray.orEmpty().map { it.jsonObject }
+                (listOf(entity) + indices).forEach {
+                    db.execSQL(it.getValue("createSql").jsonPrimitive.content.replace("\${TABLE_NAME}", table))
+                }
+            }
+            schema.getValue("setupQueries").jsonArray.forEach { db.execSQL(it.jsonPrimitive.content) }
+            db.execSQL("INSERT INTO conversations (account_id, workspace_id, conversation_id, status, cached_at) VALUES ('user-a', 'ws-1', 'c-1', 'open', 1)")
+            db.execSQL(
+                "INSERT INTO messages (account_id, local_id, workspace_id, conversation_id, sender_type, body, send_state, sort_at, cached_at) " +
+                    "VALUES ('user-a', 'l-1', 'ws-1', 'c-1', 'agent', 'not sent yet', 1, 1, 1)",
+            )
+            db.execSQL("INSERT INTO sync_state (account_id, workspace_id, sync_key, etag, updated_at) VALUES ('user-a', 'ws-1', 'k', 'W/1', 1)")
+            db.version = 1
+        }
+
+        val holder = holder()
+        val row = read(holder)
+        assertEquals("c-1", row?.id)
+        assertEquals(false, row?.isVisitorBlocked)
+        val db = holder.get().openHelper.readableDatabase
+        db.query("SELECT body FROM messages").use { assertTrue(it.moveToFirst()); assertEquals("not sent yet", it.getString(0)) }
+        db.query("SELECT etag FROM sync_state").use { assertTrue(it.moveToFirst()); assertTrue(it.isNull(0)) }
     }
 }

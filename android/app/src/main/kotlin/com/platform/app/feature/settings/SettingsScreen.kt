@@ -64,6 +64,7 @@ import com.platform.app.ui.components.ChoiceButton
 import com.platform.app.ui.components.Glyph
 import com.platform.app.ui.components.LatinText
 import com.platform.app.ui.components.OperatorAvatar
+import com.platform.app.ui.components.PrivacyPolicyLink
 import com.platform.app.ui.components.SegmentGap
 import com.platform.app.ui.components.ShapeFrame
 import com.platform.app.ui.components.WorkspaceAvatar
@@ -130,6 +131,9 @@ fun SettingsScreen(
     /** Online support: null (or nothing to offer) leaves the section out. */
     support: SupportSummary? = null,
     onOpenSupportChat: () -> Unit = {},
+    onOpenDeleteAccount: () -> Unit = {},
+    /** The policy on the brand's site, for the build that does not carry it. */
+    privacyPolicyUrl: String? = null,
 ) {
     var confirmingSignOut by remember { mutableStateOf(false) }
     var confirmingClear by remember { mutableStateOf(false) }
@@ -360,17 +364,28 @@ fun SettingsScreen(
             Group(Modifier.padding(top = Space.xl)) {
                 NavRow(
                     index = 0,
-                    count = 1,
+                    count = 2,
                     icon = Icons.AutoMirrored.Outlined.ExitToApp,
                     title = Str.signOut(language),
                     onClick = { confirmingSignOut = true },
                     tint = MaterialTheme.colorScheme.error,
                     chevron = false,
                 )
+                // No switch of Super Admin's takes this one out: Google Play
+                // requires it, and the privacy policy says it is here.
+                NavRow(
+                    index = 1,
+                    count = 2,
+                    icon = Icons.Outlined.Delete,
+                    title = Str.deleteAccount(language),
+                    onClick = onOpenDeleteAccount,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag(A11y.SETTINGS_DELETE_ACCOUNT),
+                )
             }
         }
 
-        item(key = "footer") { SettingsFooter(appVersion, language) }
+        item(key = "footer") { SettingsFooter(appVersion, privacyPolicyUrl, language) }
     }
 
     if (confirmingClear && onClearCache != null) {
@@ -417,7 +432,7 @@ fun SettingsScreen(
  * screen signs itself, and the version under it in small type.
  */
 @Composable
-private fun SettingsFooter(appVersion: String, language: Language) {
+private fun SettingsFooter(appVersion: String, privacyPolicyUrl: String?, language: Language) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -432,6 +447,7 @@ private fun SettingsFooter(appVersion: String, language: Language) {
             color = AppTheme.colors.labelTertiary,
             modifier = Modifier.testTag(A11y.SETTINGS_VERSION),
         )
+        PrivacyPolicyLink(privacyPolicyUrl, language, Modifier.testTag(A11y.SETTINGS_PRIVACY_POLICY))
     }
 }
 

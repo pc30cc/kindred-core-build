@@ -17,6 +17,7 @@ import com.platform.app.i18n.BrandCopy
 import com.platform.app.core.push.CallNotifications
 import com.platform.app.core.push.Notifications
 import com.platform.app.feature.email.EmailReader
+import com.platform.app.ui.components.bundledPrivacyPolicy
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,6 +51,18 @@ class AppBrandTest {
         assertEquals("respok-android", AppBrand.realtimeName)
         assertEquals("RESPOK", AppBrand.wordmark)
         assertNull(AppBrand.wordmarkSuffix)
+    }
+
+    /**
+     * Google Play wants the policy inside the app, and this app may not lead
+     * to its site, so it carries the text: the site's own (`/privacy`),
+     * copied. Change the two together.
+     */
+    @Test
+    fun `the privacy policy is in the app, and is no way out to the site`() {
+        val policy = bundledPrivacyPolicy(context).orEmpty()
+        assertTrue(policy, "OpenAI" in policy && "microphone" in policy && "choose Delete account" in policy)
+        assertFalse(policy, "http" in policy)
     }
 
     @Test

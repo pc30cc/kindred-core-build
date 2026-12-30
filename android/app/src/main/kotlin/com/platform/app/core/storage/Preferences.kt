@@ -26,6 +26,7 @@ class Preferences(private val store: SecureStore) {
     private val workspaceKey = stringPreferencesKey("prefs.workspace")
     private val workspacesKey = stringPreferencesKey("session.workspaces")
     private val pendingSignOutKey = stringPreferencesKey("session.pendingSignOut")
+    private val aiConsentKey = stringPreferencesKey("session.aiConsent")
     private val mobileAppLockedKey = stringPreferencesKey("session.mobileAppLocked")
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -119,6 +120,17 @@ class Preferences(private val store: SecureStore) {
 
     suspend fun setPendingSignOut(accountId: String?) {
         if (accountId == null) store.remove(pendingSignOutKey) else store.write(pendingSignOutKey, accountId)
+    }
+
+    /**
+     * Whether [accountId] has agreed, on this phone, to what "Send with AI"
+     * sends to the AI service. Kept by the account, so nobody agrees for the
+     * next person to sign in; and forgotten when the session ends.
+     */
+    suspend fun aiConsent(accountId: String): Boolean = store.read(aiConsentKey) == accountId
+
+    suspend fun setAiConsent(accountId: String?) {
+        if (accountId == null) store.remove(aiConsentKey) else store.write(aiConsentKey, accountId)
     }
 
     /**

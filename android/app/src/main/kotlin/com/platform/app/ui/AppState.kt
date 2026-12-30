@@ -18,6 +18,7 @@ import com.platform.app.core.storage.Appearance
 import com.platform.app.core.storage.Preferences
 import com.platform.app.core.storage.SessionCache
 import com.platform.app.i18n.Language
+import com.platform.app.i18n.SiteLinks
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -214,6 +215,14 @@ class AppState(
      */
     val signInWebsite: StateFlow<WebsiteLink?> = combine(_appConfig, _siteOrigin, _language) { config, site, language ->
         signInWebsiteLink(config, site, language)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /**
+     * The privacy policy on the brand's site, in the app's language. Used by
+     * the build that does not carry the text itself (`PrivacyPolicyLink`).
+     */
+    val privacyPolicyUrl: StateFlow<String?> = combine(_appConfig, _siteOrigin, _language) { config, site, language ->
+        SiteLinks.page(SiteLinks.Page.PRIVACY, config.websiteLink ?: site, language)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /**
@@ -815,6 +824,23 @@ class AppState(
     }
 
     /**
+     * The account is gone, and every session of it with it: the login screen,
+     * without asking the server to end a session it has already ended.
+     */
+    fun accountWasDeleted() = onSessionLost()
+
+    /** Whether the operator has agreed to what "Send with AI" sends (`AiConsentDialog`). */
+    suspend fun hasAgreedToAi(): Boolean {
+        val user = (_session.value as? Session.SignedIn)?.user ?: return false
+        return runCatching { prefs.aiConsent(user.id) }.getOrDefault(false)
+    }
+
+    fun agreeToAi() {
+        val user = (_session.value as? Session.SignedIn)?.user ?: return
+        viewModelScope.launch { runCatching { prefs.setAiConsent(user.id) } }
+    }
+
+    /**
      * Everything this phone holds for [accountId] goes, then the login
      * screen. Marked as pending first, so a process that dies half-way
      * finishes it at the next launch ([restore]).
@@ -850,6 +876,7 @@ class AppState(
         recheckedRequest = null
         hooks.mobileAppLocksChanged(emptySet())
         runCatching { prefs.setMobileAppLocked(null, emptySet()) }
+        runCatching { prefs.setAiConsent(null) }
         runCatching { prefs.setWorkspaces(null, emptyList()) }
         avatarJob?.cancel()
         _avatarUrl.value = null

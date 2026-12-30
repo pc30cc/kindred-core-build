@@ -332,6 +332,7 @@ private fun RootScreen(appState: AppState, api: ServerApi, language: Language) {
     // the app's language, for the brand whose app may link to it
     // (docs/operations/MOBILE_APP_PLAN.md).
     val signInWebsite by appState.signInWebsite.collectAsState()
+    val privacyPolicyUrl by appState.privacyPolicyUrl.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(appState, lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -364,6 +365,7 @@ private fun RootScreen(appState: AppState, api: ServerApi, language: Language) {
                     onRequestReset = { email -> requestReset(api, email, language) },
                     covered = maintenance != null,
                     website = signInWebsite.takeIf { AppBrand.linksToWebsite },
+                    privacyPolicyUrl = privacyPolicyUrl.takeIf { AppBrand.linksToWebsite },
                 )
 
                 is Session.SignedIn -> {

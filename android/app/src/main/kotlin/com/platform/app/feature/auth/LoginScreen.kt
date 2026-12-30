@@ -88,6 +88,7 @@ import com.platform.app.ui.WebsiteLink
 import com.platform.app.ui.components.ChannelGlyph
 import com.platform.app.ui.components.BrandFooterClearance
 import com.platform.app.ui.components.BrandFooterOverlay
+import com.platform.app.ui.components.PrivacyPolicyLink
 import com.platform.app.ui.components.PrimaryButton
 import com.platform.app.ui.components.filledFieldColors
 import com.platform.app.ui.design.ExpressiveShapes
@@ -152,6 +153,8 @@ fun LoginScreen(
      * known yet.
      */
     website: WebsiteLink? = null,
+    /** The policy on the brand's site, for the build that does not carry it. */
+    privacyPolicyUrl: String? = null,
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -336,6 +339,11 @@ fun LoginScreen(
                             modifier = Modifier.align(Alignment.CenterHorizontally),
                         )
                     }
+                    PrivacyPolicyLink(
+                        privacyPolicyUrl,
+                        language,
+                        Modifier.align(Alignment.CenterHorizontally).testTag(A11y.LOGIN_PRIVACY_POLICY),
+                    )
                 }
             }
         }

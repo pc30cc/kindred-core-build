@@ -369,20 +369,32 @@ It is minified exactly like release and signed with the debug key, so it can
 actually be installed and looked at (`com.webyar.ai.minified`,
 `com.respok.app.minified`).
 
+## What Google Play needs from the app itself
+
+Keep these when a screen is redrawn; a reviewer looks for each of them.
+
+- **Deleting one's account in the app**: Settings → Delete account
+  (`DeleteAccountScreen`, `DELETE /api/account`), in no group a Super Admin
+  switch can hide. An owner is refused until the workspace has changed hands,
+  and is offered the support chat.
+- **The privacy policy in the app**: at the foot of Settings and of the
+  sign-in screen (`PrivacyPolicyLink`). WebYar opens the page on its site.
+  RESPOK may not lead to its site, so it carries the text,
+  `android/app/src/respok/assets/privacy-policy.txt`: the site's `/privacy`
+  (repo `pc30cc/spok`, `src/lib/legal-en.ts`), copied. **Change the two
+  together.**
+- **Permission before "Send with AI"**: asked once per person and phone,
+  naming the AI service (`AiConsentDialog`), as the policy says.
+- **No link to the website or to paying** in RESPOK's
+  (`AppBrand.linksToWebsite`).
+
 ## What is still open
 
-- **The app has never run on a physical phone.** Everything on device so far
-  was the emulator. A real handset is the one test that catches what an
-  emulator cannot: a vendor's keyboard, a notch, a battery optimiser that
-  kills the socket, a locale the emulator does not ship.
-- RESPOK's release key does not exist yet (`make-release-keystore.sh respok`),
-  and its first signed APK has not been built.
 - RESPOK's platform must hold its own values for the app: Super Admin →
   Mobile App → Android on respok.app (package `com.respok.app`, default
   language English, its Firebase app), and `platform_domains.api_base_url`
   `https://api.respok.app` — a RESPOK build never moves off respok.app,
   whatever that says.
-- There is no Play listing yet for either app: title, description,
-  screenshots, privacy policy URL, content rating and a data-safety
-  declaration are all required before the first upload is accepted, and none
-  of them are code.
+- RESPOK's Play listing is being filled in (2026-12-30): a personal developer
+  account, so a closed test with 12 testers for 14 days in a row comes before
+  production. WebYar has no listing.

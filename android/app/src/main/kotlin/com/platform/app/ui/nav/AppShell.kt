@@ -639,6 +639,7 @@ fun AppShell(
                 onOpenSecurity = { navigator.open(SecurityKey) },
                 onOpenNotifications = { navigator.open(NotificationsKey) },
                 onOpenSupportChat = { navigator.open(SupportChatKey) },
+                onOpenDeleteAccount = { navigator.open(DeleteAccountKey) },
                 bottomInset = 0.dp,
             )
         }
@@ -654,6 +655,15 @@ fun AppShell(
         }
         entry<SecurityKey>(metadata = ListDetailSceneStrategy.detailPane(sceneKey = SettingsKey) + tabOf(AppTab.SETTINGS)) {
             SecurityRoute(api = api, language = language, onBack = { navigator.back() })
+        }
+        entry<DeleteAccountKey>(metadata = ListDetailSceneStrategy.detailPane(sceneKey = SettingsKey) + tabOf(AppTab.SETTINGS)) {
+            DeleteAccountRoute(
+                appState = appState,
+                api = api,
+                language = language,
+                onBack = { navigator.back() },
+                onOpenSupportChat = { navigator.open(SupportChatKey) },
+            )
         }
         entry<NotificationsKey>(metadata = ListDetailSceneStrategy.detailPane(sceneKey = SettingsKey) + tabOf(AppTab.SETTINGS)) {
             NotificationsRoute(

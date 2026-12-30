@@ -1148,4 +1148,34 @@ object StrAndroid {
         Language.FA -> "پنهان کردن رمز عبور"
         Language.TR -> "Şifreyi gizle"
     }
+
+    /** The policy itself, or the way to it: at the foot of Settings and of the sign-in screen. */
+    fun privacyPolicy(l: Language): String = when (l) {
+        Language.EN -> "Privacy Policy"
+        Language.FA -> "سیاست حفظ حریم خصوصی"
+        Language.TR -> "Gizlilik Politikası"
+    }
+
+    // Asked once, before the first "Send with AI": what goes to the AI
+    // service, and which one it is. The iOS app's `AIConsentStr`, word for
+    // word. If the platform moves to another provider, change the name here,
+    // there and in the privacy policy.
+
+    fun aiConsentTitle(l: Language): String = when (l) {
+        Language.EN -> "Send with AI?"
+        Language.FA -> "ارسال با هوش مصنوعی؟"
+        Language.TR -> "Yapay zekâ ile gönderilsin mi?"
+    }
+
+    fun aiConsentBody(l: Language): String = when (l) {
+        Language.EN -> "To write this reply, what you typed and the recent messages of this conversation are sent to OpenAI, the third-party AI service the platform uses. The visitor receives the AI's reply. The Privacy Policy, at the foot of Settings, explains how this data is handled."
+        Language.FA -> "برای نوشتن این پاسخ، آنچه نوشته‌اید و پیام‌های اخیر این گفتگو به OpenAI، سرویس هوش مصنوعی شخص ثالثی که پلتفرم از آن استفاده می‌کند، فرستاده می‌شود. بازدیدکننده پاسخ هوش مصنوعی را دریافت می‌کند. سیاست حفظ حریم خصوصی، در پایین صفحهٔ تنظیمات، توضیح می‌دهد این داده‌ها چگونه نگهداری می‌شوند."
+        Language.TR -> "Bu yanıtı yazmak için yazdıklarınız ve bu konuşmanın son mesajları, platformun kullandığı üçüncü taraf yapay zekâ hizmeti OpenAI'a gönderilir. Ziyaretçi yapay zekânın yanıtını alır. Bu verilerin nasıl işlendiği, Ayarlar'ın en altındaki Gizlilik Politikası'nda açıklanır."
+    }
+
+    fun aiConsentAllow(l: Language): String = when (l) {
+        Language.EN -> "Allow and send"
+        Language.FA -> "اجازه می‌دهم و ارسال"
+        Language.TR -> "İzin ver ve gönder"
+    }
 }

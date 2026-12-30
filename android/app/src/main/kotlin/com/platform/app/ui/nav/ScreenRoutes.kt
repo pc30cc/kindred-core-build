@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.platform.app.feature.chat.AiConsentDialog
 import com.platform.app.feature.chat.ChatScreen
 import com.platform.app.feature.contacts.ContactDetailScreen
 import com.platform.app.feature.contacts.ContactsScreen
@@ -39,6 +40,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.ui.platform.LocalContext
 import com.platform.app.feature.settings.AccountViewModel
 import com.platform.app.feature.settings.ProfileScreen
+import com.platform.app.feature.settings.DeleteAccountScreen
+import com.platform.app.feature.settings.DeleteAccountViewModel
 import com.platform.app.feature.settings.SecurityScreen
 import com.platform.app.i18n.StrAndroid
 import androidx.compose.material3.Snackbar
@@ -491,6 +494,7 @@ fun ChatRoute(
     // thread: a 10 MB file from a cloud provider would freeze the chat while
     // it comes.
     val routeScope = rememberCoroutineScope()
+    var askingAiConsent by remember { mutableStateOf(false) }
     val send: (android.net.Uri) -> Unit = { uri ->
         routeScope.launch {
             when (val picked = readPickedFileOffMain(context, uri)) {
@@ -513,7 +517,13 @@ fun ChatRoute(
     ChatScreen(
         state = chat,
         language = language,
-        onSend = { if (aiManaged) chatModel.sayNow() else chatModel.send() },
+        onSend = {
+            if (!aiManaged) {
+                chatModel.send()
+            } else {
+                routeScope.launch { if (appState.hasAgreedToAi()) chatModel.sayNow() else askingAiConsent = true }
+            }
+        },
         modifier = Modifier.statusBarsPadding(),
         onBack = onBack,
         conversation = conversation,
@@ -603,6 +613,18 @@ fun ChatRoute(
             )
         },
     )
+
+    if (askingAiConsent) {
+        AiConsentDialog(
+            language = language,
+            onAllow = {
+                askingAiConsent = false
+                appState.agreeToAi()
+                chatModel.sayNow()
+            },
+            onDismiss = { askingAiConsent = false },
+        )
+    }
 
     // Asked first: marking moves the contact's other conversations too.
     if (confirmSpam) {
@@ -2028,7 +2050,9 @@ fun SettingsRoute(
     onOpenNotifications: () -> Unit,
     bottomInset: Dp,
     onOpenSupportChat: () -> Unit = {},
+    onOpenDeleteAccount: () -> Unit = {},
 ) {
+    val privacyPolicyUrl by appState.privacyPolicyUrl.collectAsStateWithLifecycle()
     val settings: SettingsViewModel = viewModel(factory = viewModelFactory { SettingsViewModel(api) })
 
     // Online support: whether the platform's team is there, and what it
@@ -2118,6 +2142,8 @@ fun SettingsRoute(
         // A phone with no browser has nothing to open it with; the tap does nothing.
         support = supportSummary,
         onOpenSupportChat = onOpenSupportChat,
+        onOpenDeleteAccount = onOpenDeleteAccount,
+        privacyPolicyUrl = privacyPolicyUrl.takeIf { com.platform.app.core.AppBrand.linksToWebsite },
         storage = storage,
         // Null leaves the whole Storage section out; the cache keeps working.
         onClearCache = graph?.takeIf { config.showStorage }?.let { g ->
@@ -2384,6 +2410,50 @@ fun SecurityRoute(
             onChangePassword = model::changePassword,
             onRevoke = model::revoke,
             onRevokeOthers = model::revokeOthers,
+            modifier = Modifier.padding(padding),
+        )
+    }
+}
+
+@Composable
+fun DeleteAccountRoute(
+    appState: AppState,
+    api: ServerApi,
+    language: Language,
+    onBack: () -> Unit,
+    onOpenSupportChat: () -> Unit,
+) {
+    val model: DeleteAccountViewModel =
+        viewModel(factory = liveLanguage(language).let { l ->
+            viewModelFactory { DeleteAccountViewModel(api, onDeleted = appState::accountWasDeleted, language = l) }
+        })
+    val form by model.form.collectAsStateWithLifecycle()
+    // Where an owner goes to hand their workspace over: offered on the same
+    // terms as Settings' own row.
+    val support: com.platform.app.feature.support.SupportStatusViewModel = viewModel(
+        key = "settings-support",
+        factory = viewModelFactory { com.platform.app.feature.support.SupportStatusViewModel(api) },
+    )
+    val status by support.status.collectAsStateWithLifecycle()
+    val signals = rememberSupportSignals()
+    val lifecycle = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycle, signals) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { support.follow(signals) }
+    }
+    val config by appState.appConfig.collectAsStateWithLifecycle()
+
+    Scaffold(
+        containerColor = settingsPageColor(),
+        topBar = { BackBar(Str.deleteAccount(language), language, onBack, settingsPageColor()) },
+    ) { padding ->
+        DeleteAccountScreen(
+            language = language,
+            form = form,
+            onPasswordChange = model::setPassword,
+            onAsk = model::ask,
+            onConfirm = model::delete,
+            onDismiss = model::dismiss,
+            onOpenSupport = onOpenSupportChat.takeIf { config.showSupport && status?.shown == true },
             modifier = Modifier.padding(padding),
         )
     }

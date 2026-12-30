@@ -1809,6 +1809,27 @@ class ApiClient(
         ).orThrow()
     }
 
+    @Serializable
+    private data class DeleteAccountBody(val password: String)
+
+    @Serializable
+    private data class DeletionRefusal(val error: String? = null, val workspaces: List<String> = emptyList())
+
+    /**
+     * Read here before [orThrow]: the one refusal the screen has a page for,
+     * "you still own these workspaces", is a 409 with the names in it, and an
+     * [ApiError] would drop them.
+     */
+    override suspend fun deleteAccount(password: String): AccountDeletion {
+        val response = build(HttpMethod.Delete, "/api/account", body = DeleteAccountBody(password))
+        if (response.status.value == 409) {
+            val refusal = runCatching { json.decodeFromString<DeletionRefusal>(response.bodyAsText()) }.getOrNull()
+            if (refusal?.error == "owns_workspaces") return AccountDeletion.OwnsWorkspaces(refusal.workspaces)
+        }
+        response.orThrow()
+        return AccountDeletion.Deleted
+    }
+
     private companion object {
         /**
          * The visitor-intel batch cap.

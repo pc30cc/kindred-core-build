@@ -85,6 +85,13 @@ class AdminSwitchesTest {
         compose.onNodeWithTag(A11y.SETTINGS_STORAGE).assertIsDisplayed()
     }
 
+    /** Google Play requires it, so no switch takes it out. */
+    @Test
+    fun `Delete account stays whatever is hidden`() {
+        settings(showNotifications = false, showSecurity = false, onClearCache = null)
+        compose.onNodeWithTag(A11y.SETTINGS_DELETE_ACCOUNT).assertIsDisplayed()
+    }
+
     /** The route passes no Clear Cache when Super Admin hides Storage. */
     @Test
     fun `Storage hidden takes the whole section out`() {

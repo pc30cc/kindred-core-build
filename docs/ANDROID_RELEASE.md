@@ -15,6 +15,16 @@ Published copies, as of 2026-12-25:
 | RESPOK `com.respok.app` | `app.respok.app/downloads/RESPOK-Android.apk` only (since 2026-12-25) | 1.1.0, `versionCode` 9 | `respok-release.jks` (cert SHA-256 `c71c4665…8b8ee500`) |
 | RESPOK `com.respok.app` | Google Play, closed test (sent for review 2026-12-30; the owner picks the testers) | 1.1.1, `versionCode` 10 | the same key |
 
+RESPOK 1.1.2 (`versionCode` 11) is built and signed but not published: it goes
+to Google Play once the review of 1.1.1 is over. Built on 2026-12-30 on the
+owner's Mac from `main` at `02cc40cfd`
+(`~/Desktop/WebYar-RESPOK/scripts/kcb-respok-play-10.sh`; the files are in
+`builds/respok-google-play-1.1.2`): blocking and reporting a visitor (#489),
+and "Not spam", which never showed before. Its release APK was installed over
+1.1.1 on the emulator (`Webyar_API36`) in place, still signed in; blocking,
+the list and unblocking worked there against RESPOK's server. The report form
+opened; no report was sent.
+
 1.10 and 1.1.0 were built on the owner's Mac from `main` at `db58fabeb`
 (`~/Desktop/WebYar-RESPOK/scripts/kcb-brands-android-8.sh`, then
 `kcb-brands-apk-publish-8.sh`): the repairs of the 2026-12-25 release. 1.10
@@ -79,7 +89,7 @@ all of these hold:
    (the `com.webyar.ai.MainActivity` alias in `src/webyar/AndroidManifest.xml`),
    and that notifications arrive on the `webyar_messages` channel.
 
-RESPOK's next version must be above `versionCode` 10. On Google Play, the
+RESPOK's next version must be above `versionCode` 11 (1.1.2, built, not yet published). On Google Play, the
 first upload fixes the app's signing setup for good: see "The signing keys"
 below before doing it.
 

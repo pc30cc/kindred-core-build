@@ -12,7 +12,8 @@ Published copies, as of 2026-12-25:
 |-----|-------|---------|-------------|
 | WebYar `com.webyar.ai` | `app.webyar.ai/downloads/Webyar-Android.apk` (since 2026-12-25) | 1.10, `versionCode` 33 | `webyar-release.jks` (cert SHA-256 `f1ed448f…b2160142`) |
 | WebYar `com.webyar.ai` | Cafe Bazaar (1.8 since 2026-11-04; the owner uploads each new file, 1.10 next) | 1.8, `versionCode` 29 | the same key |
-| RESPOK `com.respok.app` | `app.respok.app/downloads/RESPOK-Android.apk` only (not on Google Play yet; since 2026-12-25) | 1.1.0, `versionCode` 9 | `respok-release.jks` (cert SHA-256 `c71c4665…8b8ee500`) |
+| RESPOK `com.respok.app` | `app.respok.app/downloads/RESPOK-Android.apk` only (since 2026-12-25) | 1.1.0, `versionCode` 9 | `respok-release.jks` (cert SHA-256 `c71c4665…8b8ee500`) |
+| RESPOK `com.respok.app` | Google Play, closed test (sent for review 2026-12-30; the owner picks the testers) | 1.1.1, `versionCode` 10 | the same key |
 
 1.10 and 1.1.0 were built on the owner's Mac from `main` at `db58fabeb`
 (`~/Desktop/WebYar-RESPOK/scripts/kcb-brands-android-8.sh`, then
@@ -78,7 +79,7 @@ all of these hold:
    (the `com.webyar.ai.MainActivity` alias in `src/webyar/AndroidManifest.xml`),
    and that notifications arrive on the `webyar_messages` channel.
 
-RESPOK's next version must be above `versionCode` 9. On Google Play, the
+RESPOK's next version must be above `versionCode` 10. On Google Play, the
 first upload fixes the app's signing setup for good: see "The signing keys"
 below before doing it.
 
@@ -395,6 +396,9 @@ Keep these when a screen is redrawn; a reviewer looks for each of them.
   language English, its Firebase app), and `platform_domains.api_base_url`
   `https://api.respok.app` — a RESPOK build never moves off respok.app,
   whatever that says.
-- RESPOK's Play listing is being filled in (2026-12-30): a personal developer
-  account, so a closed test with 12 testers for 14 days in a row comes before
+- RESPOK 1.1.1 is with Google Play for review (sent 2026-12-30): a personal
+  developer account, so a closed test with 12 testers for 14 days in a row comes before
   production. WebYar has no listing.
+- The content rating on Play says the app has no way to block or report a
+  person, which was so in 1.1.1. When the version with both is published
+  (docs/VISITOR_BLOCKS.md), answer those two questions again.

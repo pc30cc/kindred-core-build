@@ -160,6 +160,8 @@ sealed interface Screen : NavKey {
 
 @Serializable data object DeleteAccountKey : Screen { override val tab get() = AppTab.SETTINGS }
 
+@Serializable data object BlockedVisitorsKey : Screen { override val tab get() = AppTab.SETTINGS }
+
 @Serializable data object NotificationsKey : Screen { override val tab get() = AppTab.SETTINGS }
 
 /** Online support: the open conversation with the platform's team, or a fresh start. */

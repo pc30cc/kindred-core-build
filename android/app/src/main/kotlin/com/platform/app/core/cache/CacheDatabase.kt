@@ -9,6 +9,7 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.platform.app.core.Diag
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,11 +63,23 @@ abstract class CacheDatabase : RoomDatabase() {
     abstract fun maintenance(): MaintenanceDao
 
     companion object {
-        const val VERSION = 1
+        const val VERSION = 2
         const val NAME = AppBrand.cacheDatabase
 
         /** Real migrations, oldest first. See the class note for when one is owed. */
-        val MIGRATIONS: Array<Migration> = emptyArray()
+        val MIGRATIONS: Array<Migration> = arrayOf(
+            // Whether a conversation is spam and its visitor blocked. A
+            // migration and not a rebuild: the outbox is in this file. The
+            // ETags go, or the server would answer "unchanged" and the rows
+            // already here would never learn either.
+            object : Migration(1, 2) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE conversations ADD COLUMN is_spam INTEGER")
+                    db.execSQL("ALTER TABLE conversations ADD COLUMN visitor_blocked_at TEXT")
+                    db.execSQL("UPDATE sync_state SET etag = NULL")
+                }
+            },
+        )
 
         /** [name] null builds an in-memory database: tests, and the last resort. */
         fun build(context: Context, name: String?): CacheDatabase {

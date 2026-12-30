@@ -29,6 +29,7 @@ import { insertContactWithVisitorCode } from '../widget/visitorCode.js';
 import { anonCodeFrom } from '../widget/anonymousContact.js';
 import { justClosedForInactivity, reopenAfterIdleCloseRace } from '../idleCloseRace.js';
 import { updateIntegration } from './integrations.js';
+import { isVisitorBlocked } from '../visitorBlocks.js';
 import { botProvider, isBotProvider } from '../../../shared/channels/botProviders.js';
 import { INACTIVITY_CLOSE_CHANNEL_RACE_GRACE_SECONDS } from '../../../shared/inactivityClose.js';
 import type { MessageNotice } from './messageParts.js';
@@ -543,6 +544,11 @@ export async function processInboundMessage(
 
   try {
     const contactId = await ensureChannelContact(sb, input);
+    // Blocked by the workspace: nothing is stored, answered or announced.
+    if (contactId && await isVisitorBlocked(config, { workspaceId: input.workspaceId, contactId })) {
+      await finish('ignored');
+      return { status: 'ignored', contactId };
+    }
     input = await inTheirConversation(sb, input, contactId);
 
     // Profile photo sync — best-effort, never blocks message processing.

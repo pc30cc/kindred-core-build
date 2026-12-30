@@ -99,6 +99,7 @@ import { useProfile } from '@/hooks/useProfile';
 import { Zap } from 'lucide-react';
 import { OperatorSilhouette, WorkspaceGlyph } from '@/components/ui/avatar-glyphs';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
+import { VisitorSafetyActions } from '@/components/inbox/VisitorSafetyActions';
 import { nameInitials } from '@/lib/nameInitials';
 import { FileOnTheWay, MessageAttachmentView, humanSize } from '@/components/inbox/MessageAttachmentView';
 import { MessageText } from '@/components/inbox/MessageText';
@@ -189,6 +190,8 @@ type InboxConversation = NonNullable<ReturnType<typeof useConversations>['data']
   waiting_since?: string | null;
   ai_state?: string | null;
   is_spam?: boolean | null;
+  /** Since when their visitor is blocked (visitor_blocks). */
+  visitor_blocked_at?: string | null;
   /** The visitor's chosen (or routed) department; absent from older servers. */
   department_id?: string | null;
   department_name?: string | null;
@@ -2520,7 +2523,7 @@ export default function InboxPage() {
                     className="text-[11px] gap-1 border-warning/40 text-warning bg-warning/10"
                     title={t('inbox.spamTip') || 'This conversation is marked as spam.'}
                   >
-                    <Ban className="w-3.5 h-3.5" /> {t('inbox.spam') || 'Spam'}
+                    <Ban className="w-3.5 h-3.5" /> {selected?.visitor_blocked_at ? t('visitorBlocks.blocked') : t('inbox.spam') || 'Spam'}
                   </Badge>
                 )}
                 <TranslateThreadButton key={`desk-${selectedId}`} translation={translation} />
@@ -3521,7 +3524,7 @@ export default function InboxPage() {
 
                   {/* Quick actions — spam + resolve, right under the profile */}
                   <div className="mt-3 flex items-center gap-2">
-                    {selected?.is_spam ? (
+                    {selected?.visitor_blocked_at ? null : selected?.is_spam ? (
                       <Button
                         size="sm"
                         variant="outline"
@@ -3590,6 +3593,17 @@ export default function InboxPage() {
                       </Button>
                     )}
                   </div>
+
+                  {workspace?.id && selectedId && metaOf(selected).channel !== 'platform_support' && (
+                    <VisitorSafetyActions
+                      key={selectedId}
+                      workspaceId={workspace.id}
+                      conversationId={selectedId}
+                      blocked={!!selected?.visitor_blocked_at}
+                      onMoving={() => movedByMe(selectedId)}
+                      onChanged={() => { void qc.invalidateQueries({ queryKey: ['conversations', workspace.id] }); }}
+                    />
+                  )}
 
                   {/* Awaiting-customer-reply parking. The thread leaves the
                       active queue until the customer writes again — the

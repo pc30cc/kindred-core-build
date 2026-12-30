@@ -76,7 +76,8 @@ enum class ChatSheet { STATUS, PRIORITY, TRANSFER, TAGS, NOTES }
  *
  * Take-over is at the top and only when it means something — on a thread the
  * AI still owns. Offering it on a thread a person is already answering would
- * be a button that does nothing. Marking as spam is at the foot.
+ * be a button that does nothing. What is done about a sender (spam, block,
+ * report) is at the foot.
  */
 @Composable
 fun ConversationMenu(
@@ -89,6 +90,9 @@ fun ConversationMenu(
     onVideoCall: () -> Unit,
     onMarkSpam: () -> Unit = {},
     onNotSpam: () -> Unit = {},
+    onBlock: () -> Unit = {},
+    onUnblock: () -> Unit = {},
+    onReport: () -> Unit = {},
 ) {
     var open by remember { mutableStateOf(false) }
     val aiManaged = conversation?.let { AiState.resolve(it) == AiState.AI_MANAGED } == true
@@ -119,11 +123,14 @@ fun ConversationMenu(
             if (callChannels.video) {
                 MenuItem(Str.videoCall(language)) { open = false; onVideoCall() }
             }
-            // Last, as on the web and on iOS: the way to report a sender.
-            // Red only while it marks; taking it back out is the safe way.
+            // Last, as on the web and on iOS: what can be done about a sender.
+            // Red only while it acts against them; the way back is the safe one.
             if (conversation != null) {
                 androidx.compose.material3.HorizontalDivider()
-                if (conversation.isSpam == true) {
+                if (conversation.isVisitorBlocked) {
+                    // Unblocking takes it out of Spam too: one way back, not two.
+                    MenuItem(Str.unblockVisitor(language)) { open = false; onUnblock() }
+                } else if (conversation.isSpam == true) {
                     MenuItem(Str.notSpam(language)) { open = false; onNotSpam() }
                 } else {
                     androidx.compose.material3.DropdownMenuItem(
@@ -131,6 +138,18 @@ fun ConversationMenu(
                         onClick = { open = false; onMarkSpam() },
                     )
                 }
+                if (!conversation.isVisitorBlocked) {
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(Str.blockVisitor(language), color = MaterialTheme.colorScheme.error) },
+                        onClick = { open = false; onBlock() },
+                        modifier = Modifier.testTag(A11y.CHAT_BLOCK),
+                    )
+                }
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(Str.reportVisitor(language)) },
+                    onClick = { open = false; onReport() },
+                    modifier = Modifier.testTag(A11y.CHAT_REPORT),
+                )
             }
         }
     }

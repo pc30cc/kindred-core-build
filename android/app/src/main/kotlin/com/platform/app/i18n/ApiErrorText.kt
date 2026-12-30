@@ -80,6 +80,8 @@ private fun knownCodeText(code: String?, language: Language): String? = when (co
     "email_missing_recipient" -> StrEmail.needsRecipient(language)
     "email_attachment_upload_failed" -> StrEmail.uploadFailed(language)
     "not_ai_managed" -> StrAndroid.notAiManaged(language)
+    "visitor_not_blockable" -> Str.visitorNotBlockable(language)
+    "support_disabled" -> Str.reportUnavailable(language)
     // A sign-in refused while Super Admin has the platform down.
     "maintenance" -> BrandStr.maintenanceTitle(language)
     else -> null

@@ -1336,6 +1336,71 @@ actor APIClient {
         try await performIgnoringBody(request)
     }
 
+    private struct BlockBody: Encodable, Sendable {
+        let workspace_id: String
+        let conversation_id: String
+        let with_ip: Bool
+    }
+
+    func blockVisitor(conversationID: String, workspaceID: String, withIP: Bool) async throws {
+        let request = try makeRequest(
+            "POST", "/api/visitor-blocks/block",
+            body: BlockBody(workspace_id: workspaceID, conversation_id: conversationID, with_ip: withIP)
+        )
+        try await performIgnoringBody(request)
+    }
+
+    func unblockVisitor(conversationID: String, workspaceID: String) async throws {
+        let request = try makeRequest(
+            "POST", "/api/visitor-blocks/unblock",
+            body: SpamBody(workspace_id: workspaceID, conversation_id: conversationID)
+        )
+        try await performIgnoringBody(request)
+    }
+
+    private struct RemoveBlockBody: Encodable, Sendable {
+        let workspace_id: String
+        let block_id: String
+    }
+
+    func removeVisitorBlock(id: String, workspaceID: String) async throws {
+        let request = try makeRequest(
+            "POST", "/api/visitor-blocks/unblock",
+            body: RemoveBlockBody(workspace_id: workspaceID, block_id: id)
+        )
+        try await performIgnoringBody(request)
+    }
+
+    func visitorBlocks(workspaceID: String) async throws -> [VisitorBlock] {
+        let request = try makeRequest(
+            "GET", "/api/visitor-blocks",
+            query: [URLQueryItem(name: "workspace_id", value: workspaceID)]
+        )
+        return try await perform(request, as: VisitorBlocksResponse.self).blocks
+    }
+
+    private struct ReportBody: Encodable, Sendable {
+        let workspace_id: String
+        let conversation_id: String
+        let reason: String
+        let note: String?
+        let locale: String
+    }
+
+    func reportVisitor(
+        conversationID: String, workspaceID: String, reason: ReportReason, note: String, locale: String
+    ) async throws {
+        let words = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let request = try makeRequest(
+            "POST", "/api/visitor-blocks/report",
+            body: ReportBody(
+                workspace_id: workspaceID, conversation_id: conversationID, reason: reason.rawValue,
+                note: words.isEmpty ? nil : words, locale: locale
+            )
+        )
+        try await performIgnoringBody(request)
+    }
+
     /// Takes ownership of a thread so the rest of the team can see it is
     /// handled.
     func claim(conversationID: String, workspaceID: String) async throws {

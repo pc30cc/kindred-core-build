@@ -78,12 +78,14 @@ import com.platform.app.core.model.Message
 import com.platform.app.core.model.MessagePreview
 import com.platform.app.core.model.MessageAttachment
 import com.platform.app.core.model.Promotions
+import com.platform.app.core.model.ReportReason
 import com.platform.app.core.model.SayNowVoice
 import com.platform.app.core.model.SenderType
 import com.platform.app.core.model.SentMessage
 import com.platform.app.core.model.TeamMessage
 import com.platform.app.core.model.TeamThreadResponse
 import com.platform.app.core.model.User
+import com.platform.app.core.model.VisitorBlock
 import com.platform.app.core.model.VisitorProfile
 import com.platform.app.core.model.Workspace
 import com.platform.app.core.model.WorkspaceAccess
@@ -118,6 +120,7 @@ class SampleApi : ServerApi {
 
     private val lock = Mutex()
     private val statuses = mutableMapOf<String, ConversationStatus>()
+    private val blocks = mutableListOf<VisitorBlock>()
     private val extraMessages = mutableMapOf<String, MutableList<Message>>()
 
     override suspend fun hasToken(): Boolean = true
@@ -148,7 +151,9 @@ class SampleApi : ServerApi {
 
     override suspend fun conversations(workspaceId: String, filter: InboxFilter): List<Conversation> {
         val all = lock.withLock {
-            CONVERSATIONS.map { c -> statuses[c.id]?.let { c.copy(status = it) } ?: c }
+            CONVERSATIONS.map { c ->
+                c.copy(status = statuses[c.id] ?: c.status, visitorBlockedAt = blocks.find { it.conversationId == c.id }?.createdAt)
+            }
         }
         return when (filter) {
             InboxFilter.OPEN ->
@@ -279,6 +284,35 @@ class SampleApi : ServerApi {
 
     override suspend fun takeOverConversation(conversationId: String, workspaceId: String) {}
     override suspend fun setSpam(spam: Boolean, conversationId: String, workspaceId: String) {}
+
+    override suspend fun blockVisitor(conversationId: String, workspaceId: String, withIp: Boolean) = lock.withLock {
+        blocks.removeAll { it.conversationId == conversationId }
+        blocks += VisitorBlock(
+            id = "b-$conversationId",
+            conversationId = conversationId,
+            label = CONVERSATIONS.find { it.id == conversationId }?.contact?.name,
+            ipBlocked = withIp,
+            createdAt = Instant.now().toString(),
+        )
+    }
+
+    override suspend fun unblockVisitor(conversationId: String, workspaceId: String) {
+        lock.withLock { blocks.removeAll { it.conversationId == conversationId } }
+    }
+
+    override suspend fun removeVisitorBlock(blockId: String, workspaceId: String) {
+        lock.withLock { blocks.removeAll { it.id == blockId } }
+    }
+
+    override suspend fun visitorBlocks(workspaceId: String): List<VisitorBlock> = lock.withLock { blocks.toList() }
+
+    override suspend fun reportVisitor(
+        conversationId: String,
+        workspaceId: String,
+        reason: ReportReason,
+        note: String?,
+        locale: String,
+    ) {}
     override suspend fun claim(conversationId: String, workspaceId: String) {}
     override suspend fun aiSayNow(conversationId: String, body: String, voice: SayNowVoice, clientMessageId: String) {}
 

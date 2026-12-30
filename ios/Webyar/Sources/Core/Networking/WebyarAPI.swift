@@ -64,6 +64,17 @@ protocol WebyarAPI: SupportAPI, EmailAPI {
     /// Moves a conversation to the Spam box, with its contact's other
     /// conversations, or takes this one back out.
     func setSpam(_ spam: Bool, conversationID: String, workspaceID: String) async throws
+    /// Blocks the visitor of a conversation: their messages and calls no longer
+    /// arrive. `withIP` blocks their last address too, which others may share.
+    func blockVisitor(conversationID: String, workspaceID: String, withIP: Bool) async throws
+    /// Takes a block back, by a conversation of theirs.
+    func unblockVisitor(conversationID: String, workspaceID: String) async throws
+    /// Takes a block back, by its own id: the list's way.
+    func removeVisitorBlock(id: String, workspaceID: String) async throws
+    func visitorBlocks(workspaceID: String) async throws -> [VisitorBlock]
+    /// Reports a visitor to the platform's support, into the operator's own
+    /// support chat.
+    func reportVisitor(conversationID: String, workspaceID: String, reason: ReportReason, note: String, locale: String) async throws
     /// The operator's words, in the AI's writing, to the visitor, now. The
     /// same `clientMessageID` again is the same dictation, never a second one.
     func aiSayNow(conversationID: String, body: String, voice: SayNowVoice, clientMessageID: String) async throws

@@ -191,6 +191,13 @@ struct ChatView: View {
                             } else {
                                 Task { await actions.setSpam(false, appState: appState) }
                             }
+                        },
+                        onBlock: { block in
+                            if block {
+                                actions.confirmsBlock = true
+                            } else {
+                                Task { await actions.setBlocked(false, appState: appState) }
+                            }
                         }
                     )
                 }
@@ -208,6 +215,8 @@ struct ChatView: View {
                     TagsSheet(model: actions, language: language)
                 case .notes:
                     NotesSheet(model: actions, language: language, locale: locale)
+                case .report:
+                    ReportVisitorSheet(model: actions, language: language)
                 }
             }
             // A transcript is a full-screen task.
@@ -316,6 +325,7 @@ struct ChatView: View {
             ) {
                 Button(Str.ok(language), role: .cancel) {}
             }
+            .visitorBlocking(actions, language: language, appState: appState)
             .confirmationDialog(
                 Str.markSpamQuestion(language),
                 isPresented: $actions.confirmsSpam,

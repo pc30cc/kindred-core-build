@@ -53,6 +53,10 @@ data class ConversationEntity(
     @ColumnInfo(name = "ai_state") val aiState: String?,
     @ColumnInfo(name = "metadata_json") val metadataJson: String?,
     @ColumnInfo(name = "last_message_json") val lastMessageJson: String?,
+    /** What turns the menu's "Mark as spam" into "Not spam". */
+    @ColumnInfo(name = "is_spam") val isSpam: Boolean?,
+    /** As the server wrote it; set means blocked, and the menu offers the way back. */
+    @ColumnInfo(name = "visitor_blocked_at") val visitorBlockedAt: String?,
     /** The preview's time, else `updated_at`, else `created_at`; epoch ms. */
     @ColumnInfo(name = "last_activity_at") val lastActivityAt: Long?,
     @ColumnInfo(name = "created_at") val createdAt: Long?,

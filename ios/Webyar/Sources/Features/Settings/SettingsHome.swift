@@ -171,6 +171,8 @@ struct SettingsHome: View {
                      hint: StyleStr.notificationsHint(language))
                 tile(.security, icon: "lock.shield.fill", title: Str.security(language),
                      hint: StyleStr.securityHint(language))
+                tile(.blockedVisitors, icon: "person.crop.circle.badge.xmark", title: Str.blockedVisitors(language),
+                     hint: Str.blockedVisitorsHint(language))
                 if appState.storageVisible {
                     tile(.storage, icon: "internaldrive.fill", title: Str.storage(language),
                          hint: StyleStr.storageHint(language))

@@ -55,6 +55,8 @@ internal object CacheMapping {
             aiState = conversation.aiState,
             metadataJson = conversation.metadata?.toString(),
             lastMessageJson = conversation.lastMessage?.let { json.encodeToString(MessagePreview.serializer(), it) },
+            isSpam = conversation.isSpam,
+            visitorBlockedAt = conversation.visitorBlockedAt,
             lastActivityAt = conversation.lastActivity?.toEpochMilli(),
             createdAt = conversation.createdAt?.toEpochMilli(),
             updatedAt = conversation.updatedAt?.toEpochMilli(),
@@ -90,6 +92,8 @@ internal object CacheMapping {
             unreadCount = row.unreadCount,
             aiState = row.aiState,
             metadata = row.metadataJson?.let { decode { json.parseToJsonElement(it) } },
+            isSpam = row.isSpam,
+            visitorBlockedAt = row.visitorBlockedAt,
         )
     }
 

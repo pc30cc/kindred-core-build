@@ -117,11 +117,18 @@ abstract class CacheStoreContract {
     @Test
     fun `rows round-trip whole`() = runBlocking {
         val store = store()
-        val original = conversation("c-1", 10).copy(tags = listOf("vip", "billing"), subject = "Refund")
+        val original = conversation("c-1", 10).copy(
+            tags = listOf("vip", "billing"),
+            subject = "Refund",
+            isSpam = true,
+            visitorBlockedAt = "2026-12-30T10:00:00+00:00",
+        )
         store.writeConversations(a, listOf(original), now = 1)
         val back = store.conversation(a, "c-1")!!
         assertEquals(original.tags, back.tags)
         assertEquals(original.subject, back.subject)
+        assertEquals(true, back.isSpam)
+        assertTrue(back.isVisitorBlocked)
         assertEquals(original.contact, back.contact)
         assertEquals(original.updatedAt, back.updatedAt)
     }

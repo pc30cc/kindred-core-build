@@ -1,0 +1,92 @@
+Effective December 25, 2026
+
+## 1. Introduction
+
+This Privacy Policy explains how RESPOK ("we", "us", "our") collects, uses, discloses, stores and protects personal information when you use our website, mobile applications and related services (together, the "Services").
+
+By using the Services you agree to this Policy. If you do not agree, please stop using the Services.
+
+## 2. Information We Collect
+
+Account data: name, email address, phone number (if you provide it) and the password hash used to sign you in.
+
+Content data: messages, tickets, files, contacts and other content you or your end users submit to the Services, including photos, videos and voice notes you choose to send.
+
+Call data: when you make or answer a voice or video call, your microphone and, for video, your camera are used to carry the call live to the other participants. We keep a record of the call: who took part, when, and for how long. The apps ask for microphone and camera access before the first use.
+
+Device data: a device identifier and push token, used to deliver notifications and incoming calls to the devices you sign in on.
+
+Usage data: pages viewed, features used, approximate location derived from IP address, device type, operating system, browser and crash reports.
+
+Transaction data: subscription plan, billing status and invoice records. Full payment card numbers are never stored by us; they are handled by our payment processors.
+
+## 3. How We Use Information
+
+To create and maintain your account and authenticate you.
+
+To provide, operate, support, secure and improve the Services.
+
+To write AI answers and assist your team, as described in section 5.
+
+To communicate with you about service updates, security notices and support requests.
+
+To detect, prevent and investigate fraud, abuse and violations of our Terms of Use.
+
+To comply with legal obligations.
+
+## 4. Legal Bases
+
+Where required by law, we process personal data on the basis of contract performance (delivering the Services you requested), legitimate interests (security, product improvement), consent (optional communications) and legal obligations.
+
+## 5. Sharing, AI Services and Disclosure
+
+We do not sell your personal information and we do not share it with third parties for their own advertising.
+
+We share data only with service providers acting on our behalf (hosting, storage, email delivery, push notifications, analytics, artificial intelligence, payment processing) under contractual confidentiality obligations, and when required by applicable law or valid legal process.
+
+Artificial intelligence: our AI features are provided through OpenAI, a third-party AI service. When a workspace uses the AI agent, or a team member chooses Send with AI, the text of the message, the recent messages of that conversation and the relevant parts of the workspace's own content (such as its help articles and web pages) are sent to OpenAI to write the reply. These messages can include personal data that a participant has written in them.
+
+We send this data to OpenAI only to provide these features. Under OpenAI's API terms, it is not used to train OpenAI's models by default. We require the service providers that receive personal data from us to protect it to the same standard as this Policy.
+
+You decide whether AI is used: a workspace can leave its AI agent off, and the mobile apps ask for your permission before the first message is sent with AI. If you do not agree, nothing is sent and you can reply yourself.
+
+Connected channels: if a workspace connects a messenger, a mailbox or a store, the messages sent through it are also handled by that provider under its own privacy policy.
+
+## 6. Children's Privacy
+
+The Services are not directed to children under 13 years of age, and we do not knowingly collect personal information from them. If you believe a child has provided us personal data, contact us and we will delete it.
+
+## 7. Data Security
+
+We use encryption in transit (TLS), password hashing, access controls, audit logging and regular backups to protect your data. No method of transmission or storage is completely secure, but we work to protect your information and will notify you of a breach where required by law.
+
+## 8. Data Retention
+
+We keep personal data for as long as your account is active and for as long as needed to provide the Services. After account deletion we remove or anonymize personal data within 30 days, except where longer retention is required for legal, accounting or security reasons.
+
+## 9. Your Rights and Account Deletion
+
+You may request access to, correction of, export of, or deletion of your personal data at any time. You may also object to or restrict certain processing and withdraw consent where processing is based on consent.
+
+To delete your account in the mobile app, open Settings, choose Delete account and confirm with your password. If you own a workspace, contact us first, so that it can be handed over to someone else or deleted with your account. Conversations you handled stay with the workspace, but are no longer attributed to you.
+
+You can also email support@respok.app from the address linked to your account with the subject "Account Deletion Request". We confirm and complete verified requests within 30 days.
+
+## 10. Cookies and Similar Technologies
+
+We use strictly necessary cookies to keep you signed in and to secure the Services, and optional analytics cookies to understand usage. You can control cookies through your browser settings; disabling necessary cookies may break parts of the Services.
+
+## 11. International Transfers
+
+Your data may be processed on servers located in countries other than your own. Where such transfers occur, we apply appropriate safeguards required by applicable data protection law.
+
+## 12. Changes to This Policy
+
+We may update this Policy from time to time. Material changes will be announced on this page with a new effective date, and where appropriate by email or in-app notice.
+
+## 13. Contact Us
+
+Questions, privacy requests or complaints: support@respok.app
+
+We respond to privacy requests within 30 days.
+

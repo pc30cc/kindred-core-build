@@ -23,6 +23,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import com.platform.app.core.AppBrand
 import com.platform.app.core.push.CallNotifications
 import com.platform.app.core.push.IncomingCallLink
 import com.platform.app.core.push.Notifications
@@ -328,8 +329,10 @@ private fun RootScreen(appState: AppState, api: ServerApi, language: Language) {
     val maintenance by appState.maintenance.collectAsState()
     val checkingPlatform by appState.checkingPlatform.collectAsState()
     // The sign-in screen's website link: the brand's site by its name, in
-    // the app's language (docs/operations/MOBILE_APP_PLAN.md).
+    // the app's language, for the brand whose app may link to it
+    // (docs/operations/MOBILE_APP_PLAN.md).
     val signInWebsite by appState.signInWebsite.collectAsState()
+    val privacyPolicyUrl by appState.privacyPolicyUrl.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(appState, lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -361,7 +364,8 @@ private fun RootScreen(appState: AppState, api: ServerApi, language: Language) {
                     // "Forgot password?" and the screen that asks for a reset link.
                     onRequestReset = { email -> requestReset(api, email, language) },
                     covered = maintenance != null,
-                    website = signInWebsite,
+                    website = signInWebsite.takeIf { AppBrand.linksToWebsite },
+                    privacyPolicyUrl = privacyPolicyUrl.takeIf { AppBrand.linksToWebsite },
                 )
 
                 is Session.SignedIn -> {

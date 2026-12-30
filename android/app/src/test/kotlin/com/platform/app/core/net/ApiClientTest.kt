@@ -178,6 +178,16 @@ class ApiClientTest {
     }
 
     @Test
+    fun `deleting the account sends the password in the body`() = runBlocking {
+        val wire = Wire { """{"deleted":true}""" }
+        assertEquals(AccountDeletion.Deleted, client(wire).deleteAccount("secret-1"))
+        val sent = wire.sent.single()
+        assertEquals("DELETE", sent.method.value)
+        assertEquals("/api/account", sent.url.encodedPath)
+        assertTrue("\"password\":\"secret-1\"" in sent.json())
+    }
+
+    @Test
     fun `a mail carries its id`() = runBlocking {
         val wire = Wire { "{}" }
         client(wire).sendEmailDraft(

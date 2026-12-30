@@ -82,13 +82,14 @@ class VisitorsTest {
     }
 
     @Test
-    fun `the place names each part once`() {
-        assertEquals("Tehran، Iran", VisitorText.location(VisitorGeo(country = "Iran", countryCode = "IR", region = "Tehran", city = "Tehran")))
-        assertEquals(
-            "Mashhad، Razavi Khorasan، Iran",
-            VisitorText.location(VisitorGeo(country = "Iran", countryCode = "IR", region = "Razavi Khorasan", city = "Mashhad")),
-        )
-        assertNull(VisitorText.location(VisitorGeo()))
+    fun `the place names each part once, with the language's own comma`() {
+        val tehran = VisitorGeo(country = "Iran", countryCode = "IR", region = "Tehran", city = "Tehran")
+        val mashhad = VisitorGeo(country = "Iran", countryCode = "IR", region = "Razavi Khorasan", city = "Mashhad")
+        assertEquals("Tehran، Iran", VisitorText.location(tehran, Language.FA))
+        assertEquals("Mashhad، Razavi Khorasan، Iran", VisitorText.location(mashhad, Language.FA))
+        assertEquals("Mashhad, Razavi Khorasan, Iran", VisitorText.location(mashhad, Language.EN))
+        assertEquals("Tehran, Iran", VisitorText.location(tehran, Language.TR))
+        assertNull(VisitorText.location(VisitorGeo(), Language.EN))
     }
 
     @Test

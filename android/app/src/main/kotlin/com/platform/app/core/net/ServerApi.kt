@@ -744,6 +744,17 @@ interface ServerApi {
      */
     suspend fun revokeOtherSessions(keepDevice: String? = null): Int
     suspend fun changePassword(current: String, new: String)
+
+    /** Deletes the signed-in person's own account; [password] is what confirms it. */
+    suspend fun deleteAccount(password: String): AccountDeletion
+}
+
+/** What the server says to "delete my account". */
+sealed interface AccountDeletion {
+    data object Deleted : AccountDeletion
+
+    /** Refused: these workspaces are still theirs, and would go with them. */
+    data class OwnsWorkspaces(val names: List<String>) : AccountDeletion
 }
 
 /**

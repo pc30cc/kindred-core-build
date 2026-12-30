@@ -412,7 +412,7 @@ private fun VisitorRow(
 }
 
 private fun whereLine(v: LiveVisitor, state: VisitorsState, language: Language): String {
-    val place = VisitorText.location(v.geo) ?: StrInsights.visitorsUnknownLocation(language)
+    val place = VisitorText.location(v.geo, language) ?: StrInsights.visitorsUnknownLocation(language)
     val at = v.lastActivityAt ?: return place
     return place + " · " + VisitorText.ago(at, state.now, language)
 }

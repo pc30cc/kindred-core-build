@@ -238,7 +238,7 @@ describe('the lock card\'s strings', () => {
     }
   });
 
-  it('each card uses its own: iOS the ask-the-owner line and no website at all; Android the website and the billing page', () => {
+  it('each card uses its own: iOS the ask-the-owner line and no website at all; Android the website and the billing page, in WebYar only', () => {
     const iosCard = code(IOS_LOCK_VIEW);
     for (const name of ['appLockedTitle', 'appLockedBody', 'appLockedAskOwner', 'appLockedSwitchWorkspace', 'signOut']) {
       expect(iosCard, `iOS Str.${name}`).toContain(`Str.${name}(language)`);
@@ -252,7 +252,12 @@ describe('the lock card\'s strings', () => {
     }
     expect(androidCard).toContain('StrAndroid.appLockedVisitWebsite(language)');
     expect(androidCard).toContain('StrAndroid.appLockedOpenWebsite(language)');
-    expect(androidCard).toContain('mobileAppBillingUrl(panelOrigin)');
+    expect(androidCard).toContain('if (AppBrand.linksToWebsite) mobileAppBillingUrl(panelOrigin) else null');
+    // Google Play's Payments policy: RESPOK's card names no website, WebYar's (Cafe Bazaar) does.
+    expect(androidCard).toMatch(/if \(AppBrand\.linksToWebsite\) \{\s*Text\(\s*StrAndroid\.appLockedVisitWebsite\(language\)/);
+    const gradle = read('android/app/build.gradle.kts');
+    expect(between(gradle, 'create("webyar")', 'create("respok")')).toContain('buildConfigField("boolean", "LINKS_TO_WEBSITE", "true")');
+    expect(gradle.slice(gradle.indexOf('create("respok")'))).toContain('buildConfigField("boolean", "LINKS_TO_WEBSITE", "false")');
   });
 
   it('carries the same accessibility identifiers on both phones, for the UI tests and screenshots', () => {
@@ -298,6 +303,8 @@ describe('the sign-in screen\'s website link, the same rule in Swift and in Kotl
     const login = code(ANDROID_LOGIN);
     expect(login).toContain('Text(website.title');
     expect(login).toContain('openInBrowser(context, website.url)');
+    // Google Play's Payments policy: RESPOK's sign-in screen has no link to the site, WebYar's does.
+    expect(read(`${KT}/MainActivity.kt`)).toContain('website = signInWebsite.takeIf { AppBrand.linksToWebsite },');
     expect(login).not.toMatch(/Text\(\s*website\.url|Text\([^)]*\.host\b/);
     // iOS: src/test/ios/signInScreen.test.ts.
   });

@@ -67,8 +67,8 @@ object VisitorText {
         return out.takeLast(4).toString()
     }
 
-    /** City, the province for Iran, country — each once. */
-    fun location(g: VisitorGeo?): String? {
+    /** City, the province for Iran, country — each once, with the language's own comma. */
+    fun location(g: VisitorGeo?, language: Language): String? {
         g ?: return null
         val region = g.region?.takeIf { it != g.city && g.countryCode == "IR" }
         val parts = mutableListOf<String>()
@@ -76,7 +76,7 @@ object VisitorText {
             val t = p?.trim().orEmpty()
             if (t.isNotEmpty() && t !in parts) parts += t
         }
-        return parts.takeIf { it.isNotEmpty() }?.joinToString("، ")
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(if (language == Language.FA) "، " else ", ")
     }
 
     fun ago(at: Instant, now: Instant, language: Language): String {

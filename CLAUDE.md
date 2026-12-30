@@ -393,12 +393,15 @@ The Super Admin turns the iPhone and Android apps on or off per plan (plan
 key `mobile_app`, on by default, no migration). A workspace whose plan has it
 off shows the whole app faded behind one card on both apps and both brands;
 nothing in it works. The iPhone's card never mentions the website or buying
-(App Review); Android's says to visit the website and opens the panel's
-billing page. The apps lock only on an explicit `false` (never while loading
+(App Review), nor does RESPOK's Android card (Google Play, owner,
+2026-12-30); WebYar's Android card says to visit the website and opens the
+panel's billing page. The apps lock only on an explicit `false` (never while loading
 or on a failed read), and the server sends no alert push or ring to that
 workspace's phones (fails open). The web panel and the desktop apps never
 read the key. Both apps' sign-in screens carry a small "Website" link (the
-word, never the address) to the site in the app's language. Contract:
+word, never the address) to the site in the app's language. RESPOK's
+Android app has none (Google Play, owner, 2026-12-30;
+`AppBrand.linksToWebsite`). Contract:
 `docs/operations/MOBILE_APP_PLAN.md`; cross-area guard
 `src/test/mobileApp/crossAreaContract.test.ts`.
 

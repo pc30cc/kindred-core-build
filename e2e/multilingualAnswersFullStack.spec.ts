@@ -349,7 +349,8 @@ for (const side of [
     expect(ai.calls.filter((c) => understandingAsked(c.request)).map((c) => understandingAsked(c.request)!.text)).toEqual([QUESTION]);
     expect(ai.calls.filter((c) => isAgentReply(c.request))).toHaveLength(2);
     const heard = german.heard.join('\n');
-    for (const inner of ['24.90', 'ai_control', 'What does express delivery']) expect(heard).not.toContain(inner);
+    // The wrong price with its sign: the bare number also turns up in a timestamp's seconds (…:24.901733).
+    for (const inner of ['€24.90', 'ai_control', 'What does express delivery']) expect(heard).not.toContain(inner);
     // All of it is one paid turn.
     await expect.poll(async () => (await q(`SELECT status FROM public.ai_runs WHERE workspace_id = $1`, [ws])).map((r) => r.status)).toEqual(['SETTLED']);
     await shot('visitor-answer');

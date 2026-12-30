@@ -1046,6 +1046,8 @@ class SampleApi : ServerApi {
 
     override suspend fun changePassword(current: String, new: String) {}
 
+    override suspend fun deleteAccount(password: String): AccountDeletion = AccountDeletion.Deleted
+
     /**
      * Held in memory, and shaped like the DEPLOYED server rather than like
      * `server/routes/notifications.ts` in this repository — the two differ,

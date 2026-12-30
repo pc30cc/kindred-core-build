@@ -7,6 +7,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.platform.app.core.model.CallChannels
 import com.platform.app.core.model.Conversation
 import com.platform.app.core.model.ReportReason
 import com.platform.app.core.model.VisitorBlock

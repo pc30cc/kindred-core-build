@@ -224,7 +224,7 @@ private fun Facts(v: LiveVisitor, now: Instant, language: Language) {
         add(
             Fact(
                 StrInsights.visitorLocation(language),
-                VisitorText.location(v.geo) ?: StrInsights.visitorsUnknownLocation(language),
+                VisitorText.location(v.geo, language) ?: StrInsights.visitorsUnknownLocation(language),
                 Icons.Outlined.LocationOn,
             ),
         )

@@ -87,6 +87,14 @@ object AppBrand {
      */
     const val localizedSitePaths: Boolean = BuildConfig.LOCALIZED_SITE_PATHS
 
+    /**
+     * Whether the card over a workspace whose plan has the mobile app off
+     * (`AppLockOverlay`) says to visit the website and opens its billing
+     * page. RESPOK's does not: it is for Google Play, whose Payments policy
+     * bars leading people to another way to pay.
+     */
+    const val lockCardLinksToBilling: Boolean = BuildConfig.LOCK_CARD_LINKS_TO_BILLING
+
     // What the app keeps on the phone, by name. Each flavor sets its own
     // (app/build.gradle.kts); an installed app finds its data under these, so
     // a flavor's values never change once it has shipped.

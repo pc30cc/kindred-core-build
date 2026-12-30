@@ -44,9 +44,12 @@ the code.
     `Str.appLockedAskOwner`. **No link, no button and no mention of a
     website or of buying** (App Store Review Guideline 3.1.1 and 3.1.3(f);
     owner's choice, 2026-11-02);
-  - **Android** (both brands): also `StrAndroid.appLockedVisitWebsite` and a
+  - **Android, WebYar:** also `StrAndroid.appLockedVisitWebsite` and a
     button `StrAndroid.appLockedOpenWebsite` that opens the web panel's
     billing page (`<panel origin>/app/billing`) in the browser;
+  - **Android, RESPOK:** neither, as on the iPhone (Google Play's Payments
+    policy; owner's choice, 2026-12-30). The switch is each flavor's
+    `LOCK_CARD_LINKS_TO_BILLING` (`AppBrand.lockCardLinksToBilling`);
   - `Str.appLockedSwitchWorkspace` when the member belongs to more than one
     workspace (opens the existing workspace picker), and the existing sign
     out (`Str.signOut`).

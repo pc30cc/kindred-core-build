@@ -104,6 +104,12 @@ class AppBrandTest {
         assertEquals("https://respok.app", SiteLinks.website("https://respok.app", Language.TR))
     }
 
+    /** Google Play's Payments policy: the plan's lock card names no website and no way to pay. */
+    @Test
+    fun `its lock card leads to no website`() {
+        assertFalse(AppBrand.lockCardLinksToBilling)
+    }
+
     @Test
     fun `a maintenance notice falls back to English before Persian`() {
         val notice = MaintenanceNotice(enabled = true, message = mapOf("fa" to "به‌زودی", "en" to "Soon"))

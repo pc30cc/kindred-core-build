@@ -65,6 +65,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.platform.app.core.AppBrand
 import com.platform.app.R
 import com.platform.app.core.model.Workspace
 import com.platform.app.core.model.mobileAppBillingUrl
@@ -85,7 +86,8 @@ import com.platform.app.ui.design.Space
  * The card over the app when the workspace's plan has the mobile app off
  * (docs/operations/MOBILE_APP_PLAN.md, "The apps", Android): the brand mark,
  * why nothing answers, how the plan gets the app — on the web panel's
- * billing page, in the browser — and the only other ways on: another
+ * billing page, in the browser, for the brand whose card may say so
+ * ([AppBrand.lockCardLinksToBilling]) — and the only other ways on: another
  * workspace, for a member of more than one, and sign out.
  *
  * The caller draws the app beneath it faded — blurred on Android 12 and
@@ -114,7 +116,7 @@ fun AppLockOverlay(
 
     var choosingWorkspace by rememberSaveable { mutableStateOf(false) }
     var confirmingSignOut by rememberSaveable { mutableStateOf(false) }
-    val billing = mobileAppBillingUrl(panelOrigin)
+    val billing = if (AppBrand.lockCardLinksToBilling) mobileAppBillingUrl(panelOrigin) else null
 
     BoxWithConstraints(
         modifier
@@ -167,12 +169,14 @@ fun AppLockOverlay(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
-                    Text(
-                        StrAndroid.appLockedVisitWebsite(language),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
+                    if (AppBrand.lockCardLinksToBilling) {
+                        Text(
+                            StrAndroid.appLockedVisitWebsite(language),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                     if (billing != null) {
                         PrimaryButton(
                             label = StrAndroid.appLockedOpenWebsite(language),

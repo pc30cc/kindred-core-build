@@ -238,7 +238,7 @@ describe('the lock card\'s strings', () => {
     }
   });
 
-  it('each card uses its own: iOS the ask-the-owner line and no website at all; Android the website and the billing page', () => {
+  it('each card uses its own: iOS the ask-the-owner line and no website at all; Android the website and the billing page, in WebYar only', () => {
     const iosCard = code(IOS_LOCK_VIEW);
     for (const name of ['appLockedTitle', 'appLockedBody', 'appLockedAskOwner', 'appLockedSwitchWorkspace', 'signOut']) {
       expect(iosCard, `iOS Str.${name}`).toContain(`Str.${name}(language)`);
@@ -252,7 +252,12 @@ describe('the lock card\'s strings', () => {
     }
     expect(androidCard).toContain('StrAndroid.appLockedVisitWebsite(language)');
     expect(androidCard).toContain('StrAndroid.appLockedOpenWebsite(language)');
-    expect(androidCard).toContain('mobileAppBillingUrl(panelOrigin)');
+    expect(androidCard).toContain('if (AppBrand.lockCardLinksToBilling) mobileAppBillingUrl(panelOrigin) else null');
+    // Google Play's Payments policy: RESPOK's card names no website, WebYar's (Cafe Bazaar) does.
+    expect(androidCard).toMatch(/if \(AppBrand\.lockCardLinksToBilling\) \{\s*Text\(\s*StrAndroid\.appLockedVisitWebsite\(language\)/);
+    const gradle = read('android/app/build.gradle.kts');
+    expect(between(gradle, 'create("webyar")', 'create("respok")')).toContain('buildConfigField("boolean", "LOCK_CARD_LINKS_TO_BILLING", "true")');
+    expect(gradle.slice(gradle.indexOf('create("respok")'))).toContain('buildConfigField("boolean", "LOCK_CARD_LINKS_TO_BILLING", "false")');
   });
 
   it('carries the same accessibility identifiers on both phones, for the UI tests and screenshots', () => {

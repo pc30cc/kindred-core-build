@@ -162,6 +162,8 @@ import { startDatabaseBackupScheduler } from './services/backup/databaseBackup.j
 import { invalidateManifestCache, getManifestDiagnostics } from './services/widget/manifest.js';
 import { widgetCorsMiddleware } from './middleware/widgetCors.js';
 import { isPublicWidgetApiPath, PUBLIC_WIDGET_REALTIME_ROUTES } from './lib/routePrefix.js';
+import { visitorBlocksRouter } from './routes/visitorBlocks.js';
+import { refuseBlockedVisitor } from './services/visitorBlocks.js';
 import {
   ipBlockMiddleware,
   emailRateLimiter,
@@ -504,7 +506,7 @@ app.use('/api/widget/kb', widgetCorsMiddleware(), widgetRateLimiter, publicKbRat
 // verified token regardless of trust class, and structurally covers every
 // sub-router mounted inside widgetRouter (identity/attachments/callback/
 // departments/call-invitations) without each needing its own opt-in.
-app.use('/api/widget', widgetCorsMiddleware(), widgetRateLimiter, widgetWorkspaceRateLimiter, widgetSessionRateLimiter, widgetRouter);
+app.use('/api/widget', widgetCorsMiddleware(), widgetRateLimiter, widgetWorkspaceRateLimiter, widgetSessionRateLimiter, refuseBlockedVisitor, widgetRouter);
 
 // Public KB SSR routes — server-rendered HTML for /help/:locale/...
 // No CORS / no rate limit here; these are normal public web pages indexed by
@@ -543,6 +545,7 @@ app.use('/api/workspace-members', workspaceMembersRouter);
 // Workspace Invitations v5.1 — canonical invitation API (Express-only).
 app.use('/api/workspace-invitations', workspaceInvitationsRouter);
 app.use('/api/widget-settings', widgetSettingsRouter);
+app.use('/api/visitor-blocks', visitorBlocksRouter);
 // The workspace's own texts in several languages (docs/visitor-widget/P2D.md).
 app.use('/api/content-translations', contentTranslationsRouter);
 app.use('/api/widget-forms', widgetFormsRouter);

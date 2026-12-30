@@ -178,7 +178,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import android.content.ActivityNotFoundException
 import androidx.activity.result.ActivityResultLauncher
+import com.platform.app.feature.chat.BlockVisitorDialog
+import com.platform.app.feature.chat.ReportVisitorDialog
 import com.platform.app.feature.settings.AvailabilityState
+import com.platform.app.feature.settings.BlockedVisitorsScreen
+import com.platform.app.feature.settings.BlockedVisitorsViewModel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.runBlocking
@@ -487,6 +491,8 @@ fun ChatRoute(
     var sheet by remember { mutableStateOf<ChatSheet?>(null) }
     var showShortcuts by remember { mutableStateOf(false) }
     var confirmSpam by remember { mutableStateOf(false) }
+    var confirmBlock by rememberSaveable { mutableStateOf(false) }
+    var reporting by rememberSaveable { mutableStateOf(false) }
 
     // Reading the bytes stays here rather than in the view model: a Uri is a
     // permission grant to one Activity, and a model that outlives the screen
@@ -610,6 +616,9 @@ fun ChatRoute(
                 onVideoCall = { onStartCall(CallChannel.VIDEO) },
                 onMarkSpam = { confirmSpam = true },
                 onNotSpam = { chatModel.setSpam(false) },
+                onBlock = { confirmBlock = true },
+                onUnblock = { chatModel.setBlocked(false) },
+                onReport = { reporting = true },
             )
         },
     )
@@ -623,6 +632,21 @@ fun ChatRoute(
                 chatModel.sayNow()
             },
             onDismiss = { askingAiConsent = false },
+        )
+    }
+
+    if (confirmBlock) {
+        BlockVisitorDialog(
+            language = language,
+            onBlock = { withIp -> confirmBlock = false; chatModel.setBlocked(true, withIp) },
+            onDismiss = { confirmBlock = false },
+        )
+    }
+    if (reporting) {
+        ReportVisitorDialog(
+            language = language,
+            onReport = { reason, note -> reporting = false; chatModel.report(reason, note) },
+            onDismiss = { reporting = false },
         )
     }
 
@@ -2051,6 +2075,7 @@ fun SettingsRoute(
     bottomInset: Dp,
     onOpenSupportChat: () -> Unit = {},
     onOpenDeleteAccount: () -> Unit = {},
+    onOpenBlockedVisitors: () -> Unit = {},
 ) {
     val privacyPolicyUrl by appState.privacyPolicyUrl.collectAsStateWithLifecycle()
     val settings: SettingsViewModel = viewModel(factory = viewModelFactory { SettingsViewModel(api) })
@@ -2143,6 +2168,8 @@ fun SettingsRoute(
         support = supportSummary,
         onOpenSupportChat = onOpenSupportChat,
         onOpenDeleteAccount = onOpenDeleteAccount,
+        // Of the workspace on screen; before there is one, there is no list.
+        onOpenBlockedVisitors = onOpenBlockedVisitors.takeIf { selected != null },
         privacyPolicyUrl = privacyPolicyUrl.takeIf { com.platform.app.core.AppBrand.linksToWebsite },
         storage = storage,
         // Null leaves the whole Storage section out; the cache keeps working.
@@ -2456,6 +2483,22 @@ fun DeleteAccountRoute(
             onOpenSupport = onOpenSupportChat.takeIf { config.showSupport && status?.shown == true },
             modifier = Modifier.padding(padding),
         )
+    }
+}
+
+@Composable
+fun BlockedVisitorsRoute(api: ServerApi, workspaceId: String?, language: Language, onBack: () -> Unit) {
+    Scaffold(
+        containerColor = settingsPageColor(),
+        topBar = { BackBar(Str.blockedVisitors(language), language, onBack, settingsPageColor()) },
+    ) { padding ->
+        if (workspaceId == null) return@Scaffold
+        val model: BlockedVisitorsViewModel = viewModel(
+            key = "blocked-$workspaceId",
+            factory = liveLanguage(language).let { l -> viewModelFactory { BlockedVisitorsViewModel(api, workspaceId, l) } },
+        )
+        val state by model.state.collectAsStateWithLifecycle()
+        BlockedVisitorsScreen(language, state, model::unblock, model::load, Modifier.padding(padding))
     }
 }
 

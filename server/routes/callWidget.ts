@@ -115,6 +115,7 @@ import { serverConfigOf } from '../lib/workspaceAuth.js';
 import { cancelRing } from '../services/push/callRing.js';
 import { notifyCallbackRequest } from '../services/push/index.js';
 import { toAsciiDigits } from '../services/phoneVerification/phone.js';
+import { requestIsBlocked, VISITOR_BLOCKED } from '../services/visitorBlocks.js';
 
 export const callWidgetRouter = Router();
 
@@ -1339,6 +1340,7 @@ callWidgetRouter.post('/calls/request', async (req, res) => {
   const guard = requireWidgetSession(req, config);
   if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
   const session = guard.session;
+  if (await requestIsBlocked(config, req, session.workspace_id)) return res.status(403).json(VISITOR_BLOCKED);
   const ws = await getOrCreateWorkspaceSettings(config, session.workspace_id);
   const platform = await getPlatformCallCenterSettings(config);
   if (!platform.call_center_enabled) return res.status(403).json({ error: 'call_center_disabled' });
@@ -2004,6 +2006,7 @@ callWidgetRouter.post('/callbacks/request', async (req, res) => {
   const guard = requireWidgetSession(req, config);
   if (!guard.ok) return res.status(guard.status).json({ error: guard.error });
   const session = guard.session;
+  if (await requestIsBlocked(config, req, session.workspace_id)) return res.status(403).json(VISITOR_BLOCKED);
   const ws = await getOrCreateWorkspaceSettings(config, session.workspace_id);
   if (!(await callOriginAllowed(config, ws, getOrigin(req)))) {
     return res.status(403).json({ error: 'origin_denied' });

@@ -3671,6 +3671,260 @@ extension Str {
         }
     }
 
+    // MARK: - Blocking and reporting a visitor
+
+    static func blockVisitor(_ l: Language) -> String {
+        switch l {
+        case .en: "Block visitor"
+        case .fa: "مسدود کردن بازدیدکننده"
+        case .tr: "Ziyaretçiyi engelle"
+        case .ar: "حظر الزائر"
+        }
+    }
+
+    static func unblockVisitor(_ l: Language) -> String {
+        switch l {
+        case .en: "Unblock visitor"
+        case .fa: "رفع مسدودی بازدیدکننده"
+        case .tr: "Ziyaretçinin engelini kaldır"
+        case .ar: "إلغاء حظر الزائر"
+        }
+    }
+
+    static func unblock(_ l: Language) -> String {
+        switch l {
+        case .en: "Unblock"
+        case .fa: "رفع مسدودی"
+        case .tr: "Engeli kaldır"
+        case .ar: "إلغاء الحظر"
+        }
+    }
+
+    static func blockVisitorQuestion(_ l: Language) -> String {
+        switch l {
+        case .en: "Block this visitor?"
+        case .fa: "این بازدیدکننده مسدود شود؟"
+        case .tr: "Bu ziyaretçi engellensin mi?"
+        case .ar: "حظر هذا الزائر؟"
+        }
+    }
+
+    static func blockVisitorExplained(_ l: Language) -> String {
+        switch l {
+        case .en: "Their new messages and calls no longer reach you, and their conversations move to Spam. Nothing is deleted, and you can unblock them at any time."
+        case .fa: "پیام‌ها و تماس‌های تازه‌ی او دیگر به شما نمی‌رسد و گفتگوهایش به هرزنامه می‌رود. چیزی پاک نمی‌شود و هر وقت بخواهید می‌توانید مسدودی را بردارید."
+        case .tr: "Yeni mesajları ve aramaları size ulaşmaz, sohbetleri Spam'e taşınır. Hiçbir şey silinmez; engeli istediğiniz zaman kaldırabilirsiniz."
+        case .ar: "لن تصلك رسائله ومكالماته الجديدة، وتنتقل محادثاته إلى غير المرغوب فيها. لا يُحذف شيء، ويمكنك إلغاء الحظر في أي وقت."
+        }
+    }
+
+    static func blockWithIp(_ l: Language) -> String {
+        switch l {
+        case .en: "Block their IP address too"
+        case .fa: "نشانی IP او هم مسدود شود"
+        case .tr: "IP adresini de engelle"
+        case .ar: "حظر عنوان IP الخاص به أيضًا"
+        }
+    }
+
+    static func blockWithIpHint(_ l: Language) -> String {
+        switch l {
+        case .en: "Other people who share this internet connection, such as an office or a mobile network, will be blocked with them."
+        case .fa: "کسانی که همین اینترنت را مشترک استفاده می‌کنند، مثل یک دفتر یا شبکه‌ی موبایل، هم مسدود می‌شوند."
+        case .tr: "Aynı internet bağlantısını kullanan başkaları da (bir ofis ya da mobil ağ gibi) onunla birlikte engellenir."
+        case .ar: "سيُحظر معه كل من يشاركه اتصال الإنترنت نفسه، مثل مكتب أو شبكة هاتف."
+        }
+    }
+
+    static func visitorBlocked(_ l: Language) -> String {
+        switch l {
+        case .en: "Visitor blocked"
+        case .fa: "بازدیدکننده مسدود شد"
+        case .tr: "Ziyaretçi engellendi"
+        case .ar: "حُظر الزائر"
+        }
+    }
+
+    static func visitorUnblocked(_ l: Language) -> String {
+        switch l {
+        case .en: "Visitor unblocked"
+        case .fa: "مسدودی برداشته شد"
+        case .tr: "Engel kaldırıldı"
+        case .ar: "أُلغي حظر الزائر"
+        }
+    }
+
+    static func visitorNotBlockable(_ l: Language) -> String {
+        switch l {
+        case .en: "This conversation has no visitor who can be blocked."
+        case .fa: "این گفتگو بازدیدکننده‌ای ندارد که بشود مسدودش کرد."
+        case .tr: "Bu sohbette engellenebilecek bir ziyaretçi yok."
+        case .ar: "لا يوجد في هذه المحادثة زائر يمكن حظره."
+        }
+    }
+
+    static func reportVisitor(_ l: Language) -> String {
+        switch l {
+        case .en: "Report to support"
+        case .fa: "گزارش به پشتیبانی"
+        case .tr: "Desteğe bildir"
+        case .ar: "إبلاغ الدعم"
+        }
+    }
+
+    static func reportVisitorExplained(_ l: Language) -> String {
+        switch l {
+        case .en: "Our support team gets your report with the reason, your details and this conversation's number. The visitor is not told."
+        case .fa: "گزارش شما با دلیل، توضیح و شماره‌ی این گفتگو به تیم پشتیبانی ما می‌رسد. به بازدیدکننده چیزی گفته نمی‌شود."
+        case .tr: "Bildiriminiz; nedeni, açıklamanız ve bu sohbetin numarasıyla destek ekibimize ulaşır. Ziyaretçiye bir şey söylenmez."
+        case .ar: "يصل بلاغك إلى فريق الدعم مع السبب وتفاصيلك ورقم هذه المحادثة. لا يُخبَر الزائر بذلك."
+        }
+    }
+
+    static func reportNote(_ l: Language) -> String {
+        switch l {
+        case .en: "What happened? (optional)"
+        case .fa: "چه اتفاقی افتاد؟ (اختیاری)"
+        case .tr: "Ne oldu? (isteğe bağlı)"
+        case .ar: "ماذا حدث؟ (اختياري)"
+        }
+    }
+
+    static func sendReport(_ l: Language) -> String {
+        switch l {
+        case .en: "Send report"
+        case .fa: "ارسال گزارش"
+        case .tr: "Bildirimi gönder"
+        case .ar: "إرسال البلاغ"
+        }
+    }
+
+    static func reportSent(_ l: Language) -> String {
+        switch l {
+        case .en: "Report sent. Support answers you in your support chat."
+        case .fa: "گزارش فرستاده شد. پشتیبانی در گفتگوی پشتیبانی به شما پاسخ می‌دهد."
+        case .tr: "Bildirim gönderildi. Destek ekibi size destek sohbetinizden yanıt verir."
+        case .ar: "أُرسل البلاغ. يرد عليك الدعم في محادثة الدعم الخاصة بك."
+        }
+    }
+
+    static func reportUnavailable(_ l: Language) -> String {
+        switch l {
+        case .en: "Support is not available right now."
+        case .fa: "پشتیبانی در حال حاضر در دسترس نیست."
+        case .tr: "Destek şu anda kullanılamıyor."
+        case .ar: "الدعم غير متاح الآن."
+        }
+    }
+
+    static func reportReasonHarassment(_ l: Language) -> String {
+        switch l {
+        case .en: "Harassment or insults"
+        case .fa: "آزار یا توهین"
+        case .tr: "Taciz veya hakaret"
+        case .ar: "مضايقة أو إهانة"
+        }
+    }
+
+    static func reportReasonSpam(_ l: Language) -> String {
+        switch l {
+        case .en: "Spam or advertising"
+        case .fa: "هرزنامه یا تبلیغ"
+        case .tr: "Spam veya reklam"
+        case .ar: "رسائل غير مرغوب فيها أو إعلانات"
+        }
+    }
+
+    static func reportReasonSexual(_ l: Language) -> String {
+        switch l {
+        case .en: "Sexual content"
+        case .fa: "محتوای جنسی"
+        case .tr: "Cinsel içerik"
+        case .ar: "محتوى جنسي"
+        }
+    }
+
+    static func reportReasonThreat(_ l: Language) -> String {
+        switch l {
+        case .en: "Threats or violence"
+        case .fa: "تهدید یا خشونت"
+        case .tr: "Tehdit veya şiddet"
+        case .ar: "تهديد أو عنف"
+        }
+    }
+
+    static func reportReasonFraud(_ l: Language) -> String {
+        switch l {
+        case .en: "Fraud or a scam"
+        case .fa: "کلاهبرداری"
+        case .tr: "Dolandırıcılık"
+        case .ar: "احتيال"
+        }
+    }
+
+    static func reportReasonOther(_ l: Language) -> String {
+        switch l {
+        case .en: "Something else"
+        case .fa: "مورد دیگر"
+        case .tr: "Başka bir şey"
+        case .ar: "شيء آخر"
+        }
+    }
+
+    static func blockedVisitors(_ l: Language) -> String {
+        switch l {
+        case .en: "Blocked visitors"
+        case .fa: "بازدیدکنندگان مسدود"
+        case .tr: "Engellenen ziyaretçiler"
+        case .ar: "الزوار المحظورون"
+        }
+    }
+
+    static func blockedVisitorsBody(_ l: Language) -> String {
+        switch l {
+        case .en: "These people can no longer send messages or call your team."
+        case .fa: "این افراد دیگر نمی‌توانند به تیم شما پیام بدهند یا تماس بگیرند."
+        case .tr: "Bu kişiler artık ekibinize mesaj gönderemez ve arayamaz."
+        case .ar: "لم يعد بإمكان هؤلاء إرسال الرسائل إلى فريقك أو الاتصال به."
+        }
+    }
+
+    static func blockedVisitorsHint(_ l: Language) -> String {
+        switch l {
+        case .en: "Who can't reach you, and the way back"
+        case .fa: "چه کسی مسدود است و رفع مسدودی"
+        case .tr: "Kimler engelli ve engeli kaldırma"
+        case .ar: "من لا يمكنه الوصول إليك، وإلغاء الحظر"
+        }
+    }
+
+    static func noBlockedVisitors(_ l: Language) -> String {
+        switch l {
+        case .en: "Nobody is blocked."
+        case .fa: "کسی مسدود نیست."
+        case .tr: "Kimse engellenmedi."
+        case .ar: "لا أحد محظور."
+        }
+    }
+
+    static func blockedIpToo(_ l: Language) -> String {
+        switch l {
+        case .en: "IP address too"
+        case .fa: "همراه با IP"
+        case .tr: "IP adresi de"
+        case .ar: "عنوان IP أيضًا"
+        }
+    }
+
+    static func unnamedVisitor(_ l: Language) -> String {
+        switch l {
+        case .en: "Visitor"
+        case .fa: "بازدیدکننده"
+        case .tr: "Ziyaretçi"
+        case .ar: "زائر"
+        }
+    }
+
     // MARK: - Online visitors
 
     /// The Visitors tab. Short, because it shares the bar with four others.

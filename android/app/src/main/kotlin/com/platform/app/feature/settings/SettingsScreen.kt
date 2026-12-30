@@ -132,6 +132,8 @@ fun SettingsScreen(
     support: SupportSummary? = null,
     onOpenSupportChat: () -> Unit = {},
     onOpenDeleteAccount: () -> Unit = {},
+    /** The workspace's blocked visitors; null leaves the row out. */
+    onOpenBlockedVisitors: (() -> Unit)? = null,
     /** The policy on the brand's site, for the build that does not carry it. */
     privacyPolicyUrl: String? = null,
 ) {
@@ -323,6 +325,21 @@ fun SettingsScreen(
                             modifier = Modifier.testTag(A11y.SETTINGS_SECURITY),
                         )
                     }
+                }
+            }
+        }
+
+        if (onOpenBlockedVisitors != null) {
+            item(key = "blocked-visitors") {
+                Group(Modifier.padding(top = Space.lg)) {
+                    NavRow(
+                        index = 0,
+                        count = 1,
+                        icon = Glyph.Report,
+                        title = Str.blockedVisitors(language),
+                        onClick = onOpenBlockedVisitors,
+                        modifier = Modifier.testTag(A11y.SETTINGS_BLOCKED_VISITORS),
+                    )
                 }
             }
         }

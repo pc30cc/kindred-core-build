@@ -8848,6 +8848,7 @@ export type Database = {
           subject: string | null
           tags: string[] | null
           updated_at: string | null
+          visitor_blocked_at: string | null
           visitor_session_id: string | null
           workspace_id: string
         }
@@ -8866,6 +8867,7 @@ export type Database = {
           subject?: string | null
           tags?: string[] | null
           updated_at?: string | null
+          visitor_blocked_at?: string | null
           visitor_session_id?: string | null
           workspace_id: string
         }
@@ -8884,6 +8886,7 @@ export type Database = {
           subject?: string | null
           tags?: string[] | null
           updated_at?: string | null
+          visitor_blocked_at?: string | null
           visitor_session_id?: string | null
           workspace_id?: string
         }
@@ -16179,6 +16182,61 @@ export type Database = {
           },
         ]
       }
+      visitor_blocks: {
+        Row: {
+          blocked_by: string | null
+          contact_id: string | null
+          conversation_id: string | null
+          created_at: string
+          id: string
+          ip_hash: string | null
+          visitor_ids: string[]
+          workspace_id: string
+        }
+        Insert: {
+          blocked_by?: string | null
+          contact_id?: string | null
+          conversation_id?: string | null
+          created_at?: string
+          id?: string
+          ip_hash?: string | null
+          visitor_ids?: string[]
+          workspace_id: string
+        }
+        Update: {
+          blocked_by?: string | null
+          contact_id?: string | null
+          conversation_id?: string | null
+          created_at?: string
+          id?: string
+          ip_hash?: string | null
+          visitor_ids?: string[]
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "visitor_blocks_contact_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "visitor_blocks_conversation_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "visitor_blocks_workspace_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       visitor_geo_cache: {
         Row: {
           city: string | null
@@ -22450,6 +22508,24 @@ export type Database = {
       show_trgm: { Args: { "": string }; Returns: string[] }
       sla_reliability_rollup_and_prune: { Args: never; Returns: Json }
       user_phone_verified: { Args: { _user_id: string }; Returns: boolean }
+      visitor_block: {
+        Args: {
+          p_blocked_by: string
+          p_conversation_id: string
+          p_with_ip?: boolean
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      visitor_is_blocked: {
+        Args: {
+          p_contact_id?: string
+          p_ip_hash?: string
+          p_visitor_id?: string
+          p_workspace_id: string
+        }
+        Returns: boolean
+      }
       visitor_rating_reminder_schedule: {
         Args: {
           p_after_seconds: number
@@ -22516,6 +22592,14 @@ export type Database = {
           outcome: string
           retry_after: number | null
         }[]
+      }
+      visitor_unblock: {
+        Args: {
+          p_block_id?: string
+          p_conversation_id?: string
+          p_workspace_id: string
+        }
+        Returns: Json
       }
       widget_flow_advance: {
         Args: {

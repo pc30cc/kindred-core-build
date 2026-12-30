@@ -56,6 +56,13 @@ final class ConversationActionsModel {
     /// What happened, once it has: marked, or taken back out.
     var spamChanged = false
 
+    /// Nothing the visitor sends arrives. As with spam, only once the server
+    /// has taken it.
+    private(set) var isBlocked: Bool
+    var confirmsBlock = false
+    /// What came of a block, an unblock or a report, to be said once.
+    var safetyNotice: String?
+
     /// `tags` in the conversation update schema: `z.string().max(50)`.
     static let maxTagLength = 50
     /// And `.max(20)` of them.
@@ -91,6 +98,7 @@ final class ConversationActionsModel {
         self.savedTags = conversation.tags ?? []
         self.aiState = AIState.resolve(conversation)
         self.isSpam = conversation.isSpam ?? false
+        self.isBlocked = conversation.visitorBlockedAt != nil
         self.api = api
         self.sync = sync
         self.generation = sync.scopeGeneration
@@ -208,6 +216,7 @@ final class ConversationActionsModel {
         if tagEdits == 0 { tags = savedTags }
         aiState = AIState.resolve(row)
         isSpam = row.isSpam ?? false
+        isBlocked = row.visitorBlockedAt != nil
     }
 
     private func beganSaving() {
@@ -478,6 +487,48 @@ final class ConversationActionsModel {
             await appState.handleUnauthorized()
         } catch {
             saveFailed = true
+        }
+    }
+
+    // MARK: - Blocking and reporting
+
+    /// Blocks the visitor, or lets them back in. Their conversations go to
+    /// Spam with the block and come back with it.
+    func setBlocked(_ blocked: Bool, withIP: Bool = false, appState: AppState) async {
+        guard !isSaving, blocked != isBlocked else { return }
+        let language = appState.language
+        beganSaving()
+        defer { endedSaving() }
+        do {
+            if blocked {
+                try await api.blockVisitor(conversationID: conversationID, workspaceID: workspaceID, withIP: withIP)
+            } else {
+                try await api.unblockVisitor(conversationID: conversationID, workspaceID: workspaceID)
+            }
+            isBlocked = blocked
+            isSpam = blocked
+            safetyNotice = blocked ? Str.visitorBlocked(language) : Str.visitorUnblocked(language)
+        } catch APIError.unauthorized {
+            await appState.handleUnauthorized()
+        } catch {
+            safetyNotice = (error as? APIError)?.text(language) ?? Str.offlineBody(language)
+        }
+    }
+
+    /// Reports the visitor to the platform's support; nil when it was sent,
+    /// else what to say where it was written, so the words are not lost.
+    func report(_ reason: ReportReason, note: String, appState: AppState) async -> String? {
+        let language = appState.language
+        do {
+            try await api.reportVisitor(
+                conversationID: conversationID, workspaceID: workspaceID, reason: reason, note: note, locale: language.rawValue
+            )
+            return nil
+        } catch APIError.unauthorized {
+            await appState.handleUnauthorized()
+            return Str.sessionExpired(language)
+        } catch {
+            return (error as? APIError)?.text(language) ?? Str.offlineBody(language)
         }
     }
 

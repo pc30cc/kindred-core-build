@@ -120,6 +120,7 @@ const SettingsNotificationsPage = lazyPage(() => import("@/pages/app/settings/No
 const SettingsAvailabilityPage = lazyPage(() => import("@/pages/app/settings/AvailabilityPage"));
 const SettingsSecurityPage = lazyPage(() => import("@/pages/app/settings/SecurityPage"));
 const SettingsCannedResponsesPage = lazyPage(() => import("@/pages/app/settings/CannedResponsesPage"));
+const SettingsBlockedVisitorsPage = lazyPage(() => import("@/pages/app/settings/BlockedVisitorsPage"));
 const SettingsPrivacyPage = lazyPage(() => import("@/pages/app/settings/PrivacyPage"));
 const SettingsInterfacePage = lazyPage(() => import("@/pages/app/settings/InterfacePage"));
 const TeamDepartmentsPage = lazyPage(() => import("@/pages/app/settings/TeamDepartmentsPage"));
@@ -262,6 +263,7 @@ const SETTINGS_PAGES: Record<string, Preloadable> = {
   availability: SettingsAvailabilityPage,
   security: SettingsSecurityPage,
   "canned-responses": SettingsCannedResponsesPage,
+  "blocked-visitors": SettingsBlockedVisitorsPage,
   privacy: SettingsPrivacyPage,
   interface: SettingsInterfacePage,
   "team-departments": TeamDepartmentsPage,
@@ -649,6 +651,7 @@ const App = ({ initialLocale, initialTranslations }: AppProps) => (
                   <Route path="availability" element={<SettingsAvailabilityPage />} />
                   <Route path="security" element={<SettingsSecurityPage />} />
                   <Route path="canned-responses" element={<SettingsCannedResponsesPage />} />
+                  <Route path="blocked-visitors" element={<SettingsBlockedVisitorsPage />} />
                   <Route path="privacy" element={<SettingsPrivacyPage />} />
                   <Route path="interface" element={<SettingsInterfacePage />} />
                   {/* Legacy IA routes — redirect to the new Team & Departments

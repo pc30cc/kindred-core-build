@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Which sheet the conversation menu opened.
 enum ConversationSheet: String, Identifiable {
-    case transfer, tags, notes
+    case transfer, tags, notes, report
     var id: String { rawValue }
 }
 
@@ -11,7 +11,7 @@ enum ConversationSheet: String, Identifiable {
 /// Everything an operator does to a conversation rather than in it: who owns
 /// it, what state it is in, how it is labelled, what the team should know
 /// about it, asking the visitor onto a call when the plan allows, and
-/// marking it as spam.
+/// what is done about a sender: spam, a block, a report.
 ///
 /// The call entries are gated the same way `SidebarCallCard` gates its
 /// buttons, down to reading "not explicitly false" as allowed. A button the
@@ -32,6 +32,8 @@ struct ConversationMenu: View {
     /// Called with what the conversation should become: `true` to mark it as
     /// spam, `false` to take it back out.
     var onSpam: (Bool) -> Void = { _ in }
+    /// `true` to block the visitor, `false` to let them back in.
+    var onBlock: (Bool) -> Void = { _ in }
     /// A colleague call on (minimised) holds the audio: no visitor call
     /// beside it, as the colleague thread's own call buttons.
     @State private var calls = CallManager.shared
@@ -129,11 +131,17 @@ struct ConversationMenu: View {
                 .disabled(calls.isOnCall)
             }
 
-            // Last and on its own, as on the web: the operator's way to
-            // report a sender. Red only while it marks; taking a conversation
-            // back out of Spam is the safe direction.
+            // Last and on its own, as on the web: what can be done about a
+            // sender. Red only while it acts against them; the way back is
+            // the safe direction. A block has one way back, not two.
             Section {
-                if model.isSpam {
+                if model.isBlocked {
+                    Button {
+                        onBlock(false)
+                    } label: {
+                        Label(Str.unblockVisitor(language), systemImage: "person.crop.circle.badge.checkmark")
+                    }
+                } else if model.isSpam {
                     Button {
                         onSpam(false)
                     } label: {
@@ -145,6 +153,18 @@ struct ConversationMenu: View {
                     } label: {
                         Label(Str.markSpam(language), systemImage: "exclamationmark.octagon")
                     }
+                }
+                if !model.isBlocked {
+                    Button(role: .destructive) {
+                        onBlock(true)
+                    } label: {
+                        Label(Str.blockVisitor(language), systemImage: "person.crop.circle.badge.xmark")
+                    }
+                }
+                Button {
+                    sheet = .report
+                } label: {
+                    Label(Str.reportVisitor(language), systemImage: "flag")
                 }
             }
         } label: {

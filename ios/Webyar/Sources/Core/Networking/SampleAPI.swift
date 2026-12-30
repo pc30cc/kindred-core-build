@@ -20,6 +20,7 @@ actor SampleAPI: WebyarAPI {
         var priority: ConversationPriority?
         var assignedTo: String??
         var isSpam: Bool?
+        var blockedAt: String?
         var takenOver = false
     }
     private var menuChanges: [String: MenuChanges] = [:]
@@ -111,7 +112,8 @@ actor SampleAPI: WebyarAPI {
             createdAt: row.createdAt, updatedAt: row.updatedAt, contact: row.contact,
             lastMessage: row.lastMessage, unreadCount: row.unreadCount,
             aiState: changes.takenOver ? AIState.humanActive.rawValue : row.aiState,
-            metadata: row.metadata, isSpam: changes.isSpam ?? row.isSpam
+            metadata: row.metadata, isSpam: changes.isSpam ?? row.isSpam,
+            visitorBlockedAt: changes.blockedAt
         )
     }
 
@@ -195,6 +197,24 @@ actor SampleAPI: WebyarAPI {
     func setSpam(_ spam: Bool, conversationID: String, workspaceID: String) async throws {
         menuChanges[conversationID, default: MenuChanges()].isSpam = spam
     }
+
+    func blockVisitor(conversationID: String, workspaceID: String, withIP: Bool) async throws {
+        menuChanges[conversationID, default: MenuChanges()].isSpam = true
+        menuChanges[conversationID]?.blockedAt = "2026-12-30T10:00:00Z"
+    }
+
+    func unblockVisitor(conversationID: String, workspaceID: String) async throws {
+        menuChanges[conversationID, default: MenuChanges()].isSpam = false
+        menuChanges[conversationID]?.blockedAt = nil
+    }
+
+    func removeVisitorBlock(id: String, workspaceID: String) async throws {}
+
+    func visitorBlocks(workspaceID: String) async throws -> [VisitorBlock] { [] }
+
+    func reportVisitor(
+        conversationID: String, workspaceID: String, reason: ReportReason, note: String, locale: String
+    ) async throws {}
 
     func aiSayNow(conversationID: String, body: String, voice: SayNowVoice, clientMessageID: String) async throws {}
 

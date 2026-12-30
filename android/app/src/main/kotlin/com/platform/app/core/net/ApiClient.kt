@@ -141,6 +141,9 @@ import com.platform.app.core.model.AnalyticsRows
 import com.platform.app.core.model.AnalyticsPages
 import com.platform.app.core.model.AnalyticsEvents
 import com.platform.app.core.model.AnalyticsLiveCount
+import com.platform.app.core.model.ReportReason
+import com.platform.app.core.model.VisitorBlock
+import com.platform.app.core.model.VisitorBlocksResponse
 
 /**
  * Talks to the same REST API the web client uses.
@@ -788,6 +791,48 @@ class ApiClient(
     override suspend fun setSpam(spam: Boolean, conversationId: String, workspaceId: String) {
         val path = if (spam) "/api/conversations/spam" else "/api/conversations/not-spam"
         build(HttpMethod.Post, path, body = SpamBody(workspaceId, conversationId)).orThrow()
+    }
+
+    @Serializable
+    private data class BlockBody(val workspace_id: String, val conversation_id: String, val with_ip: Boolean)
+
+    override suspend fun blockVisitor(conversationId: String, workspaceId: String, withIp: Boolean) {
+        build(HttpMethod.Post, "/api/visitor-blocks/block", body = BlockBody(workspaceId, conversationId, withIp)).orThrow()
+    }
+
+    override suspend fun unblockVisitor(conversationId: String, workspaceId: String) {
+        build(HttpMethod.Post, "/api/visitor-blocks/unblock", body = SpamBody(workspaceId, conversationId)).orThrow()
+    }
+
+    @Serializable
+    private data class RemoveBlockBody(val workspace_id: String, val block_id: String)
+
+    override suspend fun removeVisitorBlock(blockId: String, workspaceId: String) {
+        build(HttpMethod.Post, "/api/visitor-blocks/unblock", body = RemoveBlockBody(workspaceId, blockId)).orThrow()
+    }
+
+    override suspend fun visitorBlocks(workspaceId: String): List<VisitorBlock> =
+        build(HttpMethod.Get, "/api/visitor-blocks", listOf("workspace_id" to workspaceId))
+            .decode<VisitorBlocksResponse>().blocks
+
+    @Serializable
+    private data class ReportBody(
+        val workspace_id: String,
+        val conversation_id: String,
+        val reason: String,
+        val note: String? = null,
+        val locale: String,
+    )
+
+    override suspend fun reportVisitor(
+        conversationId: String,
+        workspaceId: String,
+        reason: ReportReason,
+        note: String?,
+        locale: String,
+    ) {
+        val body = ReportBody(workspaceId, conversationId, reason.wire, note?.trim()?.takeIf { it.isNotEmpty() }, locale)
+        build(HttpMethod.Post, "/api/visitor-blocks/report", body = body).orThrow()
     }
 
     @Serializable

@@ -56,6 +56,7 @@ const settingsGroupsDef: SettingsGroup[] = [
     key: 'inbox', icon: Inbox, accent: 'amber',
     items: [
       { key: 'canned-responses', labelKey: 'cannedResponses', subPath: '/settings/canned-responses' },
+      { key: 'blocked-visitors', labelKey: 'blockedVisitors', subPath: '/settings/blocked-visitors' },
     ],
   },
   {

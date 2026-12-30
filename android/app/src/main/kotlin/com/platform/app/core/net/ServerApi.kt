@@ -68,6 +68,8 @@ import com.platform.app.core.model.AnalyticsOverview
 import com.platform.app.core.model.AnalyticsRows
 import com.platform.app.core.model.AnalyticsPages
 import com.platform.app.core.model.AnalyticsEvents
+import com.platform.app.core.model.ReportReason
+import com.platform.app.core.model.VisitorBlock
 
 /**
  * What the app needs from a backend.
@@ -346,6 +348,30 @@ interface ServerApi {
      * /api/conversations/spam` and `/not-spam`, the web inbox's own).
      */
     suspend fun setSpam(spam: Boolean, conversationId: String, workspaceId: String)
+
+    /**
+     * Blocks the visitor of a conversation: their messages and calls no
+     * longer arrive. [withIp] blocks their last address too, which others may
+     * share. (`POST /api/visitor-blocks/block`.)
+     */
+    suspend fun blockVisitor(conversationId: String, workspaceId: String, withIp: Boolean)
+
+    /** Takes a block back, by a conversation of theirs. */
+    suspend fun unblockVisitor(conversationId: String, workspaceId: String)
+
+    /** Takes a block back, by its own id: the list's way. */
+    suspend fun removeVisitorBlock(blockId: String, workspaceId: String)
+
+    suspend fun visitorBlocks(workspaceId: String): List<VisitorBlock>
+
+    /** Reports a visitor to the platform's support, into the operator's own support chat. */
+    suspend fun reportVisitor(
+        conversationId: String,
+        workspaceId: String,
+        reason: ReportReason,
+        note: String?,
+        locale: String,
+    )
 
     suspend fun claim(conversationId: String, workspaceId: String)
 

@@ -237,6 +237,9 @@ struct Conversation: Codable, Identifiable, Hashable, Sendable {
     /// Marked as spam: it sits in the Spam box and the AI does not answer it.
     /// Last and defaulted, so a conversation built in code need not say.
     var isSpam: Bool? = nil
+    /// Since when their visitor is blocked: nothing they send arrives. Nil:
+    /// they are not.
+    var visitorBlockedAt: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -252,6 +255,7 @@ struct Conversation: Codable, Identifiable, Hashable, Sendable {
         case aiState = "ai_state"
         case metadata
         case isSpam = "is_spam"
+        case visitorBlockedAt = "visitor_blocked_at"
     }
 
     var hasUnread: Bool { (unreadCount ?? 0) > 0 }

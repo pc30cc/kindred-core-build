@@ -10,7 +10,7 @@ package com.platform.app.i18n
 // product never reads the device language — the operator picks one and it
 // sticks — so locale resolution is not wanted here either.
 //
-// 471 of 491 strings are generated.
+// 499 of 519 strings are generated.
 // These are hand-written in StringsManual.kt because they are logic rather
 // than copy:
 //   resetSentDetail — takes more than a language
@@ -2298,6 +2298,174 @@ object Str {
         Language.EN -> "Removed from spam"
         Language.FA -> "از هرزنامه خارج شد"
         Language.TR -> "Spam'den çıkarıldı"
+    }
+
+    fun blockVisitor(l: Language): String = when (l) {
+        Language.EN -> "Block visitor"
+        Language.FA -> "مسدود کردن بازدیدکننده"
+        Language.TR -> "Ziyaretçiyi engelle"
+    }
+
+    fun unblockVisitor(l: Language): String = when (l) {
+        Language.EN -> "Unblock visitor"
+        Language.FA -> "رفع مسدودی بازدیدکننده"
+        Language.TR -> "Ziyaretçinin engelini kaldır"
+    }
+
+    fun unblock(l: Language): String = when (l) {
+        Language.EN -> "Unblock"
+        Language.FA -> "رفع مسدودی"
+        Language.TR -> "Engeli kaldır"
+    }
+
+    fun blockVisitorQuestion(l: Language): String = when (l) {
+        Language.EN -> "Block this visitor?"
+        Language.FA -> "این بازدیدکننده مسدود شود؟"
+        Language.TR -> "Bu ziyaretçi engellensin mi?"
+    }
+
+    fun blockVisitorExplained(l: Language): String = when (l) {
+        Language.EN -> "Their new messages and calls no longer reach you, and their conversations move to Spam. Nothing is deleted, and you can unblock them at any time."
+        Language.FA -> "پیام‌ها و تماس‌های تازه‌ی او دیگر به شما نمی‌رسد و گفتگوهایش به هرزنامه می‌رود. چیزی پاک نمی‌شود و هر وقت بخواهید می‌توانید مسدودی را بردارید."
+        Language.TR -> "Yeni mesajları ve aramaları size ulaşmaz, sohbetleri Spam'e taşınır. Hiçbir şey silinmez; engeli istediğiniz zaman kaldırabilirsiniz."
+    }
+
+    fun blockWithIp(l: Language): String = when (l) {
+        Language.EN -> "Block their IP address too"
+        Language.FA -> "نشانی IP او هم مسدود شود"
+        Language.TR -> "IP adresini de engelle"
+    }
+
+    fun blockWithIpHint(l: Language): String = when (l) {
+        Language.EN -> "Other people who share this internet connection, such as an office or a mobile network, will be blocked with them."
+        Language.FA -> "کسانی که همین اینترنت را مشترک استفاده می‌کنند، مثل یک دفتر یا شبکه‌ی موبایل، هم مسدود می‌شوند."
+        Language.TR -> "Aynı internet bağlantısını kullanan başkaları da (bir ofis ya da mobil ağ gibi) onunla birlikte engellenir."
+    }
+
+    fun visitorBlocked(l: Language): String = when (l) {
+        Language.EN -> "Visitor blocked"
+        Language.FA -> "بازدیدکننده مسدود شد"
+        Language.TR -> "Ziyaretçi engellendi"
+    }
+
+    fun visitorUnblocked(l: Language): String = when (l) {
+        Language.EN -> "Visitor unblocked"
+        Language.FA -> "مسدودی برداشته شد"
+        Language.TR -> "Engel kaldırıldı"
+    }
+
+    fun visitorNotBlockable(l: Language): String = when (l) {
+        Language.EN -> "This conversation has no visitor who can be blocked."
+        Language.FA -> "این گفتگو بازدیدکننده‌ای ندارد که بشود مسدودش کرد."
+        Language.TR -> "Bu sohbette engellenebilecek bir ziyaretçi yok."
+    }
+
+    fun reportVisitor(l: Language): String = when (l) {
+        Language.EN -> "Report to support"
+        Language.FA -> "گزارش به پشتیبانی"
+        Language.TR -> "Desteğe bildir"
+    }
+
+    fun reportVisitorExplained(l: Language): String = when (l) {
+        Language.EN -> "Our support team gets your report with the reason, your details and this conversation's number. The visitor is not told."
+        Language.FA -> "گزارش شما با دلیل، توضیح و شماره‌ی این گفتگو به تیم پشتیبانی ما می‌رسد. به بازدیدکننده چیزی گفته نمی‌شود."
+        Language.TR -> "Bildiriminiz; nedeni, açıklamanız ve bu sohbetin numarasıyla destek ekibimize ulaşır. Ziyaretçiye bir şey söylenmez."
+    }
+
+    fun reportNote(l: Language): String = when (l) {
+        Language.EN -> "What happened? (optional)"
+        Language.FA -> "چه اتفاقی افتاد؟ (اختیاری)"
+        Language.TR -> "Ne oldu? (isteğe bağlı)"
+    }
+
+    fun sendReport(l: Language): String = when (l) {
+        Language.EN -> "Send report"
+        Language.FA -> "ارسال گزارش"
+        Language.TR -> "Bildirimi gönder"
+    }
+
+    fun reportSent(l: Language): String = when (l) {
+        Language.EN -> "Report sent. Support answers you in your support chat."
+        Language.FA -> "گزارش فرستاده شد. پشتیبانی در گفتگوی پشتیبانی به شما پاسخ می‌دهد."
+        Language.TR -> "Bildirim gönderildi. Destek ekibi size destek sohbetinizden yanıt verir."
+    }
+
+    fun reportUnavailable(l: Language): String = when (l) {
+        Language.EN -> "Support is not available right now."
+        Language.FA -> "پشتیبانی در حال حاضر در دسترس نیست."
+        Language.TR -> "Destek şu anda kullanılamıyor."
+    }
+
+    fun reportReasonHarassment(l: Language): String = when (l) {
+        Language.EN -> "Harassment or insults"
+        Language.FA -> "آزار یا توهین"
+        Language.TR -> "Taciz veya hakaret"
+    }
+
+    fun reportReasonSpam(l: Language): String = when (l) {
+        Language.EN -> "Spam or advertising"
+        Language.FA -> "هرزنامه یا تبلیغ"
+        Language.TR -> "Spam veya reklam"
+    }
+
+    fun reportReasonSexual(l: Language): String = when (l) {
+        Language.EN -> "Sexual content"
+        Language.FA -> "محتوای جنسی"
+        Language.TR -> "Cinsel içerik"
+    }
+
+    fun reportReasonThreat(l: Language): String = when (l) {
+        Language.EN -> "Threats or violence"
+        Language.FA -> "تهدید یا خشونت"
+        Language.TR -> "Tehdit veya şiddet"
+    }
+
+    fun reportReasonFraud(l: Language): String = when (l) {
+        Language.EN -> "Fraud or a scam"
+        Language.FA -> "کلاهبرداری"
+        Language.TR -> "Dolandırıcılık"
+    }
+
+    fun reportReasonOther(l: Language): String = when (l) {
+        Language.EN -> "Something else"
+        Language.FA -> "مورد دیگر"
+        Language.TR -> "Başka bir şey"
+    }
+
+    fun blockedVisitors(l: Language): String = when (l) {
+        Language.EN -> "Blocked visitors"
+        Language.FA -> "بازدیدکنندگان مسدود"
+        Language.TR -> "Engellenen ziyaretçiler"
+    }
+
+    fun blockedVisitorsBody(l: Language): String = when (l) {
+        Language.EN -> "These people can no longer send messages or call your team."
+        Language.FA -> "این افراد دیگر نمی‌توانند به تیم شما پیام بدهند یا تماس بگیرند."
+        Language.TR -> "Bu kişiler artık ekibinize mesaj gönderemez ve arayamaz."
+    }
+
+    fun blockedVisitorsHint(l: Language): String = when (l) {
+        Language.EN -> "Who can't reach you, and the way back"
+        Language.FA -> "چه کسی مسدود است و رفع مسدودی"
+        Language.TR -> "Kimler engelli ve engeli kaldırma"
+    }
+
+    fun noBlockedVisitors(l: Language): String = when (l) {
+        Language.EN -> "Nobody is blocked."
+        Language.FA -> "کسی مسدود نیست."
+        Language.TR -> "Kimse engellenmedi."
+    }
+
+    fun blockedIpToo(l: Language): String = when (l) {
+        Language.EN -> "IP address too"
+        Language.FA -> "همراه با IP"
+        Language.TR -> "IP adresi de"
+    }
+
+    fun unnamedVisitor(l: Language): String = when (l) {
+        Language.EN -> "Visitor"
+        Language.FA -> "بازدیدکننده"
+        Language.TR -> "Ziyaretçi"
     }
 
     /** The Visitors tab. Short, because it shares the bar with four others. */

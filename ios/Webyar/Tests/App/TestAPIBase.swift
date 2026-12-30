@@ -29,6 +29,11 @@ extension TestAPIBase {
     func setStatus(_ status: ConversationStatus, conversationID: String, workspaceID: String) async throws { throw APIError.transport }
     func takeOverConversation(conversationID: String, workspaceID: String) async throws { throw APIError.transport }
     func setSpam(_ spam: Bool, conversationID: String, workspaceID: String) async throws { throw APIError.transport }
+    func blockVisitor(conversationID: String, workspaceID: String, withIP: Bool) async throws { throw APIError.transport }
+    func unblockVisitor(conversationID: String, workspaceID: String) async throws { throw APIError.transport }
+    func removeVisitorBlock(id: String, workspaceID: String) async throws { throw APIError.transport }
+    func visitorBlocks(workspaceID: String) async throws -> [VisitorBlock] { throw APIError.transport }
+    func reportVisitor(conversationID: String, workspaceID: String, reason: ReportReason, note: String, locale: String) async throws { throw APIError.transport }
     func aiSayNow(conversationID: String, body: String, voice: SayNowVoice, clientMessageID: String) async throws { throw APIError.transport }
     func claim(conversationID: String, workspaceID: String) async throws { throw APIError.transport }
     func inboxCounts(workspaceID: String, scope: String) async throws -> InboxCounts { throw APIError.transport }

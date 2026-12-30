@@ -640,6 +640,7 @@ fun AppShell(
                 onOpenNotifications = { navigator.open(NotificationsKey) },
                 onOpenSupportChat = { navigator.open(SupportChatKey) },
                 onOpenDeleteAccount = { navigator.open(DeleteAccountKey) },
+                onOpenBlockedVisitors = { navigator.open(BlockedVisitorsKey) },
                 bottomInset = 0.dp,
             )
         }
@@ -664,6 +665,9 @@ fun AppShell(
                 onBack = { navigator.back() },
                 onOpenSupportChat = { navigator.open(SupportChatKey) },
             )
+        }
+        entry<BlockedVisitorsKey>(metadata = ListDetailSceneStrategy.detailPane(sceneKey = SettingsKey) + tabOf(AppTab.SETTINGS)) {
+            BlockedVisitorsRoute(api = api, workspaceId = workspace?.id, language = language, onBack = { navigator.back() })
         }
         entry<NotificationsKey>(metadata = ListDetailSceneStrategy.detailPane(sceneKey = SettingsKey) + tabOf(AppTab.SETTINGS)) {
             NotificationsRoute(

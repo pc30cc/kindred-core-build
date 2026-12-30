@@ -172,7 +172,11 @@ data class Conversation(
     val metadata: JsonElement? = null,
     /** Marked as spam: it sits in the Spam box and the AI does not answer it. */
     @SerialName("is_spam") val isSpam: Boolean? = null,
+    /** Since when the visitor is blocked: nothing they send arrives. Null: they are not. */
+    @SerialName("visitor_blocked_at") val visitorBlockedAt: String? = null,
 ) {
+    val isVisitorBlocked: Boolean get() = visitorBlockedAt != null
+
     val hasUnread: Boolean get() = (unreadCount ?: 0) > 0
 
     /**

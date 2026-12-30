@@ -12,6 +12,7 @@ import com.platform.app.core.model.ConversationPriority
 import com.platform.app.core.model.ConversationStatus
 import com.platform.app.core.model.Message
 import com.platform.app.core.model.MessageAttachment
+import com.platform.app.core.model.ReportReason
 import com.platform.app.core.model.SayNowVoice
 import com.platform.app.core.model.WorkspaceMember
 import com.platform.app.core.net.ApiError
@@ -719,6 +720,37 @@ class ChatViewModel(
                 .onFailure { _notice.value = it.displayText(language()) }
         }
     }
+
+    /**
+     * Blocks the visitor, or lets them back in. The row is read again
+     * afterwards, which is what turns the menu's "Block" into "Unblock".
+     */
+    fun setBlocked(blocked: Boolean, withIp: Boolean = false) {
+        val id = conversationId ?: return
+        val workspace = workspaceId ?: return
+        viewModelScope.launch {
+            runCatchingUnlessCancelled {
+                if (blocked) api.blockVisitor(id, workspace, withIp) else api.unblockVisitor(id, workspace)
+            }
+                .onSuccess {
+                    _notice.value = if (blocked) Str.visitorBlocked(language()) else Str.visitorUnblocked(language())
+                    sync.coordinator.onLocalChange(id, "block")
+                }
+                .onFailure { _notice.value = it.displayText(language()) }
+        }
+    }
+
+    /** Reports the visitor to the platform's support. */
+    fun report(reason: ReportReason, note: String) {
+        val id = conversationId ?: return
+        val workspace = workspaceId ?: return
+        viewModelScope.launch {
+            runCatchingUnlessCancelled { api.reportVisitor(id, workspace, reason, note, language().code) }
+                .onSuccess { _notice.value = Str.reportSent(language()) }
+                .onFailure { _notice.value = it.displayText(language()) }
+        }
+    }
+
     fun claim() = act("claim") { api.claim(it, requireWorkspace()) }
 
     fun setStatus(status: ConversationStatus) =

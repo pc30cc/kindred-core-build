@@ -104,10 +104,10 @@ class AppBrandTest {
         assertEquals("https://respok.app", SiteLinks.website("https://respok.app", Language.TR))
     }
 
-    /** Google Play's Payments policy: the plan's lock card names no website and no way to pay. */
+    /** Google Play's Payments policy: neither the sign-in screen nor the plan's lock card leads to the site. */
     @Test
-    fun `its lock card leads to no website`() {
-        assertFalse(AppBrand.lockCardLinksToBilling)
+    fun `it leads to no website`() {
+        assertFalse(AppBrand.linksToWebsite)
     }
 
     @Test

@@ -49,7 +49,8 @@ the code.
     billing page (`<panel origin>/app/billing`) in the browser;
   - **Android, RESPOK:** neither, as on the iPhone (Google Play's Payments
     policy; owner's choice, 2026-12-30). The switch is each flavor's
-    `LOCK_CARD_LINKS_TO_BILLING` (`AppBrand.lockCardLinksToBilling`);
+    `LINKS_TO_WEBSITE` (`AppBrand.linksToWebsite`), the sign-in screen's
+    website link's too;
   - `Str.appLockedSwitchWorkspace` when the member belongs to more than one
     workspace (opens the existing workspace picker), and the existing sign
     out (`Str.signOut`).
@@ -106,7 +107,11 @@ configured. iOS takes the URL from `SiteLinks` (`AppState.siteWebsiteURL`);
 Android gets the same rule (`SiteLinks.kt`, brand flag
 `AppBrand.localizedSitePaths`: WebYar true, RESPOK false), from the site root
 the app already knows (the app config's website link, else the platform's
-canonical site); no link when neither is known. On the iPhone it is a link
+canonical site); no link when neither is known. RESPOK's Android app has no such link since
+2026-12-30 (owner): Google Play's Payments policy bars a link to any page
+that leads on to another way to pay, and the site has the prices. For the
+same reason never put a link to the site or a price in a mobile promotion
+RESPOK's Android app shows. On the iPhone it is a link
 to the site, not a call to buy: it names no plan, price or activation.
 
 The iPhone sign-in screen is redesigned at the same time (owner: "more

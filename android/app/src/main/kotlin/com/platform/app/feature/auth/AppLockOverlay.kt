@@ -87,7 +87,7 @@ import com.platform.app.ui.design.Space
  * (docs/operations/MOBILE_APP_PLAN.md, "The apps", Android): the brand mark,
  * why nothing answers, how the plan gets the app — on the web panel's
  * billing page, in the browser, for the brand whose card may say so
- * ([AppBrand.lockCardLinksToBilling]) — and the only other ways on: another
+ * ([AppBrand.linksToWebsite]) — and the only other ways on: another
  * workspace, for a member of more than one, and sign out.
  *
  * The caller draws the app beneath it faded — blurred on Android 12 and
@@ -116,7 +116,7 @@ fun AppLockOverlay(
 
     var choosingWorkspace by rememberSaveable { mutableStateOf(false) }
     var confirmingSignOut by rememberSaveable { mutableStateOf(false) }
-    val billing = if (AppBrand.lockCardLinksToBilling) mobileAppBillingUrl(panelOrigin) else null
+    val billing = if (AppBrand.linksToWebsite) mobileAppBillingUrl(panelOrigin) else null
 
     BoxWithConstraints(
         modifier
@@ -169,7 +169,7 @@ fun AppLockOverlay(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                     )
-                    if (AppBrand.lockCardLinksToBilling) {
+                    if (AppBrand.linksToWebsite) {
                         Text(
                             StrAndroid.appLockedVisitWebsite(language),
                             style = MaterialTheme.typography.bodyMedium,

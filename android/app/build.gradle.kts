@@ -184,9 +184,10 @@ android {
             // under its code (/en, /tr, /ar): the sign-in screen's website
             // link follows the app's language (i18n/SiteLinks.kt).
             buildConfigField("boolean", "LOCALIZED_SITE_PATHS", "true")
-            // Not on Google Play: the plan's lock card may send people to the
-            // web panel's billing page (docs/operations/MOBILE_APP_PLAN.md).
-            buildConfigField("boolean", "LOCK_CARD_LINKS_TO_BILLING", "true")
+            // Not on Google Play: the sign-in screen may link to the site and
+            // the plan's lock card to the web panel's billing page
+            // (docs/operations/MOBILE_APP_PLAN.md).
+            buildConfigField("boolean", "LINKS_TO_WEBSITE", "true")
             firebase("webyar", "WEBYAR")
 
             // What every installed WebYar already has on the phone, exactly as
@@ -232,9 +233,10 @@ android {
             buildConfigField("String", "WORDMARK_SUFFIX", literal(""))
             // Its site is laid out its own way: links open as configured.
             buildConfigField("boolean", "LOCALIZED_SITE_PATHS", "false")
-            // For Google Play, whose Payments policy bars leading people to
-            // another way to pay: its lock card names no website.
-            buildConfigField("boolean", "LOCK_CARD_LINKS_TO_BILLING", "false")
+            // For Google Play, whose Payments policy bars a link to any page
+            // that leads on to another way to pay, the site's own included
+            // (it has the prices): the app links to neither.
+            buildConfigField("boolean", "LINKS_TO_WEBSITE", "false")
             firebase("respok", "RESPOK")
 
             // Brand-neutral names for what the app keeps on the phone. RESPOK

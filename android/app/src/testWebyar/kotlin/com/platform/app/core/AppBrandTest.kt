@@ -72,10 +72,10 @@ class AppBrandTest {
         assertTrue(day, "۱۴۰۵" in day)
     }
 
-    /** Its lock card still opens the web panel's billing page. */
+    /** The sign-in screen's website link and the lock card's billing page. */
     @Test
-    fun `its lock card leads to the billing page`() {
-        assertTrue(AppBrand.lockCardLinksToBilling)
+    fun `it links to its site and billing page`() {
+        assertTrue(AppBrand.linksToWebsite)
     }
 
     /** Its site keeps Persian at the root and the rest under their codes (owner, 2026-11-01). */

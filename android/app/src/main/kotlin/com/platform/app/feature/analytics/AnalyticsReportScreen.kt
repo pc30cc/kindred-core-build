@@ -64,6 +64,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.platform.app.core.AppBrand
+import com.platform.app.i18n.Str
 import com.platform.app.core.model.AnalyticsOverview
 import com.platform.app.core.model.AnalyticsRows
 import com.platform.app.i18n.Language
@@ -114,7 +116,8 @@ fun AnalyticsReportScreen(
         EmptyState(
             icon = Icons.Filled.Lock,
             title = StrInsights.waLocked(language),
-            body = StrInsights.waLockedHint(language),
+            // No word of upgrading where the app may not lead to paying.
+            body = if (AppBrand.linksToWebsite) StrInsights.waLockedHint(language) else Str.analyticsLockedHint(language),
             modifier = modifier.fillMaxSize().padding(contentPadding).testTag(A11y.ANALYTICS_LOCKED),
         )
         return

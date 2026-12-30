@@ -1007,6 +1007,13 @@ over unchanged. A full disk stops Postgres too.
     rehearsal: `/root/respok-migrate-460/`). RESPOK by its migrator on push.
     Turning things on, what to watch and the way back:
     `docs/visitor-widget/ROLLOUT.md`.
+    Then `467_visitor_blocks.sql` (blocking a visitor, PR #489,
+    `docs/VISITOR_BLOCKS.md`), applied by hand to WebYar before the merge,
+    2026-12-30 14:11:52 UTC (owner; ledger 427 → 428), after a full dump and
+    a dry run twice inside one `BEGIN … ROLLBACK`. It blocks nobody by itself
+    and adds `visitor_blocks` to 331's operational purge list. The dump and
+    the log: `/root/webyar-migrate-467/`. RESPOK by its migrator on push
+    (14:16:45 UTC).
   - A migration that adds a table to `public` also names it in one of the four
     purge lists of 331 (`admin_reset_operational_tables`, `…_settings_…`,
     `…_identity_…`, `…_permanent_…`: what Super Admin → Database deletes and

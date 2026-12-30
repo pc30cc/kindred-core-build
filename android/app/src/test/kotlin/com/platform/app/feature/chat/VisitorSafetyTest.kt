@@ -2,11 +2,14 @@ package com.platform.app.feature.chat
 
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import com.platform.app.core.model.CallChannels
 import com.platform.app.core.model.Conversation
 import com.platform.app.core.model.ReportReason
@@ -94,12 +97,16 @@ class VisitorSafetyTest {
     }
 
     @Test
-    fun `a report says why`() {
-        val sent = mutableListOf<Pair<ReportReason, String>>()
-        compose.setContent { AppTheme(language = en) { ReportVisitorDialog(en, { r, n -> sent += r to n }, {}) } }
+    fun `a report says why, and what happened`() {
+        var reason by mutableStateOf(ReportReason.HARASSMENT)
+        var note by mutableStateOf("")
+        compose.setContent {
+            AppTheme(language = en) { ReportVisitorForm(en, reason, note, { reason = it }, { note = it }) }
+        }
         compose.onNodeWithText(Str.reportReasonThreat(en)).performClick()
-        compose.onNodeWithTag(A11y.REPORT_SEND).performClick()
-        assertEquals(listOf(ReportReason.THREAT to ""), sent)
+        compose.onNodeWithTag(A11y.REPORT_NOTE).performTextInput("They will come here.")
+        assertEquals(ReportReason.THREAT, reason)
+        assertEquals("They will come here.", note)
     }
 
     @Test

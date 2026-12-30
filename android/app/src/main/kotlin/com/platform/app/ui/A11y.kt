@@ -202,6 +202,7 @@ object A11y {
     const val BLOCK_WITH_IP = "chat.block.withIp"
     const val BLOCK_CONFIRM = "chat.block.confirm"
     const val REPORT_SEND = "chat.report.send"
+    const val REPORT_NOTE = "chat.report.note"
     const val SETTINGS_PRIVACY_POLICY = "settings.privacyPolicy"
     const val LOGIN_PRIVACY_POLICY = "login.privacyPolicy"
     const val PRIVACY_POLICY_TEXT = "privacyPolicy.text"

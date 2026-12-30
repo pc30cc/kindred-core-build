@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -26,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.window.DialogProperties
 import com.platform.app.core.model.ReportReason
 import com.platform.app.i18n.Language
 import com.platform.app.i18n.Str
@@ -83,6 +85,9 @@ fun ReportVisitorDialog(language: Language, onReport: (ReportReason, String) -> 
     var note by rememberSaveable { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
+        // Above the keyboard: its buttons would be under it otherwise.
+        modifier = Modifier.imePadding(),
+        properties = DialogProperties(decorFitsSystemWindows = false),
         title = { Text(Str.reportVisitor(language)) },
         text = {
             ReportVisitorForm(language, reason, note, onReason = { reason = it }, onNote = { note = it.take(NOTE_MAX) })

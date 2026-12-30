@@ -120,6 +120,7 @@ class SampleApi : ServerApi {
 
     private val lock = Mutex()
     private val statuses = mutableMapOf<String, ConversationStatus>()
+    private val blocks = mutableListOf<VisitorBlock>()
     private val extraMessages = mutableMapOf<String, MutableList<Message>>()
 
     override suspend fun hasToken(): Boolean = true
@@ -150,7 +151,9 @@ class SampleApi : ServerApi {
 
     override suspend fun conversations(workspaceId: String, filter: InboxFilter): List<Conversation> {
         val all = lock.withLock {
-            CONVERSATIONS.map { c -> statuses[c.id]?.let { c.copy(status = it) } ?: c }
+            CONVERSATIONS.map { c ->
+                c.copy(status = statuses[c.id] ?: c.status, visitorBlockedAt = blocks.find { it.conversationId == c.id }?.createdAt)
+            }
         }
         return when (filter) {
             InboxFilter.OPEN ->
@@ -282,13 +285,26 @@ class SampleApi : ServerApi {
     override suspend fun takeOverConversation(conversationId: String, workspaceId: String) {}
     override suspend fun setSpam(spam: Boolean, conversationId: String, workspaceId: String) {}
 
-    override suspend fun blockVisitor(conversationId: String, workspaceId: String, withIp: Boolean) {}
+    override suspend fun blockVisitor(conversationId: String, workspaceId: String, withIp: Boolean) = lock.withLock {
+        blocks.removeAll { it.conversationId == conversationId }
+        blocks += VisitorBlock(
+            id = "b-$conversationId",
+            conversationId = conversationId,
+            label = CONVERSATIONS.find { it.id == conversationId }?.contact?.name,
+            ipBlocked = withIp,
+            createdAt = Instant.now().toString(),
+        )
+    }
 
-    override suspend fun unblockVisitor(conversationId: String, workspaceId: String) {}
+    override suspend fun unblockVisitor(conversationId: String, workspaceId: String) {
+        lock.withLock { blocks.removeAll { it.conversationId == conversationId } }
+    }
 
-    override suspend fun removeVisitorBlock(blockId: String, workspaceId: String) {}
+    override suspend fun removeVisitorBlock(blockId: String, workspaceId: String) {
+        lock.withLock { blocks.removeAll { it.id == blockId } }
+    }
 
-    override suspend fun visitorBlocks(workspaceId: String): List<VisitorBlock> = emptyList()
+    override suspend fun visitorBlocks(workspaceId: String): List<VisitorBlock> = lock.withLock { blocks.toList() }
 
     override suspend fun reportVisitor(
         conversationId: String,
